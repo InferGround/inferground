@@ -1,0 +1,174 @@
+//! Compile-time profile of DeepSeek-V4-Pro on the selected hardware: the
+//! defaults are the official recipe.
+use anyhow::Result;
+use inferground_backend::profile::{hf_profile, StaticProfile};
+use inferground_backend::{BuildInfo, ConfigTable, ModelProfile, WeightsInfo};
+
+pub const MODEL_ID: &str = "dsv4pro";
+
+#[cfg(feature = "hw-b200x8")]
+pub const HW: &str = "b200x8";
+#[cfg(not(feature = "hw-b200x8"))]
+pub const HW: &str = "";
+
+/// The longest `--max-model-len` (the checkpoint's 1M context). The engine's geometry stays the
+/// official 9472 positions (`[scheduler] max_context`); a request past it uses the workers' long
+/// region (`[scheduler] long_pool_pages`). The default deployment value is the default config's.
+pub const MAX_MODEL_LEN: u32 = ig_engine::pro_geometry::LONG_MAX_CONTEXT as u32;
+
+/// Non-zero: this model has a host-memory cache tier. It stays off unless
+/// `--kv-host-cache-size` gives a size or `auto` (at most 512 GiB).
+pub const KV_HOST_CACHE_BYTES: u64 = 512 << 30;
+
+/// The whole server's own peak host memory with the host tier off (the front end and the eight
+/// workers, under the official load on 8x B200, 2026-12-03): about 28 GB of RSS, plus 10% and rounded
+/// up to 16 GiB. `--kv-host-cache-size auto` is based on it.
+pub const HOST_MEMORY_RESERVE: u64 = 32 << 30;
+
+pub fn build_info() -> BuildInfo {
+    BuildInfo {
+        model: MODEL_ID.into(),
+        hw: HW.into(),
+        cuda_arch: option_env!("IG_CUDA_ARCH").unwrap_or("100a").into(),
+        kernel_stamp: inferground_backend::prepare::kernel_stamp(include_bytes!("../kernels.toml")),
+        deps: vec![
+            ("flashinfer".into(), "0.7.1+0b46115d".into()),
+            ("sglang".into(), "0.5.22+baa9befa".into()),
+        ],
+    }
+}
+
+/// The official C256 recipe (R2 recipes `f513e`/`e6`), as scheduler keys the
+/// live engine reads once it is integrated.
+pub fn sched_defaults() -> ConfigTable {
+    let mut table = ConfigTable::new();
+    let mut set = |key: &str, value: serde_json::Value| {
+        table.insert(key.into(), value);
+    };
+    set("max_context", crate::official::OFFICIAL_MAX_CONTEXT.into());
+    set("full_prefill_rows", 8192.into());
+    set("packed_prefill_rows", 1024.into());
+    set("slots_per_owner", 32.into());
+    set("expert_mode", "w4a8".into());
+    set("nextn_mtp", true.into());
+    set("verify_graph", true.into());
+    // Both on by default: sampled
+    // requests (min-p and logit bias too) verify NextN drafts through the verify
+    // graph's sampling stage; requests with penalties too (per-position penalties
+    // on the verify rows). Grammar requests never verify drafts.
+    set("sampled_drafts", true.into());
+    set("penalty_drafts", true.into());
+    set("decode_overlap", true.into());
+    set("verify_continue", true.into());
+    set("verify_continue_stop_ids", true.into());
+    set("paged_compressor_state", true.into());
+    set("verify_continue_sampled", true.into());
+    set("verify_continue_held", true.into());
+    set("verify_continue_near_max", true.into());
+    set("variable_packed_prepare", true.into());
+    set("variable_span_buckets", true.into());
+    set("episode_free_decode", true.into());
+    set("varlen_prefill", true.into());
+    set("packed_rows_linear", true.into());
+    // Resident varlen step metadata and the C4 layers' device selection, on by default
+    // (c4_device_plan needs varlen_resident_meta).
+    set("varlen_resident_meta", true.into());
+    set("c4_device_plan", true.into());
+    set("episode_retire", true.into());
+    // Busy-wait on the worker and planner hot loops (host clock and pinning
+    // are what the official throughput rests on).
+    set("spin_wait", true.into());
+    // Planner idle back-off between empty rounds.
+    set("idle_delay_ms", 2.into());
+    // Resident C4 journal (about 157 MB per GPU).
+    set("journal_resident", true.into());
+    // Asynchronous prefill; kernel errors surface at the end of the step.
+    set("prefill_async", true.into());
+    // E-19c prefill chain: serving batcher and worker read-ahead together.
+    set("prefill_chain", true.into());
+    // CPU pinning: "auto" (from the NUMA topology), "off" or explicit CPUs.
+    set("main_cpus", "auto".into());
+    set("serve_cpu", "auto".into());
+    // DP routing: without the prefix cache the front end's prefix affinity buys
+    // nothing, so every request goes to the least-loaded rank (SGLang's
+    // in-process DP default). With
+    // [scheduler] prefix_cache on, a repeat has to reach the rank whose tree
+    // holds it: the threshold then defaults to the router's own 0.3 (a value
+    // the user's --config sets still wins).
+    set("router_cache_threshold", 1.0.into());
+    set("router_cache_threshold_with_prefix_cache", 0.3.into());
+    // The workers' cross-request prefix cache, off
+    // until its GPU gates pass.
+    set("prefix_cache", false.into());
+    // Whole variable spans under varlen prefill. Left false here: with the prefix cache off
+    // `whole_spans_without_prefix_cache` turns them on (and the unpadded tails off) at start.
+    set("variable_whole_spans", false.into());
+    // D3: grammar requests in the verify continuation, on by default (needs verify_continue).
+    set("verify_continue_grammar", true.into());
+    // H5: varlen prefill's fused query head norm + RoPE (SGLang's kernel), on by default after
+    // its precision and GPU comparisons (needs varlen_prefill).
+    set("varlen_fused_query", true.into());
+    // H7: waiting requests bind to owners at admission by prompt length, on by default after its
+    // GPU comparison; the prefix cache on turns it off (`official::resolve_late_binding`).
+    set("late_binding", true.into());
+    // H6: the device block cache's size classes and its every-slot-step scope, on by default after
+    // their GPU comparison.
+    set("pool_size_classes", true.into());
+    set("slot_step_pool", true.into());
+    set("variable_tail_padding", true.into());
+    // D5a, unpadded tails: the padded tails' cuts without their padding rows (on by default
+    // after its GPU comparison; needs varlen_prefill and variable_tail_padding).
+    set("variable_unpadded_tails", true.into());
+    // Q2.6 16.77: with the prefix cache off, whole variable spans (D5) instead of D5a's cuts
+    // while both cut keys keep their defaults (see `official::resolve_variable_cuts`): no
+    // prefix hit needs D5a's cut positions then, and every cut costs a prefill step.
+    set("whole_spans_without_prefix_cache", true.into());
+    // Q2.6 16.80: with the prefix cache off, whole variable spans of up to 2048 rows a step (see
+    // `official::resolve_variable_cuts`); on by default after its mixed-load comparison.
+    set("variable_rows_2048_without_prefix_cache", true.into());
+    set("no_mixed_steps", true.into());
+    // Continued chunks wait for the next wave, at most `defer_cap_passes` decode passes (the
+    // planner's `ProScheduler::enable_defer_continued_chunks`); needs no_mixed_steps. Off by
+    // default: no mixed-load gain on 8x B200 (soak_mix 0.99x of off at concurrency 256).
+    set("defer_continued_chunks", false.into());
+    set("defer_cap_passes", ig_engine::pro_schedule::DEFAULT_DEFER_CAP_PASSES.into());
+    set("variable_prefill_rows", 1024.into());
+    // Long context: the workers' long region in book pages per owner ("auto": the fewest that
+    // admit a request of `--max-model-len` positions, 0 within the short context; see
+    // `official::resolve_long_pool`), the decode passes between two long prefill chunks while
+    // decode work waits (0: no limit), and with the long prefill blocks (8192 rows past the short
+    // context) the decode passes after each long chunk instead.
+    set("long_pool_pages", "auto".into());
+    set("long_prefill_interval", 16.into());
+    set("long_block_wait", ig_engine::pro_schedule::LONG_BLOCK_WAIT.into());
+    table
+}
+
+pub fn profile(weights: &WeightsInfo) -> Result<ModelProfile> {
+    crate::prepare::check_config(&weights.config).map_err(anyhow::Error::msg)?;
+    hf_profile(weights, &StaticProfile {
+        served_name: "deepseek-v4-pro",
+        architectures: &["DeepseekV4ForCausalLM"],
+        // SGLang names (`function_call_parser.py`, `reasoning_parser.py`).
+        tool_parser: Some("deepseekv4"),
+        reasoning_parser: Some("deepseek-v4"),
+        max_model_len: MAX_MODEL_LEN,
+        sched_defaults: sched_defaults(),
+        default_max_queued_requests: (crate::backend::OWNERS * 2 * crate::backend::SLOTS_PER_OWNER) as u32,
+        default_kv_host_cache_bytes: KV_HOST_CACHE_BYTES,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// No prefix affinity by default; the router's own 0.3 once the prefix
+    /// cache is on (the front end derives it; `--print-config` and
+    /// /get_server_info show the source).
+    #[test]
+    fn the_router_threshold_follows_the_prefix_cache() {
+        let table = super::sched_defaults();
+        assert_eq!(table["prefix_cache"], serde_json::Value::Bool(false));
+        assert_eq!(table["router_cache_threshold"].as_f64(), Some(1.0));
+        assert_eq!(table["router_cache_threshold_with_prefix_cache"].as_f64(), Some(0.3));
+    }
+}

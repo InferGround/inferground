@@ -1,0 +1,7 @@
+*.nsys-rep binary
+*.sqlite binary
+
+# Raw pixel fixtures of inferground-image (8-bit RGB bytes, not text).
+crates/inferground-image/tests/fixtures/*.pil binary
+crates/inferground-image/tests/fixtures/*.rgb binary
+crates/inferground-image/tests/fixtures/*.src binary

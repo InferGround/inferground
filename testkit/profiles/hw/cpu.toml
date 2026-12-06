@@ -1,0 +1,23 @@
+# Self-test hardware profile: the CPU fake server on any machine.
+
+[hw]
+id = "cpu"
+gpus = 0
+gpu_mem_gib = 0
+host_mem_gib = 8
+kv_host_cache = "64M"
+kv_disk_cache = "256M"
+
+[budgets]
+smoke = "5m"
+api = "10m"
+correctness = "10m"
+accuracy = "10m"
+cache = "10m"
+stability = "15m"
+perf = "10m"
+
+[load]
+client_procs = 4
+overload_concurrency = 512
+soak_hours = 0.02

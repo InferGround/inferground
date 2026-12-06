@@ -1,0 +1,166 @@
+{
+ "entry": "copy_block_tables_tl",
+ "module": "prepare_decode_metadata.py",
+ "variant": "q8_b2048_blk1024",
+ "factory_args": {
+  "max_seqlen_q": 8,
+  "max_num_blocks": 2048,
+  "BLOCK_SIZE": 1024
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n_seq",
+  "total_blocks",
+  "total_q"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_copy_block_tables_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_copy_block_tables_kernel",
+   "params_cu_order": [
+    {
+     "name": "block_tables_in",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_in",
+     "written_in_body": false
+    },
+    {
+     "name": "block_tables_offsets",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_offsets",
+     "written_in_body": false
+    },
+    {
+     "name": "block_tables_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* block_tables_out",
+     "written_in_body": true
+    },
+    {
+     "name": "cu_seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "n_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_seq",
+     "written_in_body": false
+    },
+    {
+     "name": "total_blocks",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_blocks",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n_seq",
+    "8",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "block_tables_in",
+    "block_tables_offsets",
+    "block_tables_out",
+    "cu_seqlens_q",
+    "seqlens_q",
+    "n_seq",
+    "total_blocks",
+    "total_q",
+    "n_seq",
+    "8",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n_seq",
+    "8",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2602,
+  "cu_lines": 47,
+  "sha256_cu": "aa1298e6a5eb0e2f64190b9c4881d3df41f01b4cbd103dd5a15facbd5099c3dc",
+  "sha256_host": "55cef4aa36b15921a38b310bbe378008e4fa94da22c60472db414f3b325bf6fc"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/copy_block_tables_tl/q8_b2048_blk1024/kernel.cubin <export-root>/w4a/copy_block_tables_tl/q8_b2048_blk1024/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 14784,
+  "sha256_cubin": "c81138d865072d04722508fd62b4ca87a08588de8031b2924f1511b7f7b6c5b6",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/copy_block_tables_tl/q8_b2048_blk1024/kernel.o <export-root>/w4a/copy_block_tables_tl/q8_b2048_blk1024/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 28024,
+  "sha256_obj": "85a82fcb1edbca844561b8ed21cb81bf5b7e6eb2564518f6e09d758ee76dec37",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

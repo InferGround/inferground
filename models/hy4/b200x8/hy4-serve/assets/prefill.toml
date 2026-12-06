@@ -1,0 +1,14 @@
+# Hy4 kernel group prefill as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (19 files).
+[[asset]]
+name = "prefill"
+version = "3b0adf531006"
+license = "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE", "LICENSES/DeepEP.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/hy4/build-moe-layers.py"
+dest = "hy4/prefill"
+kind = "kernel"
+toolchain = {"triton" = "3.8.0", "sglang" = "74c6c8e", "deepep" = "099d5f2"}

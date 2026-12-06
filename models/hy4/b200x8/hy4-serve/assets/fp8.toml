@@ -1,0 +1,14 @@
+# Hy4 kernel group fp8 as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (2 files).
+[[asset]]
+name = "fp8"
+version = "0476c5096634"
+license = "Apache-2.0 AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "scripts/hy4/build-leaves.py"
+dest = "hy4/fp8"
+kind = "kernel"
+toolchain = {}

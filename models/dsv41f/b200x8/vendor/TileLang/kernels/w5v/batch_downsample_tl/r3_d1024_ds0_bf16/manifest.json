@@ -1,0 +1,253 @@
+{
+ "entry": "batch_downsample_tl",
+ "module": "image_embed_ops.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.image_embed_ops",
+ "variant": "r3_d1024_ds0_bf16",
+ "factory_args": {
+  "downsample_ratio": 3,
+  "dim": 1024,
+  "do_downsample": false,
+  "dtype": {
+   "__torch_dtype__": "bfloat16"
+  }
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "injected": [],
+ "injection_note": "image_embed_ops.py imports only tilelang/torch at module scope (lines 1-3); no tile_kernels/deepinfer-package injection needed.",
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "out_idx": "None",
+ "dynamic_symbols": [
+  "num_downsampled_patch",
+  "num_img",
+  "num_patches"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_batch_downsample_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_batch_downsample_kernel",
+   "launch_bounds": "256, 1",
+   "params_cu_order": [
+    {
+     "decl": "const int64_t* cu_seqlen",
+     "name": "cu_seqlen",
+     "dtype": "int64_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const int64_t* cu_seqlen_downsp",
+     "name": "cu_seqlen_downsp",
+     "dtype": "int64_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* images_embeds",
+     "name": "images_embeds",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* images_feature",
+     "name": "images_feature",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const int64_t* images_id",
+     "name": "images_id",
+     "dtype": "int64_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const int64_t* images_spatial_crop",
+     "name": "images_spatial_crop",
+     "dtype": "int64_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int num_downsampled_patch",
+     "name": "num_downsampled_patch",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int num_img",
+     "name": "num_img",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int num_patches",
+     "name": "num_patches",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "grid": [
+    "num_downsampled_patch",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_c_authoritative": {
+    "num_args": 13,
+    "n_params": 9,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "cu_seqlen",
+     "cu_seqlen_downsp",
+     "images_embeds",
+     "images_feature",
+     "images_id",
+     "images_spatial_crop",
+     "num_downsampled_patch",
+     "num_img",
+     "num_patches",
+     "num_downsampled_patch",
+     "256",
+     "1",
+     "1",
+     "0"
+    ],
+    "raw_tail_5": [
+     "num_downsampled_patch",
+     "256",
+     "1",
+     "1",
+     "0"
+    ],
+    "grid": [
+     "num_downsampled_patch",
+     "1",
+     "1"
+    ],
+    "block": [
+     "256",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem is the LAST slot. When an extra trailing slot exists (dynamic smem present), block.x != __launch_bounds__, so block=raw[-4:-1] and smem=raw[-2] (grid_confidence=back_solved).",
+    "confidence": "high"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w5v/batch_downsample_tl/r3_d1024_ds0_bf16/kernel.cubin <export-root>/w5v/batch_downsample_tl/r3_d1024_ds0_bf16/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 13240,
+  "sha256_cubin": "1f27f13fd5816244c1a809b4430e077cc5f93f659730b0746b0d288a32e009e3",
+  "obj_rc": 0,
+  "obj_bytes": 26768,
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "check_w5v.py rules (check_downsample)",
+  "checks": [
+   {
+    "name": "threads == 256",
+    "expected": 256,
+    "actual": [
+     256
+    ],
+    "ok": true
+   },
+   {
+    "name": "dim literal in .cu",
+    "expected": 1024,
+    "actual": [
+     1024,
+     1940,
+     9216
+    ],
+    "ok": true
+   },
+   {
+    "name": "ratio*ratio == 9 used",
+    "expected": 9,
+    "actual": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     9,
+     12,
+     31,
+     36,
+     64,
+     256,
+     1024,
+     1940,
+     9216
+    ],
+    "ok": true
+   },
+   {
+    "name": "ratio arithmetic (* 3 or / 3)",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "do_downsample=False -> writes concat(4-D)=True, sum(1-D)=False",
+    "expected": {
+     "concat_4d": true,
+     "sum_1d": false
+    },
+    "actual": {
+     "concat_4d": true,
+     "sum_1d": false
+    },
+    "ok": true
+   },
+   {
+    "name": "images_embeds 4-D param present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "pdl",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "a999ec41b5f21d8321e859529834be3de3c126b0ba7c9a18b2051091974a6994",
+ "sha256_host": "9c3cec5c460fa10f5d03c3e595f5252c2137b12e4fdb55577a990e9cd44f7b01",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 4154,
+  "cu_lines": 93,
+  "sha256_cu": "a999ec41b5f21d8321e859529834be3de3c126b0ba7c9a18b2051091974a6994",
+  "sha256_host": "9c3cec5c460fa10f5d03c3e595f5252c2137b12e4fdb55577a990e9cd44f7b01",
+  "sha256_cubin": "1f27f13fd5816244c1a809b4430e077cc5f93f659730b0746b0d288a32e009e3"
+ }
+}

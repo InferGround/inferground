@@ -1,0 +1,769 @@
+{
+ "files": {
+  "full-prefill-assets.json": {
+   "c128_writer": {
+    "path": "{kernels}/dsv4pro/full-prefill/0d310b3677cdabef9b250c57416282dbaad06cdd/libnative-c128-full-prefill.so",
+    "sha256": "dd40f44c834d6a55d59d8bc72066f71d0ff99c7fbeaa8f294dddd45cbd1060f6"
+   },
+   "c4": {
+    "gather": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/bridge/pro_c4_nonpaged_8192_gather.cubin",
+     "sha256": "42ca3a0f02066e5b46ba7fcde75e5b35c2a2ae1e2c1cfe72f3b1305b38ac2ee0"
+    },
+    "gather_kernel": "_get_k_and_s_triton_kernel",
+    "gather_shared_bytes": 1024,
+    "nonpaged": {
+     "path": "{kernels}/dsv4pro/full-prefill/run/r3-c4np-bridge/libnative-pro_c4_nonpaged_8192.so",
+     "sha256": "9024c07e66e8586f1514a8e28b1db474967ddefe97b418a50a046bc73aa49a90"
+    },
+    "query": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/query/libnative-pro-c4-index-query.so",
+     "sha256": "c74ec8de0c642fd58b445ed07dd763d016d35a7cfe5b86721feb04320174e888"
+    }
+   },
+   "c4_writer": {
+    "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/c4-writer/libnative-c4-full-cache.so",
+    "sha256": "9ebfbb0060337e960a3978c86ca492fd97a966fdba69e540fad54f09de043d76"
+   },
+   "compressor": {
+    "path": "{kernels}/dsv4pro/full-prefill/rows-7760c452fe5ff2b9/libnative-pro-compressor-joined-8192.so",
+    "sha256": "ae6151b131299772d632029852b5fbc7078a681fcd368fd9358afa2db096f97a"
+   },
+   "flash": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/libnative-flashmla.so",
+    "sha256": "4b9a3bf20fdaf3c2df8a99d498dc2b0c3b4d539ced6bab553d8f6a9ffccaa647"
+   },
+   "inverse_rope": {
+    "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/sgl_kernel_jit_dpsk_v4_fused_rope_true.so",
+    "sha256": "c5f07abe9fb6750d14eb4e3758a872ff911f980dcde1bf970831eca6fedc7a7f"
+   },
+   "mhc": {
+    "bridge": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/libnative-pro-mhc-m8192.so",
+     "sha256": "6b0bdfd03bdc778c282f801e9f428d1e76ceb6e8b33dab612be53ffc4a7ea63a"
+    },
+    "deepgemm_cubin": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/mhc-prenorm-split1-sm100f.cubin",
+     "sha256": "ed5293c52ca84b54a29e5f256687a3496f817dcc78e07ef8c822fe5299dbf0f4"
+    },
+    "post": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/mhc_post_tilelang.so",
+     "sha256": "1d2332e6198779ab0613c3e91b4e54525bf6e69d19837eade829f1830299a539"
+    },
+    "pre": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/mhc_pre_big_fuse_with_norm_tilelang.so",
+     "sha256": "b7491d1e4d8bd8a27913efbff8abf3c2e9a9f2d44de32cb9eb2a8e17cae76da0"
+    },
+    "tvm_runtime": {
+     "path": "{kernels}/dsv4pro/vendor/tilelang/lib/libtvm_runtime.so",
+     "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d"
+    }
+   },
+   "q_lora": {
+    "cubin": {
+     "path": "{kernels}/dsv4pro/cute-norm/q_lora_rmsnorm.cubin",
+     "sha256": "b880cbf5a7c530217b608ea38b2e5d040e5fb3a252a93baf47e7a72732fd583f"
+    }
+   },
+   "query": {
+    "path": "{kernels}/dsv4pro/full-prefill/0d310b3677cdabef9b250c57416282dbaad06cdd/jit/sm100a/sgl_kernel_jit_dpsk_v4_main_q_norm_rope_bf16_t_512_64_true_true/build-f0165c4dee4de504/deps-7e5ca5703802ea1c/sgl_kernel_jit_dpsk_v4_main_q_norm_rope_bf16_t_512_64_true_true.so",
+    "sha256": "6e3675959f49ca5927b8cd582ccaef7c97b96b3ae113d1c172d7197f77a56a34"
+   },
+   "schema": 1,
+   "score": {
+    "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/score/pro_m8192_score.cubin",
+    "sha256": "23af402dc626ced85be0cd424d6c7d6ef372c182aa5850b6aa1e0bd7ee84b7b3"
+   },
+   "varlen_c4_combine": {
+    "kernels": [
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s1.cubin",
+       "sha256": "c3d9bbe8f788047b77de87cd94f39ca77d9767eba6c258f9a2a559198c08c143"
+      },
+      "search_steps": 1
+     },
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s2.cubin",
+       "sha256": "68a83c4ecf0ce0ea581b62a72d33124c9899abee7dc70e0a6e5afbe306267968"
+      },
+      "search_steps": 2
+     },
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s3.cubin",
+       "sha256": "2ce308d5d2ffd892f6b1a93652ccfff15ecf03628a4f9cb7859e422598a8d880"
+      },
+      "search_steps": 3
+     },
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s4.cubin",
+       "sha256": "ee33354f22d6761ccdc3f2277e3ee5d1a335b5777fad8d98d5ef433a324a0d10"
+      },
+      "search_steps": 4
+     },
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s5.cubin",
+       "sha256": "c3a672e856753c25c20da8cb3fe4bf01720e4d21fa26b0c8ac7c3b17decd76b6"
+      },
+      "search_steps": 5
+     },
+     {
+      "cubin": {
+       "path": "{kernels}/dsv4pro/varlen-c4/3efbad3e09d784796192719323cb1297d7a02300/combine-c4-s6.cubin",
+       "sha256": "749cfaf5ac436394d350b500a53a6c4f10582d93c246242917f73b84adcb5c1d"
+      },
+      "search_steps": 6
+     }
+    ],
+    "launcher": {
+     "path": "{kernels}/dsv4pro/verify-graph/triton/libnative-pro-triton-launch.so",
+     "sha256": "d732311aaed934986cdba1d33191c97e6d34a773cbc0bee6104312d45e64938f"
+    }
+   },
+   "varlen_mhc": {
+    "bridge": {
+     "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/libnative-pro-mhc-m8192.so",
+     "sha256": "89b6dc85d842303cdb38c4fcbf438c4e78dcfdd268e710f170c81d75fea4dcc5"
+    },
+    "buckets": [
+     {
+      "deepgemm_cubin": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/tf32_hc_prenorm_gemm-s37.cubin",
+       "sha256": "bbda7248c8ababe6e43e42847b256675babe96fb687d7914465f359dbada8af9"
+      },
+      "pre": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/mhc_pre_big_fuse_with_norm_tilelang-s37.so",
+       "sha256": "b6b4eeb81417fb8e86ff20d2b25df68c670483b101e65a5f8499d907e33f31bb"
+      },
+      "rows": 256
+     },
+     {
+      "deepgemm_cubin": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/tf32_hc_prenorm_gemm-s18.cubin",
+       "sha256": "c0e785408093278857aff90333ba94d6a1229f94df41ee218942fc0373ede2c5"
+      },
+      "pre": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/mhc_pre_big_fuse_with_norm_tilelang-s18.so",
+       "sha256": "7efe2b4832018213b3a2ab6dc1e49bc6de1cb9b1cddf91d33e0eccaf80b243bd"
+      },
+      "rows": 512
+     },
+     {
+      "deepgemm_cubin": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/tf32_hc_prenorm_gemm-s9.cubin",
+       "sha256": "5a73501a57bc52544809d24190590225b1117151cc5426667116bf2a56e9d9d0"
+      },
+      "pre": {
+       "path": "{kernels}/dsv4pro/varlen-mhc/8979a64d63d128f77c65a74bff09ede276fb753e/mhc_pre_big_fuse_with_norm_tilelang-s9.so",
+       "sha256": "5b0cc18b7a16a2ccaabc8cec18e70a9e426006eaca7bf157735136fe1ede5c71"
+      },
+      "rows": 1024
+     }
+    ]
+   },
+   "woa": {
+    "cubin": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/native-pro-wo-a-m8192-sm100f.cubin",
+     "sha256": "b96b11a444e97bd208b555a3b09b72d9b9793d956c3b052a630ad15ebad1b142"
+    },
+    "launch": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/libnative-pro-wo-a-bmm-m8192.so",
+     "sha256": "93bbb2a8d22f897b5fd08f818bf7d2fb08179f1ee321f41b0de7f0c7d880d47b"
+    },
+    "quant": {
+     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/libnative-pro-wo-a-quant-m8192.so",
+     "sha256": "660d99c821e6fb24dafe59b7a1972279fa470c3ce293dc5e85faeaf1d46c995f"
+    },
+    "schema": 1
+   }
+  },
+  "megamoe-assets.json": {
+   "bridge": {
+    "path": "{kernels}/dsv4pro/megamoe/run/r3-megamoe-bridge/libnative-megamoe.so",
+    "sha256": "3ddcfdb6b6cc90aa60eb760cbddac411922bc199e47f32b6039402479dc7d538"
+   },
+   "cuda_home": "{kernels}/runtime/cuda/nvidia/cu13",
+   "deep_gemm_package": "{kernels}/dsv4pro/vendor/deep_gemm",
+   "max_rows": 8320,
+   "schema": 1,
+   "w4a8_producer": {
+    "path": "{kernels}/dsv4pro/jit-cache/run/expert-assets/sglang-jit/sm100a/sgl_kernel_jit_dpsk_v4_mega_moe_pre_dispatch_32_true_true_true/build-3d3e3670201c0a64/deps-73da13c3ff985b75/sgl_kernel_jit_dpsk_v4_mega_moe_pre_dispatch_32_true_true_true.so",
+    "sha256": "99ce80209496721cbbb11b520a5981efc81129630b4365d4b7e3cf8dc6b536f5"
+   }
+  },
+  "packed-assets.json": {
+   "c128_module": {
+    "path": "{kernels}/dsv4pro/jit-cache/run/stage2-cache/sglang-jit/sm100a/sgl_kernel_jit_dpsk_v4_store_flashmla_bf16_t_int32_t_2_V4_true/build-9e0c7734257ba5f7/deps-e1f532013dc537d2/sgl_kernel_jit_dpsk_v4_store_flashmla_bf16_t_int32_t_2_V4_true.so",
+    "sha256": "cf5b6e9b6039f3710a91c92aabd55532be639e65bb6506fef5499152f544bc15"
+   },
+   "c4_index": {
+    "fused_k": {
+     "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-c4-index-k.so",
+     "sha256": "3b7eccf78ed2bacb1ac71153431b07e66fd51b5892d6c22171b5f5475d105be6"
+    },
+    "score": {
+     "cubin": {
+      "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/pro_paged_mqa_aot.cubin",
+      "sha256": "b4f75e89f02702aec5732d85780e874971bf32f2494a8fd92df69d6c1445b407"
+     },
+     "metadata": {
+      "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-c4-paged-metadata.so",
+      "sha256": "8fe1839375828fccc76ec68ab9497e3554b43052a8d326cdc006494e96086f04"
+     },
+     "mqa": {
+      "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-paged-mqa.so",
+      "sha256": "3844265b87586c301dd71cd50a2360fc172ad010d307ce6fc44ef81c00c76e8e"
+     },
+     "query": {
+      "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-c4-index-query.so",
+      "sha256": "fca88b42b54f2a514daa26144f10fd645e6bd98316b61c4075058bfcd973e2de"
+     }
+    },
+    "store": {
+     "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-c4-index-cache.so",
+     "sha256": "fcaf2c81f12ae179c9e890d988ba02f23729ab18cf375c45777b3bd071a9c534"
+    }
+   },
+   "c4_module": {
+    "path": "{kernels}/dsv4pro/jit-cache/run/stage2-cache/sglang-jit/sm100a/sgl_kernel_jit_dpsk_v4_store_flashmla_bf16_t_int32_t_64_V4_true/build-b18edcc663d9c7e0/deps-e1f532013dc537d2/sgl_kernel_jit_dpsk_v4_store_flashmla_bf16_t_int32_t_64_V4_true.so",
+    "sha256": "4cb7e74ee3134b9bca88756e0524f5ff79afb8bc18c3e1eb1b48688a1aaf04d1"
+   },
+   "flash_bridge": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/libnative-flashmla.so",
+    "sha256": "4b9a3bf20fdaf3c2df8a99d498dc2b0c3b4d539ced6bab553d8f6a9ffccaa647"
+   },
+   "flash_legacy_elf": "{kernels}/dsv4pro/vendor/flash_mla/_C_legacy.abi3.so",
+   "schema": 1,
+   "swa_module": {
+    "path": "{kernels}/dsv4pro/jit-cache/run/stage2-cache/sglang-jit/sm100a/sgl_kernel_jit_dpsk_v4_main_k_norm_rope_flashmla_bf16_t_512_64_256_V4_true/build-74d2579051b3e406/deps-7e5ca5703802ea1c/sgl_kernel_jit_dpsk_v4_main_k_norm_rope_flashmla_bf16_t_512_64_256_V4_true.so",
+    "sha256": "e2f76cde8ac35a744d7d1e6bf3a22a1abb82b3c86062a9b8ef9a63e20b20df1e"
+   },
+   "writer_bridge": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/r2-writer-bridge/libnative-packed-kv.so",
+    "sha256": "10e9cc5276fef49d56dc1256a91b5e1cbd73a2513ec23041caa60929d9bbc7e8"
+   }
+  },
+  "woa-fp8.json": {
+   "cubin": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/pro_wo_a_bmm.cubin",
+    "sha256": "09f026e402d74202968cee5bf9e8d25ce626cab68818afe6bbf7cf07cae285bf"
+   },
+   "launch": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-wo-a-bmm.so",
+    "sha256": "6ed8205f37e7308350a9bcec5df70c045a77c9d9dbbb3be1f07416236bf35a1d"
+   },
+   "quant": {
+    "path": "{kernels}/dsv4pro/packed-attention/run/packed-build/libnative-pro-wo-a-quant.so",
+    "sha256": "269361b43ef190f726cd7c60c2d87d25e4eb7e35aadaa9ce35a9f7eb6f82305b"
+   },
+   "schema": 1
+  }
+ },
+ "go": {
+  "assets": {
+   "compressor_projection": {
+    "path": "{kernels}/dsv4pro/b32-graph/libnative-pro-compressor-projection-b32.so",
+    "sha256": "fa8e40255822f94b2c2f2c7c81926e1d63dbddc37d2d6b68f76ba38c1f7708f4"
+   },
+   "compressor_reduce": {
+    "path": "{kernels}/dsv4pro/b32-graph/prefill-46cb61f89d29e692/libnative-pro-compress-b32-decode.so",
+    "sha256": "46cb61f89d29e69228c80b17b2a584915d454aa8e55aeb21b7fee936040d2804"
+   },
+   "lower": {
+    "post_pre_tile2": {
+     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/mhc_fused_post_pre_fma_tilelang-tile2.so",
+     "sha256": "a4553fa830becca266f2332f75e8a024756d263bc3e1277b0a4c3867573e27bd"
+    },
+    "score_m1": {
+     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/pro_moe_score_m1.cubin",
+     "sha256": "d0e28a90ff8185d3996210912ffba2422c6af0721da9239ef78dd9e30e253095"
+    },
+    "score_m16_aligned": {
+     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/pro_moe_score_m16_aligned.cubin",
+     "sha256": "c2c26a4bea07da3a465dac7271fc853df0237f554e7bb0da43dbdfc73e334d6e"
+    },
+    "score_unaligned": {
+     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/pro_moe_score_unaligned.cubin",
+     "sha256": "e72a46625e679f665b17437a731cf4583b7963f549877c529f7b76d4acc3410f"
+    }
+   },
+   "mhc_bridge": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/libpro-mhc-b32-pre.so",
+    "sha256": "c3f4c508170955b7963d2f7bcd10f2e929d4573dad36fb2279cca206396decb7"
+   },
+   "mhc_cubin": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/mhc_prenorm_b32.cubin",
+    "sha256": "b4aad7d6a892efb6503da09cb782abd58644c8ee6c48cd8346e1c02eea6f455a"
+   },
+   "mhc_norm": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/mhc_pre_big_fuse_with_norm_tilelang.so",
+    "sha256": "bff1b9aefa6a76fdf2f4730fa3e0d8822ac5ff19da64a086f799423ebc1a782b"
+   },
+   "post_pre": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/mhc_fused_post_pre_fma_tilelang.so",
+    "sha256": "6724cf67e03f508615508dc07ca391d6aaa58244d4dfb30829b389d2b2459509"
+   },
+   "post_pre_bridge": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/libnative-pro-mhc-post-pre-b32.so",
+    "sha256": "4f6f1e6cc0607000a2f94b2d0b29c2c7c9b1bb9016d0eb6ebb2f04cef53b5b0a"
+   },
+   "post_pre_norm": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/post_pre_norm.so",
+    "sha256": "73db62bed1812c9c6c2dda9c75c1656c5804eaa2a4ad9e75c278b902f44fce7e"
+   },
+   "q_lora_cubin": {
+    "path": "{kernels}/dsv4pro/cute-norm/q_lora_rmsnorm.cubin",
+    "sha256": "b880cbf5a7c530217b608ea38b2e5d040e5fb3a252a93baf47e7a72732fd583f"
+   },
+   "score_bridge": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/libnative-pro-b32-moe-score.so",
+    "sha256": "6b2f0086db6218e1386d8c996606932736f0a16813d3ec37957db8ac0507ccb5"
+   },
+   "score_cubin": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/native-megamoe-score-b32-local-triton38.cubin",
+    "sha256": "8291dfc93380f73a7427b8a90cb7a73e63781cfba4ffc455b8dc4b5c40d27627"
+   },
+   "terminal_bridge": {
+    "path": "{kernels}/dsv4pro/b32-graph/libnative-terminal-head-b32.so",
+    "sha256": "6c505d8f3bdc0d5afa1ab2929154ba9f6b0d56143b1f8c2741a1414e9d526e2f"
+   },
+   "terminal_mhc": {
+    "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/terminal_mhc.cubin",
+    "sha256": "11f184d253f1ceb53f6043b025400a8c63e30993c491c46d2d74da563096d15f"
+   },
+   "terminal_rms": {
+    "path": "{kernels}/dsv4pro/cute-norm/terminal_rmsnorm.cubin",
+    "sha256": "4cd0cb0fd7418cb10f530997cec9f1f901eda899ae12a92eb942a9f334273c44"
+   },
+   "tvm_ffi": {
+    "path": "{kernels}/runtime/tvm-ffi/tvm_ffi/lib/libtvm_ffi.so",
+    "sha256": "8cb7bdda84545ad7eb5294198bb02fe16930e47e4c3c6de67ab87cad19f6bb7e"
+   },
+   "tvm_runtime": {
+    "path": "{kernels}/dsv4pro/vendor/tilelang/lib/libtvm_runtime.so",
+    "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d"
+   }
+  },
+  "overlap_decode": true,
+  "padded_live": true
+ },
+ "planner": {
+  "epoch": 1,
+  "max_context": 9472,
+  "prefill_rows": 8192
+ },
+ "ready_timeout_s": 900.0,
+ "schema": 2,
+ "source": {
+  "kernel_stamp": "e68effcc9388f529",
+  "relocation_sha256": "ae7414b326908dd5bb16ffb92b0ec55bcb4fd166e59efaae6222b919e031f8df"
+ },
+ "trees": {
+  "d4a": {
+   "links": {
+    "cplan/libnative-pro-cplan.so": "{kernels}/dsv4pro/verify-graph/cplan/libnative-pro-cplan.so",
+    "ffi/libnative-pro-sglang-ffi.so": "{kernels}/dsv4pro/verify-graph/ffi/libnative-pro-sglang-ffi.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_128_v2_512_fp32_t_fp32_t_fp32_t_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_compress_128_v2_512_fp32_t_fp32_t_fp32_t_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_128_fp32_t_fp32_t_fp32_t_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_128_fp32_t_fp32_t_fp32_t_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_512_fp32_t_fp32_t_fp32_t_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_512_fp32_t_fp32_t_fp32_t_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_plan.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_compress_plan.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_128_64_64_0_false_V4_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_128_64_64_0_false_V4_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_2_0_false_V4_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_2_0_false_V4_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_64_0_false_V4_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_64_0_false_V4_true.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_metadata.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_metadata.so",
+    "ffi/modules/sgl_kernel_jit_dpsk_v4_topk_v2_true.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_dpsk_v4_topk_v2_true.so",
+    "ffi/modules/sgl_kernel_jit_per_token_group_quant_bf16_t_fp8_e4m3_t_128_true_false_true_false_true_flat.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_per_token_group_quant_bf16_t_fp8_e4m3_t_128_true_false_true_false_true_flat.so",
+    "ffi/modules/sgl_kernel_jit_speculative_tree.so": "{kernels}/dsv4pro/verify-graph/ffi/modules/sgl_kernel_jit_speculative_tree.so",
+    "mhc/libnative-pro-mhc-verify64.so": "{kernels}/dsv4pro/verify-graph/mhc/libnative-pro-mhc-verify64.so",
+    "mhc/mhc_post_tilelang.so": "{kernels}/dsv4pro/verify-graph/mhc/mhc_post_tilelang.so",
+    "mhc/mhc_pre_big_fuse_with_norm_tilelang-s112.so": "{kernels}/dsv4pro/verify-graph/mhc/mhc_pre_big_fuse_with_norm_tilelang-s112.so",
+    "mhc/tf32_hc_prenorm_gemm-s112.cubin": "{kernels}/dsv4pro/verify-graph/mhc/tf32_hc_prenorm_gemm-s112.cubin",
+    "runtime/libtvm_ffi.so": "{kernels}/runtime/tvm-ffi/tvm_ffi/lib/libtvm_ffi.so",
+    "runtime/libtvm_runtime.so": "{kernels}/dsv4pro/vendor/tilelang/lib/libtvm_runtime.so",
+    "torch/libnative-pro-torch-ops-o1-7bacb505.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops-o1-7bacb505.so",
+    "torch/libnative-pro-torch-ops-o2-a839e3ee.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops-o2-a839e3ee.so",
+    "torch/libnative-pro-torch-ops-o3a.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops-o3a.so",
+    "torch/libnative-pro-torch-ops-o4.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops-o4.so",
+    "torch/libnative-pro-torch-ops-o5a.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops-o5a.so",
+    "torch/libnative-pro-torch-ops.so": "{kernels}/dsv4pro/verify-graph/torch/libnative-pro-torch-ops.so",
+    "triton/_build_chain_tree_kernel/_build_chain_tree_kernel-F3FCD66G.cubin": "{kernels}/dsv4pro/verify-graph/triton/_build_chain_tree_kernel/_build_chain_tree_kernel-F3FCD66G.cubin",
+    "triton/_build_chain_tree_kernel/_build_chain_tree_kernel-YJW4PBFF.cubin": "{kernels}/dsv4pro/verify-graph/triton/_build_chain_tree_kernel/_build_chain_tree_kernel-YJW4PBFF.cubin",
+    "triton/_build_chain_tree_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_build_chain_tree_kernel/receipt.json",
+    "triton/_causal_swa_page_indices_kernel/_causal_swa_page_indices_kernel-6CXZ57RI.cubin": "{kernels}/dsv4pro/verify-graph/triton/_causal_swa_page_indices_kernel/_causal_swa_page_indices_kernel-6CXZ57RI.cubin",
+    "triton/_causal_swa_page_indices_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_causal_swa_page_indices_kernel/receipt.json",
+    "triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-53YTA5KW.cubin": "{kernels}/dsv4pro/verify-graph/triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-53YTA5KW.cubin",
+    "triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-WDVXVVJ3.cubin": "{kernels}/dsv4pro/verify-graph/triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-WDVXVVJ3.cubin",
+    "triton/_clear_unaccepted_c128_draft_states_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_clear_unaccepted_c128_draft_states_kernel/receipt.json",
+    "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-2GKELJMU.cubin": "{kernels}/dsv4pro/verify-graph/triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-2GKELJMU.cubin",
+    "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-3TGKLFM3.cubin": "{kernels}/dsv4pro/verify-graph/triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-3TGKLFM3.cubin",
+    "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-EU4NJTNK.cubin": "{kernels}/dsv4pro/verify-graph/triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-EU4NJTNK.cubin",
+    "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-I4DO6DUJ.cubin": "{kernels}/dsv4pro/verify-graph/triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-I4DO6DUJ.cubin",
+    "triton/_init_compressed_attn_metadata_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_init_compressed_attn_metadata_kernel/receipt.json",
+    "triton/_page_table_positions_kernel/_page_table_positions_kernel-GMJI7NJF.cubin": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/_page_table_positions_kernel-GMJI7NJF.cubin",
+    "triton/_page_table_positions_kernel/_page_table_positions_kernel-HD5XTYZO.cubin": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/_page_table_positions_kernel-HD5XTYZO.cubin",
+    "triton/_page_table_positions_kernel/_page_table_positions_kernel-HPTQXRHM.cubin": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/_page_table_positions_kernel-HPTQXRHM.cubin",
+    "triton/_page_table_positions_kernel/_page_table_positions_kernel-PPNV4DRJ.cubin": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/_page_table_positions_kernel-PPNV4DRJ.cubin",
+    "triton/_page_table_positions_kernel/_page_table_positions_kernel-QQ3D2A5S.cubin": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/_page_table_positions_kernel-QQ3D2A5S.cubin",
+    "triton/_page_table_positions_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_page_table_positions_kernel/receipt.json",
+    "triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-F3LYXNBV.cubin": "{kernels}/dsv4pro/verify-graph/triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-F3LYXNBV.cubin",
+    "triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-ZEQREMYW.cubin": "{kernels}/dsv4pro/verify-graph/triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-ZEQREMYW.cubin",
+    "triton/_prepare_draft_extend_lengths_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_prepare_draft_extend_lengths_kernel/receipt.json",
+    "triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-DJHTDUMH.cubin": "{kernels}/dsv4pro/verify-graph/triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-DJHTDUMH.cubin",
+    "triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-TNRIQ7UJ.cubin": "{kernels}/dsv4pro/verify-graph/triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-TNRIQ7UJ.cubin",
+    "triton/_verify_commit_outputs_kernel/receipt.json": "{kernels}/dsv4pro/verify-graph/triton/_verify_commit_outputs_kernel/receipt.json",
+    "triton/libnative-pro-triton-launch.so": "{kernels}/dsv4pro/verify-graph/triton/libnative-pro-triton-launch.so"
+   },
+   "manifest": {
+    "groups": {
+     "compress_plan": {
+      "files": {
+       "cplan/libnative-pro-cplan.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_verify_compress_plan.cu via scripts/d4a/build_cplan.sh (SGLang kernels, host launch transcribed)",
+        "bytes": 92064,
+        "sha256": "f5d11d8fbb1924c1b91b76c849e47c60010634f56ba4b84ae871c1842c8980d5"
+       }
+      },
+      "note": "SGLang c_plan.cuh plan_compress_prefill (GPU-input path, MTP-uniform fast path) + plan_compress_decode kernels, launched by SGLang's LaunchKernel on caller-owned plan buffers (SGLang's wrapper allocates per call with ffi::empty). Built with the JIT cache's own nvcc flags; c_plan.cuh sha ece03178... (deps json of sgl_kernel_jit_dpsk_v4_compress_plan).",
+      "parity": {
+       "result": "36/36 cases: valid plan entries and invalid padding equal to sglang plan_prefill/plan_decode for C4 ring 16/8 and C128 ring 256/128 (mtp_pad 10/130), verify b32/b20-padded/b64, ragged prefill, eager and CUDA graph replay with rewritten seq_lens; decode raw-equal. Slot order varies with shared-memory atomics, also between two sglang runs."
+      }
+     },
+     "mhc": {
+      "files": {
+       "mhc/libnative-pro-mhc-verify64.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_mhc_verify64.cpp via scripts/d4a/build_mhc_verify64.sh (host binding only)",
+        "bytes": 62608,
+        "sha256": "ff52d557891c4642fa58027b1339a28d6d37410649f4723bac5050e164199ac6"
+       },
+       "mhc/mhc_post_tilelang.so": {
+        "bytes": 122584,
+        "sha256": "059e9d04bd7103e445bc9309d38e872994bb7fb3644f35343fdb89917b15caa1",
+        "source": "<host>/executable.so"
+       },
+       "mhc/mhc_pre_big_fuse_with_norm_tilelang-s112.so": {
+        "bytes": 233208,
+        "sha256": "b74c3426702c83eb46287be197937c96194280043916160e451aa21e5f1245ee",
+        "source": "<host>/executable.so"
+       },
+       "mhc/tf32_hc_prenorm_gemm-s112.cubin": {
+        "bytes": 41624,
+        "sha256": "2fd10ad55f08861186b0f2f1cb62dda8dc4c78efbde73bc0223d84a089795307",
+        "source": "<host>/kernel.cubin"
+       }
+      },
+      "note": "SGLang >32-token mHC boundary for the 64-row verify graph (mhc.py:1693 threshold): TileLang mhc_post (num_h_blocks=1) + DeepGEMM tf32_hc_prenorm_gemm kNumSplits=112 + TileLang mhc_pre_big_fuse_with_norm n_splits=112.",
+      "parity": {
+       "result": "bitwise equal to sglang mhc_fused_post_pre and mhc_pre, eager and CUDA graph replay"
+      }
+     },
+     "runtime": {
+      "files": {
+       "runtime/libtvm_ffi.so": {
+        "bytes": 1794440,
+        "sha256": "8cb7bdda84545ad7eb5294198bb02fe16930e47e4c3c6de67ab87cad19f6bb7e",
+        "source": "<host>/libtvm_ffi.so"
+       },
+       "runtime/libtvm_runtime.so": {
+        "bytes": 4869680,
+        "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d",
+        "source": "<host>/libtvm_runtime.so"
+       }
+      },
+      "note": "Runtime libraries the SGLang JIT modules (libtvm_ffi.so, no RUNPATH) and the TileLang mHC modules (libtvm_runtime.so) need; preloaded from these pinned copies before any module is opened."
+     },
+     "sglang_jit": {
+      "files": {
+       "ffi/libnative-pro-sglang-ffi.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_sglang_ffi.cpp via scripts/d4a/build_sglang_ffi.sh (host binding only)",
+        "bytes": 17328,
+        "sha256": "2cf53f53e517323de62d1ebeb7b5023dbb53411f367177a1205fd970dcd16f7b"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_128_v2_512_fp32_t_fp32_t_fp32_t_true.so": {
+        "bytes": 186128,
+        "sha256": "b66b9419ac25700b37600921d2f57b8d7dbe50305fb5702a6220d2b39f0ce0f8",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_compress_128_v2_512_fp32_t_fp32_t_fp32_t_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_128_fp32_t_fp32_t_fp32_t_true.so": {
+        "bytes": 181952,
+        "sha256": "04511dfb3410448917c681552c217c61417b198bbeb735d25f81ca67f1e0d5ca",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_compress_4_v2_128_fp32_t_fp32_t_fp32_t_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_4_v2_512_fp32_t_fp32_t_fp32_t_true.so": {
+        "bytes": 181952,
+        "sha256": "9e1f7bdcee34515259ddaabbb279112f0aa6c6091af790e887477978f0ea4acf",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_compress_4_v2_512_fp32_t_fp32_t_fp32_t_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_compress_plan.so": {
+        "bytes": 287888,
+        "sha256": "8f730a231113d882818bf2ca98b9b760b1e7519b8a051374f80577a9b916bbab",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_compress_plan.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_128_64_64_0_false_V4_true.so": {
+        "bytes": 209664,
+        "sha256": "10081b0e2e6124c99018045425988a8cf23ed17ac4123b0019c6ef73bf4b3526",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_128_64_64_0_false_V4_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_2_0_false_V4_true.so": {
+        "bytes": 153616,
+        "sha256": "4ce1197b257e2576275614570579a86cc3d82878fe30161dfdcd73ddf888922f",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_2_0_false_V4_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_64_0_false_V4_true.so": {
+        "bytes": 153616,
+        "sha256": "01c27843cb3e16129fd7d94db4791a722f42a02ae1b6386116ddd0edc02fba61",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_fused_norm_rope_v2_fp32_t_512_64_64_0_false_V4_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_metadata.so": {
+        "bytes": 176240,
+        "sha256": "8c20cbd20b63c26a151b23e0f81e41b9d24f05a6615074c2c4c92877f7bdbdb1",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_metadata.so"
+       },
+       "ffi/modules/sgl_kernel_jit_dpsk_v4_topk_v2_true.so": {
+        "bytes": 4156664,
+        "sha256": "a19da39289a342ea732fca801da9b49aa4503eec74042b41a3dd40faaa1c51d5",
+        "source": "<host>/sgl_kernel_jit_dpsk_v4_topk_v2_true.so"
+       },
+       "ffi/modules/sgl_kernel_jit_per_token_group_quant_bf16_t_fp8_e4m3_t_128_true_false_true_false_true_flat.so": {
+        "bytes": 131928,
+        "sha256": "6f2c9f49c864be6a62e06e17d5b956dd155fa67e5e63bcec7f13a9eb72ff7360",
+        "source": "<host>/sgl_kernel_jit_per_token_group_quant_bf16_t_fp8_e4m3_t_128_true_false_true_false_true_flat.so"
+       },
+       "ffi/modules/sgl_kernel_jit_speculative_tree.so": {
+        "bytes": 263888,
+        "sha256": "087535bc1957a64a9594160e06e5df2bfd1ef61407e48cefdfe1c50b1fc7d5fa",
+        "source": "<host>/sgl_kernel_jit_speculative_tree.so"
+       }
+      },
+      "note": "SGLang's own cached JIT module .so files called through the generic tvm-ffi caller on caller buffers: compress_{4_v2_512,4_v2_128,128_v2_512}.prefill, fused_norm_rope_v2 {512/page64, 128/page64, 512/page2}.forward (CompressExtend), metadata.run (IndexerMetadataKernel), topk_v2.topk_plan, speculative_tree.verify_tree_greedy. compress_plan.plan_prefill returns allocated tensors and is replaced by the compress_plan group.",
+      "parity": {
+       "result": "9/9 shadow calls byte-equal to SGLang eager and CUDA graph replay (SGLang repeat also byte-equal); verify shape 32 requests x 2 tokens, realistic per-request slot maps; valid compressions {'c4-h512': 23, 'c4-h128': 23, 'c128-h512': 16}."
+      }
+     },
+     "torch_ops": {
+      "files": {
+       "torch/libnative-pro-torch-ops-o1-7bacb505.so": {
+        "bytes": 77496,
+        "note": "O-1 build (add_scalar_i32 only), kept for the O-1 probe binary",
+        "sha256": "b5e3445f4002473dacd006bb5d52bc4f4a3da79ca5327cfb3f83ba6b4b584724"
+       },
+       "torch/libnative-pro-torch-ops-o2-a839e3ee.so": {
+        "bytes": 86680,
+        "note": "O-2 build copy",
+        "sha256": "05d9ff71c49477271e45c6d058e3c87854c0a89687843484389f7409268128ed"
+       },
+       "torch/libnative-pro-torch-ops-o3a.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
+        "bytes": 91672,
+        "note": "O-3a: + gather_i32_i64, select_by_remainder_i64",
+        "sha256": "8498db20b04fb6fc656f8d485baaef2c46e2f72a86eac928fb011aaf9c446989"
+       },
+       "torch/libnative-pro-torch-ops-o4.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
+        "bytes": 100376,
+        "note": "O-4: + c4_index_metadata",
+        "sha256": "470b66d40a9b97137badda0bada7a6d0e0423f6c766b9b7ec599576540b154a9"
+       },
+       "torch/libnative-pro-torch-ops-o5a.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
+        "bytes": 133640,
+        "note": "O-5a: + store_slot_state, load_slot_rows",
+        "sha256": "78aa97b3c498d95bc00faeac8cbc8137ba8e5073cc566c365ae23b369628d840"
+       },
+       "torch/libnative-pro-torch-ops.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
+        "bytes": 86680,
+        "sha256": "05d9ff71c49477271e45c6d058e3c87854c0a89687843484389f7409268128ed"
+       }
+      },
+      "note": "R2 D-5: torch's own elementwise kernels for the scalar steps SGLang's spec v2 path runs as torch ops (eagle_utils.py accept_lens = num_correct_drafts + 1); built against venv-sglang torch 2.14.1+cu130 with the compile_flashmla flags (scripts/d4a/build_torch_ops.sh); O-2 adds cast_i32_i64 and masked_column_i32 (verify core metadata positions and SWA write slots)"
+     },
+     "triton": {
+      "files": {
+       "triton/_build_chain_tree_kernel/_build_chain_tree_kernel-F3FCD66G.cubin": {
+        "bytes": 14968,
+        "sha256": "a32a538b80f15118b5e4919048f5e01e56f0f0b9fdd5e864df5c34fd4a961e03"
+       },
+       "triton/_build_chain_tree_kernel/_build_chain_tree_kernel-YJW4PBFF.cubin": {
+        "bytes": 14968,
+        "sha256": "6b30a911623f7a758afef74aa0cc2fccef97a40fd7cacd89984db86fc585de4e"
+       },
+       "triton/_build_chain_tree_kernel/receipt.json": {
+        "bytes": 19525,
+        "sha256": "e57146d914d038d254316bdb9102769436cdd6ade9528bfbd6a127d8393196b2"
+       },
+       "triton/_causal_swa_page_indices_kernel/_causal_swa_page_indices_kernel-6CXZ57RI.cubin": {
+        "bytes": 13696,
+        "sha256": "0018a4bd70f65ee172decf5fbf72925b108c190a057b7eb48bd8a610aa03374e"
+       },
+       "triton/_causal_swa_page_indices_kernel/receipt.json": {
+        "bytes": 11973,
+        "sha256": "4e98ed1f8ebe39fcb96befc5181951a12bb0a695a72525a67d54f173e04e767c"
+       },
+       "triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-53YTA5KW.cubin": {
+        "bytes": 11488,
+        "sha256": "c3d6470230d90efa84bf7224702df101bf3e0d066db969523cafcac21bd67742"
+       },
+       "triton/_clear_unaccepted_c128_draft_states_kernel/_clear_unaccepted_c128_draft_states_kernel-WDVXVVJ3.cubin": {
+        "bytes": 11488,
+        "sha256": "c3d6470230d90efa84bf7224702df101bf3e0d066db969523cafcac21bd67742"
+       },
+       "triton/_clear_unaccepted_c128_draft_states_kernel/receipt.json": {
+        "bytes": 11951,
+        "sha256": "41966a889bf3e747f0522a337ea8707b2a874b083aeb337c16eb99ed0e217d31"
+       },
+       "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-2GKELJMU.cubin": {
+        "bytes": 21776,
+        "sha256": "cdcb586b3db3de3b158e2ac94f37d52603eb125cb5671583eae424d12d523fde"
+       },
+       "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-3TGKLFM3.cubin": {
+        "bytes": 21584,
+        "sha256": "9474300a54c9ef3af01f5199c2b5b6bac413f40ffa7cba842f96f4052e04b678"
+       },
+       "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-EU4NJTNK.cubin": {
+        "bytes": 21904,
+        "sha256": "160bf8505ff3eb7c14d5d92d3a306c0403abc7244aa92ab1915b158bd9d31441"
+       },
+       "triton/_init_compressed_attn_metadata_kernel/_init_compressed_attn_metadata_kernel-I4DO6DUJ.cubin": {
+        "bytes": 21904,
+        "sha256": "160bf8505ff3eb7c14d5d92d3a306c0403abc7244aa92ab1915b158bd9d31441"
+       },
+       "triton/_init_compressed_attn_metadata_kernel/receipt.json": {
+        "bytes": 43112,
+        "sha256": "c20f05587547390680bd575ce6957f06956ef866ef04f8eb708592190fb3418b"
+       },
+       "triton/_page_table_positions_kernel/_page_table_positions_kernel-GMJI7NJF.cubin": {
+        "bytes": 14768,
+        "sha256": "7b435866ac7306ad0f8f61b9232b69ac2a8ec71d0a05472d7ffef39dda486afe"
+       },
+       "triton/_page_table_positions_kernel/_page_table_positions_kernel-HD5XTYZO.cubin": {
+        "bytes": 14920,
+        "sha256": "129a8d7c4f3c5a28c104248d4e5e655459958105f6f261f7970c1453f3082bc3"
+       },
+       "triton/_page_table_positions_kernel/_page_table_positions_kernel-HPTQXRHM.cubin": {
+        "bytes": 14936,
+        "sha256": "e823e0c975a15fa88a7fe07c13c2bd9f75a0eb4723bbaa1273c59b3de076cc6f"
+       },
+       "triton/_page_table_positions_kernel/_page_table_positions_kernel-PPNV4DRJ.cubin": {
+        "bytes": 13336,
+        "sha256": "8f5f48aec7d750fc9bee0572e1f0aa53d51c54d43ec71113fe19b24471d9a13f"
+       },
+       "triton/_page_table_positions_kernel/_page_table_positions_kernel-QQ3D2A5S.cubin": {
+        "bytes": 13328,
+        "sha256": "c7dfb5a908c8f5e5eea612674cfb89fc50352f6573a9439b33e9f1329adfd77d"
+       },
+       "triton/_page_table_positions_kernel/receipt.json": {
+        "bytes": 41067,
+        "sha256": "89bb8d22079f97f907c4835c6dc240f5212a908e5ec08c3a1b2a69662ef68099"
+       },
+       "triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-F3LYXNBV.cubin": {
+        "bytes": 12624,
+        "sha256": "6891b4c439507dcd91f130203dfe1a1cc0e618b05a51e21f0b5e22adef829d1e"
+       },
+       "triton/_prepare_draft_extend_lengths_kernel/_prepare_draft_extend_lengths_kernel-ZEQREMYW.cubin": {
+        "bytes": 12488,
+        "sha256": "7874b5ba48ab9949beb00320fbb49b4f7fa06d91c008f30c9d30aec16c499631"
+       },
+       "triton/_prepare_draft_extend_lengths_kernel/receipt.json": {
+        "bytes": 15090,
+        "sha256": "626db99411c1af299392fc5b85f856a887329b476ee3c2e440c99d5f20e34af7"
+       },
+       "triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-DJHTDUMH.cubin": {
+        "bytes": 14032,
+        "sha256": "19eb4f5c6712780609efe153bf7a9689531077a9ffcc175a3d8c4938d3dd929d"
+       },
+       "triton/_verify_commit_outputs_kernel/_verify_commit_outputs_kernel-TNRIQ7UJ.cubin": {
+        "bytes": 14160,
+        "sha256": "66a12429b8edb9ae6a4e35a112af75cef54319e569864de7a1f35e0d9df1bdd4"
+       },
+       "triton/_verify_commit_outputs_kernel/receipt.json": {
+        "bytes": 19522,
+        "sha256": "54c1189ed4de4d4afd4688d7329eba66fa96da6e38a30a3dcf1f15f3b933ab0c"
+       },
+       "triton/libnative-pro-triton-launch.so": {
+        "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_triton_launch.cpp via scripts/d4a/build_triton_launch.sh (driver-API host launcher)",
+        "bytes": 17352,
+        "sha256": "d732311aaed934986cdba1d33191c97e6d34a773cbc0bee6104312d45e64938f"
+       }
+      },
+      "launcher_parity": {
+       "result": "C128 cleanup cubin launched through the driver-API launcher byte-equal to SGLang clear_unaccepted_c128_draft_states (ring 256, 2 verify tokens), eager and CUDA graph replay; SGLang hit its Triton cache (351 entries before and after)."
+      },
+      "note": "7 SGLang Triton kernels recompiled offline (CPU, Triton 3.8.0 from the attempt1 venv, real SGLang modules imported, ptxas pinned to <host>/ptxas V13.0.88 as in the baseline) from the ttir signatures of the baseline cache variants: _page_table_positions, _causal_swa_page_indices, _init_compressed_attn_metadata, _clear_unaccepted_c128_draft_states, _build_chain_tree, _verify_commit_outputs, _prepare_draft_extend_lengths. Receipts hold signature, constexpr, specialization, param ABI (runtime params in order + implicit global_scratch/profile_scratch pointers, pass 0), num_warps 4 / stages 3 / no PDL.",
+      "parity": {
+       "caveats": [
+        "_build_chain_tree TABLE_ROW (= req_to_token.stride(0), 9731 for WIDTH=2) is a constexpr: our host stride must equal it or the kernel is recompiled with our stride by the same script",
+        "_page_table_positions / _causal_swa_page_indices variants require page_size, swa_window (and padded_width) = 0 mod 16"
+       ],
+       "result": "18/18 in-scope cache variants byte-identical (sha256 re-checked by the main session; Triton compile hash and metadata json also equal). 16 other cache variants come from a different SGLang install (PTX .file paths) and are excluded. The ~304-line prepare_draft_extend_lengths path was never compiled by the baseline."
+      },
+      "script": {
+       "path": "scripts/d4a/triton_aot.py",
+       "sha256": "b0a3ce81fbbffbe733e6b98f8841458b1002c8e7496e888e5e2c5fc4ae8f4995"
+      }
+     }
+    },
+    "schema": 1,
+    "upstream": {
+     "sglang": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+     "tilelang": "0.1.12",
+     "tvm_ffi": "0.1.11 (libtvm_ffi sha 8cb7bdda..., same as full-b32 asset)",
+     "venv": "<host>/venv"
+    }
+   }
+  }
+ },
+ "worker": {
+  "args": [
+   "--enable-slot-steps",
+   "--packed-slot-artifacts",
+   "{run}/packed-assets.json",
+   "--packed-slot-limit",
+   "32",
+   "--expert-mode",
+   "w4a8",
+   "--megamoe-artifacts",
+   "{run}/megamoe-assets.json",
+   "--packed-full-prefill-artifacts",
+   "{run}/full-prefill-assets.json",
+   "--b32-attention-finish",
+   "batched",
+   "--b32-attention-prepare",
+   "batched",
+   "--tp-bf16-head",
+   "--model",
+   "{model}",
+   "--runtime",
+   "{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107",
+   "--frequency-cache",
+   "{kernels}/dsv4pro/jit-cache/frequencies/9472",
+   "--nccl-library",
+   "{kernels}/runtime/nccl/nvidia/nccl/lib/libnccl.so.2",
+   "--max-context",
+   "9472"
+  ],
+  "env": {
+   "CUDA_HOME": "{kernels}/runtime/cuda/nvidia/cu13",
+   "DG_JIT_CPP_STANDARD": "20",
+   "DG_JIT_NVCC_COMPILER": "{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/nvcc-readonly",
+   "DG_JIT_USE_NVRTC": "0",
+   "DG_USE_PYTORCH_CUBLASLT_HANDLE": "1",
+   "DJ_JIT_NVCC_COMPILER": "{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/nvcc-readonly",
+   "DJ_JIT_USE_NVRTC": "0",
+   "IG_P2P": "0",
+   "IG_PRO_D4A_MANIFEST": "{run}/d4a/manifest.json",
+   "NCCL_DEBUG": "WARN",
+   "OMP_NUM_THREADS": "1",
+   "PRO_DG_RUNTIME_ROOT": "{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107",
+   "PRO_NATIVE_WOA_FP8_MANIFEST": "{run}/woa-fp8.json"
+  },
+  "env_by_rank": {
+   "DG_JIT_CACHE_DIR": "{run}/jit-{rank}:{kernels}/dsv4pro/jit-cache/deep-gemm-r3:{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/jit-cache",
+   "DJ_JIT_CACHE_DIR": "{run}/jit-{rank}:{kernels}/dsv4pro/jit-cache/deep-gemm-r3:{kernels}/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/jit-cache",
+   "IG_GPU": "{rank}"
+  }
+ }
+}

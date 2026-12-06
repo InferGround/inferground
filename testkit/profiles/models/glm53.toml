@@ -1,0 +1,202 @@
+# Model profile: GLM-5.3. Format: see README (profiles).
+# Every [gates] value is a DRAFT until the first reference baseline lands; each
+# backfilled value must name its evidence in the trailing comment.
+
+[model]
+id = "glm53"                      # matches the build feature model-glm53
+served_name = "glm-5.3"
+weights_sha256 = "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"   # weights-id of the official release (sha256 manifest)
+# Kernel groups `serve` loads from <install>/inferground-kernels/glm53/ (2026-11-21); preflight checks
+# every one is there (an install tree with only flashinfer-cubin once passed the sha / stamp checks).
+kernel_groups = ["deepep", "deepep-runtime", "deepgemm", "deepgemm-runtime", "dense", "flashinfer-cubin", "fp8",
+                 "head", "leaves", "moe", "norm", "prefill", "projection", "rope", "router", "sdk"]
+max_model_len = 1048576           # config.json max_position_embeddings
+chat_format = "jinja"                # chat template family the expectations follow
+tool_call_format = "glm47"
+# The GLM-5.3 chat template always opens <think> and has no thinking switch (vLLM 0.33 logs
+# "the GLM-5.3 chat template has no thinking switch"): reasoning is always on, no toggle.
+reasoning = { parser = "glm45", toggle = "", default_on = true }
+vision = false
+spec_decode = "mtp"
+bitwise_deterministic = false     # mixed steps change batch composition; judged against run-to-run agreement
+
+[features]
+tools = true
+parallel_tools = true
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+# Three tiers, all off by default; the host tier hangs off the prefix cache ([cache.on]), the disk tier
+# (--kv-disk-cache-dir, absolute, shared by the eight ranks) off the host tier. The cases that use the
+# host tier relaunch with --kv-host-cache-size <hw.kv_host_cache>; pinning it adds 35-100 s to start-up.
+cache_tiers = ["device", "host", "disk"]
+
+[api]
+# api.long_context is judged against the SGLang reference (baseline-ref.sh long-context stage)
+long_context_reference = "sglang"
+# GLM-5.3 always thinks; the template honours only reasoning_effort (low / high, anything else = max).
+# Cases that need the answer text use a low effort and a larger max_tokens, so the answer appears
+# before the limit (constraints apply after </think>, as in SGLang's ReasonerGrammarObject).
+chat_template_kwargs = { reasoning_effort = "low" }
+# Measured with a probe (greedy, default config): at the
+# default (max) effort json_schema used all 256 tokens on reasoning and tools_required was still
+# reasoning at 4096 (13.8k chars); with reasoning_effort low json_schema finished in 24 tokens,
+# tools_required in 11, the stop-string probe in 79. 2048 is a ceiling with >25x margin; requests
+# end on their own. The low effort is required (max does not fit even 4096 for tools).
+content_max_tokens = 2048
+# Constrained-output rate cases (structured json_object / json_schema / regex, forced tools
+# required / named): decided on 2026-11-19. n = 150 at 16-way concurrency, T=0.7,
+# seeds 0..149; valid_rate >= 0.98 unchanged (<= 3 failures of 150); grammar violations (ended
+# normally yet invalid) = 0; not significantly below the reference (one-sided Fisher, p >= 0.01).
+# Pass probability at a true failure rate p (n=150, <= 3 failures; the former n=30 needed 30/30):
+#   p = 0.5%: 0.99 (was 0.86)   1.1%: 0.92 (0.72)   2%: 0.65 (0.55)   3%: 0.34 (0.40)   5%: 0.05 (0.21)
+# The reference (SGLang, its api stage) records its rates; a missing reference is an ERROR.
+reference_compare = true
+# api.prompt_lengths: two references of three cold runs each, SGLang 20a491d1 and vLLM 0.33.0, the
+# same prompt and first token at every length. Judged against the one with the lower own run-to-run
+# MAE (vLLM 0.0048, SGLang 0.067), a rule fixed before the engine under test was measured on
+# them. MAE threshold max(logprob_mae_max, MAE between the two references'
+# means 0.0477) = 0.05. Decode path: the engine's release form speculates
+# (spec_decode "mtp") and so do both references (SGLang EAGLE, vLLM MTP 3): the same path on all
+# three sides, as the reference rule asks.
+prompt_lengths_reference = "vllm"
+# Forced tools (decided 2026-11-19): without strict (api.tools.required / named) the server
+# promises the call format and the function name only (OpenAI semantics; SGLang and InferGround both
+# constrain format and argument types, not the schema), so a grammar violation is a format error,
+# a wrong function or a mistyped given argument; schema compliance (required arguments, enums) is
+# compared with the reference (one-sided Fisher, p >= 0.01) and the 0.98 rate is reported only.
+# This loosening for the non-strict cases was decided on 2026-11-19. With strict
+# (api.tools.required_strict / named_strict) a schema miss is a violation (= 0), rate >= 0.98 and
+# the Fisher comparison apply.
+# Strict tools are implemented in InferGround (strict grammar for forced tool calls), so the strict
+# cases are judged; the former transition switch strict_tools = "known_gap" is removed (needs a
+# binary with strict tools). A strict reply that ends without any call (EOS while
+# thinking; both references allow it) is listed as no_call, apart from grammar violations, until
+# it is decided whether forced tool choice bars EOS while thinking.
+
+# The prefix cache is off by default on every model (decided 2026-12-04, replacing on by default of
+# 2026-11-19): every run but a perf-only or stability one launches the server with [cache.on] (below).
+
+[sampling]
+# Defaults from generation_config.json; used where a case needs the model's
+# recommended sampling (accuracy) rather than greedy.
+temperature = 1.0
+top_p = 0.95
+
+[accuracy]
+# Truncation (decided 2026-11-19): every accuracy case reports the replies cut at max_tokens
+# with no answer yet (still reasoning), and the one-sided Fisher p that InferGround's rate is above
+# the reference's; report only until the first InferGround round. At 16384 the SGLang reference had
+# 113 of 198 GPQA replies cut while reasoning, so the 16384 tier is a relative gate; a
+# citable GPQA tier runs with --set accuracy.max_tokens=65536 at context 73728 and is recorded as
+# acc@65536 beside it (decided 2026-11-19).
+thinking = true                   # always on for this model (no switch); same on reference and target
+# Decoding (decided 2026-11-21): the model's recommended sampling ([sampling] 1.0 / 0.95 from
+# generation_config), the same on reference and target, gates unchanged. Greedy decoding made
+# this thinking model loop until max_tokens (16384 tier: 77/113 cut GPQA replies on SGLang, 260/293
+# MMLU-Pro; 65536: 90/97), so the greedy readings (metric names without '.sampled', decoding =
+# greedy) are kept for the record and never gated against. gsm8k stays the greedy 5-shot completion.
+decoding = "recommended"
+max_tokens = 16384                # the model always thinks; 4096 cut answers off (decided 2026-11-18)
+repeats = 1
+longbench_max_chars = 500000      # 178 of 180 "short" items; longest ~102k tokens with this tokenizer, fits the 131072 reference context
+
+[correctness]
+# correctness.cache_equiv.generated runs (reported only: no bitwise cache gate on this model)
+cache_generated = true
+# Gate scheme (decided 2026-11-18): whole-output identity is gated on the raw
+# completion path (correctness.greedy_raw: official corpus token ids, no chat template, ~1K
+# greedy tokens, as the G-tol gate); the chat path reports identity and gates only the
+# first-divergence distribution (wide) and logprobs. Thresholds are backfilled from the
+# reference engines' own run-to-run agreement (not preset: the references record it first, the
+# coordinator sets the thresholds from that data). Decided on 2026-11-18.
+# Thresholds from the references' own agreement on the raw completion path (SGLang 20a491d1 and
+# vLLM, 510 greedy outputs per run, measured 2026-11-18 / 11-19):
+# raw path vs reference 0.96 = 490/510 (G-tol; SGLang<->vLLM measured 490-495/510), kept without a
+# Wilson tolerance, decided 2026-11-19; raw run-to-run floor 0.94 (lower reference Wilson bound 0.945,
+# a tightening of the 0.90 draft, decided 2026-11-19); chat wide gate null below.
+# Chat wide gate null distribution: decided on 2026-11-19. Against the reference's own
+# run-to-run divergence even vLLM fails (vLLM<->SGLang diverges earlier than SGLang<->SGLang,
+# p=5.6e-26: SGLang reasons identically far longer across its own runs), so the system under test
+# must not diverge from the reference significantly earlier than the second reference engine does.
+chat_divergence_null = "cross_reference"
+# Sampling reference (decided 2026-11-21): KL per prompt <= the SGLang <-> vLLM KL of that
+# prompt (round 1: InferGround~vLLM 0.015-0.028 vs SGLang~vLLM 0.034-0.073); chi-square reported only.
+# The SGLang histogram is kept with reference_verdict = FAIL for this pair only.
+# Sampling reference (correctness.sampling.reference): vLLM (measured 2026-11-18, re-measured the same
+# evening; the baseline holds the re-measure). The
+# SGLang reference fails correctness.sampling.self (two runs: p=6.4e-8, p=5e-40) and records nothing:
+# with DP attention every rank gets the same random_seed (SGLang 20a491d1, managers/tp_worker.py:385,
+# "Sync random seed across TP workers"), the ranks step in lock-step, so requests on different ranks
+# at the same step and row draw the same uniform; concurrent samples are correlated (count dispersion
+# 2-4x, excess same-token rate among concurrent requests). The per-request sampler itself is consistent
+# (returned logprobs are log of the sampled probs). Decided 2026-11-18: no confirmation run.
+raw_output_len = 1024
+max_tokens = 256
+concurrency = 64
+# Appended to `serve` to start with speculative decoding off.
+spec_off_args = ["--disable-speculative-decoding"]
+# correctness.sampling.min_p_multi is gated: the MTP verify step applies min_p since the verify-row
+# fix (min_p check on 8xB200: 0 violations, the build before it 2,023), so the transition switch
+# min_p_multi = "known_gap" is gone (decided 2026-11-22).
+
+[stability]
+long_chars = 60000
+
+[cache]
+kv_bytes_per_token = 55296        # FP8 latent + indexer K + MTP KV (~54 KB per token)
+page_tokens = 128
+# The server has no cached_tokens_total{source=...}: its own per-rank counters (summed) of the tokens
+# loaded back from the host tier and of those prefetched from disk into the host tier. It counts no
+# device-tier hits of its own: cache_equiv.device derives them from the front end's
+# prompt_tokens_cached_total less these two (reported as derived).
+tier_hit_metrics = { host = "glm53_prefix_host_hit_tokens_total", storage = "glm53_prefix_disk_prefetched_tokens_total" }
+
+# The prefix cache is off by default (so are the host and disk tiers): every run but a perf-only or
+# stability one launches the server with this merged into its --config (perf.official and the soak
+# measure the default launch; --set stability.cache=on runs stability on it too).
+[cache.on]
+config = { scheduler = { prefix_cache = true } }
+
+[perf]
+# InferGround perf.official baseline: 7,377.4 (n=3: 7,319.9, 7,444.0, 7,368.3; run-to-run sd 0.85%,
+# pooled over repeated configurations 0.70%) on the default without prefill delay (decided
+# 2026-11-22, knowing official drops about 1%); it replaced 7,406.8, measured on the old default
+# prefill_delay = 30. Prefill-delay A/B on one build: 7,356 (30) -> 7,345 (off).
+official_corpus = "official-c256-sharegpt-glm53"   # data/MANIFEST id (token-id prompts)
+official_concurrency = 256
+# Measurement aligned with SGLang bench_serving on 2026-11-19 (coordinator): this many warmup requests,
+# then /flush_cache, 1 s, synchronised client start; earlier readings are marked method spawn-join.
+official_warmup = 64
+official_output_len = 1024
+
+[gates]
+sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8: max of the references + 0.1, cap 0.25
+                                      # (decided 2026-11-22); references SGLang 0/64, vLLM 0/64
+greedy_agreement_min = 0.96       # the raw-path agreement gate, 490/510 greedy outputs; decided 2026-11-19: kept
+self_agreement_floor = 0.94       # raw path run-to-run; reference Wilson lower bounds SGLang 0.944 (486/504) / vLLM 0.947 (487/504)
+# The vLLM figure re-measured 2026-11-28 with both raw runs cold (job named in the commit):
+# its second run used to be able to hit vLLM's prefix cache (on by default), 489/504 then (0.952). SGLang ran with
+# --disable-radix-cache, cold already. The floor stays 0.94, below both bounds.
+accuracy_tolerance_sigma = 2.0    # draft: accuracy gap within 2 combined standard errors
+perf_regression_max = 0.02        # hard gate: the official method at most 2% behind the baseline
+# correctness.cache_equiv.device_logprobs (decided 2026-11-21, a loosening of mae_hit <= mae_self
+# + 0.02): mae_hit <= the SGLang reference's mae_hit on the same prompts + this, and every hit keeps
+# the miss's argmax (hard). SGLang and InferGround share the TRT-LLM sparse attention kernel, whose
+# variant follows the rows per launch (> 74 one CTA, else multi-CTA), so a hit's short tail rounds
+# differently: SGLang reads mae_hit 0.683 with mae_self 0 (an interim reference before the cache-equivalence run with the radix cache on).
+cache_logprob_mae_ref_tol = 0.05
+# Decided 2026-11-21 (within that decision): the same over the tokens whose miss probability > 5%
+# (SGLang 0.0059 there in the interim reference; the full top-5 mae is dominated by logprob -8..-13 tokens).
+cache_logprob_mae_p05_ref_tol = 0.02
+
+# perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
+# to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
+[perf.mix_cache_off]
+config = { scheduler = { prefix_cache = false } }
+check = { "scheduler.prefix_cache" = false }
+
+[long_context]
+# api.long_context: single requests from 16K to 1M - 32, cut at the served context
+run = true

@@ -1,0 +1,1200 @@
+// tilelang target: {"kind":"c","tag":"","keys":["cpu"]}
+#define TVM_EXPORTS
+#include "tvm/runtime/base.h"
+#include "tvm/runtime/c_backend_api.h"
+#include "tvm/ffi/c_api.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdbool.h>
+#if defined(_MSC_VER)
+#define TL_ALIGN(N) __declspec(align(N))
+#else
+#define TL_ALIGN(N) __attribute__((aligned(N)))
+#endif
+#ifdef __OBJC__
+#include "tvm/runtime/device_api.h"
+#include "tvm/ffi/function.h"
+#include <Metal/Metal.h>
+#include <Foundation/Foundation.h>
+#include <torch/mps.h>
+#endif
+void* __tvm_ffi__library_ctx = NULL;
+static void* __tvm_set_device_packed = NULL;
+static void* _norm_kernel_packed = NULL;
+#ifdef __cplusplus
+extern "C"
+#endif
+int32_t __tvm_ffi__norm(void* self_handle, void* args, int32_t num_args, void* result);
+#ifdef __cplusplus
+extern "C"
+#endif
+int32_t __tvm_ffi__norm(void* self_handle, void* args, int32_t num_args, void* result) {
+  TL_ALIGN(128) TVMFFIAny stack[12];
+  void* stack_ffi_any = stack;
+  if (!((num_args == 8))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "_norm: num_args should be 8", (long long)(num_args), (long long)(8));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(!(args == NULL))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "_norm: args pointer is NULL");
+    return -1;
+  }
+  int32_t x_handle_type_index = (((TVMFFIAny*)args)[0].type_index);
+  if (!(((((x_handle_type_index == 0) || (x_handle_type_index == 4)) || (x_handle_type_index == 7)) || (64 <= x_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input x expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t y_handle_type_index = (((TVMFFIAny*)args)[1].type_index);
+  if (!(((((y_handle_type_index == 0) || (y_handle_type_index == 4)) || (y_handle_type_index == 7)) || (64 <= y_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t w_handle_type_index = (((TVMFFIAny*)args)[2].type_index);
+  if (!(((((w_handle_type_index == 0) || (w_handle_type_index == 4)) || (w_handle_type_index == 7)) || (64 <= w_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input w expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t residual_handle_type_index = (((TVMFFIAny*)args)[3].type_index);
+  if (!(((((residual_handle_type_index == 0) || (residual_handle_type_index == 4)) || (residual_handle_type_index == 7)) || (64 <= residual_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t residual_out_handle_type_index = (((TVMFFIAny*)args)[4].type_index);
+  if (!(((((residual_out_handle_type_index == 0) || (residual_out_handle_type_index == 4)) || (residual_out_handle_type_index == 7)) || (64 <= residual_out_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t sf_handle_type_index = (((TVMFFIAny*)args)[5].type_index);
+  if (!(((((sf_handle_type_index == 0) || (sf_handle_type_index == 4)) || (sf_handle_type_index == 7)) || (64 <= sf_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t shared_sf_handle_type_index = (((TVMFFIAny*)args)[6].type_index);
+  if (!(((((shared_sf_handle_type_index == 0) || (shared_sf_handle_type_index == 4)) || (shared_sf_handle_type_index == 7)) || (64 <= shared_sf_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf expected pointer or tensor handle");
+    return -1;
+  }
+  int32_t y_origin_handle_type_index = (((TVMFFIAny*)args)[7].type_index);
+  if (!(((((y_origin_handle_type_index == 0) || (y_origin_handle_type_index == 4)) || (y_origin_handle_type_index == 7)) || (64 <= y_origin_handle_type_index)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin expected pointer or tensor handle");
+    return -1;
+  }
+  void* x_handle = ((x_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[0].v_ptr) + 24)) : (((TVMFFIAny*)args)[0].v_ptr));
+  void* y_handle = ((y_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[1].v_ptr) + 24)) : (((TVMFFIAny*)args)[1].v_ptr));
+  void* w_handle = ((w_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[2].v_ptr) + 24)) : (((TVMFFIAny*)args)[2].v_ptr));
+  void* residual_handle = ((residual_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[3].v_ptr) + 24)) : (((TVMFFIAny*)args)[3].v_ptr));
+  void* residual_out_handle = ((residual_out_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[4].v_ptr) + 24)) : (((TVMFFIAny*)args)[4].v_ptr));
+  void* sf_handle = ((sf_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[5].v_ptr) + 24)) : (((TVMFFIAny*)args)[5].v_ptr));
+  void* shared_sf_handle = ((shared_sf_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[6].v_ptr) + 24)) : (((TVMFFIAny*)args)[6].v_ptr));
+  void* y_origin_handle = ((y_origin_handle_type_index == 70) ? ((void*)((char*)(((TVMFFIAny*)args)[7].v_ptr) + 24)) : (((TVMFFIAny*)args)[7].v_ptr));
+  bool _norm_x_is_null = (x_handle == NULL);
+  if (!(!_norm_x_is_null)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "_norm.x is expected to have non-NULL pointer");
+    return -1;
+  }
+  bool _norm_y_is_null = (y_handle == NULL);
+  if (!(!_norm_y_is_null)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "_norm.y is expected to have non-NULL pointer");
+    return -1;
+  }
+  bool _norm_w_is_null = (w_handle == NULL);
+  if (!(!_norm_w_is_null)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "_norm.w is expected to have non-NULL pointer");
+    return -1;
+  }
+  bool _norm_residual_is_null = (residual_handle == NULL);
+  bool _norm_residual_out_is_null = (residual_out_handle == NULL);
+  bool _norm_sf_is_null = (sf_handle == NULL);
+  bool _norm_shared_sf_is_null = (shared_sf_handle == NULL);
+  bool _norm_y_origin_is_null = (y_origin_handle == NULL);
+  void* _norm_x_shape = (((DLTensor*)x_handle)[0].shape);
+  void* _norm_y_shape = (((DLTensor*)y_handle)[0].shape);
+  void* _norm_w_shape = (((DLTensor*)w_handle)[0].shape);
+  void* condval;
+  if (!_norm_residual_is_null) {
+    condval = (((DLTensor*)residual_handle)[0].shape);
+  } else {
+    uint64_t v_ = (uint64_t)0;
+    condval = (*(void* *)(&(v_)));
+  }
+  void* _norm_residual_shape = condval;
+  void* condval_1;
+  if (!_norm_residual_out_is_null) {
+    condval_1 = (((DLTensor*)residual_out_handle)[0].shape);
+  } else {
+    uint64_t v__1 = (uint64_t)0;
+    condval_1 = (*(void* *)(&(v__1)));
+  }
+  void* _norm_residual_out_shape = condval_1;
+  void* condval_2;
+  if (!_norm_sf_is_null) {
+    condval_2 = (((DLTensor*)sf_handle)[0].shape);
+  } else {
+    uint64_t v__2 = (uint64_t)0;
+    condval_2 = (*(void* *)(&(v__2)));
+  }
+  void* _norm_sf_shape = condval_2;
+  void* condval_3;
+  if (!_norm_shared_sf_is_null) {
+    condval_3 = (((DLTensor*)shared_sf_handle)[0].shape);
+  } else {
+    uint64_t v__3 = (uint64_t)0;
+    condval_3 = (*(void* *)(&(v__3)));
+  }
+  void* _norm_shared_sf_shape = condval_3;
+  void* condval_4;
+  if (!_norm_y_origin_is_null) {
+    condval_4 = (((DLTensor*)y_origin_handle)[0].shape);
+  } else {
+    uint64_t v__4 = (uint64_t)0;
+    condval_4 = (*(void* *)(&(v__4)));
+  }
+  void* _norm_y_origin_shape = condval_4;
+  if (!(((((DLTensor*)x_handle)[0].ndim) == 3))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input x ndim mismatch, expected 3", (long long)((((DLTensor*)x_handle)[0].ndim)), (long long)(3));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Symbolic shape variable batch requires at least one non-null buffer among: _norm.x, _norm.y, _norm.residual, _norm.residual_out, _norm.sf, _norm.shared_sf, _norm.y_origin");
+    return -1;
+  }
+  int32_t batch = ((int32_t)((int64_t*)_norm_x_shape)[0]);
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Symbolic shape variable seqlen requires at least one non-null buffer among: _norm.x, _norm.y, _norm.residual, _norm.residual_out, _norm.sf, _norm.shared_sf, _norm.y_origin");
+    return -1;
+  }
+  int32_t seqlen = ((int32_t)((int64_t*)_norm_x_shape)[1]);
+  void* _norm_x_strides = (((DLTensor*)x_handle)[0].strides);
+  int32_t condval_5;
+  if ((_norm_x_strides == NULL)) {
+    condval_5 = 1;
+  } else {
+    condval_5 = ((int32_t)((int64_t*)_norm_x_strides)[0]);
+  }
+  int32_t x_stride_b = condval_5;
+  int32_t dev_id = (((DLTensor*)x_handle)[0].device.device_id);
+  void* x = (((DLTensor*)x_handle)[0].data);
+  if (!(((((DLTensor*)y_handle)[0].ndim) == 3))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y ndim mismatch, expected 3", (long long)((((DLTensor*)y_handle)[0].ndim)), (long long)(3));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  void* _norm_y_strides = (((DLTensor*)y_handle)[0].strides);
+  int32_t condval_6;
+  if ((_norm_y_strides == NULL)) {
+    condval_6 = 1;
+  } else {
+    condval_6 = ((int32_t)((int64_t*)_norm_y_strides)[0]);
+  }
+  int32_t y_stride_b = condval_6;
+  void* y = (((DLTensor*)y_handle)[0].data);
+  if (!(((((DLTensor*)w_handle)[0].ndim) == 1))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w ndim mismatch, expected 1", (long long)((((DLTensor*)w_handle)[0].ndim)), (long long)(1));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  void* _norm_w_strides = (((DLTensor*)w_handle)[0].strides);
+  void* w = (((DLTensor*)w_handle)[0].data);
+  if (!((_norm_residual_is_null || ((((DLTensor*)residual_handle)[0].ndim) == 3)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual ndim mismatch, expected 3");
+    return -1;
+  }
+  void* condval_7;
+  if (!_norm_residual_is_null) {
+    condval_7 = (((DLTensor*)residual_handle)[0].strides);
+  } else {
+    uint64_t v__5 = (uint64_t)0;
+    condval_7 = (*(void* *)(&(v__5)));
+  }
+  void* _norm_residual_strides = condval_7;
+  int32_t condval_8;
+  if ((_norm_residual_strides == NULL)) {
+    condval_8 = 1;
+  } else {
+    condval_8 = ((int32_t)((int64_t*)_norm_residual_strides)[0]);
+  }
+  int32_t residual_stride_b = condval_8;
+  void* condval_9;
+  if (!_norm_residual_is_null) {
+    condval_9 = (((DLTensor*)residual_handle)[0].data);
+  } else {
+    uint64_t v__6 = (uint64_t)0;
+    condval_9 = (*(void* *)(&(v__6)));
+  }
+  void* residual = condval_9;
+  if (!((_norm_residual_out_is_null || ((((DLTensor*)residual_out_handle)[0].ndim) == 3)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out ndim mismatch, expected 3");
+    return -1;
+  }
+  void* condval_10;
+  if (!_norm_residual_out_is_null) {
+    condval_10 = (((DLTensor*)residual_out_handle)[0].strides);
+  } else {
+    uint64_t v__7 = (uint64_t)0;
+    condval_10 = (*(void* *)(&(v__7)));
+  }
+  void* _norm_residual_out_strides = condval_10;
+  int32_t condval_11;
+  if ((_norm_residual_out_strides == NULL)) {
+    condval_11 = 1;
+  } else {
+    condval_11 = ((int32_t)((int64_t*)_norm_residual_out_strides)[0]);
+  }
+  int32_t residual_out_stride_b = condval_11;
+  void* condval_12;
+  if (!_norm_residual_out_is_null) {
+    condval_12 = (((DLTensor*)residual_out_handle)[0].data);
+  } else {
+    uint64_t v__8 = (uint64_t)0;
+    condval_12 = (*(void* *)(&(v__8)));
+  }
+  void* residual_out = condval_12;
+  if (!((_norm_sf_is_null || ((((DLTensor*)sf_handle)[0].ndim) == 3)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf ndim mismatch, expected 3");
+    return -1;
+  }
+  void* condval_13;
+  if (!_norm_sf_is_null) {
+    condval_13 = (((DLTensor*)sf_handle)[0].strides);
+  } else {
+    uint64_t v__9 = (uint64_t)0;
+    condval_13 = (*(void* *)(&(v__9)));
+  }
+  void* _norm_sf_strides = condval_13;
+  void* condval_14;
+  if (!_norm_sf_is_null) {
+    condval_14 = (((DLTensor*)sf_handle)[0].data);
+  } else {
+    uint64_t v__10 = (uint64_t)0;
+    condval_14 = (*(void* *)(&(v__10)));
+  }
+  void* sf = condval_14;
+  if (!((_norm_shared_sf_is_null || ((((DLTensor*)shared_sf_handle)[0].ndim) == 3)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf ndim mismatch, expected 3");
+    return -1;
+  }
+  void* condval_15;
+  if (!_norm_shared_sf_is_null) {
+    condval_15 = (((DLTensor*)shared_sf_handle)[0].strides);
+  } else {
+    uint64_t v__11 = (uint64_t)0;
+    condval_15 = (*(void* *)(&(v__11)));
+  }
+  void* _norm_shared_sf_strides = condval_15;
+  void* condval_16;
+  if (!_norm_shared_sf_is_null) {
+    condval_16 = (((DLTensor*)shared_sf_handle)[0].data);
+  } else {
+    uint64_t v__12 = (uint64_t)0;
+    condval_16 = (*(void* *)(&(v__12)));
+  }
+  void* shared_sf = condval_16;
+  if (!((_norm_y_origin_is_null || ((((DLTensor*)y_origin_handle)[0].ndim) == 3)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin ndim mismatch, expected 3");
+    return -1;
+  }
+  void* condval_17;
+  if (!_norm_y_origin_is_null) {
+    condval_17 = (((DLTensor*)y_origin_handle)[0].strides);
+  } else {
+    uint64_t v__13 = (uint64_t)0;
+    condval_17 = (*(void* *)(&(v__13)));
+  }
+  void* _norm_y_origin_strides = condval_17;
+  int32_t condval_18;
+  if ((_norm_y_origin_strides == NULL)) {
+    condval_18 = 1;
+  } else {
+    condval_18 = ((int32_t)((int64_t*)_norm_y_origin_strides)[0]);
+  }
+  int32_t y_origin_stride_b = condval_18;
+  void* condval_19;
+  if (!_norm_y_origin_is_null) {
+    condval_19 = (((DLTensor*)y_origin_handle)[0].data);
+  } else {
+    uint64_t v__14 = (uint64_t)0;
+    condval_19 = (*(void* *)(&(v__14)));
+  }
+  void* y_origin = condval_19;
+  if (!(((((((DLTensor*)x_handle)[0].dtype.code) == (uint8_t)4) && ((((DLTensor*)x_handle)[0].dtype.bits) == (uint8_t)16)) && ((((DLTensor*)x_handle)[0].dtype.lanes) == (uint16_t)1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input x dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  if (!((((int32_t)((int64_t*)_norm_x_shape)[2]) == 1280))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input x shape[2] violates packed ABI constraint", (long long)(((int32_t)((int64_t*)_norm_x_shape)[2])), (long long)(1280));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  int32_t condval_20;
+  if ((_norm_x_strides == NULL)) {
+    condval_20 = 1;
+  } else {
+    condval_20 = ((int32_t)((int64_t*)_norm_x_strides)[2]);
+  }
+  if (!((condval_20 == 1))) {
+    int32_t condval_21;
+    if ((_norm_x_strides == NULL)) {
+      condval_21 = 1;
+    } else {
+      condval_21 = ((int32_t)((int64_t*)_norm_x_strides)[2]);
+    }
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input x strides[2] violates packed ABI constraint", (long long)(condval_21), (long long)(1));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  int32_t condval_22;
+  if ((_norm_x_strides == NULL)) {
+    condval_22 = 1;
+  } else {
+    condval_22 = ((int32_t)((int64_t*)_norm_x_strides)[1]);
+  }
+  if (!(((condval_22 == 1280) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input x strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  if (!(((uint64_t)0 == (((DLTensor*)x_handle)[0].byte_offset)))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input x byte_offset violates packed ABI constraint", (long long)((uint64_t)0), (long long)((((DLTensor*)x_handle)[0].byte_offset)));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((((DLTensor*)x_handle)[0].device.device_type) == 2))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input x device_type mismatch, expected cuda", (long long)((((DLTensor*)x_handle)[0].device.device_type)), (long long)(2));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((((batch == 0) || (seqlen == 0)) || !(x == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input x data pointer is NULL");
+    return -1;
+  }
+  if (!(((((((DLTensor*)y_handle)[0].dtype.code) == (uint8_t)4) && ((((DLTensor*)y_handle)[0].dtype.bits) == (uint8_t)16)) && ((((DLTensor*)y_handle)[0].dtype.lanes) == (uint16_t)1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  if (!((((int32_t)((int64_t*)_norm_x_shape)[0]) == ((int32_t)((int64_t*)_norm_y_shape)[0])))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y shape[0] violates packed ABI constraint", (long long)(((int32_t)((int64_t*)_norm_x_shape)[0])), (long long)(((int32_t)((int64_t*)_norm_y_shape)[0])));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((((int32_t)((int64_t*)_norm_x_shape)[1]) == ((int32_t)((int64_t*)_norm_y_shape)[1])))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y shape[1] violates packed ABI constraint", (long long)(((int32_t)((int64_t*)_norm_x_shape)[1])), (long long)(((int32_t)((int64_t*)_norm_y_shape)[1])));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((((int32_t)((int64_t*)_norm_y_shape)[2]) == 1280))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y shape[2] violates packed ABI constraint", (long long)(((int32_t)((int64_t*)_norm_y_shape)[2])), (long long)(1280));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  int32_t condval_23;
+  if ((_norm_y_strides == NULL)) {
+    condval_23 = 1;
+  } else {
+    condval_23 = ((int32_t)((int64_t*)_norm_y_strides)[2]);
+  }
+  if (!((condval_23 == 1))) {
+    int32_t condval_24;
+    if ((_norm_y_strides == NULL)) {
+      condval_24 = 1;
+    } else {
+      condval_24 = ((int32_t)((int64_t*)_norm_y_strides)[2]);
+    }
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y strides[2] violates packed ABI constraint", (long long)(condval_24), (long long)(1));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  int32_t condval_25;
+  if ((_norm_y_strides == NULL)) {
+    condval_25 = 1;
+  } else {
+    condval_25 = ((int32_t)((int64_t*)_norm_y_strides)[1]);
+  }
+  if (!(((condval_25 == 1280) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  if (!(((uint64_t)0 == (((DLTensor*)y_handle)[0].byte_offset)))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y byte_offset violates packed ABI constraint", (long long)((uint64_t)0), (long long)((((DLTensor*)y_handle)[0].byte_offset)));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((((DLTensor*)y_handle)[0].device.device_id) == (((DLTensor*)x_handle)[0].device.device_id)))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y device_id violates packed ABI constraint", (long long)((((DLTensor*)y_handle)[0].device.device_id)), (long long)((((DLTensor*)x_handle)[0].device.device_id)));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((((DLTensor*)y_handle)[0].device.device_type) == 2))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input y device_type mismatch, expected cuda", (long long)((((DLTensor*)y_handle)[0].device.device_type)), (long long)(2));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((((batch == 0) || (seqlen == 0)) || !(y == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y data pointer is NULL");
+    return -1;
+  }
+  if (!(((((((DLTensor*)w_handle)[0].dtype.code) == (uint8_t)4) && ((((DLTensor*)w_handle)[0].dtype.bits) == (uint8_t)16)) && ((((DLTensor*)w_handle)[0].dtype.lanes) == (uint16_t)1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input w dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  if (!((((int32_t)((int64_t*)_norm_w_shape)[0]) == 1280))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w shape[0] violates packed ABI constraint", (long long)(((int32_t)((int64_t*)_norm_w_shape)[0])), (long long)(1280));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  int32_t condval_26;
+  if ((_norm_w_strides == NULL)) {
+    condval_26 = 1;
+  } else {
+    condval_26 = ((int32_t)((int64_t*)_norm_w_strides)[0]);
+  }
+  if (!((condval_26 == 1))) {
+    int32_t condval_27;
+    if ((_norm_w_strides == NULL)) {
+      condval_27 = 1;
+    } else {
+      condval_27 = ((int32_t)((int64_t*)_norm_w_strides)[0]);
+    }
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w strides[0] violates packed ABI constraint", (long long)(condval_27), (long long)(1));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((uint64_t)0 == (((DLTensor*)w_handle)[0].byte_offset)))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w byte_offset violates packed ABI constraint", (long long)((uint64_t)0), (long long)((((DLTensor*)w_handle)[0].byte_offset)));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((((DLTensor*)w_handle)[0].device.device_id) == (((DLTensor*)x_handle)[0].device.device_id)))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w device_id violates packed ABI constraint", (long long)((((DLTensor*)w_handle)[0].device.device_id)), (long long)((((DLTensor*)x_handle)[0].device.device_id)));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(((((DLTensor*)w_handle)[0].device.device_type) == 2))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "kernel _norm input w device_type mismatch, expected cuda", (long long)((((DLTensor*)w_handle)[0].device.device_type)), (long long)(2));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!(!(w == NULL))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input w data pointer is NULL");
+    return -1;
+  }
+  uint8_t condval_28;
+  if (!_norm_residual_is_null) {
+    condval_28 = (((DLTensor*)residual_handle)[0].dtype.code);
+  } else {
+    condval_28 = (uint8_t)4;
+  }
+  uint8_t condval_29;
+  if (!_norm_residual_is_null) {
+    condval_29 = (((DLTensor*)residual_handle)[0].dtype.bits);
+  } else {
+    condval_29 = (uint8_t)16;
+  }
+  uint16_t condval_30;
+  if (!_norm_residual_is_null) {
+    condval_30 = (((DLTensor*)residual_handle)[0].dtype.lanes);
+  } else {
+    condval_30 = (uint16_t)1;
+  }
+  if (!((_norm_residual_is_null || (((condval_28 == (uint8_t)4) && (condval_29 == (uint8_t)16)) && (condval_30 == (uint16_t)1))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  int32_t condval_31;
+  if (!_norm_residual_is_null) {
+    condval_31 = ((int32_t)((int64_t*)_norm_residual_shape)[0]);
+  } else {
+    condval_31 = 0;
+  }
+  if (!((_norm_residual_is_null || (((int32_t)((int64_t*)_norm_x_shape)[0]) == condval_31)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual shape[0] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_32;
+  if (!_norm_residual_is_null) {
+    condval_32 = ((int32_t)((int64_t*)_norm_residual_shape)[1]);
+  } else {
+    condval_32 = 0;
+  }
+  if (!((_norm_residual_is_null || (((int32_t)((int64_t*)_norm_x_shape)[1]) == condval_32)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual shape[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_33;
+  if (!_norm_residual_is_null) {
+    condval_33 = ((int32_t)((int64_t*)_norm_residual_shape)[2]);
+  } else {
+    condval_33 = 0;
+  }
+  if (!((_norm_residual_is_null || (condval_33 == 1280)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual shape[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_34;
+  if ((_norm_residual_strides == NULL)) {
+    condval_34 = 1;
+  } else {
+    condval_34 = ((int32_t)((int64_t*)_norm_residual_strides)[2]);
+  }
+  if (!((_norm_residual_is_null || (condval_34 == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual strides[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_35;
+  if ((_norm_residual_strides == NULL)) {
+    condval_35 = 1;
+  } else {
+    condval_35 = ((int32_t)((int64_t*)_norm_residual_strides)[1]);
+  }
+  if (!(((_norm_residual_is_null || (condval_35 == 1280)) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  uint64_t condval_36;
+  if (!_norm_residual_is_null) {
+    condval_36 = (((DLTensor*)residual_handle)[0].byte_offset);
+  } else {
+    condval_36 = (uint64_t)0;
+  }
+  if (!((_norm_residual_is_null || ((uint64_t)0 == condval_36)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual byte_offset violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_37;
+  if (!_norm_residual_is_null) {
+    condval_37 = (((DLTensor*)residual_handle)[0].device.device_id);
+  } else {
+    condval_37 = 0;
+  }
+  if (!((_norm_residual_is_null || (condval_37 == (((DLTensor*)x_handle)[0].device.device_id))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual device_id violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_38;
+  if (!_norm_residual_is_null) {
+    condval_38 = (((DLTensor*)residual_handle)[0].device.device_type);
+  } else {
+    condval_38 = 0;
+  }
+  if (!((_norm_residual_is_null || (condval_38 == 2)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual device_type mismatch, expected cuda");
+    return -1;
+  }
+  if (!((((_norm_residual_is_null || (batch == 0)) || (seqlen == 0)) || !(residual == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual data pointer is NULL");
+    return -1;
+  }
+  uint8_t condval_39;
+  if (!_norm_residual_out_is_null) {
+    condval_39 = (((DLTensor*)residual_out_handle)[0].dtype.code);
+  } else {
+    condval_39 = (uint8_t)4;
+  }
+  uint8_t condval_40;
+  if (!_norm_residual_out_is_null) {
+    condval_40 = (((DLTensor*)residual_out_handle)[0].dtype.bits);
+  } else {
+    condval_40 = (uint8_t)16;
+  }
+  uint16_t condval_41;
+  if (!_norm_residual_out_is_null) {
+    condval_41 = (((DLTensor*)residual_out_handle)[0].dtype.lanes);
+  } else {
+    condval_41 = (uint16_t)1;
+  }
+  if (!((_norm_residual_out_is_null || (((condval_39 == (uint8_t)4) && (condval_40 == (uint8_t)16)) && (condval_41 == (uint16_t)1))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  int32_t condval_42;
+  if (!_norm_residual_out_is_null) {
+    condval_42 = ((int32_t)((int64_t*)_norm_residual_out_shape)[0]);
+  } else {
+    condval_42 = 0;
+  }
+  if (!((_norm_residual_out_is_null || (((int32_t)((int64_t*)_norm_x_shape)[0]) == condval_42)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out shape[0] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_43;
+  if (!_norm_residual_out_is_null) {
+    condval_43 = ((int32_t)((int64_t*)_norm_residual_out_shape)[1]);
+  } else {
+    condval_43 = 0;
+  }
+  if (!((_norm_residual_out_is_null || (((int32_t)((int64_t*)_norm_x_shape)[1]) == condval_43)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out shape[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_44;
+  if (!_norm_residual_out_is_null) {
+    condval_44 = ((int32_t)((int64_t*)_norm_residual_out_shape)[2]);
+  } else {
+    condval_44 = 0;
+  }
+  if (!((_norm_residual_out_is_null || (condval_44 == 1280)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out shape[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_45;
+  if ((_norm_residual_out_strides == NULL)) {
+    condval_45 = 1;
+  } else {
+    condval_45 = ((int32_t)((int64_t*)_norm_residual_out_strides)[2]);
+  }
+  if (!((_norm_residual_out_is_null || (condval_45 == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out strides[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_46;
+  if ((_norm_residual_out_strides == NULL)) {
+    condval_46 = 1;
+  } else {
+    condval_46 = ((int32_t)((int64_t*)_norm_residual_out_strides)[1]);
+  }
+  if (!(((_norm_residual_out_is_null || (condval_46 == 1280)) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  uint64_t condval_47;
+  if (!_norm_residual_out_is_null) {
+    condval_47 = (((DLTensor*)residual_out_handle)[0].byte_offset);
+  } else {
+    condval_47 = (uint64_t)0;
+  }
+  if (!((_norm_residual_out_is_null || ((uint64_t)0 == condval_47)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out byte_offset violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_48;
+  if (!_norm_residual_out_is_null) {
+    condval_48 = (((DLTensor*)residual_out_handle)[0].device.device_id);
+  } else {
+    condval_48 = 0;
+  }
+  if (!((_norm_residual_out_is_null || (condval_48 == (((DLTensor*)x_handle)[0].device.device_id))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out device_id violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_49;
+  if (!_norm_residual_out_is_null) {
+    condval_49 = (((DLTensor*)residual_out_handle)[0].device.device_type);
+  } else {
+    condval_49 = 0;
+  }
+  if (!((_norm_residual_out_is_null || (condval_49 == 2)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out device_type mismatch, expected cuda");
+    return -1;
+  }
+  if (!((((_norm_residual_out_is_null || (batch == 0)) || (seqlen == 0)) || !(residual_out == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input residual_out data pointer is NULL");
+    return -1;
+  }
+  uint8_t condval_50;
+  if (!_norm_sf_is_null) {
+    condval_50 = (((DLTensor*)sf_handle)[0].dtype.code);
+  } else {
+    condval_50 = (uint8_t)4;
+  }
+  uint8_t condval_51;
+  if (!_norm_sf_is_null) {
+    condval_51 = (((DLTensor*)sf_handle)[0].dtype.bits);
+  } else {
+    condval_51 = (uint8_t)16;
+  }
+  uint16_t condval_52;
+  if (!_norm_sf_is_null) {
+    condval_52 = (((DLTensor*)sf_handle)[0].dtype.lanes);
+  } else {
+    condval_52 = (uint16_t)1;
+  }
+  if (!((_norm_sf_is_null || (((condval_50 == (uint8_t)4) && (condval_51 == (uint8_t)16)) && (condval_52 == (uint16_t)1))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  int32_t condval_53;
+  if (!_norm_sf_is_null) {
+    condval_53 = ((int32_t)((int64_t*)_norm_sf_shape)[0]);
+  } else {
+    condval_53 = 0;
+  }
+  if (!((_norm_sf_is_null || (((int32_t)((int64_t*)_norm_x_shape)[0]) == condval_53)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf shape[0] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_54;
+  if (!_norm_sf_is_null) {
+    condval_54 = ((int32_t)((int64_t*)_norm_sf_shape)[1]);
+  } else {
+    condval_54 = 0;
+  }
+  if (!((_norm_sf_is_null || (((int32_t)((int64_t*)_norm_x_shape)[1]) == condval_54)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf shape[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_55;
+  if (!_norm_sf_is_null) {
+    condval_55 = ((int32_t)((int64_t*)_norm_sf_shape)[2]);
+  } else {
+    condval_55 = 0;
+  }
+  if (!((_norm_sf_is_null || (condval_55 == 1280)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf shape[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_56;
+  if ((_norm_sf_strides == NULL)) {
+    condval_56 = 1;
+  } else {
+    condval_56 = ((int32_t)((int64_t*)_norm_sf_strides)[2]);
+  }
+  if (!((_norm_sf_is_null || (condval_56 == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf strides[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_57;
+  if ((_norm_sf_strides == NULL)) {
+    condval_57 = 1;
+  } else {
+    condval_57 = ((int32_t)((int64_t*)_norm_sf_strides)[1]);
+  }
+  if (!(((_norm_sf_is_null || (condval_57 == 1280)) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_58;
+  if ((_norm_x_strides == NULL)) {
+    condval_58 = 1;
+  } else {
+    condval_58 = ((int32_t)((int64_t*)_norm_x_strides)[0]);
+  }
+  int32_t condval_59;
+  if ((_norm_sf_strides == NULL)) {
+    condval_59 = 1;
+  } else {
+    condval_59 = ((int32_t)((int64_t*)_norm_sf_strides)[0]);
+  }
+  int32_t condval_60;
+  if ((_norm_x_strides == NULL)) {
+    condval_60 = 1;
+  } else {
+    condval_60 = ((int32_t)((int64_t*)_norm_x_strides)[0]);
+  }
+  if (!((((_norm_sf_is_null || (condval_58 == condval_59)) || (condval_60 == 0)) || (batch == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf strides[0] violates packed ABI constraint");
+    return -1;
+  }
+  uint64_t condval_61;
+  if (!_norm_sf_is_null) {
+    condval_61 = (((DLTensor*)sf_handle)[0].byte_offset);
+  } else {
+    condval_61 = (uint64_t)0;
+  }
+  if (!((_norm_sf_is_null || ((uint64_t)0 == condval_61)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf byte_offset violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_62;
+  if (!_norm_sf_is_null) {
+    condval_62 = (((DLTensor*)sf_handle)[0].device.device_id);
+  } else {
+    condval_62 = 0;
+  }
+  if (!((_norm_sf_is_null || (condval_62 == (((DLTensor*)x_handle)[0].device.device_id))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf device_id violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_63;
+  if (!_norm_sf_is_null) {
+    condval_63 = (((DLTensor*)sf_handle)[0].device.device_type);
+  } else {
+    condval_63 = 0;
+  }
+  if (!((_norm_sf_is_null || (condval_63 == 2)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf device_type mismatch, expected cuda");
+    return -1;
+  }
+  if (!((((_norm_sf_is_null || (batch == 0)) || (seqlen == 0)) || !(sf == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input sf data pointer is NULL");
+    return -1;
+  }
+  uint8_t condval_64;
+  if (!_norm_shared_sf_is_null) {
+    condval_64 = (((DLTensor*)shared_sf_handle)[0].dtype.code);
+  } else {
+    condval_64 = (uint8_t)4;
+  }
+  uint8_t condval_65;
+  if (!_norm_shared_sf_is_null) {
+    condval_65 = (((DLTensor*)shared_sf_handle)[0].dtype.bits);
+  } else {
+    condval_65 = (uint8_t)16;
+  }
+  uint16_t condval_66;
+  if (!_norm_shared_sf_is_null) {
+    condval_66 = (((DLTensor*)shared_sf_handle)[0].dtype.lanes);
+  } else {
+    condval_66 = (uint16_t)1;
+  }
+  if (!((_norm_shared_sf_is_null || (((condval_64 == (uint8_t)4) && (condval_65 == (uint8_t)16)) && (condval_66 == (uint16_t)1))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  int32_t condval_67;
+  if (!_norm_shared_sf_is_null) {
+    condval_67 = ((int32_t)((int64_t*)_norm_shared_sf_shape)[0]);
+  } else {
+    condval_67 = 0;
+  }
+  if (!((_norm_shared_sf_is_null || (((int32_t)((int64_t*)_norm_x_shape)[0]) == condval_67)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf shape[0] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_68;
+  if (!_norm_shared_sf_is_null) {
+    condval_68 = ((int32_t)((int64_t*)_norm_shared_sf_shape)[1]);
+  } else {
+    condval_68 = 0;
+  }
+  if (!((_norm_shared_sf_is_null || (((int32_t)((int64_t*)_norm_x_shape)[1]) == condval_68)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf shape[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_69;
+  if (!_norm_shared_sf_is_null) {
+    condval_69 = ((int32_t)((int64_t*)_norm_shared_sf_shape)[2]);
+  } else {
+    condval_69 = 0;
+  }
+  if (!((_norm_shared_sf_is_null || (condval_69 == 1280)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf shape[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_70;
+  if ((_norm_shared_sf_strides == NULL)) {
+    condval_70 = 1;
+  } else {
+    condval_70 = ((int32_t)((int64_t*)_norm_shared_sf_strides)[2]);
+  }
+  if (!((_norm_shared_sf_is_null || (condval_70 == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf strides[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_71;
+  if ((_norm_shared_sf_strides == NULL)) {
+    condval_71 = 1;
+  } else {
+    condval_71 = ((int32_t)((int64_t*)_norm_shared_sf_strides)[1]);
+  }
+  if (!(((_norm_shared_sf_is_null || (condval_71 == 1280)) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_72;
+  if ((_norm_x_strides == NULL)) {
+    condval_72 = 1;
+  } else {
+    condval_72 = ((int32_t)((int64_t*)_norm_x_strides)[0]);
+  }
+  int32_t condval_73;
+  if ((_norm_shared_sf_strides == NULL)) {
+    condval_73 = 1;
+  } else {
+    condval_73 = ((int32_t)((int64_t*)_norm_shared_sf_strides)[0]);
+  }
+  int32_t condval_74;
+  if ((_norm_x_strides == NULL)) {
+    condval_74 = 1;
+  } else {
+    condval_74 = ((int32_t)((int64_t*)_norm_x_strides)[0]);
+  }
+  if (!((((_norm_shared_sf_is_null || (condval_72 == condval_73)) || (condval_74 == 0)) || (batch == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf strides[0] violates packed ABI constraint");
+    return -1;
+  }
+  uint64_t condval_75;
+  if (!_norm_shared_sf_is_null) {
+    condval_75 = (((DLTensor*)shared_sf_handle)[0].byte_offset);
+  } else {
+    condval_75 = (uint64_t)0;
+  }
+  if (!((_norm_shared_sf_is_null || ((uint64_t)0 == condval_75)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf byte_offset violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_76;
+  if (!_norm_shared_sf_is_null) {
+    condval_76 = (((DLTensor*)shared_sf_handle)[0].device.device_id);
+  } else {
+    condval_76 = 0;
+  }
+  if (!((_norm_shared_sf_is_null || (condval_76 == (((DLTensor*)x_handle)[0].device.device_id))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf device_id violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_77;
+  if (!_norm_shared_sf_is_null) {
+    condval_77 = (((DLTensor*)shared_sf_handle)[0].device.device_type);
+  } else {
+    condval_77 = 0;
+  }
+  if (!((_norm_shared_sf_is_null || (condval_77 == 2)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf device_type mismatch, expected cuda");
+    return -1;
+  }
+  if (!((((_norm_shared_sf_is_null || (batch == 0)) || (seqlen == 0)) || !(shared_sf == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input shared_sf data pointer is NULL");
+    return -1;
+  }
+  uint8_t condval_78;
+  if (!_norm_y_origin_is_null) {
+    condval_78 = (((DLTensor*)y_origin_handle)[0].dtype.code);
+  } else {
+    condval_78 = (uint8_t)4;
+  }
+  uint8_t condval_79;
+  if (!_norm_y_origin_is_null) {
+    condval_79 = (((DLTensor*)y_origin_handle)[0].dtype.bits);
+  } else {
+    condval_79 = (uint8_t)16;
+  }
+  uint16_t condval_80;
+  if (!_norm_y_origin_is_null) {
+    condval_80 = (((DLTensor*)y_origin_handle)[0].dtype.lanes);
+  } else {
+    condval_80 = (uint16_t)1;
+  }
+  if (!((_norm_y_origin_is_null || (((condval_78 == (uint8_t)4) && (condval_79 == (uint8_t)16)) && (condval_80 == (uint16_t)1))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin dtype mismatch, expected bfloat16");
+    return -1;
+  }
+  int32_t condval_81;
+  if (!_norm_y_origin_is_null) {
+    condval_81 = ((int32_t)((int64_t*)_norm_y_origin_shape)[0]);
+  } else {
+    condval_81 = 0;
+  }
+  if (!((_norm_y_origin_is_null || (((int32_t)((int64_t*)_norm_x_shape)[0]) == condval_81)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin shape[0] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_82;
+  if (!_norm_y_origin_is_null) {
+    condval_82 = ((int32_t)((int64_t*)_norm_y_origin_shape)[1]);
+  } else {
+    condval_82 = 0;
+  }
+  if (!((_norm_y_origin_is_null || (((int32_t)((int64_t*)_norm_x_shape)[1]) == condval_82)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin shape[1] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_83;
+  if (!_norm_y_origin_is_null) {
+    condval_83 = ((int32_t)((int64_t*)_norm_y_origin_shape)[2]);
+  } else {
+    condval_83 = 0;
+  }
+  if (!((_norm_y_origin_is_null || (condval_83 == 1280)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin shape[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_84;
+  if ((_norm_y_origin_strides == NULL)) {
+    condval_84 = 1;
+  } else {
+    condval_84 = ((int32_t)((int64_t*)_norm_y_origin_strides)[2]);
+  }
+  if (!((_norm_y_origin_is_null || (condval_84 == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin strides[2] violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_85;
+  if ((_norm_y_origin_strides == NULL)) {
+    condval_85 = 1;
+  } else {
+    condval_85 = ((int32_t)((int64_t*)_norm_y_origin_strides)[1]);
+  }
+  if (!(((_norm_y_origin_is_null || (condval_85 == 1280)) || (seqlen == 1)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin strides[1] violates packed ABI constraint");
+    return -1;
+  }
+  uint64_t condval_86;
+  if (!_norm_y_origin_is_null) {
+    condval_86 = (((DLTensor*)y_origin_handle)[0].byte_offset);
+  } else {
+    condval_86 = (uint64_t)0;
+  }
+  if (!((_norm_y_origin_is_null || ((uint64_t)0 == condval_86)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin byte_offset violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_87;
+  if (!_norm_y_origin_is_null) {
+    condval_87 = (((DLTensor*)y_origin_handle)[0].device.device_id);
+  } else {
+    condval_87 = 0;
+  }
+  if (!((_norm_y_origin_is_null || (condval_87 == (((DLTensor*)x_handle)[0].device.device_id))))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin device_id violates packed ABI constraint");
+    return -1;
+  }
+  int32_t condval_88;
+  if (!_norm_y_origin_is_null) {
+    condval_88 = (((DLTensor*)y_origin_handle)[0].device.device_type);
+  } else {
+    condval_88 = 0;
+  }
+  if (!((_norm_y_origin_is_null || (condval_88 == 2)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin device_type mismatch, expected cuda");
+    return -1;
+  }
+  if (!((((_norm_y_origin_is_null || (batch == 0)) || (seqlen == 0)) || !(y_origin == NULL)))) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "kernel _norm input y_origin data pointer is NULL");
+    return -1;
+  }
+  (((TVMFFIAny*)stack_ffi_any)[0].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[0].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[0].v_int64) = ((int64_t)2);
+  (((TVMFFIAny*)stack_ffi_any)[1].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[1].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[1].v_int64) = ((int64_t)dev_id);
+  (((TVMFFIAny*)stack_ffi_any)[2].type_index) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[2].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[2].v_int64) = (int64_t)0;
+  if (__tvm_set_device_packed == NULL) {
+    if (TVMBackendGetFuncFromEnv(__tvm_ffi__library_ctx, "__tvm_set_device", &__tvm_set_device_packed) != 0) {
+      return -1;
+    }
+  }
+  TVMFFIAny result_1;
+  result_1.type_index = kTVMFFINone;
+  result_1.zero_padding = 0;
+  result_1.v_int64 = 0;
+  if (TVMFFIFunctionCall(__tvm_set_device_packed, (TVMFFIAny*) stack_ffi_any, 2, &result_1) != 0) {
+    return -1;
+  }
+  if (!(((x_stride_b % 8) == 0))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "Assume: x_stride_b % 8 == 0", (long long)((x_stride_b % 8)), (long long)(0));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Assume: T.bool(True)");
+    return -1;
+  }
+  if (!(((y_stride_b % 8) == 0))) {
+    char __tvm_assert_msg_buf[512];
+    snprintf(__tvm_assert_msg_buf, 512, "%s; expected: %lld, got: %lld", "Assume: y_stride_b % 8 == 0", (long long)((y_stride_b % 8)), (long long)(0));
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", __tvm_assert_msg_buf);
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Assume: T.bool(True)");
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Assume: T.bool(True)");
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Assume: T.bool(True)");
+    return -1;
+  }
+  if (!((bool)1)) {
+    TVMFFIErrorSetRaisedFromCStr("RuntimeError", "Assume: T.bool(True)");
+    return -1;
+  }
+  if (w == NULL) {
+    (((TVMFFIAny*)stack_ffi_any)[0].type_index) = 0;
+  } else {
+    (((TVMFFIAny*)stack_ffi_any)[0].type_index) = 4;
+  }
+  (((TVMFFIAny*)stack_ffi_any)[0].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[0].v_int64) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[0].v_ptr) = w;
+  if (x == NULL) {
+    (((TVMFFIAny*)stack_ffi_any)[1].type_index) = 0;
+  } else {
+    (((TVMFFIAny*)stack_ffi_any)[1].type_index) = 4;
+  }
+  (((TVMFFIAny*)stack_ffi_any)[1].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[1].v_int64) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[1].v_ptr) = x;
+  if (y == NULL) {
+    (((TVMFFIAny*)stack_ffi_any)[2].type_index) = 0;
+  } else {
+    (((TVMFFIAny*)stack_ffi_any)[2].type_index) = 4;
+  }
+  (((TVMFFIAny*)stack_ffi_any)[2].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[2].v_int64) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[2].v_ptr) = y;
+  (((TVMFFIAny*)stack_ffi_any)[3].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[3].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[3].v_int64) = ((int64_t)batch);
+  (((TVMFFIAny*)stack_ffi_any)[4].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[4].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[4].v_int64) = ((int64_t)seqlen);
+  (((TVMFFIAny*)stack_ffi_any)[5].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[5].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[5].v_int64) = ((int64_t)x_stride_b);
+  (((TVMFFIAny*)stack_ffi_any)[6].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[6].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[6].v_int64) = ((int64_t)y_stride_b);
+  (((TVMFFIAny*)stack_ffi_any)[7].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[7].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[7].v_int64) = ((int64_t)seqlen);
+  (((TVMFFIAny*)stack_ffi_any)[8].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[8].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[8].v_int64) = ((int64_t)32);
+  (((TVMFFIAny*)stack_ffi_any)[9].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[9].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[9].v_int64) = ((int64_t)1);
+  (((TVMFFIAny*)stack_ffi_any)[10].type_index) = 1;
+  (((TVMFFIAny*)stack_ffi_any)[10].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[10].v_int64) = ((int64_t)1);
+  (((TVMFFIAny*)stack_ffi_any)[11].type_index) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[11].zero_padding) = 0;
+  (((TVMFFIAny*)stack_ffi_any)[11].v_int64) = (int64_t)0;
+  if (_norm_kernel_packed == NULL) {
+    if (TVMBackendGetFuncFromEnv(__tvm_ffi__library_ctx, "_norm_kernel", &_norm_kernel_packed) != 0) {
+      return -1;
+    }
+  }
+  TVMFFIAny result_2;
+  result_2.type_index = kTVMFFINone;
+  result_2.zero_padding = 0;
+  result_2.v_int64 = 0;
+  if (TVMFFIFunctionCall(_norm_kernel_packed, (TVMFFIAny*) stack_ffi_any, 11, &result_2) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+// CodegenC: NOTE: Auto-generated entry function
+#ifdef __cplusplus
+extern "C"
+#endif
+int32_t __tvm_ffi_main(void* self, void* args,int num_args, void* result) {
+  return __tvm_ffi__norm(self, args, num_args, result);
+}

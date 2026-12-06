@@ -1,0 +1,145 @@
+{
+ "entry": "compute_seqlens_k_zos_tl",
+ "module": "compute_seqlens_k_zos.py",
+ "variant": "nextn1",
+ "factory_args": {
+  "nextn": 1
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n_prev_seq",
+  "n_seq"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_compute_seqlens_k_zos_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_compute_seqlens_k_zos_kernel",
+   "params_cu_order": [
+    {
+     "name": "prev_num_accepted_tokens",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* prev_num_accepted_tokens",
+     "written_in_body": false
+    },
+    {
+     "name": "remap",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* remap",
+     "written_in_body": false
+    },
+    {
+     "name": "seqlens_k",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* seqlens_k",
+     "written_in_body": true
+    },
+    {
+     "name": "seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "n_prev_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_prev_seq",
+     "written_in_body": false
+    },
+    {
+     "name": "n_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_seq",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n_seq + 127) >> 7",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "prev_num_accepted_tokens",
+    "remap",
+    "seqlens_k",
+    "seqlens_q",
+    "n_prev_seq",
+    "n_seq",
+    "n_seq + 127) >> 7",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n_seq + 127) >> 7",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 1860,
+  "cu_lines": 35,
+  "sha256_cu": "f9451b16aa4f1a4b3de47ceda7bdbe8a6b7f2f2f81bfbe46f7ab9c590c24f28e",
+  "sha256_host": "2c99aa9659d485a363c101a1b128012da09c2d0512e8e12949829f7b8f2dbb97"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/compute_seqlens_k_zos_tl/nextn1/kernel.cubin <export-root>/w4a/compute_seqlens_k_zos_tl/nextn1/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6496,
+  "sha256_cubin": "51671ad9f3ab95c78c45bbc463d60dae63dcd75c9f1aa57def952ff794566306",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/compute_seqlens_k_zos_tl/nextn1/kernel.o <export-root>/w4a/compute_seqlens_k_zos_tl/nextn1/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 19624,
+  "sha256_obj": "170b257a7da9f61331c032d52304bca55a7ef75199657b11c3ea8363d0c7d54a",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

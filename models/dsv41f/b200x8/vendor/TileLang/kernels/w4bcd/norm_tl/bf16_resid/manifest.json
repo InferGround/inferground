@@ -1,0 +1,228 @@
+{
+ "entry": "norm_tl",
+ "module": "norm.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.norm",
+ "variant": "bf16_resid",
+ "factory_args": {
+  "d": 4096,
+  "dtype": "bfloat16",
+  "return_dtype": "bfloat16",
+  "reduce_dtype": "float",
+  "has_residual": true,
+  "eps": 1e-06,
+  "out_scale": 1.0,
+  "do_fp8_cast": false,
+  "num_per_channels": 128,
+  "use_tma_aligned_col_major_sf": false,
+  "round_sf": false,
+  "use_packed_ue8m0": false,
+  "return_origin_out": false,
+  "xdim": 3,
+  "shared_sf_block_m": 0,
+  "x_stride_s": 4096,
+  "y_stride_s": 4096,
+  "residual_stride_s": 4096,
+  "residual_out_stride_s": 4096,
+  "y_origin_stride_s": 4096,
+  "sf_stride_s": 0
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [
+  {
+   "symbol": "deepinfer (package root)",
+   "injected_value": "SimpleNamespace(is_npu=False)",
+   "source": "pkg/deepinfer/__init__.py (export-only stand-in)",
+   "reason": "upstream deepinfer/__init__.py imports the whole engine; only cache_common.py reads deepinfer.PLATFORM, and only PLATFORM.is_npu (once, to build SUPPORTED_KV_CACHE_FORMATS).",
+   "codegen_impact": "none on device code; selecting is_npu=False only keeps FP8_FLOAT32_SF_INDEX_KV_FORMAT in the supported list, which is a Python-side list the factories never read."
+  },
+  {
+   "symbol": "tile_kernels (wheel)",
+   "injected_value": "get_num_sms()->148; quant/torch.cast stubs",
+   "source": "pkg/tile_kernels/{__init__,quant,torch}.py",
+   "reason": "the upstream tile_kernels wheel is not installed in the export venv; cache_common.py imports it at module scope for ref helpers only.",
+   "codegen_impact": "none: none of the stubbed symbols is called while building a prim_func (get_num_sms is W4a's candidate_block_max_tl only)."
+  },
+  {
+   "symbol": "package layout",
+   "injected_value": "upstream cuda/*.py copied verbatim under deepinfer/model_executor/layers/tilelang_ops/{common,cache_common}.py",
+   "source": "DeepInfer@774ce244 deepinfer/model_executor/layers/tilelang_ops/",
+   "reason": "the modules use package-relative imports (from ..common, from .quant, from ..cache_common); mirroring the real package path lets them be imported unmodified instead of rewriting imports.",
+   "codegen_impact": "zero source edits: files are byte-identical to upstream."
+  }
+ ],
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "tilelang": "0.1.15",
+ "compile_path": "tilelang.compile(get_tir(...)) fallback",
+ "compile_path_error": "transform_api.RunPass(self, mod)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"python/tvm_ffi/cython/function.pxi\", line 968, in tvm_ffi.core.Function.__call__\n  File \"<unknown>\", line 0, in tvm::transform::Pass::operator()(tvm::IRModule) const\n  File \"<unknown>\", line 0, in tvm::transform::Pass::operator()(tvm::IRModule, tvm::transform::PassContext const&) const\n  File \"<unknown>\", line 0, in tvm::tirx::transform::PrimFuncPassNode::operator()(tvm::IRModule, tvm::transform::PassContext const&) const\n  File \"/project/src/cuda/transform/lower_pdl.cc\", line 44, in static tvm::tirx::PrimFunc tvm::tl::MarkCudaSyncCalls::Substitute(tvm::tirx::PrimFunc, bool)\ntvm.error.InternalError: Check failed: (!mutator.has_trigger_launch_ && !mutator.has_grid_sync_) is false: PDL is not supported\n",
+ "pass_configs": {
+  "tl.disable_data_race_check": true
+ },
+ "out_idx": "None",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_norm_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_norm_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "name": "residual",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "const bfloat16_t* residual"
+    },
+    {
+     "name": "residual_out",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "bfloat16_t* residual_out"
+    },
+    {
+     "name": "w",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "const bfloat16_t* w"
+    },
+    {
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "const bfloat16_t* x"
+    },
+    {
+     "name": "y",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "bfloat16_t* y"
+    },
+    {
+     "name": "batch",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int batch"
+    },
+    {
+     "name": "residual_out_stride_b",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int residual_out_stride_b"
+    },
+    {
+     "name": "residual_stride_b",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int residual_stride_b"
+    },
+    {
+     "name": "seqlen",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int seqlen"
+    },
+    {
+     "name": "x_stride_b",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int x_stride_b"
+    },
+    {
+     "name": "y_stride_b",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int y_stride_b"
+    }
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid": [
+    "batch * seqlen",
+    "1",
+    "1"
+   ],
+   "grid_source": "host.c TVM launch stack, blockIdx-pinned",
+   "grid_confidence": "high",
+   "grid_confidence_rule": "blockIdx-pinned: block.x == __launch_bounds__[0]==128 at host-stack slot 1; grid = slots before it; block.y/z + smem after",
+   "n_grid_dims": 1,
+   "host_c_authoritative": {
+    "raw_launch_stack": [
+     "residual",
+     "residual_out",
+     "w",
+     "x",
+     "y",
+     "batch",
+     "residual_out_stride_b",
+     "residual_stride_b",
+     "seqlen",
+     "x_stride_b",
+     "y_stride_b",
+     "batch * seqlen",
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "num_args": 16,
+    "pre_block_slice": [
+     "batch * seqlen",
+     "128"
+    ],
+    "grid": [
+     "batch * seqlen"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "note": "reverse-solved from host.c; use this if grid_confidence != high"
+   },
+   "dyn_smem": "0",
+   "pdl": true,
+   "pdl_trigger": true,
+   "block_idx_used": [
+    "x"
+   ],
+   "host_launch_raw": [
+    "residual",
+    "residual_out",
+    "w",
+    "x",
+    "y",
+    "batch",
+    "residual_out_stride_b",
+    "residual_stride_b",
+    "seqlen",
+    "x_stride_b",
+    "y_stride_b",
+    "batch * seqlen",
+    "128",
+    "1",
+    "1",
+    "512",
+    "0"
+   ]
+  }
+ ],
+ "dynamic_symbols": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 8617,
+  "cu_lines": 147,
+  "sha256_cu": "61b9e57998809916f61b97549fd9ef528aa1fb954a68ce185a7257f33e11318e",
+  "sha256_host": "616ec0bb10086cabd5bede06457bd1adc29a430ec2f2e27419500e6869ba9cf1"
+ }
+}

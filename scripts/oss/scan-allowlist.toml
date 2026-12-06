@@ -1,0 +1,383 @@
+# Exceptions for scripts/oss/scan-snapshot.py. This file ships with the public
+# tree and is used both by the release export and by CI on the public repository.
+#
+# Every entry needs:
+#   rule    one of: secret, home-path, ip-address, cjk-code, cjk-text,
+#           binary-large, binary-prebuilt, license-meta, dangling-include,
+#           unsupported-format, doc-ref, section-ref, section-wide, decision-ref, ruling-bare, contract-ref,
+#           work-item, commit-ref, job-id (or a private
+#           rule name)
+#   path    a path glob (same dialect as scripts/oss/snapshot-manifest.toml)
+#   reason  why the hit is acceptable for publication
+# and may narrow the match with:
+#   match   a regex the matched text must contain
+#
+# Keep entries narrow (one file, one value). Unused entries are reported.
+
+# oss-format: parity fixtures generated from SGLang 0.5.22; their CJK text is test input
+# (Chinese prompts, CJK punctuation, fullwidth DSML markers), not prose.
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/glm_tool_grammar.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/grammar_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/grammar_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/grammar_glm.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/tool_constraints_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/tool_constraints_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-grammar/tests/parity/fixtures/tool_constraints_glm.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_glm.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/parsers_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/parsers_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/parsers_glm.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/tokenize_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/tokenize_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/tokenize_glm.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth DSML markers) and the outputs SGLang 0.5.22 renders for it"
+
+# DeepSeek-V4.1-Flash vendored upstream READMEs (oss-release, 11-21): the Chinese paragraphs are the
+# upstream projects' own text at the pinned commit; vendored files stay byte-identical to upstream.
+
+[[allow]]
+rule = "cjk-text"
+path = "models/dsv41f/b200x8/vendor/DeepSelect/README.md"
+reason = "upstream deepseek-ai/DeepSelect README at the pinned commit; its Chinese summary is upstream text and is kept unmodified"
+
+[[allow]]
+rule = "cjk-text"
+path = "models/dsv41f/b200x8/vendor/FlashMLA/README.md"
+reason = "upstream deepseek-ai/FlashMLA README at the pinned commit; its Chinese release notes are upstream text and are kept unmodified"
+
+# oss-release (11-22): testkit's provenance scrubber test feeds it a made-up home directory.
+
+[[allow]]
+rule = "home-path"
+path = "testkit/tests/test_selftest.py"
+match = "^/home/[u]$"
+reason = "test input of the baseline provenance scrubber: a made-up home directory that the test asserts is replaced by <local>"
+
+# oss-release (11-22, glm53-serve): the K-asset collector's self-test feeds it made-up home paths
+# as positive cases of the host-path check it tests.
+
+[[allow]]
+rule = "home-path"
+path = "models/glm53/b200x8/glm53-serve/tools/test-collect-k-assets.py"
+match = "^/home/(x|user|a)(/|$)"
+reason = "test input of the K-asset collector's host-path check: made-up home directories that the test expects the collector to reject"
+
+# oss-format: parity fixtures generated from the Pro reference SGLang 297e54fd
+# (gen_chat_pro297.py); their CJK text is test input (a Chinese tool parameter description,
+# fullwidth DSML markers), not prose.
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_rf297_deepseek_v4.json"
+reason = "parity fixture: non-English test input (Chinese tool parameter description, fullwidth DSML markers) and the outputs SGLang 297e54fd renders for it"
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_rf297_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese tool parameter description, fullwidth DSML markers) and the outputs SGLang 297e54fd renders for it"
+
+# oss-format: parity fixture generated from the DeepSeek-V4.1-Flash-1017 checkpoint's own encoder
+# (encoding/encoding.py); its CJK text is test input (Chinese prompts and punctuation, fullwidth
+# special-token and DSML markers), not prose.
+
+[[allow]]
+rule = "cjk-text"
+path = "crates/inferground-hf-tokenizer/tests/parity/fixtures/chat_official_deepseek_v41.json"
+reason = "parity fixture: non-English test input (Chinese prompts, CJK punctuation, fullwidth special-token and DSML markers) and the prompts the checkpoint's encoder renders for it"
+
+# oss-testkit (11-28): an English word in a recorded reference output that the host-name rule
+# matches, in this one file only. The match is written so that this file does not hold the word itself.
+
+[[allow]]
+rule = "hostname"
+path = "testkit/baselines/dsv4pro/b200x8/artifacts/sglang/correctness.self_consistency.greedy_outputs.json.gz"
+match = "^jump[e]r$"
+reason = "an English word in a reference model's output (the long-jump athlete of an Olympic simile), not a host name"
+
+# oss-release (11-22): testkit's baseline guard test checks that placeholder home directories pass.
+
+[[allow]]
+rule = "home-path"
+path = "testkit/tests/test_baselines_clean.py"
+match = "^/home/(user|username)$"
+reason = "test input of the baseline guard: the placeholder home directories it must accept"
+
+# commit-ref (report only): commit ids that are data, not references in prose. They identify where
+# an asset or a measurement came from; renaming them would change asset paths and published
+# baselines without making anything clearer. Comments and documents describe changes by content.
+
+[[allow]]
+rule = "commit-ref"
+path = "models/dsv4/b200x8/dsv4pro-serve/launch/r3u.json"
+match = "\\{kernels\\}/dsv4pro/(full-prefill|b32-graph)/[0-9a-f]{40}/"
+reason = "provenance identifier, not a reference the reader is expected to resolve: DeepSeek-V4-Pro kernel asset directories are named by the commit that built them"
+
+[[allow]]
+rule = "commit-ref"
+path = "testkit/baselines/**"
+match = "\"(commit|version)\": \"[0-9a-f]{7,40}\""
+reason = "provenance identifier, not a reference the reader is expected to resolve: the commit and version fields of a published baseline record the build it was measured on"
+
+[[allow]]
+rule = "doc-ref"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "section-ref"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "section-wide"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "section-wide"
+path = "scripts/oss/section-public.toml"
+reason = "the rule's list of public documents, which quotes the citations it lets through"
+
+[[allow]]
+rule = "doc-ref"
+path = "scripts/oss/scan-allowlist.toml"
+reason = "this file's match patterns quote the upstream text they let through"
+
+# Upstream text in vendored trees (oss-release, 11-23). doc-ref and section-ref scan vendor/ like
+# every other tree, because InferGround's own patch notes live there too; only files and lines that
+# are upstream's verbatim text are listed, by exact path.
+
+[[allow]]
+rule = "doc-ref"
+path = "models/dsv41f/b200x8/vendor/DeepSelect/README.md"
+match = "\\(docs/DeepSelect-deep-dive"
+reason = "upstream deepseek-ai/DeepSelect README at the pinned commit; the links point into the upstream repository's docs"
+
+[[allow]]
+rule = "doc-ref"
+path = "models/dsv41f/b200x8/vendor/FlashMLA/README.md"
+match = "\\(docs/20[0-9]{6}-"
+reason = "upstream deepseek-ai/FlashMLA README at the pinned commit; the links point into the upstream repository's docs"
+
+[[allow]]
+rule = "section-ref"
+path = "crates/inferground-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
+rule = "section-wide"
+path = "crates/inferground-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
+rule = "doc-ref"
+path = "models/dsv4/b200x8/ig-kernels/cuda/fmha-kernels/third_party/nlohmann/json.hpp"
+match = "file docs/README\\.md"
+reason = "upstream nlohmann/json header; its licence banner points at upstream's own docs/README.md"
+
+# DeepSeek-V4-Pro: the vendored FlashInfer tree's build provenance names the jobs that selected its
+# kernels. Both files are pinned by sha256 in the tree's MANIFEST.sha256 / MANIFEST.tsv (asset group
+# dsv4pro/vendor), so editing them would re-pin an asset that was tested on the GPU.
+
+[[allow]]
+rule = "job-id"
+path = "models/dsv4/b200x8/ig-kernels/vendor/flashinfer/0.6.16.post3/100a/VENDOR.md"
+match = '^20\d{6}-\d{6}-\d{4}'
+reason = "vendored asset provenance, pinned by MANIFEST, changing it would re-pin a tested asset"
+
+[[allow]]
+rule = "job-id"
+path = "models/dsv4/b200x8/ig-kernels/vendor/flashinfer/0.6.16.post3/100a/build/BUILDINFO.json"
+match = '^20\d{6}-\d{6}-\d{4}'
+reason = "vendored asset provenance, pinned by MANIFEST, changing it would re-pin a tested asset"
+
+# The rules decision-ref (blocking, with --decision-ref), contract-ref and work-item (report
+# only): the scanner's own patterns and fixtures, and work-item ids that are part of a feature
+# marker or a test string, at their exact place.
+
+[[allow]]
+rule = "decision-ref"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "contract-ref"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "work-item"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+[[allow]]
+rule = "work-item"
+path = "models/glm53/b200x8/glm53-engine/src/p5d2_ladder.rs"
+match = "logits_deferred=P6-W5"
+reason = "the ladder's logits_deferred marker: a machine-checked status string, not a reference"
+
+[[allow]]
+rule = "work-item"
+path = "models/glm53/b200x8/glm53-engine/tests/p5d2_forward.rs"
+match = "logits_deferred=P6-W5"
+reason = "the test that checks the ladder's logits_deferred marker"
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-engine/src/p5d2_ladder.rs"
+match = "logits_deferred=P6-W5"
+reason = "the ladder's logits_deferred marker: a machine-checked status string, not a reference"
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-engine/tests/p5d2_forward.rs"
+match = "logits_deferred=P6-W5"
+reason = "the test that checks the ladder's logits_deferred marker"
+
+[[allow]]
+rule = "work-item"
+path = "scripts/oss/scan-allowlist.toml"
+match = "logits_deferred=P6-W5"
+reason = "this file's match patterns quote the marker they let through"
+
+[[allow]]
+rule = "ruling-bare"
+path = "scripts/oss/scan-snapshot.py"
+reason = "the scanner's own patterns and self-test fixtures, which are written to match"
+
+# Hy4's kept work-item positions (its hand-in of 11-29): the ladder's functional marker and the
+# tests that check it, and a fixture header the tests read.
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-engine/src/p5d2_ladder.rs"
+match = 'LOGITS_DEFERRED_WORK_ITEM: &str = "P6-W5";'
+reason = "the ladder's logits_deferred marker value itself, a machine-checked status string"
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-engine/src/p5d2_ladder.rs"
+match = "logits_deferred=P6-W4 "
+reason = "a test input with the wrong marker value, which the ladder's check must refuse"
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-engine/src/p5d2_ladder.rs"
+match = 'contains\("must be `P6-W5`"\)'
+reason = "a test matching the refusal text, which names the marker value"
+
+[[allow]]
+rule = "work-item"
+path = "models/hy4/b200x8/hy4-kernels/tests/fixtures/p6w1_dtype_contract.txt"
+match = '^P6-W1: # P6-W1 S1 -- the G-P6-1\.3 dtype contract, per \(leg, layer\)\.$'
+reason = "the header line of a test fixture that tests/p6w1_act_quant.rs reads"
+
+# oss-testkit (12-02): Hy4's recorded reference outputs (SGLang and vLLM) answer a prompt about CI
+# secrets with a table whose example cell is a key header cut off by an ellipsis; no key follows it.
+
+[[allow]]
+rule = "secret"
+path = "testkit/baselines/hy4/b200x8/artifacts/sglang/correctness.self_consistency.greedy_outputs.json.gz"
+match = '\| `SSH_KEY` \| \*\*File\*\* \| `-{5}BEGIN OPENSSH PRIVATE KEY-{5}\\u2026` \|'
+reason = "an example cell in a reference model's answer: a key header followed by an ellipsis, no key material"
+
+[[allow]]
+rule = "secret"
+path = "testkit/baselines/hy4/b200x8/artifacts/vllm/correctness.self_consistency.greedy_outputs.json.gz"
+match = '\| `SSH_KEY` \| \*\*File\*\* \| `-{5}BEGIN OPENSSH PRIVATE KEY-{5}\\u2026` \|'
+reason = "an example cell in a reference model's answer: a key header followed by an ellipsis, no key material"
+
+# oss-testkit (12-02): Hy4's recorded raw-path outputs continue a prompt about a project layout and
+# name docs/ folders of that answer's own project.
+
+[[allow]]
+rule = "doc-ref"
+path = "testkit/baselines/hy4/b200x8/artifacts/sglang/correctness.greedy_raw.greedy_raw_outputs.json.gz"
+match = '^docs/(architecture|settings):'
+reason = "folders of a project a reference model's output describes, not documents of this repository"
+
+[[allow]]
+rule = "doc-ref"
+path = "testkit/baselines/hy4/b200x8/artifacts/vllm/correctness.greedy_raw.greedy_raw_outputs.json.gz"
+match = '^docs/(architecture|schema|issues):'
+reason = "folders of a project a reference model's output describes, not documents of this repository"
+
+# The project introduction in Simplified Chinese, and the language switch that links to it.
+
+[[allow]]
+rule = "cjk-text"
+path = "README.zh-CN.md"
+reason = "the Simplified Chinese edition of the README, linked from README.md"
+
+[[allow]]
+rule = "cjk-text"
+path = "README.md"
+match = '\u7b80\u4f53\u4e2d\u6587'
+reason = "the language switch at the top of README.md names the Chinese edition in Chinese"

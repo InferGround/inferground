@@ -1,0 +1,27 @@
+{
+ "_comment": "DeepInfer 774ce244 on 8 GPUs: DP8 EP8, DSpark depth 3 with variable-length verify, zero-overhead scheduling, YOCO compact keeping 140 rows, Engram tables in GPU memory read over NVLink (engram_nvlink.py). The depth-3 variant of the DeepInfer rows of PERFORMANCE.md.",
+ "env": {
+  "DEEPINFER_USE_NEXTN_DECODE": 3,
+  "DEEPINFER_ENABLE_MTP_VARLEN": 1,
+  "DEEPINFER_BATCH_INVARIANT": 0,
+  "DEEPINFER_ZERO_OVERHEAD_SCHEDULING": 1,
+  "DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE": "compact",
+  "DEEPINFER_YOCO_PREFILL_KEEP_TOKENS": 140,
+  "DEEPINFER_PREFILL_STORE_EXTRA_STATE": 1,
+  "DEEPINFER_ENGRAM_FORCE_GPU_STORAGE": 1,
+  "DEEPINFER_DECODE_PERF_CACHE_TTL_SEC": 604800,
+  "DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS": 0
+ },
+ "common_env": {
+  "sampler_force_topk": 1024,
+  "override_experts": false,
+  "enable_eplb": false
+ },
+ "llm": {
+  "max_num_seqs": 32,
+  "max_num_batched_tokens": 65536,
+  "max_model_len": 32768,
+  "gpu_memory_utilization": 0.9
+ },
+ "engram_nvlink": true
+}

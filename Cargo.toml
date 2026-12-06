@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/inferground",
+    "crates/inferground-backend",
+    "crates/inferground-hf-tokenizer",
+    "crates/inferground-server",
+    "crates/inferground-grammar",
+    "crates/inferground-cache",
+    "crates/inferground-image",
+    "crates/inferground-image-jpeg",
+    "crates/inferground-image-webp",
+]
+# crates/inferground needs exactly one model-* and one hw-* feature (it is a
+# compile_error otherwise), so a plain `cargo check` / `cargo test` leaves it
+# out; check it with `cargo check -p inferground --features "model-mock,hw-b200x8"`.
+default-members = [
+    "crates/inferground-backend",
+    "crates/inferground-hf-tokenizer",
+    "crates/inferground-server",
+    "crates/inferground-grammar",
+    "crates/inferground-cache",
+    "crates/inferground-image",
+    "crates/inferground-image-jpeg",
+    "crates/inferground-image-webp",
+]
+# Every model directory under models/ is a separate workspace: its kernels crate
+# drives nvcc from build.rs (Linux plus a CUDA toolchain only). Keeping them out of
+# `members` lets a host without nvcc run `cargo check --workspace` and
+# `cargo test --workspace` cleanly; the binary still reaches each model's serve
+# crate through an optional path dependency on the model axis (its `model-*`
+# feature), and each model directory has its own Cargo.lock.
+exclude = [
+    "models/dsv4/b200x8",
+    "models/dsv41f/b200x8",
+    "models/glm53/b200x8",
+    "models/hy4/b200x8",
+]
+
+# Shared package metadata, inherited through `key.workspace = true`. Path
+# dependencies resolve inheritance against the outermost build root.
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+# Canonical release profile. Path dependencies in model
+# sub-workspaces build with the profile of this root workspace, so the
+# inferground binary only matches the official per-model builds if the
+# settings are equal here: thin LTO, one codegen unit.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Correctness / smoke builds only; never for timing.
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "symbols"

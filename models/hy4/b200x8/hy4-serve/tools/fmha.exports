@@ -1,0 +1,7 @@
+# The dynamic symbols libfmha.so must define (nm -D --defined-only; others may exist: the
+# module also exports weak template instances). The engine resolves these before use
+# (hy4-engine r5_native_mla/packed.rs HOST_EXPORTS).
+__tvm_ffi_trtllm_paged_attention_decode
+__tvm_ffi_trtllm_ragged_attention
+FlashInferSetCubinCallback
+FlashInferSetCurrentCubin

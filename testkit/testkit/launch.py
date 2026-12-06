@@ -1,0 +1,524 @@
+"""Server lifecycle: managed launch (testkit owns the process) or external.
+
+Managed launch starts the server in its own session, waits for
+``/health_generate`` to return 200, and shuts it down with SIGTERM (the stop every
+engine must handle: exit 0 and leave no process behind). Shutdown time and exit
+code are recorded; the smoke and stability suites judge them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx
+
+from testkit.guard import descendants
+
+
+# Start-up failure signatures of the engines testkit launches (InferGround, SGLang, vLLM,
+# the DeepInfer front). Always active; --ready-fail-pattern adds to them.
+DEFAULT_FAIL_PATTERN = (r"EngineCore failed to start|Engine core initialization failed|Scheduler hit an exception|"
+                        r"No available memory for the cache blocks|CUDA out of memory|compiler guard failed|"
+                        r"DEEPINFER_RANK_DEAD|flashinfer-cubin version .* does not match|"
+                        r"system\.hpp:39\): pipe != nullptr")  # DeepGEMM JIT blocked by a compile guard
+# Signatures of a server that died while serving (scheduler / engine core crash).
+RUNTIME_FAIL_PATTERN = (DEFAULT_FAIL_PATTERN + r"|crashed with exit code|EngineDeadError|"
+                        r"EngineCore encountered a fatal error|DEEPINFER_RANK_DEAD")
+ERROR_MARK = re.compile(r"ERROR|Traceback|Exception|panicked")
+
+
+def drop_flags(argv: list[str], patterns: list[str]) -> tuple[list[str], list[str]]:
+    """argv without the options whose name matches a pattern (fnmatch, e.g. '--speculative-*'),
+    and the removed tokens. '--flag=value' goes as one token; '--flag value' takes the next token
+    with it unless that one is an option itself."""
+    from fnmatch import fnmatchcase
+
+    out, removed, i = [], [], 0
+    while i < len(argv):
+        a = argv[i]
+        name = a.split("=", 1)[0]
+        if a.startswith("-") and any(fnmatchcase(name, p) for p in patterns):
+            removed.append(a)
+            if "=" not in a and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                removed.append(argv[i + 1])
+                i += 1
+        else:
+            out.append(a)
+        i += 1
+    return out, removed
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@dataclass
+class StopResult:
+    exit_code: int | None
+    seconds: float
+    killed: bool
+
+
+@dataclass
+class ManagedServer:
+    argv_template: list[str]
+    port: int
+    log_dir: Path
+    env: dict = field(default_factory=dict)
+    ready_timeout: float = 3600.0
+    shutdown_timeout: float = 90.0
+    proc: subprocess.Popen | None = None
+    startup_s: float | None = None
+    generation: int = 0
+    extra_args: list[str] = field(default_factory=list)
+    # Option names (fnmatch patterns) taken out of argv_template for the next starts, e.g. a
+    # reference engine started with speculation off by removing its speculative options.
+    drop_args: list[str] = field(default_factory=list)
+    # Regex over the server log that means start-up has failed even if the process lingers
+    # (e.g. an engine core died but the API process is still alive).
+    fail_pattern: str | None = None
+    # Every process the server ever spawns inherits TESTKIT_RUN_ID=<run_id>. Engines that fork
+    # out of the session (vLLM EngineCore) are still found and cleaned up by this marker; nothing
+    # else is ever signalled (never a kill by process-name pattern).
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    # Seconds the reaper (testkit/reaper.py) waits between TERM and KILL.
+    reaper_grace: float = 10.0
+    _reaper: subprocess.Popen | None = field(default=None, init=False, repr=False)
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def pid(self) -> int | None:
+        return self.proc.pid if self.proc else None
+
+    def argv(self) -> list[str]:
+        base = [a.replace("{port}", str(self.port)) for a in self.argv_template]
+        if self.drop_args:
+            base, _ = drop_flags(base, self.drop_args)
+        return base + self.extra_args
+
+    def start(self, extra_args: list[str] | None = None, drop_args: list[str] | None = None) -> float:
+        if extra_args is not None:
+            self.extra_args = list(extra_args)
+        if drop_args is not None:
+            self.drop_args = list(drop_args)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.generation += 1
+        log = open(self.log_dir / f"server.{self.generation}.log", "wb")
+        env = dict(os.environ)
+        env.update(self.env)
+        env["TESTKIT_RUN_ID"] = self.run_id
+        self._arm_reaper()
+        t0 = time.monotonic()
+        self.proc = subprocess.Popen(self.argv(), stdout=log, stderr=subprocess.STDOUT, env=env,
+                                     start_new_session=True)
+        log.close()
+        self._tell_reaper(f"pgid {self.proc.pid}")
+        try:
+            self._wait_ready(t0)
+        except BaseException:
+            # Not ready, or interrupted while waiting (Ctrl-C, SIGTERM): nothing may outlive this.
+            self.kill_group()
+            raise
+        self.startup_s = time.monotonic() - t0
+        return self.startup_s
+
+    def _arm_reaper(self) -> None:
+        """Start the reaper once per run: it stops this run's processes when testkit exits by any
+        means, SIGKILL included (it sees end-of-file on its stdin)."""
+        if self._reaper is not None and self._reaper.poll() is None:
+            return
+        env = {k: v for k, v in os.environ.items() if k != "TESTKIT_RUN_ID"}
+        self._reaper = subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("reaper.py")), self.run_id, str(self.reaper_grace)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, start_new_session=True, text=True)
+
+    def _tell_reaper(self, line: str) -> None:
+        try:
+            self._reaper.stdin.write(line + "\n")
+            self._reaper.stdin.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+
+    def release_reaper(self, timeout: float | None = None) -> None:
+        """End of run: close the reaper's stdin; it stops anything still marked, then exits."""
+        r, self._reaper = self._reaper, None
+        if r is None:
+            return
+        try:
+            r.stdin.close()
+        except OSError:
+            pass
+        try:
+            r.wait(timeout=self.reaper_grace + 20 if timeout is None else timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def log_tail(self, max_bytes: int = 4 << 20) -> str:
+        path = self.log_dir / f"server.{self.generation}.log"
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, path.stat().st_size - max_bytes))
+                return fh.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def log_size(self) -> int:
+        try:
+            return (self.log_dir / f"server.{self.generation}.log").stat().st_size
+        except OSError:
+            return 0
+
+    def log_since(self, offset: int, max_bytes: int = 4 << 20) -> str:
+        path = self.log_dir / f"server.{self.generation}.log"
+        try:
+            with open(path, "rb") as fh:
+                size = path.stat().st_size
+                fh.seek(max(offset, size - max_bytes))
+                return fh.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def failure_excerpt(self, lines: int = 40, runtime: bool = False) -> list[str]:
+        """The log lines around the first failure signature (or the last lines)."""
+        tail = self.log_tail().splitlines()
+        base = RUNTIME_FAIL_PATTERN if runtime else DEFAULT_FAIL_PATTERN
+        pat = re.compile(base + (f"|{self.fail_pattern}" if self.fail_pattern else ""))
+        for i, line in enumerate(tail):
+            if pat.search(line):
+                return [ln[:300] for ln in tail[max(0, i - 10): i + lines - 10]]
+        return [ln[:300] for ln in tail[-lines:]]
+
+    def _log_failure(self) -> str | None:
+        pat = DEFAULT_FAIL_PATTERN + (f"|{self.fail_pattern}" if self.fail_pattern else "")
+        m = re.search(pat, self.log_tail())
+        return m.group(0)[:200] if m else None
+
+    def _wait_ready(self, t0: float) -> None:
+        """Ready = /health_generate 200; servers without it (404) are ready on /health and /v1/models 200."""
+        deadline = t0 + self.ready_timeout
+        log = f"{self.log_dir}/server.{self.generation}.log"
+        seen: dict[int, int] = {}  # descendant pid -> consecutive polls seen
+        with httpx.Client(timeout=30.0) as c:
+            while time.monotonic() < deadline:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"server exited during startup with code {self.proc.returncode}; see {log}")
+                # A long-lived child (an engine core / rank) that vanished while the log reports an
+                # error means start-up failed even though the leader lingers.
+                kids = set(descendants(self.proc.pid))
+                gone = [p for p, n in seen.items() if n >= 3 and p not in kids]
+                seen = {p: seen.get(p, 0) + 1 for p in kids}
+                if gone and ERROR_MARK.search(self.log_tail(256 << 10)[-20000:]):
+                    self.stop(timeout=60)
+                    self.kill_group()
+                    raise RuntimeError(f"server child processes {gone[:4]} exited during start-up with errors "
+                                       f"in the log; see {log}")
+                hit = self._log_failure()
+                if hit:
+                    self.stop(timeout=60)
+                    self.kill_group()
+                    raise RuntimeError(f"start-up failure in server log ({hit!r}); see {log}")
+                try:
+                    r = c.get(f"{self.base_url}/health_generate")
+                    if r.status_code == 200:
+                        return
+                    if r.status_code == 404:
+                        h = c.get(f"{self.base_url}/health")
+                        m = c.get(f"{self.base_url}/v1/models")
+                        if h.status_code == 200 and m.status_code == 200:
+                            return
+                except httpx.HTTPError:
+                    pass
+                time.sleep(2.0)
+        self.stop(timeout=60)
+        self.kill_group()
+        raise TimeoutError(f"server not ready after {self.ready_timeout:.0f}s; see {log}")
+
+    def stop(self, sig: int = signal.SIGTERM, timeout: float | None = None) -> StopResult:
+        if not self.proc or self.proc.poll() is not None:
+            return StopResult(self.proc.returncode if self.proc else None, 0.0, False)
+        timeout = self.shutdown_timeout if timeout is None else timeout
+        t0 = time.monotonic()
+        try:
+            self.proc.send_signal(sig)
+        except ProcessLookupError:
+            pass
+        killed = False
+        try:
+            self.proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            killed = True
+            self.kill_group()
+            self.proc.wait(timeout=60)
+        dt = time.monotonic() - t0
+        # Leftover workers after the front end exited are a shutdown defect.
+        return StopResult(self.proc.returncode, dt, killed)
+
+    def kill_group(self) -> list[dict]:
+        """SIGKILL the session, then clean up every marked process; returns what is left."""
+        if not self.proc:
+            return []
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return self.cleanup()
+
+    def marked(self) -> list[int]:
+        """Live processes carrying this run's TESTKIT_RUN_ID (in or out of the session)."""
+        return marked_pids(self.run_id)
+
+    def cleanup(self, grace: float = 10.0) -> list[dict]:
+        """TERM the session and every marked process, wait ``grace`` s, KILL the rest.
+        Returns the processes still alive afterwards (should be none)."""
+        if self.proc is not None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        pids = self.marked()
+        for p in pids:
+            _signal(p, signal.SIGTERM)
+        t_end = time.monotonic() + grace
+        while pids and time.monotonic() < t_end:
+            time.sleep(0.5)
+            pids = self.marked()
+        for p in pids:
+            _signal(p, signal.SIGKILL)
+        t_end = time.monotonic() + 10.0
+        while pids and time.monotonic() < t_end:
+            time.sleep(0.5)
+            pids = self.marked()
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        return [describe(p) for p in pids]
+
+    def gpu_leftovers(self) -> list[dict]:
+        """Read-only nvidia-smi check: GPU compute processes that belong to this run."""
+        return [dict(describe(pid), gpu_mem_mib=mem) for pid, mem in gpu_compute_pids()
+                if has_marker(pid, self.run_id)]
+
+    def alive(self) -> bool:
+        return bool(self.proc) and self.proc.poll() is None
+
+    def tree(self) -> list[int]:
+        if not self.alive():
+            return []
+        return [self.proc.pid] + descendants(self.proc.pid)
+
+    def orphans(self) -> list[int]:
+        """Processes still in the server's session after the leader exited."""
+        if not self.proc:
+            return []
+        sid = self.proc.pid
+        out = []
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                if os.getsid(int(d)) == sid and int(d) != sid:
+                    out.append(int(d))
+            except OSError:
+                continue
+        return out
+
+
+def _signal(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def has_marker(pid: int, run_id: str) -> bool:
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            env = fh.read()
+    except OSError:
+        return False
+    return (b"\0TESTKIT_RUN_ID=" + run_id.encode() + b"\0") in (b"\0" + env + b"\0")
+
+
+def marked_pids(run_id: str) -> list[int]:
+    me = os.getpid()
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit() and int(d) != me and has_marker(int(d), run_id):
+            try:
+                with open(f"/proc/{d}/stat") as fh:
+                    if fh.read().rsplit(")", 1)[1].split()[0] == "Z":
+                        continue  # a zombie holds no resources; its parent reaps it
+            except OSError:
+                continue
+            out.append(int(d))
+    return sorted(out)
+
+
+def describe(pid: int) -> dict:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmd = fh.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    except OSError:
+        cmd = ""
+    return {"pid": pid, "cmd": cmd[:200]}
+
+
+def gpu_compute_pids() -> list[tuple[int, int]]:
+    import shutil
+
+    if not shutil.which("nvidia-smi"):
+        return []
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for line in out.strip().splitlines():
+        try:
+            pid, mem = (int(float(x.strip())) for x in line.split(","))
+        except ValueError:
+            continue
+        rows.append((pid, mem))
+    return rows
+
+
+def tree_rss_fd(pids: list[int]) -> tuple[float | None, int | None]:
+    """(sum RSS MiB, sum open fds) over a process tree."""
+    if not pids:
+        return None, None
+    rss = 0.0
+    fds = 0
+    for p in pids:
+        try:
+            with open(f"/proc/{p}/status") as fh:
+                for line in fh:
+                    if line.startswith("VmRSS:"):
+                        rss += int(line.split()[1]) / 1024.0
+                        break
+            fds += len(os.listdir(f"/proc/{p}/fd"))
+        except OSError:
+            continue
+    return rss, fds
+
+
+_BARE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _toml_key(k: str) -> str:
+    return k if _BARE.match(k) else '"' + k.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    raise ValueError(f"unsupported TOML value {v!r}")
+
+
+def toml_dumps(table: dict, prefix: tuple = ()) -> str:
+    """Minimal TOML writer: scalars and arrays, nested tables as [a.b] sections."""
+    lines = [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in table.items() if not isinstance(v, dict)]
+    out = "\n".join(lines) + ("\n" if lines else "")
+    for k, v in table.items():
+        if isinstance(v, dict):
+            path = prefix + (k,)
+            body = toml_dumps(v, path)
+            scalars = any(not isinstance(x, dict) for x in v.values())
+            head = f"\n[{'.'.join(_toml_key(p) for p in path)}]\n" if scalars or not v else ""
+            out += head + body
+    return out
+
+
+def deep_merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for k, v in extra.items():
+        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def split_config_arg(argv: list[str]) -> tuple[list[str], str | None]:
+    """Remove a single `--config X` / `--config=X` from serve arguments; return (rest, X)."""
+    rest, cfg, skip = [], None, False
+    for i, a in enumerate(argv):
+        if skip:
+            skip = False
+            continue
+        if a == "--config" and i + 1 < len(argv):
+            if cfg is not None:
+                raise ValueError("serve arguments carry --config twice; serve accepts one config file")
+            cfg, skip = argv[i + 1], True
+        elif a.startswith("--config="):
+            if cfg is not None:
+                raise ValueError("serve arguments carry --config twice; serve accepts one config file")
+            cfg = a.split("=", 1)[1]
+        else:
+            rest.append(a)
+    return rest, cfg
+
+
+def merged_serve_config(table: dict, serve_args: list[str], path: Path) -> list[str]:
+    """`serve` accepts exactly one --config file. Fold the profile's [serve.config] table into the
+    config file the serve arguments already pass (if any) and return arguments with one --config."""
+    from testkit import tomlcompat
+
+    rest, existing = split_config_arg(serve_args)
+    base = tomlcompat.load_path(existing) if existing else {}
+    merged = deep_merge(base, table)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = f"# written by testkit: {existing or 'no --config given'} + profile [serve.config]\n"
+    path.write_text(header + toml_dumps(merged))
+    return rest + ["--config", str(path)]
+
+
+def build_launcher(args, served_name: str, out_dir: Path, serve_config: dict | None = None) -> ManagedServer | None:
+    """Turn CLI launch options into a ManagedServer, or None for --base-url."""
+    port = args.port or free_port()
+    if getattr(args, "launch_cmd", None):
+        argv = shlex.split(args.launch_cmd)
+    elif args.launch == "fake":
+        # --wrap-token-ids: a real model's token-id corpus (official-c256-*) runs on the byte-level fake
+        argv = [sys.executable, "-m", "testkit.fake_server", "--port", "{port}",
+                "--served-name", served_name, "--wrap-token-ids"]
+        for f in args.fake_fault or []:
+            argv += ["--fault", f]
+        argv += list(getattr(args, "fake_args", None) or [])
+        if args.api_key:
+            argv += ["--api-key", args.api_key]
+    elif args.launch:
+        if not args.model_path:
+            raise SystemExit("--launch BIN needs --model-path")
+        argv = [args.launch, "serve", "--model-path", args.model_path, "--host", "127.0.0.1",
+                "--port", "{port}"]
+        if args.api_key:
+            argv += ["--api-key", args.api_key]
+        extra = shlex.split(args.serve_args or "")
+        if serve_config:
+            extra = merged_serve_config(serve_config, extra, out_dir / "server" / "serve-config.toml")
+        argv += extra
+    else:
+        return None
+    return ManagedServer(argv, port, out_dir / "server", ready_timeout=args.ready_timeout,
+                         fail_pattern=getattr(args, "ready_fail_pattern", None))

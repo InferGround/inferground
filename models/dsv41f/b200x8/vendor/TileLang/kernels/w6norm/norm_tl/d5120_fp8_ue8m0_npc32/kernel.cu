@@ -1,0 +1,169 @@
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER < 1940
+#define _tl_orig_alignas alignas
+#define alignas(N) _tl_orig_alignas((N) <= 64 ? (N) : 64)
+#include <cuda.h>
+#undef alignas
+#define alignas _tl_orig_alignas
+#endif
+#include <tl_templates/cuda/cuda_fp8.h>
+#include <tl_templates/cuda/reduce.h>
+#include <tl_templates/cuda/scan.h>
+#include <tl_templates/cuda/ldsm.h>
+#include <tl_templates/cuda/threadblock_swizzle.h>
+#include <tl_templates/cuda/debug.h>
+#ifdef ENABLE_BF16
+#include <tl_templates/cuda/cuda_bf16_fallbacks.cuh>
+#endif
+
+extern "C" __global__ void _norm_kernel(uchar* sf, const bfloat16_t* w, const bfloat16_t* x, fp8_e4_t* y, int batch, int seqlen, int x_stride_b, int y_stride_b);
+extern "C" __global__ void __launch_bounds__(128, 1) _norm_kernel(uchar* sf, const bfloat16_t* w, const bfloat16_t* x, fp8_e4_t* y, int batch, int seqlen, int x_stride_b, int y_stride_b) {
+  int bb = 0;
+  int bs = 0;
+  bfloat16_t weight_local[40];
+  float x_local[40];
+  float y_local[40];
+  float rstd_buf[1];
+  extern __shared__ __align__(1024) float workspace[];
+  float y_q_reshaped[40];
+  float2 amax_cast_local_pack[5];
+  float amax_cast_local[5];
+  float scale_local[5];
+  uchar sf_uint8_local[5];
+  fp8_e4_t y_fp8_local[40];
+  bb = 0;
+  bs = ((int)blockIdx.x);
+  #pragma unroll
+  for (int i = 0; i < 5; ++i) {
+    *(uint4*)(weight_local + (i * 8)) = *(uint4*)(w + ((i * 1024) + (((int)threadIdx.x) * 8)));
+  }
+  cudaGridDependencySynchronize();
+  #pragma unroll
+  for (int i_1 = 0; i_1 < 5; ++i_1) {
+    bfloat16_t x_local_cast[8];
+    bfloat16_t broadcast_var = bfloat16_t(0x0p+0f/*0.000000e+00*/);
+    uint4 condval;
+    if (((((0 <= bs) && (bs < seqlen)) && (0 <= bb)) && (bb < batch))) {
+      condval = *(uint4*)(x + ((((((int64_t)bs) * (int64_t)5120) + (((int64_t)i_1) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8)) + (((int64_t)bb) * ((int64_t)x_stride_b))));
+    } else {
+      condval = make_uint4(__pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var));
+    }
+    *(uint4*)(x_local_cast + 0) = condval;
+    for (int vec = 0; vec < 2; ++vec) {
+      if (bs < seqlen) {
+        float4 __1;
+        uint2 v_ = *(uint2*)(x_local_cast + (vec * 4));
+        ((float2*)(&__1))[0] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&v_))[0]);
+        ((float2*)(&__1))[1] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&v_))[1]);
+        *(float4*)(x_local + ((i_1 * 8) + (vec * 4))) = __1;
+      } else {
+        float broadcast_var_1 = 0x0p+0f/*0.000000e+00*/;
+        *(float4*)(x_local + ((i_1 * 8) + (vec * 4))) = make_float4(broadcast_var_1, broadcast_var_1, broadcast_var_1, broadcast_var_1);
+      }
+    }
+  }
+  #pragma unroll
+  for (int i_2 = 0; i_2 < 10; ++i_2) {
+    float4 __2;
+      float4 v__1 = *(float4*)(x_local + (i_2 * 4));
+      *(float2*)(&(__2.x)) = tl::mul2(*(float2*)(&(v__1.x)), *(float2*)(&(v__1.x)));
+      *(float2*)(&(__2.z)) = tl::mul2(*(float2*)(&(v__1.z)), *(float2*)(&(v__1.z)));
+    *(float4*)(y_local + (i_2 * 4)) = __2;
+  }
+  rstd_buf[0] = 0x0p+0f/*0.000000e+00*/;
+  #pragma unroll
+  for (int rv = 0; rv < 40; ++rv) {
+    rstd_buf[0] = (rstd_buf[0] + y_local[(((rv % 5) * 8) + (rv / 5))]);
+  }
+  rstd_buf[0] = tl::AllReduce<tl::SumOp, 128, 1, 0, tl::NamedBarrier<128>>::run(rstd_buf[0], (&(workspace[0])));
+  rstd_buf[0] = rsqrtf(((rstd_buf[0] / 0x1.4p+12f/*5.120000e+03*/) + 0x1.79ca10c924223p-67f/*1.000000e-20*/));
+  #pragma unroll
+  for (int i_3 = 0; i_3 < 10; ++i_3) {
+    float4 __3;
+      float4 __4;
+        float4 v__2 = *(float4*)(x_local + (i_3 * 4));
+        float4 v__3 = make_float4(rstd_buf[0], rstd_buf[0], rstd_buf[0], rstd_buf[0]);
+        *(float2*)(&(__4.x)) = tl::mul2(*(float2*)(&(v__2.x)), *(float2*)(&(v__3.x)));
+        *(float2*)(&(__4.z)) = tl::mul2(*(float2*)(&(v__2.z)), *(float2*)(&(v__3.z)));
+      float4 __5;
+      uint2 v__4 = *(uint2*)(weight_local + (i_3 * 4));
+      ((float2*)(&__5))[0] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&v__4))[0]);
+      ((float2*)(&__5))[1] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&v__4))[1]);
+      *(float2*)(&(__3.x)) = tl::mul2(*(float2*)(&(__4.x)), *(float2*)(&(__5.x)));
+      *(float2*)(&(__3.z)) = tl::mul2(*(float2*)(&(__4.z)), *(float2*)(&(__5.z)));
+    *(float4*)(y_local + (i_3 * 4)) = __3;
+  }
+  #pragma unroll
+  for (int i_4 = 0; i_4 < 10; ++i_4) {
+    float4 __6;
+    uint2 __7;
+    float4 v__5 = *(float4*)(y_local + (i_4 * 4));
+    (reinterpret_cast<__nv_bfloat162*>(&__7))[0] = __float22bfloat162_rn(((float2*)(&v__5))[0]);
+    (reinterpret_cast<__nv_bfloat162*>(&__7))[1] = __float22bfloat162_rn(((float2*)(&v__5))[1]);
+    ((float2*)(&__6))[0] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&__7))[0]);
+    ((float2*)(&__6))[1] = __bfloat1622float2((reinterpret_cast<__nv_bfloat162*>(&__7))[1]);
+    *(float4*)(y_q_reshaped + (i_4 * 4)) = __6;
+  }
+  #pragma unroll
+  for (int i_5 = 0; i_5 < 5; ++i_5) {
+    float broadcast_var_2 = 0x0p+0f/*0.000000e+00*/;
+    amax_cast_local_pack[i_5] = make_float2(broadcast_var_2, broadcast_var_2);
+    #pragma unroll
+    for (int rv_1 = 0; rv_1 < 4; ++rv_1) {
+      amax_cast_local_pack[i_5] = tl::max2(amax_cast_local_pack[i_5], tl::abs2(*(float2*)(y_q_reshaped + ((i_5 * 8) + (rv_1 * 2)))));
+    }
+    amax_cast_local[i_5] = max((amax_cast_local_pack[i_5]).x, max((amax_cast_local_pack[i_5]).y, (0x0p+0f/*0.000000e+00*/ - (amax_cast_local_pack[i_5]).y)));
+    amax_cast_local[i_5] = tl::AllReduce<tl::MaxOp, 4, 1, 0, tl::NamedBarrier<128>>::run(amax_cast_local[i_5]);
+  }
+  #pragma unroll
+  for (int i_6 = 0; i_6 < 5; ++i_6) {
+    amax_cast_local[i_6] = max(amax_cast_local[i_6], 0x1.a36e2eb1c432dp-14f/*1.000000e-04*/);
+    float scale = (amax_cast_local[i_6] / 0x1.cp+8f/*4.480000e+02*/);
+    float _reinterpret_tmp = scale;
+    uint v__6 = ((((*(uint *)(&(_reinterpret_tmp))) - (uint)1) >> (uint)23) + (uint)1) - (uint)127;
+    int v__7 = (127 - (*(int *)(&(v__6)))) << 23;
+    scale_local[i_6] = (*(float *)(&(v__7)));
+    float _reinterpret_tmp_1 = scale;
+    uint v__8 = ((((*(uint *)(&(_reinterpret_tmp_1))) - (uint)1) >> (uint)23) + (uint)1) - (uint)127;
+    sf_uint8_local[i_6] = ((uchar)((*(int *)(&(v__8))) + 127));
+  }
+  #pragma unroll
+  for (int i_7 = 0; i_7 < 10; ++i_7) {
+    fp8_e4_4_t __8;
+    float4 __9;
+      float4 v__9 = *(float4*)(y_q_reshaped + (i_7 * 4));
+      float4 v__10 = make_float4(scale_local[(i_7 >> 1)], scale_local[(i_7 >> 1)], scale_local[(i_7 >> 1)], scale_local[(i_7 >> 1)]);
+      *(float2*)(&(__9.x)) = tl::mul2(*(float2*)(&(v__9.x)), *(float2*)(&(v__10.x)));
+      *(float2*)(&(__9.z)) = tl::mul2(*(float2*)(&(v__9.z)), *(float2*)(&(v__10.z)));
+    (reinterpret_cast<__nv_fp8x2_storage_t*>(&__8))[0] = __nv_cvt_float2_to_fp8x2(((float2*)(&__9))[0], __NV_SATFINITE, __NV_E4M3);
+    (reinterpret_cast<__nv_fp8x2_storage_t*>(&__8))[1] = __nv_cvt_float2_to_fp8x2(((float2*)(&__9))[1], __NV_SATFINITE, __NV_E4M3);
+    *(fp8_e4_4_t*)(y_fp8_local + (i_7 * 4)) = __8;
+  }
+  if (bs < seqlen) {
+    #pragma unroll
+    for (int i_8 = 0; i_8 < 5; ++i_8) {
+      if (0 <= bs) {
+        if (0 <= bb) {
+          if (bb < batch) {
+            *(fp8_e4_8_t*)(y + ((((((int64_t)bs) * (int64_t)5120) + (((int64_t)i_8) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8)) + (((int64_t)bb) * ((int64_t)y_stride_b)))) = *(fp8_e4_8_t*)(y_fp8_local + (i_8 * 8));
+          }
+        }
+      }
+    }
+  }
+  cudaTriggerProgrammaticLaunchCompletion();
+  if ((((int)threadIdx.x) % 4) == 0) {
+    if (0 <= bs) {
+      #pragma unroll
+      for (int i_9 = 0; i_9 < 5; ++i_9) {
+        if (bs < seqlen) {
+          if (0 <= bb) {
+            if (bb < batch) {
+              sf[(((((((int64_t)bb) * ((((int64_t)seqlen) + (int64_t)3) >> (int64_t)2)) * (int64_t)640) + ((((((int64_t)i_9) * (int64_t)8) + (((int64_t)((int)threadIdx.x)) >> (int64_t)4)) * ((((int64_t)seqlen) + (int64_t)3) >> (int64_t)2)) * (int64_t)16)) + (((int64_t)bs) * (int64_t)4)) + ((((int64_t)((int)threadIdx.x)) & (int64_t)15) >> (int64_t)2))] = sf_uint8_local[i_9];
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

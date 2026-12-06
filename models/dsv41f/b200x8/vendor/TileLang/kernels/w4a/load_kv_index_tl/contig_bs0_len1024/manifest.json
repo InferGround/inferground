@@ -1,0 +1,123 @@
+{
+ "entry": "load_kv_index_tl",
+ "module": "get_kv_index.py",
+ "variant": "contig_bs0_len1024",
+ "factory_args": {
+  "index_length": 1024,
+  "block_size": 0,
+  "has_block_tables": false
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n",
+  "num_blocks"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_load_kv_index_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_load_kv_index_kernel",
+   "params_cu_order": [
+    {
+     "name": "kv_index",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* kv_index",
+     "written_in_body": false
+    },
+    {
+     "name": "kv_index_offset_len",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* kv_index_offset_len",
+     "written_in_body": false
+    },
+    {
+     "name": "n",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "kv_index",
+    "kv_index_offset_len",
+    "n",
+    "n",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 1806,
+  "cu_lines": 42,
+  "sha256_cu": "bf43630fdbbda4586120bcf7256c8f0efb91db669c6c7ffd0ec69badc3b4b1a6",
+  "sha256_host": "5d9a105caa1c1110c86ec39b26cda7275df32f77d0a2051ede8ae0e7be05a8ea"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/load_kv_index_tl/contig_bs0_len1024/kernel.cubin <export-root>/w4a/load_kv_index_tl/contig_bs0_len1024/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6320,
+  "sha256_cubin": "e3350a6214bacddd64891302525ffefb24554f28e1c938a64c406c824ea6f26e",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/load_kv_index_tl/contig_bs0_len1024/kernel.o <export-root>/w4a/load_kv_index_tl/contig_bs0_len1024/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 19184,
+  "sha256_obj": "744d1904ace15a6f4eda7d8f53a29c5884c7203a600bbed34d9d3fcdf4e50479",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

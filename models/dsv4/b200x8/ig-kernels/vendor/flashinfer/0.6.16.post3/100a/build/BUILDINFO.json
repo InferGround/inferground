@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "milestone": "P2-M1",
+  "generated_utc": "2026-10-24T06:14:40Z",
+  "upstream": {
+    "package": "flashinfer",
+    "version": "0.6.16.post3",
+    "python_module": "flashinfer.fused_moe.core",
+    "op": "trtllm_fp4_block_scale_routed_moe",
+    "custom_op": "flashinfer::trtllm_fp4_block_scale_moe",
+    "cubin_artifact_path": "5988e15c0e6d006c6a64c0f6c6748b4d3150c1af/batched_gemm-3d40263-3e19f0a/",
+    "cubin_manifest_filename": "checksums.txt",
+    "cubin_manifest_sha256": "b19ed6c8b1d3fc13ced823bd65ee764d35a19080aea97e742c82ee73ce4c19b0",
+    "cubin_manifest_entries": 3436,
+    "cubin_manifest_cubins": 3418,
+    "cubin_manifest_headers": 18,
+    "metainfo_filename": "include/flashinferMetaInfo.h",
+    "metainfo_sha256": "651799c8f7fd339dc7abde239d730ad201f60a6bc2511d4e469767a6e975186f",
+    "metainfo_bytes": 14892606
+  },
+  "module": {
+    "name": "fused_moe_trtllm_sm100",
+    "vendor_path": "aot/fused_moe_trtllm_sm100/fused_moe_trtllm_sm100.so",
+    "bytes": 19693680,
+    "sha256": "dfab09e30ae942284ef770aa04358f5feeb39db4101572c8581f0ffe4ba3ba07",
+    "build_id_sha1": "9059fad2d147ca627c04130ddd285f146b3eebcb",
+    "elf": "ELF 64-bit LSB shared object, x86-64, dynamically linked, not stripped",
+    "needed": [
+      "libcudart.so.13",
+      "libcuda.so.1",
+      "libstdc++.so.6",
+      "libm.so.6",
+      "libgcc_s.so.1",
+      "libc.so.6",
+      "ld-linux-x86-64.so.2"
+    ],
+    "runpath": null,
+    "exports": [
+      "FlashInferSetCubinCallback",
+      "FlashInferSetCurrentCubin"
+    ]
+  },
+  "build": {
+    "host": "redacted",
+    "host_public_ip": "redacted",
+    "timezone": "+07:00",
+    "module_mtime_local": "2026-10-24T11:58:20.401595659+07:00",
+    "build_ninja_mtime_local": "2026-10-24T11:37:13.222535235+07:00",
+    "build_wall_s": 823.91,
+    "ninja_log_last_link_start_ms": 823715,
+    "ninja_log_last_link_end_ms": 823910,
+    "nvcc": "Cuda compilation tools, release 13.0, V13.0.88, Build cuda_13.0.r13.0/compiler.36424714_0",
+    "cuda_runtime": "13.0",
+    "torch": "2.13.0+cu130",
+    "python": "3.12.3",
+    "arch_flags": [
+      "-gencode=arch=compute_100a,code=sm_100a"
+    ],
+    "cuda_arch_effective": "100a",
+    "cubin_path_macro": "5988e15c0e6d006c6a64c0f6c6748b4d3150c1af/batched_gemm-3d40263-3e19f0a/",
+    "build_ninja_sha256": "f329673cdff45447282f67dfe9ecbce606e033b0c154790d2e697fc097089b17",
+    "ninja_log_sha256": "b74fe2613eb8981f9b5b4dde11c593edc5450f7c770dc064d78359cde9860641",
+    "redacted": "host name, public IP and home directory replaced for publication (~/ = the build user's home); hashes are of the redacted files",
+    "ninja_log": "build/ninja_build_log.txt"
+  },
+  "cubins": {
+    "vendored": 6,
+    "bytes": 2029104,
+    "tactic_pairs": 3,
+    "configs_covered": 8,
+    "coverage_file": "COVERAGE.tsv",
+    "selection_evidence": "P2-M0 job 20261024-115832-6747 downloaded_during_run=0 and read the t128x8 pair for the four original configs; the full eight-config sweep 20261024-122340-7066 refreshed the atime of exactly three pairs (t128x8 at 11:58, t128x16 and t128x32 at 12:23); the 20261024-125951-8938 lease ran the first six configs with t128x8 and then requested t128x16 for locals_16 (numBatches 16, GemmMNK 64 4096 4096). locals_8 is the remaining config and the only other pair touched by the full sweep.",
+    "cache_before": {
+      "cubins_total": 178,
+      "bmm_cubins": 175,
+      "mx_e4m3_e2m1_cubins": 90,
+      "mx_e4m3_e2m1_t128x8_cubins": 20
+    },
+    "families": [
+      "Bmm_MxE4m3_MxE2m1MxE4m3",
+      "Bmm_Bfloat16_MxE2m1MxE4m3"
+    ],
+    "tactic_groups": {
+      "t128x8x512u2_s3": {
+        "configs": [
+          "primary_short_cell",
+          "pairs_48_x1",
+          "rows_384_x1",
+          "tokens_64_x1",
+          "experts_8_x1",
+          "experts_16_x1"
+        ],
+        "gemm1_sha256": "e62ce6ddc19dcacbcabacb79ff381b0face90089df4209b72a023b7bccfa1af0",
+        "gemm2_sha256": "d651d5d5c23f40134d588cb564c97703c26fea2c4dee881ec293cb6c8d9c8ee4"
+      },
+      "t128x16x256u2_s3": {
+        "configs": [
+          "locals_16"
+        ],
+        "gemm1_sha256": "8c6baf5a0695b6394cb297079aa1507e5e456ada994d77cde31184f9af89748b",
+        "gemm2_sha256": "c62644cbe08b6ccd96d8dd1647ff78e9b50d95d7bed708202e491481b7d04cd8"
+      },
+      "t128x32x256u2_s3": {
+        "configs": [
+          "locals_8"
+        ],
+        "gemm1_sha256": "4d514de7f1b820c2f37d59a9c55789c7f1ddaecd0cd2c0eac8757c2a6213a105",
+        "gemm2_sha256": "e6719a7896e75119543f7fcaefacf1d55d8071a3398a7d9eaa53a9a8ca7eb091"
+      }
+    },
+    "note": "The six cubins cover every config in the M0 harness. A new shape that selects another t128x* variant fails closed (no download); add the cubin, add its COVERAGE.tsv row, and regenerate MANIFEST.tsv/MANIFEST.sha256."
+  },
+  "loader": {
+    "cubins_env": "FLASHINFER_CUBIN_DIR",
+    "cubins_env_source": "flashinfer/jit/env.py::_get_cubin_dir (priority 1)",
+    "no_download_env": "FLASHINFER_NO_DOWNLOAD",
+    "no_download_source": "flashinfer/jit/cubin_loader.py::get_artifact",
+    "aot_hook": "flashinfer_jit_cache.get_jit_cache_dir()",
+    "aot_hook_source": "flashinfer/jit/env.py::_get_aot_dir + jit/core.py::JitSpec.try_load",
+    "shim_path": "shim/flashinfer_jit_cache/__init__.py",
+    "shim_version": "0.6.16.post3",
+    "flashinfer_patched": false
+  },
+  "official_aot_wheel_crosscheck": {
+    "filename": "flashinfer_jit_cache-0.6.16.post3+cu130-cp39-abi3-manylinux_2_28_x86_64.whl",
+    "url": "https://github.com/flashinfer-ai/flashinfer/releases/download/v0.6.16.post3/flashinfer_jit_cache-0.6.16.post3+cu130-cp39-abi3-manylinux_2_28_x86_64.whl",
+    "wheel_sha256": "abcca93faa2fbbc9a98394ccc44ab657627b91e49da2624efd26a6ff669264ab",
+    "wheel_bytes": 1505323968,
+    "member": "flashinfer_jit_cache/jit_cache/fused_moe_trtllm_sm100/fused_moe_trtllm_sm100.so",
+    "member_bytes": 30877408,
+    "member_sha256": "06ace352ef30f712aa23c2e0e048ed5e3a639517f460d857756cbe1d03c31856",
+    "same_bytes_as_measured": false,
+    "note": "The official AOT wheel ships a different build (30.9 MB vs 19.7 MB, different BuildID). This vendor tree keeps the exact measured local build; the wheel hash is recorded so a future host can cross-check the alternative."
+  }
+}

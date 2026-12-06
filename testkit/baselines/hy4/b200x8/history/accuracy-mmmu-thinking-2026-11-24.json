@@ -1,0 +1,132 @@
+{
+ "entries": [
+  {
+   "artifact": {
+    "path": "artifacts/sglang/accuracy.mmmu.acc.json.gz",
+    "sha256": "76385b5583e6a5c94d4cd1abd3e95ecc80e298fadfab8d6c7e0821147efa9ef2"
+   },
+   "case": "accuracy.mmmu",
+   "decoding": "greedy",
+   "mean": 0.447265625,
+   "metric": "acc",
+   "n": 512,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-194912-4330"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.02197384301265581
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/accuracy.mmmu.acc.json.gz",
+    "sha256": "b18bde89568baf45ed3f8b1375e636bf8c9a2a1550d85135c0916932197a5e83"
+   },
+   "case": "accuracy.mmmu",
+   "decoding": "greedy",
+   "mean": 0.46875,
+   "metric": "acc",
+   "n": 512,
+   "provenance": {
+    "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
+    "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
+    "date": "2026-11-24",
+    "engine": "vllm",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-195716-7025"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.022053886309836356
+  },
+  {
+   "case": "accuracy.mmmu",
+   "decoding": "greedy",
+   "mean": 0.69921875,
+   "metric": "truncated",
+   "n": 512,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-194912-4330"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "accuracy.mmmu",
+   "decoding": "greedy",
+   "mean": 0.689453125,
+   "metric": "truncated",
+   "n": 512,
+   "provenance": {
+    "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
+    "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
+    "date": "2026-11-24",
+    "engine": "vllm",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-195716-7025"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "label": "historical: MMMU with the reasoning of the profile (accuracy.thinking on), about 70% of the replies cut at 256 tokens; replaced by the reasoning-off runs (decided 2026-11-24); not read by any gate",
+ "model": "hy4",
+ "suite": "accuracy"
+}

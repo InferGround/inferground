@@ -1,0 +1,14 @@
+# Hy4 kernel group leaves as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (6 files).
+[[asset]]
+name = "leaves"
+version = "443679c07558"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE"]
+regenerate = "scripts/hy4/build-leaves.py"
+dest = "hy4/leaves"
+kind = "kernel"
+toolchain = {}

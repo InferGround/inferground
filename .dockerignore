@@ -1,0 +1,8 @@
+target/
+**/target/
+.git/
+*.log
+__pycache__/
+# Internal-only markers: a build.rs that finds one turns on internal code (the public
+# snapshot has none; an image built from an internal checkout must not either).
+**/INTERNAL-ONLY.txt

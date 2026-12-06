@@ -1,0 +1,22 @@
+# GLM-5.3 kernel group sdk as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): sparse-MLA SDK; the 47 trtllm-gen FMHA cubins its manifest names are not packed: the engine reads them from the flashinfer-cubin 0.7.1 wheel (byte-identical, checked by sha256).
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# libfmha.so is not packed: the build compiles it on the user's host from the pinned
+# flashinfer-python wheel (regenerate below; kernels.toml flashinfer-python). The
+# manifest's libfmha.so row is {"built": "host", "device_digest": ...}: the engine checks the
+# build's record against that digest, the device code of the measured module.
+# libframe.so and libadapter.so: accepted against the measured build (SASS identical function
+# by function); their regenerate scripts read internal source bundles and are published
+# after the first release (2026.12.7).
+[[asset]]
+name = "sdk"
+version = "2c7d480d2e42"
+license = "Apache-2.0 AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["libframe.so", "libadapter.so", "manifest.json"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/flashinfer.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "models/glm53/b200x8/glm53-serve/tools/build-fmha.py"
+dest = "glm53/sdk"
+kind = "kernel"
+toolchain = { flashinfer = "0.7.1", nvcc = "13.0" }

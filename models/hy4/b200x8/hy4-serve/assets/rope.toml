@@ -1,0 +1,14 @@
+# Hy4 kernel group rope as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (2 files).
+[[asset]]
+name = "rope"
+version = "160a9b150593"
+license = "Apache-2.0"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE"]
+regenerate = "scripts/hy4/rope-materialize.py"
+dest = "hy4/rope"
+kind = "kernel"
+toolchain = {}

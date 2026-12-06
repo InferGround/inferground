@@ -1,0 +1,24 @@
+[package]
+name = "inferground-cache"
+version = "0.1.0"
+edition = "2024"
+# The radix core and the tiered controller are ported from SGLang (Apache-2.0).
+license = "Apache-2.0"
+description = "Cross-request KV cache: radix tree core, host/disk tiers, cache-aware routing"
+repository.workspace = true
+
+[dependencies]
+hashbrown = "0.16"
+libc = "0.2"
+parking_lot = "0.12"
+rand = "0.9"
+sha2 = "0.10"
+thiserror = "1"
+
+[features]
+default = []
+# Upstream white-box test hooks (`#[cfg(feature = "inspection")]`).
+inspection = []
+# In-memory stand-ins for a model's CPU tests of its cache wiring
+# (`hicache::fake`); never in a release build.
+testing = []

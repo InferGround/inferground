@@ -1,0 +1,43 @@
+[package]
+name = "ds41f-shim"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# The static build switches (2026-11-23): each compiles a part of the device build in. The serving
+# build (`dsv41f-serve/engine`) turns all five on, so the public build.sh needs no environment for
+# them; the old variables (DS41F_WITH_CUDA_OPS, DS41F_WITH_VENDOR, DS41F_WITH_FLASHMLA,
+# DS41F_INDEXER_DEVICE, DS41F_WITH_NATIVE_PAGED_INDEX) still turn them on for internal builds.
+# `vendor` needs DS41F_TORCH_DIR and DS41F_CUTLASS_DIR (artifacts in the serving build), and
+# `cuda-ops`, `flashmla` and `native-paged-index` need nvcc (DS41F_CUDA_HOME).
+cuda-ops = []
+vendor = []
+flashmla = []
+indexer-device = []
+native-paged-index = []
+# A measurement build: `stream::entry` reproduces the pre-change
+# stream source (the legacy default) so the audit can enumerate the call lines
+# that were on it. Off in every delivered build; the delivered build has no
+# runtime way to reach the null.
+stream-audit-legacy = []
+# Test-only entry points for the crates that test this one through its public API:
+# `stream::audit_force_start` starts a record without the environment switch,
+# which a test cannot export into the rest of its binary. Off in every delivered
+# build; `ds41f-cli` enables it from its dev-dependencies alone.
+audit-test-hook = []
+
+[dependencies]
+ds41f-sys = { path = "../ds41f-sys" }
+
+[dev-dependencies]
+# The pure-CPU dispatch/combine reference. The EP launcher is specified
+# against that module, and `ep::crosscheck` compares it with this crate's
+# independent model and with the transport's output; a copy of its semantics in
+# a test would be a second opinion, not a cross-check. Test-only: the delivered
+# shim has no runtime dependency on ds41f-ops.
+ds41f-ops = { path = "../ds41f-ops" }
+

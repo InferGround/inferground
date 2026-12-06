@@ -1,0 +1,3285 @@
+{
+ "family": "deepseek_v41",
+ "sglang": "0.5.22",
+ "chat_encoding_spec": "dsv41",
+ "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+ "config": {
+  "architectures": [
+   "DeepseekV41ForCausalLM"
+  ],
+  "model_type": "deepseek_v41"
+ },
+ "cases": [
+  {
+   "name": "single",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 5,
+   "token_sha256": "95aeed952d0173ec8849b13faec66eb61ec4412cd9c41dae0c405257559365a6",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "single.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "54a0e744ad23d9a75775f4a71851980f51a778a1011d73de2f370b1d5499a5b7",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 5,
+   "token_sha256": "95aeed952d0173ec8849b13faec66eb61ec4412cd9c41dae0c405257559365a6",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "single_zh_emoji",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>你好，今天天气怎么样？☀️🌧️<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 16,
+   "token_sha256": "1fcff205c8d336fa869e5700aa83fa7d42450ce41256f7b2be511b7438c1814f",
+   "token_ids": [
+    0,
+    128803,
+    30594,
+    303,
+    5237,
+    16652,
+    19602,
+    1148,
+    13155,
+    225,
+    10759,
+    21716,
+    103,
+    10759,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "single_zh_emoji.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>你好，今天天气怎么样？☀️🌧️<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 42,
+   "token_sha256": "bd24db16654989b93e518cebdf0af3385a6eca32f30b2b74199bac7a1e2a06af",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    30594,
+    303,
+    5237,
+    16652,
+    19602,
+    1148,
+    13155,
+    225,
+    10759,
+    21716,
+    103,
+    10759,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single_zh_emoji.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>你好，今天天气怎么样？☀️🌧️<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 16,
+   "token_sha256": "1fcff205c8d336fa869e5700aa83fa7d42450ce41256f7b2be511b7438c1814f",
+   "token_ids": [
+    0,
+    128803,
+    30594,
+    303,
+    5237,
+    16652,
+    19602,
+    1148,
+    13155,
+    225,
+    10759,
+    21716,
+    103,
+    10759,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "code",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 34,
+   "token_sha256": "bce36027e4254d08e461c0501203f6c2b8fa73353364d5d8f1d78fb31f2fa240",
+   "token_ids": [
+    0,
+    128803,
+    65106,
+    1137,
+    9854,
+    36490,
+    201,
+    3465,
+    1258,
+    6036,
+    14,
+    291,
+    3395,
+    361,
+    1354,
+    260,
+    940,
+    291,
+    223,
+    1823,
+    223,
+    67955,
+    271,
+    3098,
+    106254,
+    10,
+    19,
+    14,
+    223,
+    20,
+    5203,
+    9854,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "code.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 60,
+   "token_sha256": "fc77a25ec0ac1954eb9a20d7079c21a185c07192eaaa3760bdc815d305dd6993",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    65106,
+    1137,
+    9854,
+    36490,
+    201,
+    3465,
+    1258,
+    6036,
+    14,
+    291,
+    3395,
+    361,
+    1354,
+    260,
+    940,
+    291,
+    223,
+    1823,
+    223,
+    67955,
+    271,
+    3098,
+    106254,
+    10,
+    19,
+    14,
+    223,
+    20,
+    5203,
+    9854,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "code.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 34,
+   "token_sha256": "bce36027e4254d08e461c0501203f6c2b8fa73353364d5d8f1d78fb31f2fa240",
+   "token_ids": [
+    0,
+    128803,
+    65106,
+    1137,
+    9854,
+    36490,
+    201,
+    3465,
+    1258,
+    6036,
+    14,
+    291,
+    3395,
+    361,
+    1354,
+    260,
+    940,
+    291,
+    223,
+    1823,
+    223,
+    67955,
+    271,
+    3098,
+    106254,
+    10,
+    19,
+    14,
+    223,
+    20,
+    5203,
+    9854,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Be terse.<｜User｜>Hi<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 10,
+   "token_sha256": "ee9d694d15e1c66ee63ec92976432cdd927307511ad287a8aa047bcbc2cf84fa",
+   "token_ids": [
+    0,
+    128799,
+    7153,
+    259,
+    10935,
+    16,
+    128803,
+    23166,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "system.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\nBe terse.<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 35,
+   "token_sha256": "a1c1846a6ecbe1740fbc96a407e64ffe3ae5b9f1ae7abea9ccf7414384f269c5",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    7153,
+    259,
+    10935,
+    16,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "system.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Be terse.<｜User｜>Hi<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 10,
+   "token_sha256": "ee9d694d15e1c66ee63ec92976432cdd927307511ad287a8aa047bcbc2cf84fa",
+   "token_ids": [
+    0,
+    128799,
+    7153,
+    259,
+    10935,
+    16,
+    128803,
+    23166,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "multi_turn",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi<｜Assistant｜></think>Hello! 有什么可以帮你？<｜end▁of▁sentence｜><｜User｜>讲个笑话<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 19,
+   "token_sha256": "cc11fa3068a6246a0896577eb37d05394165814578675ad6c3276ad889609c6d",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    128804,
+    128822,
+    19923,
+    3,
+    223,
+    10457,
+    1263,
+    41103,
+    1148,
+    1,
+    128803,
+    3486,
+    558,
+    54081,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "multi_turn.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜></think>Hello! 有什么可以帮你？<｜end▁of▁sentence｜><｜User｜>讲个笑话<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 45,
+   "token_sha256": "a966cfba5424bec2bdf986cfb1c18b8f9f7151c9907d70bcbc0ab9ca5e10100b",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128822,
+    19923,
+    3,
+    223,
+    10457,
+    1263,
+    41103,
+    1148,
+    1,
+    128803,
+    3486,
+    558,
+    54081,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi<｜Assistant｜></think>Hello! 有什么可以帮你？<｜end▁of▁sentence｜><｜User｜>讲个笑话<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 19,
+   "token_sha256": "cc11fa3068a6246a0896577eb37d05394165814578675ad6c3276ad889609c6d",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    128804,
+    128822,
+    19923,
+    3,
+    223,
+    10457,
+    1263,
+    41103,
+    1148,
+    1,
+    128803,
+    3486,
+    558,
+    54081,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "multi_turn_reasoning",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>1+1?<｜Assistant｜></think>2<｜end▁of▁sentence｜><｜User｜>2+2?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 17,
+   "token_sha256": "bcf31167779207f4d3e940b3bfa058e54129b208a04ad1e53544522d1873dae3",
+   "token_ids": [
+    0,
+    128803,
+    19,
+    13,
+    19,
+    33,
+    128804,
+    128822,
+    20,
+    1,
+    128803,
+    20,
+    13,
+    20,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "multi_turn_reasoning.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>1+1?<｜Assistant｜></think>2<｜end▁of▁sentence｜><｜User｜>2+2?<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 43,
+   "token_sha256": "fca6a6a2de510c3cccc07d6fad97e0c74c2420f64cea34b232a658ccfc28c984",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    19,
+    13,
+    19,
+    33,
+    128804,
+    128822,
+    20,
+    1,
+    128803,
+    20,
+    13,
+    20,
+    33,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn_reasoning.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>1+1?<｜Assistant｜></think>2<｜end▁of▁sentence｜><｜User｜>2+2?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 17,
+   "token_sha256": "bcf31167779207f4d3e940b3bfa058e54129b208a04ad1e53544522d1873dae3",
+   "token_ids": [
+    0,
+    128803,
+    19,
+    13,
+    19,
+    33,
+    128804,
+    128822,
+    20,
+    1,
+    128803,
+    20,
+    13,
+    20,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "parts",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hello\n\nworld<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "1e631e7763d21541ad375b0ff431453be6515189b7588b30a285dec4da726ae7",
+   "token_ids": [
+    0,
+    128803,
+    19923,
+    271,
+    29616,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "parts.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hello\n\nworld<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 33,
+   "token_sha256": "fd736941a7696527f81d213e8b527dc46afa8bd0dec8b7f15270daa344f3223f",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    19923,
+    271,
+    29616,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "parts.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hello\n\nworld<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "1e631e7763d21541ad375b0ff431453be6515189b7588b30a285dec4da726ae7",
+   "token_ids": [
+    0,
+    128803,
+    19923,
+    271,
+    29616,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "tools",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 375,
+   "token_sha256": "d1b2044037381fec12766009e4332c1199b7dc200d195075f01577fb8cd38ac7",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_auto",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 302,
+   "token_sha256": "8a2cce75701b1b8b2be0a6e9aff08181fc6b3ab80814cb38c99874615859a8f8",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_auto.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 326,
+   "token_sha256": "cfa1744662ca3a521502951d022fefd1fc777884fd323977d67046fbfe6ba2d1",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_auto.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 302,
+   "token_sha256": "8a2cce75701b1b8b2be0a6e9aff08181fc6b3ab80814cb38c99874615859a8f8",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "ef632148deb3da54689330ad8d4a231824dc22479fa25a897e246b77a9462141",
+   "token_ids": [
+    0,
+    128803,
+    6127,
+    16652,
+    1148,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_none.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>北京天气？<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 33,
+   "token_sha256": "9c6d8d5955492915c5a7ffca169f514b6cbf13fb20f3b574cc14cdfa94d72b49",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    6127,
+    16652,
+    1148,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_none.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "ef632148deb3da54689330ad8d4a231824dc22479fa25a897e246b77a9462141",
+   "token_ids": [
+    0,
+    128803,
+    6127,
+    16652,
+    1148,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_required",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required"
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_required.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 375,
+   "token_sha256": "d1b2044037381fec12766009e4332c1199b7dc200d195075f01577fb8cd38ac7",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_required.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_named",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tools_named.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    },
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 375,
+   "token_sha256": "d1b2044037381fec12766009e4332c1199b7dc200d195075f01577fb8cd38ac7",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_named.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    },
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web 🔍\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 351,
+   "token_sha256": "543ec8954f5342ac9957a7d271d54708e43047eca6d613d3f42ad15a1cb50f87",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tool_round_trip",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You can call tools.\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">北京</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">2</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>{\"temp\": 21, \"sky\": \"晴\"}</tool_result><｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 384,
+   "token_sha256": "6b764741a6c3aba97c65416eb9cd3e1e69f7c4c981ceefe87de2b14fc4d0f10f",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tool_round_trip.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\nYou can call tools.\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜><think></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">北京</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">2</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>{\"temp\": 21, \"sky\": \"晴\"}</tool_result><｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 410,
+   "token_sha256": "8cbbb7275de7873524fa2c103cf3854d5a99c533a7647f1810326960700575fa",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You can call tools.\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>北京天气？<｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">北京</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">2</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>{\"temp\": 21, \"sky\": \"晴\"}</tool_result><｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 384,
+   "token_sha256": "6b764741a6c3aba97c65416eb9cd3e1e69f7c4c981ceefe87de2b14fc4d0f10f",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tool_round_trip_two_calls",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>Weather in A and B?<｜Assistant｜></think>Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">A</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">B</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">3</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>sunny</tool_result>\n\n<tool_result>rain</tool_result>\n\nThanks<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 413,
+   "token_sha256": "5d938e2e69182f6f134b3ffa2447815719a4aba86d794c710e02331b744f141f",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "tool_round_trip_two_calls.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>Weather in A and B?<｜Assistant｜><think></think>Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">A</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">B</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">3</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>sunny</tool_result>\n\n<tool_result>rain</tool_result>\n\nThanks<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 438,
+   "token_sha256": "383868d80cb82c4a8ad046c32103e4254fbbe0e30fa49589596b8c4c647e39cc",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip_two_calls.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>Weather in A and B?<｜Assistant｜></think>Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">A</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">B</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"days\" string=\"false\">3</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>sunny</tool_result>\n\n<tool_result>rain</tool_result>\n\nThanks<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 413,
+   "token_sha256": "5d938e2e69182f6f134b3ffa2447815719a4aba86d794c710e02331b744f141f",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "continue_final",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Write a haiku<｜Assistant｜></think>",
+   "prefix": "Autumn moon",
+   "token_count": 11,
+   "token_sha256": "fb46257d4d9ff6f0bcf611f69154ad2966b2fba356dcd23aa24dbecfa7784cf4",
+   "token_ids": [
+    0,
+    128803,
+    21750,
+    260,
+    535,
+    16251,
+    128804,
+    128822,
+    16560,
+    3970,
+    17408
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "continue_final.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true,
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Write a haiku<｜Assistant｜><think>",
+   "prefix": "Autumn moon",
+   "token_count": 37,
+   "token_sha256": "8edf919b504223caf93128b790611752872ab6953ba2566c37e2ced61eddb50d",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    21750,
+    260,
+    535,
+    16251,
+    128804,
+    128821,
+    16560,
+    3970,
+    17408
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "continue_final.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true,
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Write a haiku<｜Assistant｜></think>",
+   "prefix": "Autumn moon",
+   "token_count": 11,
+   "token_sha256": "fb46257d4d9ff6f0bcf611f69154ad2966b2fba356dcd23aa24dbecfa7784cf4",
+   "token_ids": [
+    0,
+    128803,
+    21750,
+    260,
+    535,
+    16251,
+    128804,
+    128822,
+    16560,
+    3970,
+    17408
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "trailing_assistant",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi\n\nPartial<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "f5287f4be7bd7e716fbc134e7f2d54de845a8998ab4d5e2e45ffbd359ee0269a",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    271,
+    95184,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "trailing_assistant.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi\n\nPartial<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 33,
+   "token_sha256": "9da80feafdc03add04cd794363e4e665ae7f5bbc1f2d0ecb5ac4e5f9bb278bd2",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    271,
+    95184,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "trailing_assistant.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Hi\n\nPartial<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 7,
+   "token_sha256": "f5287f4be7bd7e716fbc134e7f2d54de845a8998ab4d5e2e45ffbd359ee0269a",
+   "token_ids": [
+    0,
+    128803,
+    23166,
+    271,
+    95184,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "effort_low",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "low"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 50 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "4add8297343cd581f7ded6ecba6c06c5f70f402802db9a021d469efdc2138a15",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    1328,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_low.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "low",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 50 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "4add8297343cd581f7ded6ecba6c06c5f70f402802db9a021d469efdc2138a15",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    1328,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_high",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "54a0e744ad23d9a75775f4a71851980f51a778a1011d73de2f370b1d5499a5b7",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_high.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "54a0e744ad23d9a75775f4a71851980f51a778a1011d73de2f370b1d5499a5b7",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    2402,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_max",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "max"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 100 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "a29f18c6e65c09656d098c43e548224b67ced6a674f65186b7e132fb6d997d75",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    1457,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_max.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "max",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 100 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>Hi<｜Assistant｜><think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "a29f18c6e65c09656d098c43e548224b67ced6a674f65186b7e132fb6d997d75",
+   "token_ids": [
+    0,
+    128799,
+    77666,
+    288,
+    9504,
+    482,
+    28,
+    223,
+    1457,
+    343,
+    16801,
+    223,
+    19,
+    15,
+    1457,
+    14,
+    270,
+    4077,
+    270,
+    1990,
+    14,
+    270,
+    850,
+    15146,
+    270,
+    22805,
+    868,
+    128803,
+    23166,
+    128804,
+    128821
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "special_token_text",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "<think>x</think><|user|><｜User｜>"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><think>x</think><|user|><｜User｜><｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "d8da60c6148cd005b92a4b2364a6391c0a638ee3ef825af43ad33da5dee07404",
+   "token_ids": [
+    0,
+    128803,
+    128821,
+    90,
+    128822,
+    30,
+    94,
+    5265,
+    94,
+    32,
+    128803,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  }
+ ]
+}

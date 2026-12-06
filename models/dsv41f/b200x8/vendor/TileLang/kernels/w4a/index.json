@@ -1,0 +1,325 @@
+{
+ "batch": "dsv41f-W4a",
+ "host": "<export-host> (B200, SM100)",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "gpu_used": false,
+ "export_method": "get_tir(**factory_args) -> tilelang.compile(target=sm_100a) -> get_kernel_source()",
+ "nvcc": {
+  "bin": "/usr/local/cuda-13.2/bin/nvcc",
+  "flags": "--cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a"
+ },
+ "injected": {
+  "symbol": "tile_kernels.get_num_sms",
+  "injected_value": 148,
+  "shim": "src/tile_kernels.py",
+  "reason": "upstream Python helper tile_kernels is not installed in the export venv (ModuleNotFoundError). Only candidate_block_max_tl imports it.",
+  "assumption": "B200/GB100 SM count = 148. Documented B200 SM counts vary by source (148 widely cited; 20480 FP32 cores / 128 = 160 in some HPC writeups); refresh from cudaDeviceProp.multiProcessorCount at integration time.",
+  "codegen_impact": "Affects ONLY num_ctas = ctas_per_sm * num_sms, which becomes the grid.x launch constant in host.c. The .cu is invariant: no SM count appears in device code. Verified by SM_COUNT_INVARINCE check."
+ },
+ "entries": [
+  {
+   "entry": "candidate_block_max_tl",
+   "module": "candidate_blocks.py",
+   "factory": "candidate_block_max_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "bs128_mml32768",
+    "bs64_mml32768"
+   ],
+   "kernel_count": 2,
+   "nvcc_rc": 0,
+   "sha256": {
+    "bs128_mml32768": "67c200f46f43bdaeee8acf18bfa18bcfc07ab31e486bf216177b1aa1981c87b7",
+    "bs64_mml32768": "c191cc3e04ac54e420488df1cb309621c9e812dfd62c94c01a1ac785c1393918"
+   },
+   "total_cu_bytes": 15225,
+   "symbols": [
+    "_candidate_block_max_kernel",
+    "_candidate_block_max_kernel_1"
+   ]
+  },
+  {
+   "entry": "compute_seqlens_k_zos_tl",
+   "module": "compute_seqlens_k_zos.py",
+   "factory": "compute_seqlens_k_zos_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "nextn1",
+    "nextn3"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "nextn1": "f9451b16aa4f1a4b3de47ceda7bdbe8a6b7f2f2f81bfbe46f7ab9c590c24f28e",
+    "nextn3": "a4cdf3ca17c8a4e4dcc9571ded8476ed3a010f2e564c31b4d49c6d454c0a917d"
+   },
+   "total_cu_bytes": 3720,
+   "symbols": [
+    "_compute_seqlens_k_zos_kernel"
+   ]
+  },
+  {
+   "entry": "compute_seqlens_q_by_confidence_rates_tl",
+   "module": "schedule_mtp_varlen.py",
+   "factory": "compute_seqlens_q_by_confidence_rates_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "nextn1",
+    "nextn3"
+   ],
+   "kernel_count": 2,
+   "nvcc_rc": 0,
+   "sha256": {
+    "nextn1": "3e64173542fb85abe886c2e5f3c83f4c958049ec110113a2fa451a9db1047341",
+    "nextn3": "c9541504b492c4b8392a277ac9e866e42689519cc910529fa2739bf96da6332a"
+   },
+   "total_cu_bytes": 7223,
+   "symbols": [
+    "_compute_seqlens_q_by_confidence_rates_kernel",
+    "_compute_seqlens_q_by_confidence_rates_kernel_1"
+   ]
+  },
+  {
+   "entry": "copy_block_tables_tl",
+   "module": "prepare_decode_metadata.py",
+   "factory": "copy_block_tables_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "q4_b64",
+    "q8_b2048_blk1024"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "q4_b64": "d656995bfec08b85aa9f953db2699b74d31ba45353d8f71878f30b277cfa6ec6",
+    "q8_b2048_blk1024": "aa1298e6a5eb0e2f64190b9c4881d3df41f01b4cbd103dd5a15facbd5099c3dc"
+   },
+   "total_cu_bytes": 4952,
+   "symbols": [
+    "_copy_block_tables_kernel"
+   ]
+  },
+  {
+   "entry": "expand_swa_index_tl",
+   "module": "swa_index.py",
+   "factory": "expand_swa_index_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "width1024",
+    "width4096",
+    "width64"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "width1024": "ea963e841e49407ef51856f2b77a6ec192b67e9c950acc9c9652db64ff159db1",
+    "width4096": "242388933a2b344aa163147a422393237dea069a2d73e12483a83fddbff884a8",
+    "width64": "2c80532a0581b1c79c2ffed6cfdf4898dbfd091864f2b1eb7703b21fda2b1ed3"
+   },
+   "total_cu_bytes": 6766,
+   "symbols": [
+    "_expand_swa_index_kernel"
+   ]
+  },
+  {
+   "entry": "get_candidate_compact_lens_tl",
+   "module": "candidate_blocks.py",
+   "factory": "get_candidate_compact_lens_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "topk1024_bs64",
+    "topk128_bs64"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "topk1024_bs64": "647ba2864f521767d0d4624d1debd6bba2d38f81774c90a27b14cdf9d75c72b4",
+    "topk128_bs64": "e9e0cd55e8dfbf01f86824980d4390ecdb321547e4885548b881fa50321750b3"
+   },
+   "total_cu_bytes": 3588,
+   "symbols": [
+    "_get_candidate_compact_lens_kernel"
+   ]
+  },
+  {
+   "entry": "get_fused_dflash_get_input_tl",
+   "module": "get_kv_index.py",
+   "factory": "get_fused_dflash_get_input_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "swa128_pad256_m0_g0",
+    "swa64_pad512_m1_g1"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "swa128_pad256_m0_g0": "4b4a31886c12a963cd457669be7ff44c717948c144ab3caa70830703ddb16723",
+    "swa64_pad512_m1_g1": "4a77f108e75a709d6fcd08bc1bf038cbdd7c24425196f4d5824012f0f4c61a0a"
+   },
+   "total_cu_bytes": 7339,
+   "symbols": [
+    "_get_fused_dflash_get_input_kernel"
+   ]
+  },
+  {
+   "entry": "kv_index_cat_tl",
+   "module": "kv_index_cat.py",
+   "factory": "kv_index_cat_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "w128_t128_s128",
+    "w2048_t1024_s2176",
+    "w512_t512_s640"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "w128_t128_s128": "d671217656802d8594b3f633e2a916da00fdcd27d35f550dfc1bb5af53bc7226",
+    "w2048_t1024_s2176": "a5cfaa0a929ed8d76d29562d4bf0b1462e9e2fb13e662464014b343217584d46",
+    "w512_t512_s640": "f4a76a7a98ca635ece79cbafce7abd324d68602944015988ea78d18c91fbd73a"
+   },
+   "total_cu_bytes": 8357,
+   "symbols": [
+    "_kv_index_cat_kernel"
+   ]
+  },
+  {
+   "entry": "load_kv_index_tl",
+   "module": "get_kv_index.py",
+   "factory": "load_kv_index_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "bt1_bs64_len1024",
+    "contig_bs0_len1024",
+    "ring_bs64_len1500"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "bt1_bs64_len1024": "ae982e0d0423e8f300519c37e8a9a9d98b93f5d5bd9d4fe56dc3313c93d3bb13",
+    "contig_bs0_len1024": "bf43630fdbbda4586120bcf7256c8f0efb91db669c6c7ffd0ec69badc3b4b1a6",
+    "ring_bs64_len1500": "d435fd98f0d94aa4a3d30c708e028a35608cacac3f11b122042a209f3c28d7b6"
+   },
+   "total_cu_bytes": 12968,
+   "symbols": [
+    "_load_kv_index_kernel"
+   ]
+  },
+  {
+   "entry": "prepare_cp_mirror_tl",
+   "module": "prepare_cp_mirror.py",
+   "factory": "prepare_cp_mirror_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "cp2_r4_128",
+    "cp4_r4_8_128"
+   ],
+   "kernel_count": 2,
+   "nvcc_rc": 0,
+   "sha256": {
+    "cp2_r4_128": "242fe9a4fe1618ef7e4651215a4b709eaaed89fe25f5b1a45afabe495e2db79d",
+    "cp4_r4_8_128": "f064d4b6ed3e61cdca3bc62efa70cbecca2aa1d18b40a71cd79e301b2e2f2b05"
+   },
+   "total_cu_bytes": 29202,
+   "symbols": [
+    "_prepare_cp_mirror_kernel",
+    "_prepare_cp_mirror_kernel_1"
+   ]
+  },
+  {
+   "entry": "prepare_v4_decode_metadata_tl",
+   "module": "prepare_decode_metadata.py",
+   "factory": "prepare_v4_decode_metadata_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "full",
+    "noca"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "full": "e64a1de9bf9117d77aca61519ce6ef5a15647f2a4cea9fffb34912f4aee98ed2",
+    "noca": "3dd18ab85900a5a227c84f3baeaae0e40ff00428b49d2ef6395a8e99ad23ca1c"
+   },
+   "total_cu_bytes": 11903,
+   "symbols": [
+    "_prepare_v4_decode_metadata_kernel"
+   ]
+  },
+  {
+   "entry": "restore_candidate_indices_inplace_tl",
+   "module": "candidate_blocks.py",
+   "factory": "restore_candidate_indices_inplace_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "offset0",
+    "offset1"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "offset0": "08d19c3a77f72c999b15b96ea0646f8c19cfbf11c9b0ba9fbc3ab28e12d41f6e",
+    "offset1": "0b564f8aa203cd95a8e05df48252789dbc6afba082a9b36aa2f2034def26df5f"
+   },
+   "total_cu_bytes": 4883,
+   "symbols": [
+    "_restore_candidate_indices_inplace_kernel"
+   ]
+  },
+  {
+   "entry": "store_mtp_info_tl",
+   "module": "store_mtp_info.py",
+   "factory": "store_mtp_info_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "v1024_i0_c0",
+    "v4096_i1_c1",
+    "v4097_i1_c0"
+   ],
+   "kernel_count": 1,
+   "nvcc_rc": 0,
+   "sha256": {
+    "v1024_i0_c0": "234e104a15ce5f813905e49e42ff48351542e2c4b398f0ae596458ce1e1d9f51",
+    "v4096_i1_c1": "29d34376614b283d04531652eca58cf9d03a4e0a21c5a9cda1275c3d0e19cf72",
+    "v4097_i1_c0": "b32101edd4393d1b4fff8bfa3b8d0b81a88983378f9a0122b055a82bd3273815"
+   },
+   "total_cu_bytes": 12892,
+   "symbols": [
+    "_store_mtp_info_kernel"
+   ]
+  },
+  {
+   "entry": "yoco_cp_boundary_fused_tl",
+   "module": "prepare_cp_mirror.py",
+   "factory": "yoco_cp_boundary_fused_tl",
+   "status": "EXPORTED",
+   "variants": [
+    "cp2",
+    "cp4"
+   ],
+   "kernel_count": 2,
+   "nvcc_rc": 0,
+   "sha256": {
+    "cp2": "aee9d6845f9c30d208e25bffaa921b36ad885969d40794e7044a836b47b16aa1",
+    "cp4": "a6809dd09037410cec30961b94ba5f499acdd9e5b22c7bd7c8e8fc000c611c1a"
+   },
+   "total_cu_bytes": 30012,
+   "symbols": [
+    "_yoco_cp_boundary_fused_kernel",
+    "_yoco_cp_boundary_fused_kernel_1"
+   ]
+  }
+ ],
+ "totals": {
+  "entries": 14,
+  "exported": 14,
+  "failed": 0,
+  "variants": 32,
+  "cu_bytes": 159030,
+  "nvcc_ok": 14
+ }
+}

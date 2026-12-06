@@ -1,0 +1,2175 @@
+//! Serving adapter of one DSV41F rank: one `inferground worker` process per GPU.
+//!
+//! `ServeRank` owns the model, the batched engine, the native sampler, the
+//! DP8 group votes and the rank-local `DecodeScheduler`, and runs one
+//! lockstep scheduling point per `step()`: the body of the closed-loop driver
+//! (`closed_loop_batch_probe.rs` `CycleRuntime::run_cycle`) for the official
+//! configuration only (packed prefill with YOCO truncation, continuous
+//! batching, verify and placeholder graphs, and DSpark nextn 5 with model
+//! drafts; with `DS41F_R11_NEXTN=0` the decode step is the plain sampled
+//! graph of the frozen engine, which is how speculative decoding is switched off).
+//! Requests arrive through `submit` instead of a plan file; there is no
+//! ledger, oracle or report.
+//!
+//! The `dsv41f-serve` crate wraps this type in its `RankEngine` trait.
+//!
+//! Pending on the engine's variable-length work: the scheduler accepts the
+//! frozen engine's prompt lengths and outputs up to 1024 only, and has no abort, so a
+//! cancelled or stopped request keeps its slot until its own length is
+//! reached (its tokens are dropped by the serve loop).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::batch_decode::{
+    reserve_prefix_cache, set_r11_yoco_election, yoco_producer_only, BatchDecodeRequest, DraftRequest, NativeDecodeBatch,
+    PackedPrefillProgress, PackedPrefillRequest, DSPARK_BLOCK, DSPARK_PLACEHOLDER_DRAFT, R11_PLACEHOLDER_REQUEST,
+};
+use super::decode_group_votes::{GroupVotes, Vote};
+use super::decode_native_sampler::{NativeSampler, SamplingRow, BITMASK_WORDS, VOCAB};
+pub use super::decode_native_sampler::LaunchStage;
+/// Per-request sampling parameters of [`ServeRank::submit`].
+pub use super::decode_native_sampler::RowParams;
+use super::decode_scheduler::{
+    r11_continuous, r11_nextn, r11_yoco_keep, Aborted, DecodeScheduler, Work,
+};
+use super::generation_sequence_probe::closed_loop_batch_probe::{decode_vote, expert_replace_round, next_phase};
+use super::{prepare_generation_model, GenerationModel};
+
+/// Ranks of the DP8 group.
+const RANKS: usize = 8;
+/// The warm-up's requests as (count, output tokens): longer outputs last longer, so the running
+/// count falls 32, 24, 16, 8, 4, 2, 1, each count lasting 16 tokens (at least three verify steps);
+/// the last request runs 8 tokens longer per rank number, so the ranks finish one after another.
+const WARMUP_LADDER: [(usize, u32); 7] = [(8, 16), (8, 32), (8, 48), (4, 64), (2, 80), (1, 96), (1, 112)];
+/// Request ids of the start-up warm-up (`ServeRank::warm_up`), above any id the frontend hands out.
+const WARMUP_RID_BASE: u64 = u64::MAX - (1 << 20);
+/// Group-vote timeout (same as the closed-loop driver).
+const GROUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// Physical KV block capacity the closed-loop driver uses as its watermark
+/// reference (`FROZEN_REFERENCE_MIN_BLOCKS`); replaced by the real pool size
+/// with the global page pool.
+const KV_WATERMARK_BLOCKS: usize = 968_380;
+
+/// What a rank needs to open the engine.
+#[derive(Debug, Clone)]
+pub struct ServeRankConfig {
+    /// Official weights directory.
+    pub weights: PathBuf,
+    /// This rank (also `DS41F_RANK`).
+    pub rank: u16,
+    /// Slots of the rank (32 in the official configuration).
+    pub width: usize,
+    /// Per-slot context capacity (prompt plus output).
+    pub max_context: usize,
+    /// Job-unique name of the DP8 vote group (all ranks pass the same).
+    pub vote_group: String,
+    /// Prefix cache: the cache pages and snapshot slots the engine reserves
+    /// before it sizes its KV arena (`None`: no prefix cache).
+    pub prefix_cache: Option<PrefixCacheSize>,
+}
+
+/// Prefix cache: cache pages of 128 tokens and snapshot slots of one rank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixCacheSize {
+    pub pages: usize,
+    pub state_slots: usize,
+}
+
+/// Prefix cache: what the engine allocated, with the device bytes of one page (every KV
+/// source layer's main-KV and index-K block) and of one snapshot slot (the producer rings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixCacheLayout {
+    pub pages: usize,
+    pub state_slots: usize,
+    pub page_bytes: usize,
+    pub state_slot_bytes: usize,
+}
+
+/// Prefix cache: what the rank's cache index gives a new request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheAdmission {
+    /// Leading prompt tokens served from the cache (a multiple of 128; 0 on a miss).
+    pub hit: usize,
+    /// The cache pages holding `[0, hit)` and the snapshot slot taken at `hit`.
+    pub pages: Vec<u32>,
+    pub state_slot: Option<u32>,
+    /// Where the request's prefill ends a chunk so that it can be captured (a multiple of
+    /// 128 past the hit and before the tail), or `None`.
+    pub snapshot_point: Option<usize>,
+}
+
+/// Prefix cache: where a capture at `point` writes (`point / 128` cache pages, the hit's
+/// pages first, and a snapshot slot).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheCapture {
+    pub point: usize,
+    pub pages: Vec<u32>,
+    pub state_slot: u32,
+}
+
+/// Prefix cache: the rank's cache index (the radix tree and the free lists of the cache
+/// pages and snapshot slots), kept by the serving crate; the device copies are the engine's.
+/// Every call comes from the worker's step thread.
+pub trait PrefixIndex {
+    /// Match a new request's prompt within its namespace; a hit stays locked until `finish`.
+    fn admit(&mut self, rid: u64, prompt: &[u32], salt: Option<&str>) -> Result<CacheAdmission, String>;
+    /// The request reached its snapshot point: where to copy it (`None`: not cached).
+    fn reserve_capture(&mut self, rid: u64, point: usize) -> Result<Option<CacheCapture>, String>;
+    /// The engine could not run the reserved capture: give its pages and slot back.
+    fn abandon_capture(&mut self, rid: u64) -> Result<(), String>;
+    /// The engine queued the reserved capture: it enters the tree now, while the request still
+    /// decodes (a request with the same prefix hits from here on), and the request's locks go.
+    fn commit_capture(&mut self, rid: u64) -> Result<(), String>;
+    /// The request left the rank (finished, stopped or failed): what it still holds is released
+    /// (a capture is committed when it is queued). Idempotent.
+    fn finish(&mut self, rid: u64) -> Result<(), String>;
+    /// Drop every cached prefix no request holds (`/flush_cache`, on an idle rank).
+    fn flush(&mut self) -> Result<(), String>;
+    /// Generated tokens: the request is ending with `tokens` (its prompt and committed output
+    /// up to a 128-aligned point the engine staged) to cache; where the engine copies them
+    /// (`tokens.len() / 128` cache pages and a snapshot slot), `None`: not cached. Called before
+    /// [`finish`](Self::finish).
+    fn reserve_generated(&mut self, rid: u64, tokens: &[u32]) -> Result<Option<CacheCapture>, String> {
+        let _ = (rid, tokens);
+        Ok(None)
+    }
+    /// The engine queued the reserved generated-token capture: it enters the tree.
+    fn commit_generated(&mut self, rid: u64) -> Result<(), String> {
+        let _ = rid;
+        Ok(())
+    }
+    /// The engine could not run it: its pages and slot go back.
+    fn abandon_generated(&mut self, rid: u64) -> Result<(), String> {
+        let _ = rid;
+        Ok(())
+    }
+    /// Retire finished host-tier copies; called at every scheduling point, and on an idle rank
+    /// while [`copies_in_flight`](Self::copies_in_flight) is not 0. A device-only index has
+    /// nothing to retire.
+    fn tick(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Host-tier and disk copies not yet retired.
+    fn copies_in_flight(&self) -> usize {
+        0
+    }
+    /// `flush` per tier: the device tier, the host tier, or both. An error starting with `busy`
+    /// means copies were still in flight (the front end asks again).
+    fn flush_tiers(&mut self, device: bool, host: bool) -> Result<(), String> {
+        if host {
+            return Err("this prefix cache has no host tier".into());
+        }
+        if device { self.flush() } else { Ok(()) }
+    }
+    /// Cumulative counters for `/metrics`.
+    fn counters(&self) -> PrefixCacheCounters {
+        PrefixCacheCounters::default()
+    }
+}
+
+/// Cumulative prefix-cache counters of one rank (`PrefixIndex::counters`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PrefixCacheCounters {
+    /// Prompt tokens served from the device tier.
+    pub device_hit_tokens: u64,
+    /// Prompt tokens hit on the host tier and loaded back.
+    pub host_hit_tokens: u64,
+    /// Tokens written through to the host tier, and their bytes.
+    pub host_backup_tokens: u64,
+    pub host_backup_bytes: u64,
+    /// Bytes loaded back from the host tier.
+    pub host_load_back_bytes: u64,
+    /// Tokens prefetched from the disk tier into the host tier.
+    pub disk_prefetched_tokens: u64,
+    /// Tokens found on the disk tier that a prefetch could not load.
+    pub disk_prefetch_unfulfilled_tokens: u64,
+    /// Pages written to the disk tier.
+    pub disk_backup_pages: u64,
+}
+
+/// Per-dispatch counters of `DS41F_SERVE_STEP_LOG`, and the allocation pool's counters at the
+/// previous line (the line reports their difference: requests, driver allocations, releases to
+/// the driver past the ceiling).
+#[derive(Default)]
+struct StepLog {
+    installs: u32,
+    install_ns: u128,
+    captures: u32,
+    capture_ns: u128,
+    pool: crate::allocpool::PoolStats,
+}
+
+/// A request's prefix-cache state on this rank.
+struct CachePlan {
+    hit: usize,
+    pages: Vec<u32>,
+    state_slot: Option<u32>,
+    snapshot_point: Option<usize>,
+    /// The hit was copied into the request's slot (before its first prefill row).
+    installed: bool,
+    /// The snapshot point was handled (captured, or refused by the index or the engine).
+    captured: bool,
+}
+
+/// One scheduling point's results for this rank.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ServeStep {
+    /// New tokens per request id, in order.
+    pub emitted: Vec<(u64, Vec<u32>)>,
+    /// Requests that reached their length in this step.
+    pub retired: Vec<u64>,
+    /// Logprobs of `emitted`, one per token, for requests that asked (L1).
+    pub logprobs: Vec<(u64, Vec<TokenLogprobs>)>,
+    /// Requests this step could not serve, with the reason (their logit processors could not
+    /// be planned): nothing of this step is reported for them and they are retired after the
+    /// commit, without failing the rank.
+    pub failed: Vec<(u64, String)>,
+}
+
+/// The frontend's grammar masks of one constrained request for a two-phase
+/// step: `rows[i]` is the vocabulary bitmap after its first `i` draft
+/// tokens (bit set = allowed), for `i` in `0..=legal_draft`. `accepted` false:
+/// the frontend ended the request; nothing of this step is reported for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestMask {
+    pub rows: Vec<Vec<u32>>,
+    pub accepted: bool,
+}
+
+/// What the planned dispatch of a two-phase step runs.
+enum Planned {
+    Prefill,
+    Placeholder,
+    Sampled,
+    Verify,
+}
+
+/// A dispatch planned (votes taken) but not run yet.
+struct PendingStep {
+    dispatch: super::decode_scheduler::Dispatch,
+    planned: Planned,
+}
+
+/// The bitmask of one launch's rows (`set_token_bitmask`): the rows that carry
+/// a mask and one bitmap per launch row (unmasked rows zero, unused), `None`
+/// when no row has a mask.
+fn launch_bitmask(rows: &[Option<&[u32]>]) -> Option<(Vec<usize>, Vec<u32>)> {
+    let words = rows.iter().flatten().map(|m| m.len()).next()?;
+    let mut indices = Vec::new();
+    let mut bits = vec![0u32; rows.len() * words];
+    for (i, mask) in rows.iter().enumerate() {
+        if let Some(mask) = mask {
+            indices.push(i);
+            bits[i * words..(i + 1) * words].copy_from_slice(mask);
+        }
+    }
+    Some((indices, bits))
+}
+
+/// One emitted token's logprob and its top alternatives (the device
+/// sampler's `RowLogprobs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenLogprobs {
+    pub token: u32,
+    pub logprob: f32,
+    pub top: Vec<(u32, f32)>,
+}
+
+/// SGLang's logit processors of one request (SGLang 0.5.22 semantics):
+/// frequency / presence / repetition penalties over the request's output tokens, OpenAI
+/// `logit_bias`, and `min_p`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogitProcessing {
+    pub frequency_penalty: f32,
+    pub presence_penalty: f32,
+    /// Multiplicative; 1.0 = off.
+    pub repetition_penalty: f32,
+    pub logit_bias: Vec<(u32, f32)>,
+    pub min_p: f32,
+}
+
+impl LogitProcessing {
+    pub const NONE: Self =
+        Self { frequency_penalty: 0.0, presence_penalty: 0.0, repetition_penalty: 1.0, logit_bias: Vec::new(), min_p: 0.0 };
+
+    pub fn penalized(&self) -> bool {
+        self.frequency_penalty != 0.0 || self.presence_penalty != 0.0 || self.repetition_penalty != 1.0
+    }
+
+    pub fn is_none(&self) -> bool {
+        !self.penalized() && self.logit_bias.is_empty() && self.min_p <= 0.0
+    }
+}
+
+/// One output token to record in a penalty slot (`Penalties::accumulate`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PenaltyRecord {
+    pub slot: i32,
+    pub token: i32,
+    pub frequency: f32,
+    pub presence: f32,
+    pub repetition: f32,
+}
+
+/// A launch row sampled through the min-p path (FlashInfer: softmax at the row's temperature,
+/// top-k and top-p renormalization, `min_p_sampling_from_probs`) instead of DeepInfer's kernel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MinPRow {
+    pub row: usize,
+    pub min_p: f32,
+    pub temperature: f32,
+    /// The vocabulary when the request has no top-k.
+    pub top_k: i32,
+    pub top_p: f32,
+    pub seed: u64,
+    /// Position of the token the row produces (the Philox offset).
+    pub position: u64,
+}
+
+/// The processors of one target launch, in SGLang's order: penalty slots cleared and fed the
+/// output tokens committed since the last launch, then applied to every row of their request
+/// (one state for all verify rows, SGLang's speculative "relaxed" penalties); the grammar
+/// bitmask; the logit bias of every row; min-p rows re-sampled after DeepInfer's kernel. Unlike
+/// SGLang 0.5.22, whose EAGLE verify skips min-p (only its non-speculative sampler applies it),
+/// min-p applies to verify rows too: V4.1F verifies every step, so
+/// SGLang's rule would apply a request's min_p to its first token only; the drafts are
+/// deterministic proposals and each target row is sampled on its own, so a verify row
+/// takes the same min-p path as any other row, as the Pro serve does.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaunchPlan {
+    /// Penalty slot of each launch row (-1: none); empty when no row is penalized.
+    pub slot_of_row: Vec<i32>,
+    pub resets: Vec<i32>,
+    pub records: Vec<PenaltyRecord>,
+    /// `(row, token, value)`.
+    pub biases: Vec<(i32, i32, f32)>,
+    pub min_p: Vec<MinPRow>,
+}
+
+impl LaunchPlan {
+    pub fn is_empty(&self) -> bool {
+        self.slot_of_row.is_empty() && self.biases.is_empty() && self.min_p.is_empty()
+    }
+
+    /// The plan for the `rows` rows the sampler launches. The plan covers the launch's real
+    /// rows (every request's k + 1 verify rows); the engine pads a verify launch to its bucket
+    /// with copies of row 0 (one real row in a launch of six), and checks that the padding
+    /// rows sample row 0's token, so each padding row gets row 0's penalty slot, logit bias and
+    /// min-p draw (same seed and position as row 0, hence the same token). A plan longer than
+    /// its launch is an error.
+    pub fn padded(&self, rows: usize) -> Result<LaunchPlan, String> {
+        let real = self.slot_of_row.len().max(self.rows_used());
+        if real > rows {
+            return Err(format!("a logit-processing plan of {real} rows for a launch of {rows}"));
+        }
+        let mut plan = self.clone();
+        if let Some(&first) = self.slot_of_row.first() {
+            plan.slot_of_row.resize(rows, first);
+        }
+        let real = real.max(1);
+        let row0_bias: Vec<_> = self.biases.iter().filter(|b| b.0 == 0).copied().collect();
+        let row0_min_p = self.min_p.iter().find(|m| m.row == 0).copied();
+        for row in real..rows {
+            plan.biases.extend(row0_bias.iter().map(|&(_, token, value)| (row as i32, token, value)));
+            if let Some(m) = row0_min_p {
+                plan.min_p.push(MinPRow { row, ..m });
+            }
+        }
+        Ok(plan)
+    }
+
+    /// One past the highest row any part of the plan names.
+    fn rows_used(&self) -> usize {
+        let bias = self.biases.iter().map(|b| b.0 as usize + 1).max().unwrap_or(0);
+        let min_p = self.min_p.iter().map(|m| m.row + 1).max().unwrap_or(0);
+        bias.max(min_p)
+    }
+}
+
+/// The device side of the processors: dsv41f-serve's implementation on the shared sampling
+/// kernels (`inferground-sampling-cuda`). It owns `slots` penalty slots.
+pub trait LogitDevice {
+    fn slots(&self) -> usize;
+    fn stage(&mut self, plan: LaunchPlan) -> Result<Box<dyn LaunchStage>, String>;
+}
+
+/// What a launch row produces: a prompt's first token (no penalties yet), a plain sampled
+/// token, or a verify row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchKind {
+    Prompt,
+    Sampled,
+    Verify,
+}
+
+/// Rank load for DP routing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ServeLoad {
+    pub running: u32,
+    pub queued: u32,
+    pub kv_blocks: u64,
+    /// The on-demand KV arena in chunks: `(total, free)`; `None` with the static
+    /// per-slot layout (capacity is then the free slots).
+    pub kv_chunks: Option<(u64, u64)>,
+}
+
+/// One image of a request (the backend's `MmInput`): its expanded span in the prompt and the
+/// pixels the front end delivered for it. The engine's production vision tower
+/// (`DS41F_P4_IMAGES=1`) encodes it during the packed prefill that covers the span.
+#[derive(Debug, Clone)]
+pub struct ServeImage {
+    /// First prompt row of the span (`MmInput.token_range.start`).
+    pub start: usize,
+    /// Rows of the span, start and end markers included (`token_range` length).
+    pub span: usize,
+    /// HWC u8 RGB at the delivered size.
+    pub rgb: std::sync::Arc<Vec<u8>>,
+    /// Delivered size (`MmInput.shape[1]`, `shape[0]`).
+    pub width: usize,
+    pub height: usize,
+    /// The source image's `(width, height)` (`MmInput.orig_size`), which the layout was planned from.
+    pub source: (usize, usize),
+}
+
+/// The checks of a request's images before it is queued: the vision tower is loaded, the
+/// pixel buffers match their sizes, the spans are ascending, disjoint and inside the
+/// prompt, every span row carries an image id (the first `IMAGE_START_ID`, the others
+/// `IMAGE_PAD_ID`) and no image id lies outside a span.
+fn check_images(prompt: &[u32], images: &[ServeImage], vision_loaded: bool) -> Result<Vec<std::ops::Range<usize>>, String> {
+    use crate::layer0::{IMAGE_PAD_ID, IMAGE_START_ID};
+    if !vision_loaded {
+        return Err("this engine was started without image input".into());
+    }
+    let mut spans = Vec::with_capacity(images.len());
+    for image in images {
+        if image.width == 0 || image.height == 0 || image.rgb.len() != image.width * image.height * 3 {
+            return Err(format!("an image's pixels ({} bytes) do not match its size {}x{}x3", image.rgb.len(), image.width, image.height));
+        }
+        if image.span == 0 {
+            return Err("an image span is empty".into());
+        }
+        spans.push(image.start..image.start + image.span);
+    }
+    if spans.iter().any(|s| s.end > prompt.len()) || spans.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err("image spans must be ascending, disjoint and inside the prompt".into());
+    }
+    let mut next = spans.iter().peekable();
+    for (row, &id) in prompt.iter().enumerate() {
+        let id = id as usize;
+        while next.peek().is_some_and(|s| s.end <= row) {
+            next.next();
+        }
+        let inside = next.peek().is_some_and(|s| s.start <= row);
+        let want = match next.peek() {
+            Some(s) if inside && row == s.start => Some(IMAGE_START_ID),
+            Some(_) if inside => Some(IMAGE_PAD_ID),
+            _ => None,
+        };
+        match want {
+            Some(want) if id != want => return Err(format!("prompt row {row} of an image span carries id {id}, not {want}")),
+            None if id == IMAGE_START_ID || id == IMAGE_PAD_ID => return Err(format!("prompt row {row} carries an image id outside every image span")),
+            _ => {}
+        }
+    }
+    Ok(spans)
+}
+
+struct Request {
+    rid: u64,
+    /// Prompt then generated tokens (the driver's `ids`).
+    ids: Vec<usize>,
+    prompt: usize,
+    max_new: usize,
+    seed: u64,
+    /// Temperature / top-p / top-k of the request's target rows.
+    params: RowParams,
+    /// Top logprobs per token (`None`: no logprobs; `Some(0)`: the chosen
+    /// token's only), L1.
+    logprobs: Option<u8>,
+    /// Sampled under grammar masks: its rows wait for the frontend's
+    /// masks in the two-phase step.
+    grammar: bool,
+    /// The latest DSpark drafts (`None` before the first draft step).
+    drafts: Option<[usize; DSPARK_BLOCK]>,
+    /// Its logit processors, its penalty slot once it decodes, and how many of its
+    /// output tokens that slot has recorded.
+    processing: LogitProcessing,
+    penalty_slot: Option<usize>,
+    penalty_counted: usize,
+    /// Prefix cache: `None` without a cache index on the rank.
+    cache: Option<CachePlan>,
+    /// Prefix cache, generated tokens: the latest 128-aligned point its decode crossed whose
+    /// rings the engine staged (`snapshot_generated`); captured when the request ends.
+    generated_point: Option<usize>,
+}
+
+/// One rank of the serving engine.
+pub struct ServeRank {
+    rank: u16,
+    width: usize,
+    max_context: usize,
+    model: GenerationModel,
+    engine: NativeDecodeBatch,
+    /// The graph placeholder, once this rank's real graph is captured.
+    placeholder: Option<NativeDecodeBatch>,
+    /// The eager placeholder used until then (see `placeholder_decode`).
+    placeholder_eager: Option<NativeDecodeBatch>,
+    /// Real decode steps this rank has run, and the count at the last graph
+    /// placeholder attempt that found no captured real graph yet.
+    real_decodes: u64,
+    placeholder_graph_tried_at: Option<u64>,
+    /// Placeholder steps run eagerly (before the graph placeholder exists); the
+    /// serve smoke reads it from the enable line (under eager idle prefill the
+    /// placeholder graph may never be captured).
+    placeholder_eager_steps: u64,
+    /// Whether the whole group had no decode rows at its last decode step.
+    group_decode_idle: bool,
+    /// The planned dispatch's admission diagnostics (`DS41F_DIAG_ADMISSION=1`, default off):
+    /// taken between the plan and the commit, appended to the step log line.
+    admit_diag: String,
+    /// Between a dispatch's plan and its commit (the two-phase step of the device mask sampler;
+    /// the one-call `step` never leaves it set): cancels then wait in
+    /// `pending_aborts` for the commit.
+    mid_dispatch: bool,
+    pending_aborts: Vec<u64>,
+    /// The planned dispatch between `step_begin` and `step_finish`.
+    pending: Option<PendingStep>,
+    prefill_placeholder: Option<NativeDecodeBatch>,
+    sampler: NativeSampler,
+    /// The logit processors' device side (none: requests with processors are refused) and
+    /// the request index holding each penalty slot.
+    logit_device: Option<Box<dyn LogitDevice>>,
+    penalty_owner: Vec<Option<usize>>,
+    /// Requests of the running dispatch whose processors failed to plan, with the reason.
+    launch_failures: Vec<(usize, String)>,
+    /// Prefix cache: the rank's cache index, once set (`set_prefix_index`).
+    prefix_index: Option<Box<dyn PrefixIndex>>,
+    /// Diagnostics (`DS41F_SERVE_STEP_LOG=1`, default off): one stderr line per dispatch with
+    /// its kind, rows, host time and the prefix cache's installs and captures in it.
+    step_log: Option<StepLog>,
+    votes: GroupVotes,
+    scheduler: DecodeScheduler,
+    progress: PackedPrefillProgress,
+    requests: BTreeMap<usize, Request>,
+    by_rid: BTreeMap<u64, usize>,
+    next_index: usize,
+    /// The forward's stream, installed for this (the worker's main) thread.
+    /// Last field on purpose: fields drop in declaration order, so the engine
+    /// and the model release their device work before the stream goes.
+    _forward_stream: crate::cudamem::ForwardStream,
+}
+
+/// Stop request `index` between dispatches (client cancel, stop string): the scheduler's
+/// `abort` may only run after a commit and before the next plan. A waiting
+/// request leaves the queue (and the partial prefill of the slot it held is
+/// forgotten); a running one is planned no more and its slot is retired by the
+/// next decode commit. `None` when the request was unknown, else the slot whose
+/// arena pages the caller returns (`NativeDecodeBatch::release_slot`, on-demand KV arena):
+/// a partial prefill has mapped some, and a running request is never planned
+/// again, so its pages can go back at once.
+fn abort_request(scheduler: &mut DecodeScheduler, progress: &mut PackedPrefillProgress, index: usize) -> Option<Option<usize>> {
+    match scheduler.abort(index) {
+        Aborted::Waiting(slot) => {
+            if let Some(slot) = slot {
+                progress.forget(slot);
+            }
+            Some(slot)
+        }
+        Aborted::Running(slot) => Some(Some(slot)),
+        Aborted::Unknown => None,
+    }
+}
+
+fn require(flag: &str) -> Result<(), String> {
+    if std::env::var(flag).as_deref() == Ok("1") {
+        Ok(())
+    } else {
+        Err(format!("the serving adapter runs the official configuration only: {flag}=1 is required"))
+    }
+}
+
+impl ServeRank {
+    /// Load the model, join the EP session and the DP8 vote group, and build
+    /// the engine. Every rank of the group calls this concurrently.
+    pub fn open(config: &ServeRankConfig) -> Result<Self, String> {
+        Self::open_with(config, None)
+    }
+
+    /// [`Self::open`] with the device side of the logit processors, made right after
+    /// the device prelude and before the model loads, so that its reservation is in use when
+    /// the KV arena sizes itself from the free device memory.
+    pub fn open_with(
+        config: &ServeRankConfig,
+        make_logit_device: Option<&dyn Fn() -> Result<Box<dyn LogitDevice>, String>>,
+    ) -> Result<Self, String> {
+        for flag in [
+            "DS41F_R10_BATCH_PACKED_PREFILL",
+            "DS41F_R10_BATCH_DIRECT_K",
+            "DS41F_R10_NATIVE_DECODE_KV",
+            "DS41F_R10_CLOSED_LOOP_GRAPH",
+            "DS41F_R10_CLOSED_LOOP_PLACEHOLDER_GRAPH",
+            "DS41F_R11_PACKED_PREFILL",
+        ] {
+            require(flag)?;
+        }
+        let dspark = r11_nextn() != 0;
+        if !r11_continuous() || r11_yoco_keep()? == 0 {
+            return Err("the serving adapter needs continuous batching and YOCO truncation".into());
+        }
+        if dspark && (r11_nextn() != DSPARK_BLOCK || crate::layer0::r11_draft_layers() == 0) {
+            return Err("DSpark in the serving adapter needs nextn 5 with model drafts".into());
+        }
+        if !crate::layer0::head_f32_enabled()? || !crate::layer0::tail_handoff_enabled() {
+            return Err("the serving adapter needs the FP32 device head and the trace-free tail handoff".into());
+        }
+        let ep = crate::model40::ep_config_env("8")?;
+        if ep.rank != usize::from(config.rank) || !crate::layer0::session_lifetime_enabled() {
+            return Err("the serving adapter needs the matching EP rank and DS41F_EP_SESSION_LIFETIME=1".into());
+        }
+        let native_engram = crate::native_engram::ModelEngramPaths::from_env()?
+            .ok_or("the serving adapter needs the native Engram runtime")?;
+        // The serving worker enters through `inferground worker`, not `cli_main`:
+        // the same device prelude (rank's GPU, forward stream) before the model loads,
+        // without which every entry call refuses.
+        let forward_stream = crate::device_prelude(i32::from(config.rank))
+            .map_err(|error| format!("the forward's stream could not be installed: {error}"))?;
+        let logit_device = make_logit_device.map(|make| make()).transpose()?;
+        let model = prepare_generation_model(&config.weights, Some(40), Some(ep), Some(&native_engram), None)?;
+        let votes = GroupVotes::open(&format!("ds41f-serve-{}", config.vote_group), usize::from(config.rank), GROUP_TIMEOUT)
+            .map_err(|error| format!("could not join the DP8 scheduler votes: {error}"))?;
+        let verify_rows = config.width * (r11_nextn() + 1);
+        // Prefix cache (interface D): reserved for the next multi-slot engine, which allocates
+        // it before sizing its KV arena; the placeholders built later have one slot.
+        if let Some(size) = config.prefix_cache {
+            reserve_prefix_cache(size.pages, size.state_slots);
+        }
+        let built = NativeDecodeBatch::new(&model.geo, &model.topo, config.width, config.max_context);
+        reserve_prefix_cache(0, 0);
+        let mut engine = built?;
+        if let Some(size) = config.prefix_cache {
+            let geometry = engine.prefix_cache_geometry().ok_or("the engine did not reserve the prefix cache")?;
+            if (geometry.pages, geometry.state_slots) != (size.pages, size.state_slots) {
+                return Err("the engine reserved a different prefix cache than requested".into());
+            }
+        }
+        if dspark {
+            engine.enable_verify_graph(i32::from(config.rank), verify_rows)?;
+        } else {
+            engine.enable_graph(i32::from(config.rank))?;
+        }
+        let sampler = NativeSampler::load(verify_rows)?;
+        let mut scheduler = DecodeScheduler::new_g1024_width(config.width)?;
+        // With the on-demand KV arena (context tiers above 16K) the scheduler
+        // admits within its chunk budget; a static layout reports None, unchanged.
+        scheduler.set_kv_budget(engine.kv_budget());
+        let mut rank = Self {
+            rank: config.rank,
+            width: config.width,
+            max_context: config.max_context,
+            model,
+            engine,
+            placeholder: None,
+            placeholder_eager: None,
+            real_decodes: 0,
+            placeholder_graph_tried_at: None,
+            placeholder_eager_steps: 0,
+            group_decode_idle: false,
+            admit_diag: String::new(),
+            mid_dispatch: false,
+            pending_aborts: Vec::new(),
+            pending: None,
+            prefill_placeholder: None,
+            sampler,
+            logit_device: None,
+            penalty_owner: Vec::new(),
+            launch_failures: Vec::new(),
+            prefix_index: None,
+            step_log: (std::env::var("DS41F_SERVE_STEP_LOG").as_deref() == Ok("1")).then(StepLog::default),
+            votes,
+            scheduler,
+            progress: PackedPrefillProgress::default(),
+            requests: BTreeMap::new(),
+            by_rid: BTreeMap::new(),
+            next_index: 0,
+            _forward_stream: forward_stream,
+        };
+        if let Some(device) = logit_device {
+            rank.set_logit_device(device)?;
+        }
+        Ok(rank)
+    }
+
+    pub fn rank(&self) -> u16 {
+        self.rank
+    }
+
+    pub fn world(&self) -> usize {
+        RANKS
+    }
+
+    /// Group collective: the number of ranks passing `true`.
+    pub fn group_count(&mut self, flag: bool) -> Result<usize, String> {
+        count(&mut self.votes, Vote::Unfinished, flag)
+    }
+
+    /// Prefix cache: what the engine reserved (`ServeRankConfig::prefix_cache`).
+    pub fn prefix_cache_layout(&self) -> Option<PrefixCacheLayout> {
+        self.engine.prefix_cache_geometry().map(|g| PrefixCacheLayout {
+            pages: g.pages,
+            state_slots: g.state_slots,
+            page_bytes: g.page_bytes,
+            state_slot_bytes: g.state_slot_bytes,
+        })
+    }
+
+    /// Prefix cache: the rank's cache index over the engine's reserved pages and slots
+    /// (before the first request).
+    pub fn set_prefix_index(&mut self, index: Box<dyn PrefixIndex>) -> Result<(), String> {
+        if self.engine.prefix_cache_geometry().is_none() {
+            return Err("this engine reserved no prefix cache".into());
+        }
+        if !self.requests.is_empty() {
+            return Err("the prefix cache index is set before the first request".into());
+        }
+        self.prefix_index = Some(index);
+        Ok(())
+    }
+
+    /// Start-up barrier: every rank of the group arrives here, waiting up to `timeout`, before the
+    /// first lockstep vote. The group's own votes wait 120 s, while start-up work between joining
+    /// the group and the first step (pinning the host tier) can differ between ranks by more than
+    /// that. A rank that fails closes its transport, so its peers stop at once, not at `timeout`.
+    pub fn sync_group(&mut self, timeout: Duration) -> Result<(), String> {
+        if !self.requests.is_empty() || self.scheduler.has_unfinished() {
+            return Err("the start-up barrier runs before the first request".into());
+        }
+        self.votes
+            .count_within(Vote::Unfinished, false, timeout)
+            .map(drop)
+            .map_err(|error| format!("the start-up barrier failed: {error}"))
+    }
+
+    /// Start-up warm-up (before the rank reports ready; every rank of the group runs the same
+    /// sequence, so the lockstep votes line up): synthetic greedy requests whose running count
+    /// steps down 32, 24, 16, 8, 4, 2, 1, so that every verify and draft graph bucket
+    /// (`r11_verify_buckets`: 1 to 32 requests) is captured here rather than at its first use
+    /// under load, where the whole group waits for one rank's capture (measured: each arm's
+    /// second perf.official run was about 20% faster than its first). The requests use a cache
+    /// namespace of their own, which is flushed afterwards. Returns the steps it ran.
+    pub fn warm_up(&mut self) -> Result<usize, String> {
+        if !self.requests.is_empty() || self.scheduler.has_unfinished() {
+            return Err("the warm-up runs before the first request".into());
+        }
+        const PROMPT: usize = 300;
+        let params = RowParams::new(0.0, 1.0, 0)?;
+        let mut rid = WARMUP_RID_BASE;
+        let last = WARMUP_LADDER.len() - 1;
+        for (step, (count, output)) in WARMUP_LADDER.into_iter().enumerate() {
+            // The ranks end one after another (the last request of rank r runs 8 r tokens
+            // longer), so the graph placeholder an idle rank runs while the others decode is
+            // captured here too.
+            let output = if step == last { output + 8 * u32::from(self.rank) } else { output };
+            for _ in 0..count {
+                let prompt: Vec<u32> = (0..PROMPT as u32).map(|i| 1000 + (rid as u32 * 7919 + i * 31) % 90_000).collect();
+                self.submit(rid, &prompt, output, rid, params, None, false, LogitProcessing::NONE, Some("inferground-warmup"))?;
+                rid += 1;
+            }
+        }
+        let mut steps = 0;
+        while self.group_count(self.has_unfinished())? != 0 {
+            self.step()?;
+            steps += 1;
+            if steps > 100_000 {
+                return Err("the warm-up did not drain".into());
+            }
+        }
+        self.flush_prefix_cache()?;
+        Ok(steps)
+    }
+
+    /// Prefix cache: drop every cached prefix (`/flush_cache`). Only on an idle rank; without
+    /// a cache there is nothing to drop.
+    pub fn flush_prefix_cache(&mut self) -> Result<(), String> {
+        self.flush_prefix_cache_tiers(true, false)
+    }
+
+    /// `flush_prefix_cache` per tier (device, host or both).
+    pub fn flush_prefix_cache_tiers(&mut self, device: bool, host: bool) -> Result<(), String> {
+        if self.scheduler.has_unfinished() || !self.requests.is_empty() {
+            return Err("busy: the rank holds requests".into());
+        }
+        match self.prefix_index.as_mut() {
+            Some(prefix) => prefix.flush_tiers(device, host),
+            None if host => Err("this rank has no host cache tier".into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Retire the prefix cache's finished host-tier copies (every loop iteration of the
+    /// worker, idle or not); returns the copies still in flight.
+    pub fn prefix_cache_tick(&mut self) -> Result<usize, String> {
+        match self.prefix_index.as_mut() {
+            Some(prefix) => {
+                prefix.tick()?;
+                Ok(prefix.copies_in_flight())
+            }
+            None => Ok(0),
+        }
+    }
+
+    /// The prefix cache's counters (`None` without a cache).
+    pub fn prefix_cache_counters(&self) -> Option<PrefixCacheCounters> {
+        self.prefix_index.as_ref().map(|prefix| prefix.counters())
+    }
+
+    /// The engine's prefix-cache regions and copy stream for the host tier (`None` without a
+    /// prefix cache). Call on the worker thread: the stream is the one installed there.
+    pub fn prefix_cache_regions(&self) -> Option<super::host_tier_io::PrefixCacheRegions> {
+        self.engine.prefix_cache_regions()
+    }
+
+    /// The device side of the logit processors; it owns the rank's penalty slots
+    /// (at least the rank's width, so every running request can hold one).
+    pub fn set_logit_device(&mut self, device: Box<dyn LogitDevice>) -> Result<(), String> {
+        if device.slots() < self.width {
+            return Err(format!("{} penalty slots for a rank of width {}", device.slots(), self.width));
+        }
+        self.penalty_owner = vec![None; device.slots()];
+        self.logit_device = Some(device);
+        Ok(())
+    }
+
+    /// Queue a request. Returns the prompt tokens served from the prefix cache (0 on a miss
+    /// or without a cache index); `salt` is its cache namespace.
+    /// `params` sample the request's target rows (prompt tail, decode and
+    /// verify); the DSpark drafts stay greedy, so the verify prefix match is
+    /// exact rejection sampling for those deterministic proposals.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(
+        &mut self,
+        rid: u64,
+        prompt: &[u32],
+        max_new: u32,
+        seed: u64,
+        params: RowParams,
+        logprobs: Option<u8>,
+        grammar: bool,
+        processing: LogitProcessing,
+        salt: Option<&str>,
+    ) -> Result<u32, String> {
+        self.submit_images(rid, prompt, max_new, seed, params, logprobs, grammar, processing, salt, Vec::new())
+    }
+
+    /// [`Self::submit`] with the request's images (empty: exactly `submit`). A request with
+    /// images is checked ([`check_images`]), its spans go to the scheduler
+    /// (`submit_with_images`: no producer chunk ends inside an image) and its pixels to the
+    /// engine (`set_request_images`, forgotten by the prefill that completes the prompt). It
+    /// never uses the prefix cache: the index's admission is a plain miss for prompts with
+    /// image ids, and the request installs and captures nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_images(
+        &mut self,
+        rid: u64,
+        prompt: &[u32],
+        max_new: u32,
+        seed: u64,
+        params: RowParams,
+        logprobs: Option<u8>,
+        grammar: bool,
+        processing: LogitProcessing,
+        salt: Option<&str>,
+        images: Vec<ServeImage>,
+    ) -> Result<u32, String> {
+        let spans = if images.is_empty() { Vec::new() } else { check_images(prompt, &images, self.model.vision.is_some())? };
+        if self.by_rid.contains_key(&rid) {
+            return Err(format!("request {rid} is active"));
+        }
+        if !processing.is_none() && self.logit_device.is_none() {
+            return Err("this engine has no device logit processors (penalties, logit_bias, min_p)".into());
+        }
+        if processing.logit_bias.iter().any(|&(token, _)| token as usize >= VOCAB) {
+            return Err("a logit_bias token is outside the vocabulary".into());
+        }
+        if prompt.len() + max_new as usize > self.max_context {
+            return Err("prompt plus output exceeds the rank's context capacity".into());
+        }
+        let index = self.next_index;
+        let cache = match self.prefix_index.as_mut() {
+            Some(prefix) => {
+                let admission = prefix.admit(rid, prompt, salt)?;
+                let whole = admission.pages.len() * crate::layer0::KV_ALLOCATION_PAGE == admission.hit;
+                // A request with images caches the text before its first image only: the index
+                // keeps its hit and snapshot point below that image's page, the scheduler checks.
+                let queued = if admission.hit != 0 && (admission.state_slot.is_none() || !whole) {
+                    Err("a prefix-cache hit without its pages or snapshot slot".to_string())
+                } else if !spans.is_empty() {
+                    self.scheduler.submit_cached_with_images(
+                        index,
+                        prompt.len(),
+                        max_new as usize,
+                        admission.hit,
+                        admission.snapshot_point,
+                        spans.clone(),
+                    )
+                } else {
+                    self.scheduler.submit_cached(index, prompt.len(), max_new as usize, admission.hit, admission.snapshot_point)
+                };
+                if let Err(error) = queued {
+                    // Not queued: the index holds nothing for it any more.
+                    prefix.finish(rid)?;
+                    return Err(error);
+                }
+                Some(CachePlan {
+                    hit: admission.hit,
+                    pages: admission.pages,
+                    state_slot: admission.state_slot,
+                    snapshot_point: admission.snapshot_point,
+                    installed: admission.hit == 0,
+                    captured: admission.snapshot_point.is_none(),
+                })
+            }
+            None if !spans.is_empty() => {
+                self.scheduler.submit_with_images(index, prompt.len(), max_new as usize, spans.clone())?;
+                None
+            }
+            None => {
+                self.scheduler.submit_with_output(index, prompt.len(), max_new as usize)?;
+                None
+            }
+        };
+        if !images.is_empty() {
+            self.engine.set_request_images(index, images.into_iter().map(|image| super::batch_decode::RequestImage {
+                start: image.start, rgb: image.rgb, width: image.width, height: image.height, source: image.source,
+            }).collect());
+        }
+        let hit = cache.as_ref().map_or(0, |plan| plan.hit);
+        self.next_index += 1;
+        self.requests.insert(index, Request {
+            rid,
+            ids: prompt.iter().map(|&t| t as usize).collect(),
+            prompt: prompt.len(),
+            max_new: max_new as usize,
+            seed,
+            params,
+            logprobs,
+            grammar,
+            drafts: None,
+            processing,
+            penalty_slot: None,
+            penalty_counted: 0,
+            cache,
+            generated_point: None,
+        });
+        self.by_rid.insert(rid, index);
+        Ok(hit as u32)
+    }
+
+    /// Retire a request before its length (a client cancel, a stop string).
+    /// Between dispatches it is stopped at once and true is
+    /// returned. Inside a dispatch (between a two-phase step's plan and commit,
+    /// once the device mask sampler splits the step) it is queued, stopped right after the commit,
+    /// and reported in that step's `retired`; false is returned then.
+    pub fn finish_early(&mut self, rid: u64) -> bool {
+        let Some(&index) = self.by_rid.get(&rid) else { return false };
+        if self.mid_dispatch {
+            self.pending_aborts.push(rid);
+            return false;
+        }
+        self.stop_now(rid, index)
+    }
+
+    fn stop_now(&mut self, rid: u64, index: usize) -> bool {
+        let Some(slot) = abort_request(&mut self.scheduler, &mut self.progress, index) else {
+            return false;
+        };
+        // A request stopped before the prefill that completes its prompt leaves its images
+        // registered: forget them (a no-op for a request without images).
+        self.engine.set_request_images(index, Vec::new());
+        // The cache entry first: a generated-token capture reads the slot before its release.
+        if let Some(request) = self.requests.remove(&index) {
+            release_penalty_slot(&mut self.penalty_owner, &request);
+            self.finish_cached(&request, slot);
+        }
+        if let Some(slot) = slot {
+            self.engine.release_slot(slot);
+        }
+        self.by_rid.remove(&rid);
+        true
+    }
+
+    /// Prefix cache: the request left the rank. Its capture (queued on the model stream
+    /// before the slot's next launch) enters the tree; its locks are released. A failure here
+    /// only loses the entry, so it is reported and serving goes on.
+    ///
+    /// Generated tokens: with a staged point and its slot (before the slot is released), the
+    /// prompt and committed output up to that point are captured from the slot first.
+    fn finish_cached(&mut self, request: &Request, slot: Option<usize>) {
+        if request.cache.is_some() {
+            if let Some(prefix) = self.prefix_index.as_mut() {
+                if let (Some(point), Some(slot)) = (request.generated_point, slot) {
+                    let tokens: Vec<u32> = request.ids[..point.min(request.ids.len())].iter().map(|&t| t as u32).collect();
+                    let captured = match prefix.reserve_generated(request.rid, &tokens) {
+                        Ok(Some(capture)) => match self.engine.capture_generated(slot, point, &capture.pages, capture.state_slot) {
+                            Ok(()) => prefix.commit_generated(request.rid),
+                            Err(error) => prefix.abandon_generated(request.rid).and(Err(error)),
+                        },
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = captured {
+                        eprintln!("ds41f serve rank {}: generated tokens of request {} not cached: {error}", self.rank, request.rid);
+                    }
+                }
+                if let Err(error) = prefix.finish(request.rid) {
+                    eprintln!("ds41f serve rank {}: prefix cache entry of request {} dropped: {error}", self.rank, request.rid);
+                }
+            }
+        }
+    }
+
+    /// Prefix cache, generated tokens: after a decode step, before the next launch. A row whose
+    /// committed tokens now reach past a 128-aligned point beyond its prompt's cached and
+    /// captured part has the engine stage its rings at that point (the latest point wins; the
+    /// request's end captures it). The KV is valid up to the last committed token but one (the
+    /// last is the next step's input), and the row's input position was valid before. A step
+    /// moves at most 6 tokens, so the 128 ring rows before the point are all still there. Not
+    /// staged: `point == prompt length` at the first decode (the prompt's own capture stops
+    /// short of its tail); the next boundary is staged as usual, one page less is cached.
+    fn snapshot_generated(&mut self, rows: &[super::decode_scheduler::DecodeRow]) {
+        if self.prefix_index.is_none() {
+            return;
+        }
+        let page = crate::layer0::KV_ALLOCATION_PAGE;
+        for row in rows {
+            let Some(request) = self.requests.get_mut(&row.request) else { continue };
+            let Some(plan) = request.cache.as_ref() else { continue };
+            let point = request.ids.len().saturating_sub(1) / page * page;
+            if point <= row.position || point <= plan.hit || plan.snapshot_point.is_some_and(|captured| point <= captured) {
+                continue;
+            }
+            match self.engine.snapshot_generated(row.slot, point) {
+                Ok(()) => request.generated_point = Some(point),
+                Err(error) => {
+                    request.generated_point = None;
+                    eprintln!("ds41f serve rank {}: request {} not staged at {point}: {error}", self.rank, request.rid);
+                }
+            }
+        }
+    }
+
+    /// The cancels that arrived inside the dispatch just committed.
+    fn stop_pending(&mut self, out: &mut ServeStep) {
+        for rid in std::mem::take(&mut self.pending_aborts) {
+            if let Some(&index) = self.by_rid.get(&rid) {
+                if self.stop_now(rid, index) {
+                    out.retired.push(rid);
+                }
+            }
+        }
+    }
+
+    pub fn has_unfinished(&self) -> bool {
+        self.scheduler.has_unfinished()
+    }
+
+    pub fn load(&self) -> ServeLoad {
+        ServeLoad {
+            running: self.scheduler.running_count() as u32,
+            queued: self.scheduler.waiting_count() as u32,
+            kv_blocks: self.scheduler.allocated_kv_blocks() as u64,
+            kv_chunks: self.scheduler.kv_capacity().map(|c| (c.chunks as u64, c.free_chunks as u64)),
+        }
+    }
+
+    /// Plan the group's next dispatch: the phase vote, the plan, and for a
+    /// decode the placeholder vote. The dispatch is held until `step_finish`.
+    fn plan_step(&mut self) -> Result<(), String> {
+        // Retire the prefix cache's finished host-tier copies before planning (frees their
+        // pages and unlocks their nodes for this step's admissions and captures).
+        if let Some(prefix) = self.prefix_index.as_mut() {
+            prefix.tick()?;
+        }
+        let below = self.scheduler.allocated_kv_blocks() * 10 <= KV_WATERMARK_BLOCKS * 9;
+        let phase = next_phase(&mut self.scheduler, &mut self.votes, below, self.group_decode_idle)?;
+        let dispatch = self.scheduler.plan(phase, below);
+        self.admit_diag = if super::decode_scheduler::diag_admission() {
+            self.scheduler.admission_diag(&dispatch)
+        } else {
+            String::new()
+        };
+        let planned = match &dispatch.work {
+            Work::Prefill(_) => {
+                // Back to the normal cadence once a prefill ran.
+                self.group_decode_idle = false;
+                Planned::Prefill
+            }
+            Work::Decode { rows, .. } => {
+                let (placeholder, idle) = decode_vote(&mut self.votes, rows.len(), self.width, false)?;
+                self.group_decode_idle = idle;
+                self.scheduler.set_group_decode_idle(idle);
+                if placeholder {
+                    Planned::Placeholder
+                } else if r11_nextn() == 0 {
+                    Planned::Sampled
+                } else {
+                    Planned::Verify
+                }
+            }
+        };
+        self.pending = Some(PendingStep { dispatch, planned });
+        self.mid_dispatch = true;
+        Ok(())
+    }
+
+    /// The first half of a two-phase step: plan the dispatch and return
+    /// the constrained requests with the draft tokens their masks must follow
+    /// (none for a prompt's first token or a plain sampled row).
+    pub fn step_begin(&mut self) -> Result<Vec<(u64, Vec<u32>)>, String> {
+        self.plan_step()?;
+        let pending = self.pending.as_ref().expect("planned above");
+        let mut constrained = Vec::new();
+        match (&pending.dispatch.work, &pending.planned) {
+            (Work::Prefill(rows), _) => {
+                for row in rows.iter().filter(|row| row.finishes_prompt) {
+                    let request = &self.requests[&row.request];
+                    if request.grammar {
+                        constrained.push((request.rid, Vec::new()));
+                    }
+                }
+            }
+            (Work::Decode { rows, .. }, Planned::Sampled) => {
+                for row in rows {
+                    let request = &self.requests[&row.request];
+                    if request.grammar {
+                        constrained.push((request.rid, Vec::new()));
+                    }
+                }
+            }
+            (Work::Decode { rows, .. }, Planned::Verify) => {
+                for row in rows {
+                    let request = &self.requests[&row.request];
+                    if request.grammar {
+                        let (_, draft) = self.verify_draft(row)?;
+                        constrained.push((request.rid, draft.iter().map(|&t| t as u32).collect()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(constrained)
+    }
+
+    /// One lockstep scheduling point of the group (no grammar masks).
+    pub fn step(&mut self) -> Result<ServeStep, String> {
+        if self.pending.is_none() {
+            self.plan_step()?;
+        }
+        self.step_finish(&HashMap::new())
+    }
+
+    /// The second half of a two-phase step: run the planned dispatch with the
+    /// constrained requests' masks, then commit.
+    pub fn step_finish(&mut self, masks: &HashMap<u64, RequestMask>) -> Result<ServeStep, String> {
+        let PendingStep { dispatch, planned } = self.pending.take().ok_or("step_finish without a planned dispatch")?;
+        let mut out = ServeStep::default();
+        let mut counts: Option<Vec<usize>> = None;
+        let started = std::time::Instant::now();
+        let shape = self.step_log.is_some().then(|| match (&dispatch.work, &planned) {
+            (Work::Prefill(rows), _) => {
+                format!("prefill rows={} tokens={}", rows.len(), rows.iter().map(|r| r.tokens.len()).sum::<usize>())
+            }
+            (Work::Decode { rows, .. }, Planned::Placeholder) => format!("placeholder rows={}", rows.len()),
+            (Work::Decode { rows, .. }, Planned::Sampled) => format!("sampled rows={}", rows.len()),
+            (Work::Decode { rows, .. }, _) => format!("verify rows={}", rows.len()),
+        });
+        match (&dispatch.work, planned) {
+            (Work::Prefill(rows), _) => self.prefill(rows, masks, &mut out)?,
+            (Work::Decode { .. }, Planned::Placeholder) => self.placeholder_decode()?,
+            (Work::Decode { rows, .. }, Planned::Sampled) => {
+                self.sampled(rows, masks, &mut out)?;
+                self.real_decodes += 1;
+                self.snapshot_generated(rows);
+            }
+            (Work::Decode { rows, .. }, _) => {
+                counts = Some(self.verify(rows, masks, &mut out)?);
+                self.real_decodes += 1;
+                self.snapshot_generated(rows);
+            }
+        }
+        // The frontend ended these (their grammar refused the committed tokens):
+        // nothing of this step is reported, and they stop after the commit.
+        let refused: Vec<u64> = masks.iter().filter(|(_, m)| !m.accepted).map(|(&rid, _)| rid).collect();
+        out.emitted.retain(|(rid, _)| !refused.contains(rid));
+        out.logprobs.retain(|(rid, _)| !refused.contains(rid));
+        self.pending_aborts.extend(refused.iter().copied());
+        // Requests whose processors failed to plan: the same, reported with the reason.
+        for (index, reason) in std::mem::take(&mut self.launch_failures) {
+            if let Some(request) = self.requests.get(&index) {
+                let rid = request.rid;
+                out.emitted.retain(|(r, _)| *r != rid);
+                out.logprobs.retain(|(r, _)| *r != rid);
+                out.failed.push((rid, reason));
+                self.pending_aborts.push(rid);
+            }
+        }
+        for finished in self.scheduler.commit_with_counts(dispatch, counts.as_deref())? {
+            if let Some(request) = self.requests.remove(&finished.request) {
+                release_penalty_slot(&mut self.penalty_owner, &request);
+                self.finish_cached(&request, Some(finished.slot));
+                self.by_rid.remove(&request.rid);
+                out.retired.push(request.rid);
+                // Once per request, when it leaves the table.
+                self.engine.release_slot(finished.slot);
+            }
+        }
+        self.mid_dispatch = false;
+        self.stop_pending(&mut out);
+        if let (Some(log), Some(shape)) = (self.step_log.as_mut(), shape) {
+            let pool = crate::allocpool::stats();
+            let taken = std::mem::replace(log, StepLog { pool, ..StepLog::default() });
+            let line = format!(
+                "DS41F-SERVE-STEP rank={} {shape} host_us={} installs={} install_us={} captures={} capture_us={} running={} \
+                 waiting={} pool_requests={} pool_fresh={} pool_evicted={} pool_retained_mib={} pool_live_mib={}{}{}\n",
+                self.rank, started.elapsed().as_micros(), taken.installs, taken.install_ns / 1000, taken.captures,
+                taken.capture_ns / 1000, self.scheduler.running_count(), self.scheduler.waiting_count(),
+                pool.requests - taken.pool.requests, pool.fresh - taken.pool.fresh, pool.evicted - taken.pool.evicted,
+                pool.retained_bytes >> 20, pool.live_bytes >> 20,
+                if self.admit_diag.is_empty() { "" } else { " " },
+                std::mem::take(&mut self.admit_diag)
+            );
+            // One write per line: the eight workers share one log, and `eprintln!` writes in
+            // pieces that interleave with the other ranks' (a measurement lost most decode lines that way).
+            use std::io::Write;
+            let _ = std::io::stderr().lock().write_all(line.as_bytes());
+        }
+        Ok(out)
+    }
+
+    /// The masks of a launch's rows, `(request index, mask row)` per row, onto
+    /// the device sampler; `HashMap` lookups by request id.
+    /// The masks of a launch's rows, `(request index, mask row)` per row, onto the device
+    /// sampler; `HashMap` lookups by request id. A request whose masks cannot be used
+    /// (missing, malformed, or a row that allows no token of the vocabulary, which would turn
+    /// every logit to -inf and the draw invalid) fails alone: its rows run unmasked, and
+    /// `step_finish` drops what they produced and retires it with the reason.
+    fn mask_rows<'m>(&mut self, masks: &'m HashMap<u64, RequestMask>, rows: &[(usize, usize)]) -> Vec<Option<&'m [u32]>> {
+        let mut failed: Vec<(usize, String)> = Vec::new();
+        let mut out = Vec::with_capacity(rows.len());
+        for &(index, i) in rows {
+            let request = &self.requests[&index];
+            if !request.grammar || failed.iter().any(|(f, _)| *f == index) {
+                out.push(None);
+                continue;
+            }
+            let row = match masks.get(&request.rid) {
+                None => Err(format!("no grammar mask for request {}", request.rid)),
+                Some(mask) => match mask.rows.get(i) {
+                    None => Ok(None),
+                    Some(row) if row.len() != BITMASK_WORDS => Err(format!("a grammar mask row must hold {BITMASK_WORDS} words")),
+                    Some(row) if !mask_allows_any(row) => Err("a grammar mask row allows no token".to_string()),
+                    Some(row) => Ok(Some(row.as_slice())),
+                },
+            };
+            match row {
+                Ok(row) => out.push(row),
+                Err(reason) => {
+                    failed.push((index, format!("grammar: {reason}")));
+                    out.push(None);
+                }
+            }
+        }
+        // Rows of a failed request staged before its failure was seen run unmasked too.
+        for (row, &(index, _)) in out.iter_mut().zip(rows) {
+            if failed.iter().any(|(f, _)| *f == index) {
+                *row = None;
+            }
+        }
+        self.launch_failures.extend(failed);
+        out
+    }
+
+    fn apply_masks(&self, rows: &[Option<&[u32]>]) -> Result<(), String> {
+        if rows.iter().flatten().any(|mask| mask.len() != BITMASK_WORDS) {
+            return Err(format!("a grammar mask row must hold {BITMASK_WORDS} words"));
+        }
+        match launch_bitmask(rows) {
+            // An empty row list clears anything a failed launch left staged.
+            None => self.sampler.set_token_bitmask(&[], Vec::new()),
+            Some((indices, bits)) => self.sampler.set_token_bitmask(&indices, bits),
+        }
+    }
+
+    /// The draft count and draft tokens of a verify row (DSpark nextn, capped
+    /// by the tokens the request may still produce).
+    /// Stage the logit processors of the launch whose rows are `launch` (request index, draft
+    /// position), or nothing when no request of it has any.
+    fn stage_launch(&mut self, launch: &[(usize, usize)], kind: LaunchKind) -> Result<(), String> {
+        if launch.iter().all(|(index, _)| self.requests[index].processing.is_none()) {
+            self.sampler.set_launch_stage(None);
+            return Ok(());
+        }
+        // Planning enqueues nothing on the device, so a failure here is the requests', not the
+        // rank's: the launch runs without processors and those requests fail alone.
+        let staged = plan_launch(&mut self.requests, &mut self.penalty_owner, launch, kind).and_then(|plan| {
+            match (&mut self.logit_device, plan.is_empty()) {
+                (_, true) => Ok(None),
+                (Some(device), false) => device.stage(plan).map(Some),
+                (None, false) => Err("logit processors without a device".into()),
+            }
+        });
+        let stage = match staged {
+            Ok(stage) => stage,
+            Err(reason) => {
+                let mut seen = Vec::new();
+                for &(index, _) in launch {
+                    if !seen.contains(&index) && !self.requests[&index].processing.is_none() {
+                        seen.push(index);
+                        self.launch_failures.push((index, format!("logit processing: {reason}")));
+                    }
+                }
+                None
+            }
+        };
+        self.sampler.set_launch_stage(stage);
+        Ok(())
+    }
+
+    fn verify_draft(&self, row: &super::decode_scheduler::DecodeRow) -> Result<(usize, Vec<usize>), String> {
+        let request = &self.requests[&row.request];
+        if request.ids.len() != row.position + 1 {
+            return Err("scheduler and live decode position disagree".into());
+        }
+        let produced = request.ids.len() - request.prompt;
+        let remaining = request.max_new.checked_sub(produced).filter(|&r| r > 0).ok_or("verify row for a finished request")?;
+        let k = r11_nextn().min(remaining - 1);
+        let draft = match &request.drafts {
+            Some(draft) => draft[..k].to_vec(),
+            None => vec![DSPARK_PLACEHOLDER_DRAFT; k],
+        };
+        Ok((k, draft))
+    }
+
+    fn prefill(
+        &mut self,
+        rows: &[super::decode_scheduler::PrefillRow],
+        masks: &HashMap<u64, RequestMask>,
+        out: &mut ServeStep,
+    ) -> Result<(), String> {
+        let ready = count(&mut self.votes, Vote::PrefillExecutable, !rows.is_empty())?;
+        if ready == 0 {
+            return Err("an elected prefill has no executable proposal on any rank".into());
+        }
+        if self.scheduler.long_pacing() {
+            // Long prefill pacing: whether some rank still has a long prompt to prefill after this
+            // dispatch (one round per prefill dispatch, none per decode step).
+            let long = count(&mut self.votes, Vote::PrefillLong, self.scheduler.long_pending_after(rows))?;
+            self.scheduler.set_group_long_active(long != 0);
+        }
+        if rows.is_empty() {
+            // A rank without prompt work joins with an 8-row placeholder prefill.
+            let agreeing = count(&mut self.votes, Vote::PrefillProducerOnly, true)?;
+            set_r11_yoco_election(Some(agreeing == RANKS));
+            // Expert re-placement: a producer dispatch counts toward the round; this rank has
+            // no prompt rows to count but joins the round (as the closed-loop driver arms it).
+            self.model.weights.expert_replace_arm(agreeing == RANKS, false);
+            if self.prefill_placeholder.is_none() {
+                self.prefill_placeholder = Some(NativeDecodeBatch::new(&self.model.geo, &self.model.topo, 1, 32)?);
+            }
+            const DUMMY_PROMPT: [usize; 16] = [0; 16];
+            let dummy = [PackedPrefillRequest { request: R11_PLACEHOLDER_REQUEST, slot: 0, prompt: &DUMMY_PROMPT, tokens: 0..8 }];
+            let result = self.prefill_placeholder.as_mut().expect("created above").prefill_packed_sampled(
+                &mut self.model, &dummy, &mut PackedPrefillProgress::default(), &self.sampler, &[],
+            );
+            set_r11_yoco_election(None);
+            let (tokens, _, _) = result?;
+            self.expert_replace()?;
+            if !tokens.is_empty() {
+                return Err("placeholder prefill produced a token".into());
+            }
+            return Ok(());
+        }
+        // Prefix cache (interface A): a hit's pages and snapshot go into its slot before the
+        // request's first prefill row runs, which starts at the hit.
+        let install_started = std::time::Instant::now();
+        let installs = self.install_hits(rows)?;
+        if let Some(log) = self.step_log.as_mut() {
+            log.installs += installs;
+            log.install_ns += install_started.elapsed().as_nanos();
+        }
+        // The prompts this launch finishes get their first token's processors (staged
+        // before `packed` borrows the requests' prompts).
+        let finishing: Vec<(usize, usize)> = rows.iter().filter(|row| row.finishes_prompt).map(|row| (row.request, 0)).collect();
+        self.stage_launch(&finishing, LaunchKind::Prompt)?;
+        let mask_rows = self.mask_rows(masks, &finishing);
+        let packed: Vec<_> = rows
+            .iter()
+            .map(|row| PackedPrefillRequest {
+                request: row.request,
+                slot: row.slot,
+                prompt: &self.requests[&row.request].ids[..self.requests[&row.request].prompt],
+                tokens: row.tokens.clone(),
+            })
+            .collect();
+        let agreeing = count(&mut self.votes, Vote::PrefillProducerOnly, yoco_producer_only(&packed)?)?;
+        set_r11_yoco_election(Some(agreeing == RANKS));
+        // Expert re-placement: arm the round (counted on producer dispatches, routes captured
+        // from this rank's rows); `expert_replace` runs it after the dispatch. Without this call
+        // the round never ran in serving (measured: no receipt in any arm).
+        self.model.weights.expert_replace_arm(agreeing == RANKS, true);
+        let finished: Vec<_> = rows.iter().filter(|row| row.finishes_prompt).map(|row| row.request).collect();
+        let sampling: Vec<_> = finished
+            .iter()
+            .map(|index| SamplingRow { seed: self.requests[index].seed, context_len: self.requests[index].prompt })
+            .collect();
+        let params: Vec<RowParams> = finished.iter().map(|index| self.requests[index].params).collect();
+        self.sampler.set_rows(&params)?;
+        let ks: Vec<u8> = finished.iter().map(|index| logprob_rows(self.requests[index].logprobs)).collect();
+        self.sampler.set_logprob_rows(&ks);
+        self.apply_masks(&mask_rows)?;
+        let result = self.engine.prefill_packed_sampled(&mut self.model, &packed, &mut self.progress, &self.sampler, &sampling);
+        self.sampler.set_launch_stage(None);
+        set_r11_yoco_election(None);
+        let (tokens, _, _) = result?;
+        // Prefix cache (interface C): right after the dispatch that ended a request's chunk at
+        // its snapshot point, before that slot's next launch.
+        let capture_started = std::time::Instant::now();
+        let captures = self.capture_points(rows);
+        if let Some(log) = self.step_log.as_mut() {
+            log.captures += captures;
+            log.capture_ns += capture_started.elapsed().as_nanos();
+        }
+        self.expert_replace()?;
+        if tokens.len() != finished.len() {
+            return Err("packed prefill did not sample every finished prompt".into());
+        }
+        let row_logprobs = self.sampler.take_logprobs();
+        for (row, (index, token)) in finished.into_iter().zip(tokens).enumerate() {
+            let request = self.requests.get_mut(&index).expect("planned request");
+            request.ids.push(token);
+            out.emitted.push((request.rid, vec![token as u32]));
+            push_logprobs(out, request.rid, request.logprobs, &row_logprobs, row, &[token]);
+        }
+        Ok(())
+    }
+
+    /// The expert re-placement round after every prefill dispatch, real or placeholder,
+    /// before the next vote, as the closed-loop driver calls it (its vote is the round's barrier,
+    /// so every rank reaches it at every prefill step). A no-op unless `DS41F_R12_EXPERT_REPLACE`
+    /// armed it; the round runs once, after `DS41F_R12_EXPERT_REPLACE_AFTER` producer dispatches.
+    fn expert_replace(&mut self) -> Result<(), String> {
+        if let Some(receipt) = expert_replace_round(&mut self.model, &mut self.votes)? {
+            // One compact line in one write: all eight ranks log the round at the same moment,
+            // and a receipt written in pieces interleaves with theirs (a smoke could parse 2 of 8).
+            let body = serde_json::to_string(&receipt).map_err(|e| format!("expert re-placement receipt: {e}"))?;
+            let line = format!("DS41F-SERVE-EXPERT-REPLACE rank={} {body}\n", self.rank);
+            use std::io::Write;
+            let _ = std::io::stderr().lock().write_all(line.as_bytes());
+        }
+        Ok(())
+    }
+
+    /// Prefix cache (interface A) for the rows of a prefill dispatch.
+    fn install_hits(&mut self, rows: &[super::decode_scheduler::PrefillRow]) -> Result<u32, String> {
+        let mut installs = 0;
+        for row in rows {
+            let request = self.requests.get_mut(&row.request).ok_or("a prefill row of an unknown request")?;
+            let Some(plan) = request.cache.as_mut().filter(|plan| !plan.installed) else { continue };
+            if row.tokens.start != plan.hit {
+                return Err(format!("the first prefill row of a {}-token hit starts at {}", plan.hit, row.tokens.start));
+            }
+            let state_slot = plan.state_slot.ok_or("a prefix-cache hit without its snapshot slot")?;
+            self.engine.install_prefix(row.slot, row.request, &request.ids[..request.prompt], &plan.pages, state_slot,
+                                       &mut self.progress)?;
+            plan.installed = true;
+            installs += 1;
+        }
+        Ok(installs)
+    }
+
+    /// Prefix cache (interface C) for the rows of the prefill dispatch just run. A capture the
+    /// index refuses (no room) or the engine refuses leaves the request uncached, nothing else.
+    fn capture_points(&mut self, rows: &[super::decode_scheduler::PrefillRow]) -> u32 {
+        let Some(prefix) = self.prefix_index.as_mut() else { return 0 };
+        let mut captures = 0;
+        for row in rows {
+            let Some(request) = self.requests.get_mut(&row.request) else { continue };
+            let Some(plan) = request.cache.as_mut().filter(|plan| !plan.captured) else { continue };
+            let Some(point) = plan.snapshot_point.filter(|&point| point == row.tokens.end && !row.finishes_prompt) else {
+                continue;
+            };
+            plan.captured = true;
+            let capture = match prefix.reserve_capture(request.rid, point) {
+                Ok(Some(capture)) => capture,
+                Ok(None) => continue,
+                Err(error) => {
+                    eprintln!("ds41f serve rank {}: prefix capture of request {} refused: {error}", self.rank, request.rid);
+                    continue;
+                }
+            };
+            captures += 1;
+            let queued = self.engine.capture_prefix(row.slot, capture.point, &capture.pages, capture.state_slot,
+                                                    &self.progress);
+            if queued.is_ok() {
+                // Into the tree at once (not when the request leaves): the copies are queued on
+                // the model stream, and every later device access to these pages and this slot
+                // (an install for a hit, a capture that reuses an evicted page) is queued on the
+                // same stream after them, so it sees the capture's content.
+                if let Err(error) = prefix.commit_capture(request.rid) {
+                    eprintln!("ds41f serve rank {}: prefix capture of request {} not committed: {error}", self.rank, request.rid);
+                }
+            }
+            if let Err(error) = queued {
+                eprintln!("ds41f serve rank {}: prefix capture of request {} failed: {error}", self.rank, request.rid);
+                if let Err(error) = prefix.abandon_capture(request.rid) {
+                    eprintln!("ds41f serve rank {}: prefix capture of request {} not returned: {error}", self.rank, request.rid);
+                }
+            }
+        }
+        captures
+    }
+
+    /// An empty rank's share of a decode step.
+    ///
+    /// The graph placeholder can only be captured after one of this rank's
+    /// real graphs (`decode_batch_graph.rs` `protect_existing_uploads`), and a
+    /// real graph is captured at a real decode (after its warm walks). Under
+    /// serving a rank can be empty before it ever decoded: at decode step 0
+    /// the prefill vote is `All` (`decode_scheduler.rs` `prefill_vote`), so a
+    /// group in which one rank has no request yet elects a decode with no
+    /// rows anywhere. A symmetric plan of the frozen engine never gets there. Until the real
+    /// graph exists the placeholder runs eagerly, the closed loop's mode
+    /// without the placeholder graph (`closed_loop_batch_probe.rs`, `idle`
+    /// without `enable_placeholder_graph`); the graph placeholder is tried
+    /// again after each further real decode.
+    fn placeholder_decode(&mut self) -> Result<(), String> {
+        if self.placeholder.is_none() && self.real_decodes > 0 && self.placeholder_graph_tried_at != Some(self.real_decodes) {
+            let mut idle = NativeDecodeBatch::new(&self.model.geo, &self.model.topo, 1, self.max_context)?;
+            match idle.enable_placeholder_graph(i32::from(self.rank), &self.engine) {
+                Ok(()) => {
+                    eprintln!(
+                        "serve_rank {}: graph placeholder enabled after {} real decodes and {} eager placeholder steps",
+                        self.rank, self.real_decodes, self.placeholder_eager_steps
+                    );
+                    self.placeholder = Some(idle);
+                    self.placeholder_eager = None;
+                }
+                Err(error) if REAL_GRAPH_NOT_CAPTURED.contains(&error.as_str()) => {
+                    self.placeholder_graph_tried_at = Some(self.real_decodes);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if self.placeholder.is_none() && self.placeholder_eager.is_none() {
+            self.placeholder_eager = Some(NativeDecodeBatch::new(&self.model.geo, &self.model.topo, 1, self.max_context)?);
+        }
+        let model = &mut self.model;
+        let idle = match self.placeholder.as_mut() {
+            Some(graph) => graph,
+            None => {
+                self.placeholder_eager_steps += 1;
+                self.placeholder_eager.as_mut().expect("created above")
+            }
+        };
+        idle.step_placeholder(&model.geo, &model.topo, &mut model.weights, &self.sampler)?;
+        // The draft MoE is three EP collectives per step; a rank without rows
+        // runs an all-padding draft in lockstep.
+        if r11_nextn() != 0 {
+            self.engine.step_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &[])?;
+        }
+        Ok(())
+    }
+
+    /// One plain sampled decode step (no speculation): one token per row.
+    fn sampled(
+        &mut self,
+        rows: &[super::decode_scheduler::DecodeRow],
+        masks: &HashMap<u64, RequestMask>,
+        out: &mut ServeStep,
+    ) -> Result<(), String> {
+        let launch: Vec<(usize, usize)> = rows.iter().map(|row| (row.request, 0)).collect();
+        self.stage_launch(&launch, LaunchKind::Sampled)?;
+        let mask_rows = self.mask_rows(masks, &launch);
+        let mut scheduled = Vec::with_capacity(rows.len());
+        let mut seeds = Vec::with_capacity(rows.len());
+        for row in rows {
+            let request = &self.requests[&row.request];
+            if request.ids.len() != row.position + 1 {
+                return Err("scheduler and live decode position disagree".into());
+            }
+            scheduled.push(BatchDecodeRequest { slot: row.slot, ids: &request.ids });
+            seeds.push(request.seed);
+        }
+        let params: Vec<RowParams> = rows.iter().map(|row| self.requests[&row.request].params).collect();
+        self.sampler.set_rows(&params)?;
+        let ks: Vec<u8> = rows.iter().map(|row| logprob_rows(self.requests[&row.request].logprobs)).collect();
+        self.sampler.set_logprob_rows(&ks);
+        self.apply_masks(&mask_rows)?;
+        let model = &mut self.model;
+        let tokens = self.engine.step_sampled(&model.geo, &model.topo, &mut model.weights, &scheduled, &self.sampler, &seeds);
+        self.sampler.set_launch_stage(None);
+        let tokens = tokens?;
+        if tokens.len() != rows.len() {
+            return Err("native sampler ids do not cover the scheduled rows".into());
+        }
+        let row_logprobs = self.sampler.take_logprobs();
+        for (i, (row, token)) in rows.iter().zip(tokens).enumerate() {
+            let request = self.requests.get_mut(&row.request).expect("planned request");
+            request.ids.push(token);
+            out.emitted.push((request.rid, vec![token as u32]));
+            push_logprobs(out, request.rid, request.logprobs, &row_logprobs, i, &[token]);
+        }
+        Ok(())
+    }
+
+    /// DSpark verify of the scheduled rows, then the next drafts. Returns
+    /// the emitted count per row (accepted drafts plus the bonus token).
+    fn verify(
+        &mut self,
+        rows: &[super::decode_scheduler::DecodeRow],
+        masks: &HashMap<u64, RequestMask>,
+        out: &mut ServeStep,
+    ) -> Result<Vec<usize>, String> {
+        let mut exts = Vec::with_capacity(rows.len());
+        let mut drafts = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (k, draft) = self.verify_draft(row)?;
+            let mut ext = self.requests[&row.request].ids.clone();
+            ext.extend_from_slice(&draft);
+            exts.push(ext);
+            drafts.push(k);
+        }
+        let mut verify_requests = Vec::new();
+        let mut seeds = Vec::new();
+        let mut params = Vec::new();
+        let mut ks = Vec::new();
+        for ((row, ext), &k) in rows.iter().zip(&exts).zip(&drafts) {
+            for i in 0..=k {
+                verify_requests.push(BatchDecodeRequest { slot: row.slot, ids: &ext[..row.position + 1 + i] });
+                seeds.push(self.requests[&row.request].seed);
+                params.push(self.requests[&row.request].params);
+                ks.push(logprob_rows(self.requests[&row.request].logprobs));
+            }
+        }
+        self.sampler.set_rows(&params)?;
+        self.sampler.set_logprob_rows(&ks);
+        // Row i of a constrained request: the mask after its first i drafts, for
+        // i up to its legal drafts; later rows are never emitted.
+        let launch: Vec<(usize, usize)> = rows
+            .iter()
+            .zip(&drafts)
+            .flat_map(|(row, &k)| (0..=k).map(move |i| (row.request, i)))
+            .collect();
+        let mask_rows = self.mask_rows(masks, &launch);
+        self.apply_masks(&mask_rows)?;
+        self.stage_launch(&launch, LaunchKind::Verify)?;
+        let model = &mut self.model;
+        let tokens = self.engine.step_verify(&model.geo, &model.topo, &mut model.weights, &verify_requests, &self.sampler, &seeds);
+        // A stage the target launch did not take must not reach the draft's sampling.
+        self.sampler.set_launch_stage(None);
+        let tokens = tokens?;
+        let row_logprobs = self.sampler.take_logprobs();
+        // Acceptance: the longest draft prefix equal to the sampled targets. The
+        // drafts are greedy (deterministic proposals), so this is exact
+        // rejection sampling: draft j survives with probability p(draft j) and
+        // the first mismatch is a draw from the residual.
+        let mut counts = Vec::with_capacity(rows.len());
+        let mut offset = 0;
+        for ((row, ext), &k) in rows.iter().zip(&exts).zip(&drafts) {
+            let targets = &tokens[offset..offset + k + 1];
+            let draft = &ext[row.position + 1..];
+            let accepted = (0..k).take_while(|&j| draft[j] == targets[j]).count();
+            counts.push(accepted + 1);
+            offset += k + 1;
+        }
+        offset = 0;
+        for ((row, &k), &n) in rows.iter().zip(&drafts).zip(&counts) {
+            let emitted = &tokens[offset..offset + n];
+            let request = self.requests.get_mut(&row.request).expect("planned request");
+            request.ids.extend_from_slice(emitted);
+            out.emitted.push((request.rid, emitted.iter().map(|&t| t as u32).collect()));
+            // Verify row offset + j sampled emitted token j (accepted drafts equal
+            // their targets), so its logprobs are that row's.
+            push_logprobs(out, request.rid, request.logprobs, &row_logprobs, offset, emitted);
+            offset += k + 1;
+            self.engine.commit_verify(row.slot, row.position + n)?;
+        }
+        // The next drafts, for every request that still has tokens to produce.
+        let mut draft_requests = Vec::with_capacity(rows.len());
+        let mut owners = Vec::with_capacity(rows.len());
+        for (row, &n) in rows.iter().zip(&counts) {
+            let request = self.requests.get_mut(&row.request).expect("planned request");
+            if request.ids.len() - request.prompt >= request.max_new {
+                request.drafts = None;
+                continue;
+            }
+            draft_requests.push(DraftRequest {
+                slot: row.slot,
+                position: row.position,
+                accepted: n - 1,
+                golden: *request.ids.last().expect("a verified request has a token"),
+                seed: request.seed,
+            });
+            owners.push(row.request);
+        }
+        let drafted = self.engine.step_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &draft_requests)?;
+        for (owner, draft) in owners.into_iter().zip(drafted) {
+            if let Some(request) = self.requests.get_mut(&owner) {
+                request.drafts = Some(draft);
+            }
+        }
+        Ok(counts)
+    }
+}
+
+/// Whether a grammar bitmap row allows any token of the vocabulary (bits past it are padding).
+fn mask_allows_any(row: &[u32]) -> bool {
+    row.iter().enumerate().any(|(word, &bits)| {
+        let first = word * 32;
+        let valid = if first + 32 <= VOCAB { u32::MAX } else if first >= VOCAB { 0 } else { (1u32 << (VOCAB - first)) - 1 };
+        bits & valid != 0
+    })
+}
+
+/// Return a retired request's penalty slot.
+fn release_penalty_slot(owner: &mut [Option<usize>], request: &Request) {
+    if let Some(slot) = request.penalty_slot {
+        owner[slot] = None;
+    }
+}
+
+/// The processors of one launch (`ServeRank::stage_launch`). A penalized request takes a free
+/// slot at its first decode launch (cleared then: a prompt's first token has no output to
+/// penalize, so the prefill launch needs none) and records every output token once, before
+/// the launch after it was committed (SGLang `eagle_prepare_for_decode`).
+fn plan_launch(
+    requests: &mut BTreeMap<usize, Request>,
+    owner: &mut [Option<usize>],
+    launch: &[(usize, usize)],
+    kind: LaunchKind,
+) -> Result<LaunchPlan, String> {
+    let mut plan = LaunchPlan::default();
+    if kind != LaunchKind::Prompt && launch.iter().any(|(index, _)| requests[index].processing.penalized()) {
+        plan.slot_of_row = vec![-1; launch.len()];
+        let mut seen = Vec::new();
+        for &(index, _) in launch {
+            if seen.contains(&index) || !requests[&index].processing.penalized() {
+                continue;
+            }
+            seen.push(index);
+            let request = requests.get_mut(&index).expect("launched request");
+            let slot = match request.penalty_slot {
+                Some(slot) => slot,
+                None => {
+                    let slot = owner.iter().position(Option::is_none).ok_or("no free penalty slot")?;
+                    owner[slot] = Some(index);
+                    request.penalty_slot = Some(slot);
+                    request.penalty_counted = 0;
+                    plan.resets.push(slot as i32);
+                    slot
+                }
+            };
+            let p = &request.processing;
+            for &token in &request.ids[request.prompt + request.penalty_counted..] {
+                plan.records.push(PenaltyRecord {
+                    slot: slot as i32,
+                    token: token as i32,
+                    frequency: p.frequency_penalty,
+                    presence: p.presence_penalty,
+                    repetition: p.repetition_penalty,
+                });
+            }
+            request.penalty_counted = request.ids.len() - request.prompt;
+        }
+        for (row, (index, _)) in launch.iter().enumerate() {
+            if let Some(slot) = requests[index].penalty_slot.filter(|_| requests[index].processing.penalized()) {
+                plan.slot_of_row[row] = slot as i32;
+            }
+        }
+    }
+    for (row, (index, draft)) in launch.iter().enumerate() {
+        let request = &requests[index];
+        for &(token, value) in &request.processing.logit_bias {
+            plan.biases.push((row as i32, token as i32, value));
+        }
+        if request.processing.min_p > 0.0 && !request.params.is_greedy() {
+            plan.min_p.push(MinPRow {
+                row,
+                min_p: request.processing.min_p,
+                temperature: request.params.temperature,
+                top_k: if request.params.top_k > 0 { request.params.top_k } else { VOCAB as i32 },
+                top_p: request.params.top_p,
+                seed: request.seed,
+                position: (request.ids.len() + draft) as u64,
+            });
+        }
+    }
+    Ok(plan)
+}
+
+/// The sampler's top-k count for a request's rows: the device top-k needs at
+/// least one, so a request that wants the chosen token's logprob only asks for
+/// one and drops it again (`push_logprobs`).
+fn logprob_rows(want: Option<u8>) -> u8 {
+    want.map_or(0, |k| k.max(1))
+}
+
+/// Append the logprobs of `tokens`, emitted from sampler rows `first..`, for a
+/// request that asked for them.
+fn push_logprobs(
+    out: &mut ServeStep,
+    rid: u64,
+    want: Option<u8>,
+    rows: &[Option<super::decode_native_sampler::RowLogprobs>],
+    first: usize,
+    tokens: &[usize],
+) {
+    let Some(k) = want else { return };
+    let per_token = tokens
+        .iter()
+        .enumerate()
+        .map(|(j, &token)| {
+            let row = rows.get(first + j).and_then(Option::as_ref);
+            TokenLogprobs {
+                token: token as u32,
+                logprob: row.map_or(f32::NAN, |r| r.token),
+                top: row.map(|r| r.top.iter().copied().take(usize::from(k)).collect()).unwrap_or_default(),
+            }
+        })
+        .collect();
+    match out.logprobs.iter_mut().find(|(r, _)| *r == rid) {
+        Some((_, list)) => list.extend::<Vec<_>>(per_token),
+        None => out.logprobs.push((rid, per_token)),
+    }
+}
+
+/// The refusals of `enable_placeholder_graph` that only mean "this rank's real
+/// graph is not captured yet" (decode_batch.rs, decode_batch_graph.rs); kept
+/// verbatim by `placeholder_refusals_match_the_engine`.
+pub(in crate::decode40) const REAL_GRAPH_NOT_CAPTURED: [&str; 2] = [
+    "Missing real batch graph",
+    "Placeholder capture requires an independent, already captured real graph",
+];
+
+fn count(votes: &mut GroupVotes, vote: Vote, flag: bool) -> Result<usize, String> {
+    votes.count(vote, flag).map_err(|error| format!("DP8 scheduler vote: {error}"))
+}
+
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::{plan_launch, release_penalty_slot, LaunchKind, LogitProcessing, MinPRow, PenaltyRecord, Request, RowParams, VOCAB};
+    use std::collections::BTreeMap;
+
+    fn request(prompt: &[usize], outputs: &[usize], processing: LogitProcessing, params: RowParams) -> Request {
+        Request {
+            rid: 1,
+            ids: prompt.iter().chain(outputs).copied().collect(),
+            prompt: prompt.len(),
+            max_new: 64,
+            seed: 7,
+            params,
+            logprobs: None,
+            grammar: false,
+            drafts: None,
+            processing,
+            penalty_slot: None,
+            penalty_counted: 0,
+            cache: None,
+            generated_point: None,
+        }
+    }
+
+    fn penalties() -> LogitProcessing {
+        LogitProcessing { frequency_penalty: 0.5, presence_penalty: 0.25, repetition_penalty: 1.5, ..LogitProcessing::NONE }
+    }
+
+    /// SGLang's speculative penalties: a slot taken and cleared at the first decode launch,
+    /// every output token recorded once before the next launch, the same slot on all verify
+    /// rows of the request, nothing for other requests.
+    /// SGLang's order inside the target launch (`sample_output`): penalties, grammar bitmask,
+    /// logit bias, DeepInfer's two kernels, min-p rows, then the token read-back; a placeholder
+    /// launch never takes the stage.
+    #[test]
+    fn the_launch_stage_runs_in_sglangs_order_around_the_target_kernels() {
+        let source = include_str!("decode_native_sampler.rs");
+        let body = &source[source.find("fn sample_output(").unwrap()..];
+        let at = |needle: &str| body.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let order = [
+            "let mut stage = if keep_ids { self.stage.borrow_mut().take() } else { None };",
+            "stage.before_mask(",
+            "self.apply_token_bitmask(",
+            "stage.after_mask(",
+            "\"native fused sampler LSE\"",
+            "\"native fused sampler token selection\"",
+            "stage.after_sample(",
+            "let bytes = tokens.download()?;",
+        ];
+        for pair in order.windows(2) {
+            assert!(at(pair[0]) < at(pair[1]), "{} before {}", pair[0], pair[1]);
+        }
+    }
+
+    /// A request's k + 1 verify rows, then the bucket's padding rows: the padding rows repeat
+    /// row 0's slot, bias and min-p draw (the engine checks they sample row 0's token); a plan
+    /// longer than its launch is an error.
+    #[test]
+    fn a_padded_verify_launch_repeats_row_zero_on_its_padding_rows() {
+        let sampled = RowParams::new(0.7, 1.0, 0).unwrap();
+        let processing = LogitProcessing { presence_penalty: 0.5, logit_bias: vec![(9, 2.0)], min_p: 0.1, ..LogitProcessing::NONE };
+        let mut requests = BTreeMap::new();
+        requests.insert(5, request(&[1, 2], &[3], processing, sampled));
+        let mut owner = vec![None; 2];
+        let launch = [(5, 0), (5, 1), (5, 2)];
+        let plan = plan_launch(&mut requests, &mut owner, &launch, LaunchKind::Verify).unwrap();
+        let padded = plan.padded(6).unwrap();
+        assert_eq!(padded.slot_of_row, vec![0; 6]);
+        let bias_rows: Vec<i32> = padded.biases.iter().map(|b| b.0).collect();
+        assert_eq!(bias_rows, vec![0, 1, 2, 3, 4, 5]);
+        let min_p: Vec<(usize, u64)> = padded.min_p.iter().map(|m| (m.row, m.position)).collect();
+        assert_eq!(min_p, vec![(0, 3), (1, 4), (2, 5), (3, 3), (4, 3), (5, 3)], "padding rows draw as row 0");
+        assert_eq!(plan.padded(3).unwrap(), plan, "an unpadded launch is the plan itself");
+        assert!(plan.padded(2).is_err());
+        let one = plan_launch(&mut requests, &mut owner, &[(5, 0)], LaunchKind::Verify).unwrap();
+        assert_eq!(one.padded(6).unwrap().slot_of_row, vec![0; 6], "one real row in a launch of six");
+    }
+
+    #[test]
+    fn penalties_record_each_output_once_and_cover_the_verify_rows() {
+        let sampled = RowParams::new(0.7, 1.0, 0).unwrap();
+        let mut requests = BTreeMap::new();
+        requests.insert(3, request(&[10, 11], &[20], penalties(), sampled));
+        requests.insert(4, request(&[12], &[30], LogitProcessing::NONE, sampled));
+        let mut owner = vec![None; 4];
+        let launch = [(3, 0), (3, 1), (4, 0), (3, 2)];
+        let prompt = plan_launch(&mut requests, &mut owner, &[(3, 0)], LaunchKind::Prompt).unwrap();
+        assert!(prompt.is_empty(), "a prompt's first token has nothing to penalize");
+        let first = plan_launch(&mut requests, &mut owner, &launch, LaunchKind::Verify).unwrap();
+        assert_eq!(first.resets, vec![0]);
+        assert_eq!(first.slot_of_row, vec![0, 0, -1, 0]);
+        let record = PenaltyRecord { slot: 0, token: 20, frequency: 0.5, presence: 0.25, repetition: 1.5 };
+        assert_eq!(first.records, vec![record]);
+        assert_eq!(owner, vec![Some(3), None, None, None]);
+        requests.get_mut(&3).unwrap().ids.extend([21, 20]);
+        let second = plan_launch(&mut requests, &mut owner, &launch, LaunchKind::Verify).unwrap();
+        assert!(second.resets.is_empty());
+        let tokens: Vec<i32> = second.records.iter().map(|r| r.token).collect();
+        assert_eq!(tokens, vec![21, 20]);
+        let third = plan_launch(&mut requests, &mut owner, &launch, LaunchKind::Verify).unwrap();
+        assert!(third.records.is_empty());
+        release_penalty_slot(&mut owner, &requests[&3]);
+        assert_eq!(owner, vec![None; 4]);
+    }
+
+    /// The bias goes on every row of its request; min-p rows are every sampled (non-greedy) row,
+    /// verify rows included (unlike SGLang 0.5.22), each at the position it produces.
+    #[test]
+    fn logit_bias_and_min_p_cover_every_row_of_a_sampled_request() {
+        let sampled = RowParams::new(0.8, 0.9, 40).unwrap();
+        let bias = LogitProcessing { logit_bias: vec![(5, 2.0), (9, -100.0)], min_p: 0.1, ..LogitProcessing::NONE };
+        let mut requests = BTreeMap::new();
+        requests.insert(1, request(&[1, 2, 3], &[], bias.clone(), sampled));
+        requests.insert(2, request(&[4], &[], LogitProcessing { min_p: 0.2, ..LogitProcessing::NONE }, RowParams::GREEDY));
+        let mut owner = vec![None; 2];
+        let prompt = plan_launch(&mut requests, &mut owner, &[(1, 0), (2, 0)], LaunchKind::Prompt).unwrap();
+        assert_eq!(prompt.biases, vec![(0, 5, 2.0), (0, 9, -100.0)]);
+        assert_eq!(prompt.min_p, vec![MinPRow { row: 0, min_p: 0.1, temperature: 0.8, top_k: 40, top_p: 0.9, seed: 7, position: 3 }]);
+        assert!(prompt.slot_of_row.is_empty() && owner == vec![None, None]);
+        let verify = plan_launch(&mut requests, &mut owner, &[(1, 0), (1, 1)], LaunchKind::Verify).unwrap();
+        assert_eq!(verify.biases, vec![(0, 5, 2.0), (0, 9, -100.0), (1, 5, 2.0), (1, 9, -100.0)]);
+        let positions: Vec<(usize, u64)> = verify.min_p.iter().map(|r| (r.row, r.position)).collect();
+        assert_eq!(positions, vec![(0, 3), (1, 4)]);
+        let no_top_k = RowParams::new(0.8, 1.0, 0).unwrap();
+        requests.get_mut(&1).unwrap().params = no_top_k;
+        let plain = plan_launch(&mut requests, &mut owner, &[(1, 0)], LaunchKind::Sampled).unwrap();
+        assert_eq!(plain.min_p[0].top_k, VOCAB as i32);
+        assert!(LogitProcessing::NONE.is_none() && !penalties().is_none() && !bias.is_none());
+    }
+
+    /// A row that allows nothing in the vocabulary would make every logit -inf; such a
+    /// request fails alone instead of the rank.
+    #[test]
+    fn a_mask_row_without_an_allowed_token_is_detected() {
+        use super::{mask_allows_any, BITMASK_WORDS};
+        let mut row = vec![0u32; BITMASK_WORDS];
+        assert!(!mask_allows_any(&row));
+        // 4040 words hold exactly the 129,280-token vocabulary: the last bit is its last token.
+        assert_eq!(BITMASK_WORDS * 32, super::VOCAB);
+        row[BITMASK_WORDS - 1] = 1 << 31;
+        assert!(mask_allows_any(&row));
+        let mut eos_only = vec![0u32; BITMASK_WORDS];
+        eos_only[0] = 1 << 1;
+        assert!(mask_allows_any(&eos_only));
+    }
+
+    /// Prefix cache (ordering rules): the hit is installed before the
+    /// prefill launch, the capture follows the launch that reached the snapshot point before
+    /// the commit (so before the slot's next launch), and every way out of the rank finishes
+    /// the request's cache entry.
+    #[test]
+    fn the_prefix_cache_installs_before_and_captures_right_after_the_prefill_launch() {
+        let source = include_str!("serve_rank.rs");
+        let body = |name: &str| {
+            let start = source.find(name).expect(name);
+            &source[start..start + source[start..].find("\n    }\n").expect("end")]
+        };
+        let prefill = body("    fn prefill(\n");
+        let launch = prefill.find("self.engine.prefill_packed_sampled(&mut self.model, &packed").expect("launch");
+        assert!(prefill.find("self.install_hits(rows)?").expect("install") < launch);
+        assert!(prefill.find("self.capture_points(rows)").expect("capture") > launch);
+        let finish = body("    pub fn step_finish(");
+        assert!(finish.find("self.prefill(rows, masks, &mut out)").unwrap() < finish.find("commit_with_counts").unwrap());
+        assert!(finish.contains("self.finish_cached(&request, Some(finished.slot))"), "retired requests");
+        assert!(
+            finish.find("self.finish_cached(&request, Some(finished.slot))").unwrap()
+                < finish.find("self.engine.release_slot(finished.slot)").unwrap(),
+            "a generated-token capture reads the slot before its release"
+        );
+        let stop = body("    fn stop_now(");
+        assert!(stop.find("self.finish_cached(&request, slot)").expect("stopped requests") < stop.find("self.engine.release_slot(slot)").unwrap());
+        let verify = finish.find("counts = Some(self.verify(rows, masks, &mut out)?)").unwrap();
+        assert!(verify < finish.rfind("self.snapshot_generated(rows)").unwrap(), "rings staged after the verify");
+        assert!(finish.rfind("self.snapshot_generated(rows)").unwrap() < finish.find("commit_with_counts").unwrap());
+        let submit = body("    pub fn submit_images(");
+        assert!(submit.contains("prefix.finish(rid)?"), "a request the scheduler refuses");
+        assert!(body("    pub fn submit(").contains("self.submit_images("), "submit is submit_images without images");
+    }
+
+    /// A request's images are checked before it is queued: sizes, span order and bounds, and the
+    /// expanded ids (the first span row `IMAGE_START_ID`, the others `IMAGE_PAD_ID`, none outside).
+    #[test]
+    fn image_requests_are_checked_before_they_are_queued() {
+        use super::{check_images, ServeImage};
+        use crate::layer0::{IMAGE_PAD_ID, IMAGE_START_ID};
+        let (s, p) = (IMAGE_START_ID as u32, IMAGE_PAD_ID as u32);
+        let image = |start: usize, span: usize, w: usize, h: usize| ServeImage {
+            start, span, rgb: std::sync::Arc::new(vec![0; w * h * 3]), width: w, height: h, source: (w, h),
+        };
+        // BOS, text, a 4-row image, text, a 3-row image, text.
+        let prompt = [0, 11, s, p, p, p, 12, s, p, p, 13];
+        let two = [image(2, 4, 4, 2), image(7, 3, 2, 2)];
+        assert_eq!(check_images(&prompt, &two, true).unwrap(), [2..6, 7..10]);
+        assert_eq!(check_images(&prompt, &two, false).unwrap_err(), "this engine was started without image input");
+        let mut short = image(2, 4, 4, 2);
+        short.rgb = std::sync::Arc::new(vec![0; 4 * 2 * 3 - 1]);
+        assert!(check_images(&prompt, &[short, image(7, 3, 2, 2)], true).unwrap_err().contains("do not match its size"));
+        assert!(check_images(&prompt, &[image(7, 3, 2, 2), image(2, 4, 4, 2)], true).unwrap_err().contains("ascending"));
+        assert!(check_images(&prompt, &[image(2, 4, 4, 2), image(7, 5, 2, 2)], true).unwrap_err().contains("inside the prompt"));
+        // A span that does not cover its image ids, or that covers text.
+        assert!(check_images(&prompt, &[image(2, 3, 4, 2), image(7, 3, 2, 2)], true).unwrap_err().contains("outside every image span"));
+        assert!(check_images(&prompt, &[image(1, 5, 4, 2), image(7, 3, 2, 2)], true).unwrap_err().contains("carries id"));
+        // Only the first image registered: the second image's ids are outside every span.
+        assert!(check_images(&prompt, &[image(2, 4, 4, 2)], true).unwrap_err().contains("outside every image span"));
+        assert!(check_images(&prompt, &[image(2, 0, 4, 2)], true).unwrap_err().contains("empty"));
+    }
+
+    /// The warm-up's running counts are exactly the verify buckets' request counts.
+    #[test]
+    fn the_warm_up_ladder_passes_through_every_verify_bucket() {
+        let total: usize = super::WARMUP_LADDER.iter().map(|&(n, _)| n).sum();
+        let mut running = Vec::new();
+        let mut left = total;
+        for &(n, _) in &super::WARMUP_LADDER {
+            running.push(left);
+            left -= n;
+        }
+        assert_eq!(running, [32, 24, 16, 8, 4, 2, 1]);
+        assert!(super::WARMUP_LADDER.windows(2).all(|w| w[1].1 >= w[0].1 + 16), "each step lasts 16 tokens");
+    }
+
+    #[test]
+    fn a_launch_bitmask_has_one_row_per_launch_row() {
+        use super::launch_bitmask;
+        assert_eq!(launch_bitmask(&[None, None]), None);
+        let (a, b) = ([1u32, 2, 3], [7u32, 8, 9]);
+        let (indices, bits) = launch_bitmask(&[None, Some(&a[..]), None, Some(&b[..])]).unwrap();
+        assert_eq!(indices, [1, 3]);
+        assert_eq!(bits, [0, 0, 0, 1, 2, 3, 0, 0, 0, 7, 8, 9]);
+    }
+
+    #[test]
+    fn logprobs_follow_the_emitting_rows() {
+        use super::super::decode_native_sampler::RowLogprobs;
+        use super::{logprob_rows, push_logprobs, ServeStep};
+        assert_eq!((logprob_rows(None), logprob_rows(Some(0)), logprob_rows(Some(5))), (0, 1, 5));
+        let row = |t: f32| Some(RowLogprobs { token: t, top: vec![(7, -0.1), (8, -2.0)] });
+        // Two verify rows of one request (offset 1), the other request asked for none.
+        let rows = vec![row(-9.0), row(-0.5), row(-0.25), None];
+        let mut out = ServeStep::default();
+        push_logprobs(&mut out, 3, Some(1), &rows, 1, &[7, 8]);
+        push_logprobs(&mut out, 4, None, &rows, 3, &[9]);
+        push_logprobs(&mut out, 3, Some(0), &rows, 0, &[5]);
+        assert_eq!(out.logprobs.len(), 1);
+        let (rid, list) = &out.logprobs[0];
+        assert_eq!(*rid, 3);
+        assert_eq!(list.iter().map(|t| (t.token, t.logprob, t.top.len())).collect::<Vec<_>>(),
+                   [(7, -0.5, 1), (8, -0.25, 1), (5, -9.0, 0)]);
+    }
+
+    /// The fallback in `placeholder_decode` keys on the engine's refusal
+    /// texts; a reworded refusal must fail here, not turn the fallback off.
+    #[test]
+    fn placeholder_refusals_match_the_engine() {
+        let sources = [include_str!("decode_batch.rs"), include_str!("decode_batch_graph.rs")];
+        for text in super::REAL_GRAPH_NOT_CAPTURED {
+            let quoted = format!("\"{text}\"");
+            assert!(sources.iter().any(|s| s.contains(&quoted)), "the engine no longer refuses with {quoted}");
+        }
+    }
+
+    /// The GPU smoke of 2026-11-18 (r4) failed on its first decode: an empty
+    /// rank enabled the graph placeholder before any real graph existed.
+    /// `placeholder_decode` may only try the graph after a real decode, and
+    /// both real decode paths of `step_finish` must count one.
+    #[test]
+    fn graph_placeholder_waits_for_a_real_decode() {
+        let full = include_str!("serve_rank.rs");
+        let this = &full[..full.find("#[cfg(test)]").expect("the tests")];
+        let body = |name: &str| {
+            let start = this.find(name).unwrap_or_else(|| panic!("{name}"));
+            &this[start..start + this[start..].find("\n    }\n").expect("end of fn")]
+        };
+        let decode = body("fn placeholder_decode(");
+        let guard = decode.find("self.real_decodes > 0").expect("the graph attempt is guarded");
+        let enable = decode.find(".enable_placeholder_graph(").expect("the graph attempt");
+        assert!(guard < enable, "the graph placeholder is tried before the guard");
+        assert_eq!(this.matches(".enable_placeholder_graph(").count(), 1, "only placeholder_decode enables the graph");
+        let step = body("pub fn step_finish(");
+        for call in ["self.sampled(rows, masks, &mut out)?;", "counts = Some(self.verify(rows, masks, &mut out)?);"] {
+            let at = step.find(call).unwrap_or_else(|| panic!("{call}"));
+            assert!(step[at..].trim_start_matches(call).trim_start().starts_with("self.real_decodes += 1;"),
+                    "{call} is not followed by the real decode count");
+        }
+    }
+
+    /// The serving worker runs `cli_main`'s device prelude (lib.rs) before it
+    /// loads the model: the GPU smoke of 2026-11-18 failed on all
+    /// ranks without the forward's stream, and CPU builds cannot see it at run time.
+    #[test]
+    fn open_runs_the_shared_device_prelude_before_the_model_loads() {
+        let this = include_str!("serve_rank.rs");
+        let open = &this[this.find("pub fn open(").expect("open")..];
+        let prelude_at = open.find("crate::device_prelude(").expect("open calls the shared device_prelude");
+        let load_at = open.find("prepare_generation_model(").expect("open loads the model");
+        assert!(prelude_at < load_at, "device_prelude must run before the model loads");
+        assert!(!this.contains(&["fn device", "_prelude("].concat()), "no local copy of the prelude");
+    }
+
+    /// Abort: a waiting request leaves the queue (and the partial prefill of its
+    /// slot is forgotten), a running one is planned no more, an unknown one is
+    /// not stopped.
+    #[test]
+    fn abort_request_stops_waiting_and_running_requests() {
+        use super::{abort_request, DecodeScheduler, PackedPrefillProgress};
+        let mut scheduler = DecodeScheduler::new(8).unwrap();
+        let mut progress = PackedPrefillProgress::default();
+        scheduler.submit_with_output(1, 512, 16).unwrap();
+        assert_eq!(abort_request(&mut scheduler, &mut progress, 1), Some(None));
+        assert_eq!(abort_request(&mut scheduler, &mut progress, 1), None);
+        assert_eq!(abort_request(&mut scheduler, &mut progress, 99), None);
+        assert_eq!(scheduler.waiting_count(), 0);
+    }
+}

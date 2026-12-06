@@ -1,0 +1,30 @@
+[package]
+name = "inferground-hf-tokenizer"
+version = "0.1.0"
+edition = "2021"
+description = "InferGround serving front end text layer: HF tokenizer.json, chat templates, incremental detokenization, and SGLang-compatible tool-call and reasoning parsers."
+# Ports of SGLang 0.5.22 (Apache-2.0) and llguidance 1.9.1 (MIT) code. The
+# module table of crates/inferground-hf-tokenizer/docs/HF-FRONTEND.md (shipped
+# with this crate) names the upstream source of each component; the licenses
+# are in THIRD_PARTY_NOTICES.
+license = "Apache-2.0"
+repository.workspace = true
+# tokenizers 0.23 needs 1.87.
+rust-version = "1.87"
+keywords = ["tokenizer", "chat-template", "tool-calling", "llm", "inferground"]
+
+[dependencies]
+# Only the regex backend the Python wheels use (onig); no progress bars or
+# training-only C++ code.
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+# Tool schemas and arguments keep the client's key order, as Python dicts do.
+serde_json = { version = "1", features = ["preserve_order"] }
+minijinja = { version = "2", features = ["json", "preserve_order", "loop_controls"] }
+# Python str/dict methods (.strip, .split, .items, ...) that HF templates call.
+minijinja-contrib = { version = "2", default-features = false, features = ["pycompat"] }
+
+[dev-dependencies]
+# Parity tests compare token-id digests with the SGLang fixtures.
+sha2 = "0.10"

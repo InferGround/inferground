@@ -1,0 +1,14 @@
+# Hy4 kernel group projection as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (2 files).
+[[asset]]
+name = "projection"
+version = "786efc38c596"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE"]
+regenerate = "scripts/hy4/build-leaves.py"
+dest = "hy4/projection"
+kind = "kernel"
+toolchain = {}

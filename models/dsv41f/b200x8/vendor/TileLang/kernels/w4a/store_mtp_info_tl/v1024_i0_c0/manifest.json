@@ -1,0 +1,156 @@
+{
+ "entry": "store_mtp_info_tl",
+ "module": "store_mtp_info.py",
+ "variant": "v1024_i0_c0",
+ "factory_args": {
+  "nextn": 3,
+  "vocab_size": 1024,
+  "has_index": false,
+  "has_confidence": false
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "pool_rows",
+  "req_cnt"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_store_mtp_info_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_store_mtp_info_kernel",
+   "params_cu_order": [
+    {
+     "name": "logprobs",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "const float* logprobs",
+     "written_in_body": false
+    },
+    {
+     "name": "logprobs_pool",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "float* logprobs_pool",
+     "written_in_body": false
+    },
+    {
+     "name": "token_ids",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* token_ids",
+     "written_in_body": false
+    },
+    {
+     "name": "token_ids_pool",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* token_ids_pool",
+     "written_in_body": true
+    },
+    {
+     "name": "write_slots",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* write_slots",
+     "written_in_body": false
+    },
+    {
+     "name": "pool_rows",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int pool_rows",
+     "written_in_body": false
+    },
+    {
+     "name": "req_cnt",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int req_cnt",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "256, 1",
+   "grid": [
+    "req_cnt * 3",
+    "1",
+    "1"
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "logprobs",
+    "logprobs_pool",
+    "token_ids",
+    "token_ids_pool",
+    "write_slots",
+    "pool_rows",
+    "req_cnt",
+    "req_cnt * 3",
+    "256",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "req_cnt * 3",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2914,
+  "cu_lines": 78,
+  "sha256_cu": "234e104a15ce5f813905e49e42ff48351542e2c4b398f0ae596458ce1e1d9f51",
+  "sha256_host": "840d0beca4d19d27056fc0a6a0ddbaeaef06c8ef75e2c2e5990ab10386173382"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/store_mtp_info_tl/v1024_i0_c0/kernel.cubin <export-root>/w4a/store_mtp_info_tl/v1024_i0_c0/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6912,
+  "sha256_cubin": "e90e2e0eed0fa3b0739f52fa153c53ade604d973f17382fd47d3336a1b21e8f0",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/store_mtp_info_tl/v1024_i0_c0/kernel.o <export-root>/w4a/store_mtp_info_tl/v1024_i0_c0/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 20032,
+  "sha256_obj": "52bc05cbd158a44a8000a153927d11708fc05ab3725ab50d09624dd603c60310",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

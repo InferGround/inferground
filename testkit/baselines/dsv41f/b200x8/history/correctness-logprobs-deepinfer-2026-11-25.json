@@ -1,0 +1,39 @@
+{
+ "entries": [
+  {
+   "artifact": {
+    "path": "artifacts/deepinfer/correctness.logprobs.logprobs.json.gz",
+    "sha256": "c45fffca34ca63e945c23ef20d15c99ed369118195013c4dde19e248f0425c6f"
+   },
+   "case": "correctness.logprobs",
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 1433,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
+    "date": "2026-11-19",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261119-131313-2709"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3a8aed148caf0296fd7963e5578e33e111e6621dfa551e7fa5437c5670191afc"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "label": "historical: DeepInfer's correctness.logprobs reference holds post-sampling logprobs (every chosen token 0.0, the other candidates -9999 at T=0), not log_softmax, so no engine can be compared with it; replaced by the SGLang 297e54fd reference (decided 2026-11-25); not read by any gate",
+ "model": "dsv41f",
+ "suite": "correctness"
+}

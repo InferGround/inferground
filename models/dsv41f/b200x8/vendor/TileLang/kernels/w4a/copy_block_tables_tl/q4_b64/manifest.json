@@ -1,0 +1,165 @@
+{
+ "entry": "copy_block_tables_tl",
+ "module": "prepare_decode_metadata.py",
+ "variant": "q4_b64",
+ "factory_args": {
+  "max_seqlen_q": 4,
+  "max_num_blocks": 64
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n_seq",
+  "total_blocks",
+  "total_q"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_copy_block_tables_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_copy_block_tables_kernel",
+   "params_cu_order": [
+    {
+     "name": "block_tables_in",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_in",
+     "written_in_body": false
+    },
+    {
+     "name": "block_tables_offsets",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_offsets",
+     "written_in_body": false
+    },
+    {
+     "name": "block_tables_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* block_tables_out",
+     "written_in_body": true
+    },
+    {
+     "name": "cu_seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "n_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_seq",
+     "written_in_body": false
+    },
+    {
+     "name": "total_blocks",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_blocks",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n_seq",
+    "4",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "block_tables_in",
+    "block_tables_offsets",
+    "block_tables_out",
+    "cu_seqlens_q",
+    "seqlens_q",
+    "n_seq",
+    "total_blocks",
+    "total_q",
+    "n_seq",
+    "4",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n_seq",
+    "4",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2350,
+  "cu_lines": 45,
+  "sha256_cu": "d656995bfec08b85aa9f953db2699b74d31ba45353d8f71878f30b277cfa6ec6",
+  "sha256_host": "ab585c96e32b8da9a1584b782d562a011380567b81567e783ee019f0290b32ae"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/copy_block_tables_tl/q4_b64/kernel.cubin <export-root>/w4a/copy_block_tables_tl/q4_b64/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6584,
+  "sha256_cubin": "75ad5fa2f7331bf10832ecf3403ce1feff0180a15cfedae612ec67b13f7e9fe3",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/copy_block_tables_tl/q4_b64/kernel.o <export-root>/w4a/copy_block_tables_tl/q4_b64/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 19824,
+  "sha256_obj": "951686c52a977841e6a25406c866c74c482bfc9e22bb4e200a05bffc37bf92ae",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

@@ -1,0 +1,182 @@
+{
+ "entry": "load_state_to_cache_tl",
+ "module": "state_cache.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.state_cache",
+ "variant": "bs64_256_l32_d128",
+ "factory_args": {
+  "block_size_kvstore": 64,
+  "block_size_inference": 256,
+  "num_layers": 32,
+  "feature_dim": 128
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [
+  {
+   "symbol": "deepinfer (package root)",
+   "injected_value": "SimpleNamespace(is_npu=False)",
+   "source": "pkg/deepinfer/__init__.py (export-only stand-in)",
+   "reason": "upstream deepinfer/__init__.py imports the whole engine; only cache_common.py reads deepinfer.PLATFORM, and only PLATFORM.is_npu (once, to build SUPPORTED_KV_CACHE_FORMATS).",
+   "codegen_impact": "none on device code; selecting is_npu=False only keeps FP8_FLOAT32_SF_INDEX_KV_FORMAT in the supported list, which is a Python-side list the factories never read."
+  },
+  {
+   "symbol": "tile_kernels (wheel)",
+   "injected_value": "get_num_sms()->148; quant/torch.cast stubs",
+   "source": "pkg/tile_kernels/{__init__,quant,torch}.py",
+   "reason": "the upstream tile_kernels wheel is not installed in the export venv; cache_common.py imports it at module scope for ref helpers only.",
+   "codegen_impact": "none: none of the stubbed symbols is called while building a prim_func (get_num_sms is W4a's candidate_block_max_tl only)."
+  },
+  {
+   "symbol": "package layout",
+   "injected_value": "upstream cuda/*.py copied verbatim under deepinfer/model_executor/layers/tilelang_ops/{common,cache_common}.py",
+   "source": "DeepInfer@774ce244 deepinfer/model_executor/layers/tilelang_ops/",
+   "reason": "the modules use package-relative imports (from ..common, from .quant, from ..cache_common); mirroring the real package path lets them be imported unmodified instead of rewriting imports.",
+   "codegen_impact": "zero source edits: files are byte-identical to upstream."
+  }
+ ],
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "tilelang": "0.1.15",
+ "compile_path": "tilelang.compile(get_tir(...)) fallback",
+ "compile_path_error": "cache_token_stride)))) = *(uint2*)(state_tensor + ((((((int64_t)((int)threadIdx.x)) & (int64_t)15) * (int64_t)8) + (((int64_t)((int)blockIdx.x)) * ((int64_t)tensor_layer_stride))) + (((((((int64_t)((int)blockIdx.y)) * (int64_t)16) + (((int64_t)((int)threadIdx.x)) >> (int64_t)4)) + ((int64_t)last_hit_position)) & (int64_t)255) * ((int64_t)tensor_token_stride))));\n}\n\n\nCompilation error:\nnvcc fatal   : Unsupported gpu architecture 'sm_50'\n\nCommand: /usr/local/cuda/bin/nvcc -ccbin=/usr/bin/g++ --cubin -O3 -lineinfo -arch=sm_50 -std=c++20 -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/../src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o /tmp/tmpyszleug7/tvm_kernels.cubin /tmp/tmpyszleug7/tvm_kernels.cu\n\n",
+ "pass_configs": {
+  "tl.disable_tma_lower": true,
+  "tl.disable_data_race_check": true
+ },
+ "out_idx": "None",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_load_state_to_cache_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_load_state_to_cache_kernel",
+   "launch_bounds": "256, 1",
+   "params_cu_order": [
+    {
+     "name": "state_cache",
+     "dtype": "uchar",
+     "is_pointer": true,
+     "decl": "uchar* __restrict__ state_cache"
+    },
+    {
+     "name": "state_tensor",
+     "dtype": "uchar",
+     "is_pointer": true,
+     "decl": "const uchar* __restrict__ state_tensor"
+    },
+    {
+     "name": "cache_layer_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int cache_layer_stride"
+    },
+    {
+     "name": "cache_token_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int cache_token_stride"
+    },
+    {
+     "name": "last_hit_position",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int last_hit_position"
+    },
+    {
+     "name": "tensor_layer_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int tensor_layer_stride"
+    },
+    {
+     "name": "tensor_token_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int tensor_token_stride"
+    }
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid": [
+    "32",
+    "16",
+    "1"
+   ],
+   "grid_source": "host.c TVM launch stack, blockIdx-pinned",
+   "grid_confidence": "low",
+   "grid_confidence_rule": "no launch-bounds anchor in the host stack; grid truncated to the blockIdx axes used in device code (n=2). Binding must read host.c.",
+   "n_grid_dims": 2,
+   "host_c_authoritative": {
+    "raw_launch_stack": [
+     "state_cache",
+     "state_tensor",
+     "cache_layer_stride",
+     "cache_token_stride",
+     "last_hit_position",
+     "tensor_layer_stride",
+     "tensor_token_stride",
+     "32",
+     "16",
+     "256",
+     "1",
+     "1",
+     "0"
+    ],
+    "num_args": 12,
+    "pre_block_slice": [
+     "32",
+     "16"
+    ],
+    "grid": [
+     "32",
+     "16"
+    ],
+    "block": [
+     "256",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "note": "reverse-solved from host.c; use this if grid_confidence != high"
+   },
+   "dyn_smem": "0",
+   "pdl": false,
+   "pdl_trigger": false,
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "host_launch_raw": [
+    "state_cache",
+    "state_tensor",
+    "cache_layer_stride",
+    "cache_token_stride",
+    "last_hit_position",
+    "tensor_layer_stride",
+    "tensor_token_stride",
+    "32",
+    "16",
+    "256",
+    "1",
+    "1",
+    "0"
+   ]
+  }
+ ],
+ "dynamic_symbols": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 1715,
+  "cu_lines": 21,
+  "sha256_cu": "1e82c975beef73e2246c6ca1296838ffdf7cb3e21856c49e8ca0c41017853da6",
+  "sha256_host": "2254dd67ec2b4205570baa8e28475877ff073493bdf08b193265314d18e1b55d"
+ }
+}

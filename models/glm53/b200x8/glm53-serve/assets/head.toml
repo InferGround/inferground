@@ -1,0 +1,18 @@
+# GLM-5.3 kernel group head as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): InferGround native libraries.
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+[[asset]]
+name = "head"
+version = "e3148ce7c0d8"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE"]
+regenerate = "scripts/glm53/capacity-build-wide-nn.py"
+dest = "glm53/head"
+kind = "kernel"
+toolchain = {}

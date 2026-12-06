@@ -1,0 +1,54 @@
+# Hy4 x b200x8: modules compiled on the build host (./build.sh runs scripts/build/native-build.py;
+# the schema is the shared one).
+#
+# libfmha.so of the sdk kernel group is not a release asset: it includes FlashInfer's
+# trtllm/fmha/kernelParams.h, whose NVIDIA notice does not allow redistribution. The build
+# compiles it from the flashinfer-python 0.7.4 wheel kernels.toml pins (kind "source").
+#
+# What is checked (the same for every model): the inputs by sha256 (kernels.toml; the script
+# also checks the four sources and the headers it uses), the nvcc release, the device code
+# (scripts/build/device-sections.py: the manifest below, and in the script the digest the
+# sdk manifest names) and the exported symbols. The host compiler is not pinned: the module's
+# bytes are recorded in libfmha.so.json, which the engine checks the module against.
+schema = "inferground-native-build/1"
+
+[toolchain]
+nvcc = "13.0.88"
+cxx = "any"
+cxx_version = "13.3.0"
+
+[[build]]
+name = "fmha"
+inputs = ["flashinfer-python", "tvm-ffi", "flashinfer-cubin"]
+script = "models/hy4/b200x8/hy4-serve/tools/build-fmha.py"
+args = ["--flashinfer", "{input:flashinfer-python}", "--tvm-ffi", "{input:tvm-ffi}",
+        "--cubin", "{input:flashinfer-cubin}", "--nvcc", "{nvcc}", "--cxx", "{cxx}", "--cuda", "{cuda}",
+        "--work", "{work}", "--out", "{out}"]
+outputs = [
+  { from = "libfmha.so", to = "hy4/sdk/libfmha.so", required_exports = "models/hy4/b200x8/hy4-serve/tools/fmha.exports" },
+  { from = "libfmha.so.json", to = "hy4/sdk/libfmha.so.json" },
+]
+device_hashes = "models/hy4/b200x8/hy4-serve/tools/fmha.device-sections.json"
+
+# libhy4_vit.so, the vision tower's native library (models/hy4/b200x8/native/p6_vit): cuBLASLt GEMMs,
+# FlashInfer's norm and gelu_and_mul kernels, and the trtllm-gen packed-QKV context attention run
+# through FlashInfer's own runner. Not a release asset: the attention part includes FlashInfer's
+# trtllm/fmha/kernelParams.h, whose NVIDIA notice does not allow redistribution, so it is compiled
+# here from the flashinfer-python 0.7.4 wheel (kind "source"); the attention cubin is read from the
+# flashinfer-cubin install next to the output (manifest.json names it by key and sha256). The
+# script checks its inputs against the wheel's RECORD and its own pins, runs the CPU checks before
+# the link, and writes libhy4_vit.so.json, which the engine checks the library against.
+[[build]]
+name = "vit"
+inputs = ["flashinfer-python", "flashinfer-cubin"]
+script = "models/hy4/b200x8/hy4-serve/tools/build-vit.py"
+args = ["--flashinfer-dir", "{input:flashinfer-python}", "--cubin-dir", "{input:flashinfer-cubin}",
+        "--nvcc", "{nvcc}", "--cxx", "{cxx}", "--work", "{work}", "--out", "{out}", "--jobs", "{jobs}"]
+outputs = [
+  { from = "libhy4_vit.so", to = "hy4/vit/libhy4_vit.so", required_exports = "models/hy4/b200x8/hy4-serve/tools/libhy4_vit.exports" },
+  { from = "libhy4_vit.so.json", to = "hy4/vit/libhy4_vit.so.json" },
+  { from = "manifest.json", to = "hy4/vit/manifest.json" },
+  { from = "NOTICE", to = "hy4/vit/NOTICE" },
+  { from = "LICENSES/flashinfer.LICENSE", to = "hy4/vit/LICENSES/flashinfer.LICENSE" },
+]
+device_hashes = "models/hy4/b200x8/hy4-serve/tools/vit.device.json"

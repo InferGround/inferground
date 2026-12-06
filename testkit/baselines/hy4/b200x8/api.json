@@ -1,0 +1,585 @@
+{
+ "entries": [
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.long_context.logprobs.json.gz",
+    "sha256": "aed72b40f7c4d3cc274d65720fc3030d0564b1b025432f409fc62de5a06a4daa"
+   },
+   "case": "api.long_context",
+   "corpus": "official-c256-sharegpt-hy4",
+   "corpus_repeats": 1,
+   "corpus_sha": "300494a642bca881",
+   "corpus_tokens": 4136960,
+   "failed_lengths": {},
+   "flush": "/flush_cache",
+   "lengths": [
+    16384,
+    32768,
+    65536,
+    131072,
+    262144,
+    524288
+   ],
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 6,
+   "provenance": {
+    "commit": "",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port {port} --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-prefill-cuda-graph",
+    "date": "2026-12-03",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "tk-20261203-162844-663005"
+    ],
+    "options": {
+     "api.long_context_lengths": "16384,32768,65536,131072,262144,524288"
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "60246da296e31b8b028373bf24a36e331ed703b1b8e55ed3630404592588b441"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_basis": "mean of 2 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 2,
+   "reference_self_mae": 0.011776577533212962,
+   "served_max_model_len": 1048576,
+   "stderr": null,
+   "unreproducible_lengths": {
+    "131072": [
+     " mortality",
+     " chron"
+    ],
+    "262144": [
+     " cod",
+     " due"
+    ],
+    "32768": [
+     " catch",
+     " health"
+    ],
+    "65536": [
+     " `",
+     " __"
+    ]
+   },
+   "note": "SGLang reaches 512K only: at --mem-fraction-static 0.90 the KV pool holds 878,912 tokens, below the 917,126 that hy4's served length (917,110) plus a 16-token reply needs; at 0.92 the pool holds it but the server ran out of CUDA memory in FlashInfer's autotune during warm-up. Recorded at 0.85 over 16K-512K, two cold runs per length; hy4's 917,078 length has no SGLang reference and is smoke-only. SGLang's own two runs disagree on the first token at 32K, 64K, 128K and 256K (prompts cut mid-text of the ShareGPT stream, next token near-tied): those lengths are reference_unreproducible (reported only), so the first-token gate judges 16K and 512K."
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/api.long_context.logprobs.json.gz",
+    "sha256": "c7143ef61c5e5aa55d4ef6b42c0f3578d882c7233ec1bce8ecf35f8b4d1c49f4"
+   },
+   "case": "api.long_context",
+   "corpus": "official-c256-sharegpt-hy4",
+   "corpus_repeats": 1,
+   "corpus_sha": "300494a642bca881",
+   "corpus_tokens": 4136960,
+   "failed_lengths": {},
+   "flush": "/reset_prefix_cache",
+   "lengths": [
+    16384,
+    32768,
+    65536,
+    131040
+   ],
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 4,
+   "provenance": {
+    "commit": "",
+    "config": "vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port {port} --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192",
+    "date": "2026-12-03",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "tk-20261203-164752-0992b6"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "60246da296e31b8b028373bf24a36e331ed703b1b8e55ed3630404592588b441"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_basis": "mean of 2 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 2,
+   "reference_self_mae": 0.08606669479290001,
+   "served_max_model_len": 131072,
+   "stderr": null,
+   "unreproducible_lengths": {
+    "65536": [
+     " from",
+     " this"
+    ]
+   },
+   "note": "Recorded only (the reference engine is SGLang): 16K, 32K, 64K and 131,040, two cold runs per length; its own two runs disagree on the first token at 64K (reported only)."
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.long_context.logprobs_runs.json.gz",
+    "sha256": "af91b6a9008ffad14cf753dbd82434a3e585f4f56974dba5c1542864f9659070"
+   },
+   "case": "api.long_context",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 6,
+   "provenance": {
+    "commit": "",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port {port} --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-prefill-cuda-graph",
+    "date": "2026-12-03",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "tk-20261203-162844-663005"
+    ],
+    "options": {
+     "api.long_context_lengths": "16384,32768,65536,131072,262144,524288"
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "60246da296e31b8b028373bf24a36e331ed703b1b8e55ed3630404592588b441"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_runs": 2,
+   "stderr": null,
+   "note": "SGLang reaches 512K only: at --mem-fraction-static 0.90 the KV pool holds 878,912 tokens, below the 917,126 that hy4's served length (917,110) plus a 16-token reply needs; at 0.92 the pool holds it but the server ran out of CUDA memory in FlashInfer's autotune during warm-up. Recorded at 0.85 over 16K-512K, two cold runs per length; hy4's 917,078 length has no SGLang reference and is smoke-only. SGLang's own two runs disagree on the first token at 32K, 64K, 128K and 256K (prompts cut mid-text of the ShareGPT stream, next token near-tied): those lengths are reference_unreproducible (reported only), so the first-token gate judges 16K and 512K."
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/api.long_context.logprobs_runs.json.gz",
+    "sha256": "60cbaf4df31194a2c9e3289511b25e33b0618827d72339232f23b53465dd961e"
+   },
+   "case": "api.long_context",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 4,
+   "provenance": {
+    "commit": "",
+    "config": "vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port {port} --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192",
+    "date": "2026-12-03",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "tk-20261203-164752-0992b6"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "60246da296e31b8b028373bf24a36e331ed703b1b8e55ed3630404592588b441"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_runs": 2,
+   "stderr": null,
+   "note": "Recorded only (the reference engine is SGLang): 16K, 32K, 64K and 131,040, two cold runs per length; its own two runs disagree on the first token at 64K (reported only)."
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.prompt_lengths.logprobs.json.gz",
+    "sha256": "780cfdc2082008e15ece6f6a0f05d6c4eb06138a7d13678d9fcf7a9db5e4e792"
+   },
+   "case": "api.prompt_lengths",
+   "flush": "/flush_cache",
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 7,
+   "prompt_by_length": {
+    "143": "6ff248c1b07efaac",
+    "144": "6ff248c1b07efaac",
+    "145": "6ff248c1b07efaac",
+    "146": "6ff248c1b07efaac",
+    "511": "6ff248c1b07efaac",
+    "512": "6ff248c1b07efaac",
+    "8191": "6ea8eb6d8722828e"
+   },
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-prefill-cuda-graph ",
+    "date": "2026-11-29",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-055919-4655"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "080b5b5ccd6e983360209978cfe0fc7599e6c5e07ce782778c23c92e5a5583fa"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_basis": "mean of 3 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 3,
+   "reference_self_mae": 0.07337999142682124,
+   "replaced": {
+    "8191": {
+     "first_tokens": [
+      " scarcity",
+      " money",
+      " \""
+     ],
+     "prompt": "6ff248c1b07efaac"
+    }
+   },
+   "selection_rule": "per length, the first corpus prompt (corpus order, MANIFEST exclusions dropped) whose 3 cold runs agree on the first token, at most 8 tried",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/api.prompt_lengths.logprobs.json.gz",
+    "sha256": "e865efccc74866241fac19d37ecf22593ae8683a85e2d8f5ddf98f5d727dd42e"
+   },
+   "case": "api.prompt_lengths",
+   "flush": "/reset_prefix_cache",
+   "judging_rule": "judged against the reference with the lower own run-to-run MAE of the two (vllm without speculation 0.039, sglang 0.073), a rule fixed before the engine under test was measured on these references; positions: per length, the common token prefix of the engine and every run of both references, on the six lengths where both chose the same prompt (145: compared with the judging reference, reported only) (on the two references alone at most 28 positions, MAE between their means 0.0366); threshold max(logprob_mae_max, the MAE between the two references' means on the run's positions); fewer than 20 shared positions: the engine's common prefix with the judging reference, threshold logprob_mae_max alone; the position rule is the same for every model, and replaced an earlier one that took the threshold on the two references' common positions and the measured value on the engine's common positions with the judging reference, two different position sets",
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 7,
+   "prompt_by_length": {
+    "143": "6ff248c1b07efaac",
+    "144": "6ff248c1b07efaac",
+    "145": "6ea8eb6d8722828e",
+    "146": "6ff248c1b07efaac",
+    "511": "6ff248c1b07efaac",
+    "512": "6ff248c1b07efaac",
+    "8191": "6ea8eb6d8722828e"
+   },
+   "provenance": {
+    "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
+    "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
+    "date": "2026-11-29",
+    "engine": "vllm",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-135652-5050"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "080b5b5ccd6e983360209978cfe0fc7599e6c5e07ce782778c23c92e5a5583fa"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_basis": "mean of 3 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 3,
+   "reference_self_mae": 0.03902403496467121,
+   "replaced": {
+    "145": {
+     "first_tokens": [
+      " if",
+      " I",
+      " I"
+     ],
+     "prompt": "6ff248c1b07efaac"
+    },
+    "8191": {
+     "first_tokens": [
+      " de",
+      " avoid",
+      " business"
+     ],
+     "prompt": "6ff248c1b07efaac"
+    }
+   },
+   "selection_rule": "per length, the first corpus prompt (corpus order, MANIFEST exclusions dropped) whose 3 cold runs agree on the first token, at most 8 tried",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.prompt_lengths.logprobs_runs.json.gz",
+    "sha256": "31e1e17221728cdcd49df29598c242e5b7a41931b97174239ec3f623d716cff2"
+   },
+   "case": "api.prompt_lengths",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 7,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-prefill-cuda-graph ",
+    "date": "2026-11-29",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-055919-4655"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "080b5b5ccd6e983360209978cfe0fc7599e6c5e07ce782778c23c92e5a5583fa"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_runs": 3,
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/api.prompt_lengths.logprobs_runs.json.gz",
+    "sha256": "bfafa7bbbd2642367b354bb80817b2dcaa934c44937a816623da4c54ba249184"
+   },
+   "case": "api.prompt_lengths",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 7,
+   "provenance": {
+    "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
+    "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
+    "date": "2026-11-29",
+    "engine": "vllm",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-135652-5050"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "080b5b5ccd6e983360209978cfe0fc7599e6c5e07ce782778c23c92e5a5583fa"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "reference_runs": 3,
+   "stderr": null
+  },
+  {
+   "case": "api.structured.json_object",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.structured.json_schema",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.structured.regex",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.tools.named",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.tools.named_strict",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.tools.required",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.tools.required_strict",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-152327-2863"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "hy4",
+ "schema": 1,
+ "suite": "api"
+}

@@ -1,0 +1,52 @@
+[package]
+name = "dsv41f-serve"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "DeepSeek-V4.1-Flash serving backend for the inferground binary (its Backend, cache spec and Prepare)."
+
+# Standalone until the DSV41F optimization line freezes (2026-11-24): keeping
+# this crate out of the models/dsv41f/b200x8 workspace means no existing workspace
+# file changes. Integration moves it into `members`, adds the ds41f-cli engine adapter.
+repository = "https://github.com/InferGround/inferground"
+[workspace]
+
+[features]
+default = []
+# Hardware axis: forwarded only to the selected model crate.
+hw-b200x8 = []
+# Link the DSV41F engine (ds41f-cli's library view, serve_rank) with the device
+# paths (cuda-ops, cuda-mem, as the engine's own builds) and the official set of
+# ds41f-shim build switches, so the public build.sh compiles in the same parts as the
+# official binary with no DS41F_WITH_* environment. The shim's paths (DS41F_TORCH_DIR,
+# DS41F_CUTLASS_DIR, DS41F_CUDA_HOME) come from build.sh and the kernels.toml artifacts.
+engine = [
+    "dep:ds41f-cli", "ds41f-cli/cuda-ops", "ds41f-cli/cuda-mem", "dep:inferground-sampling-cuda",
+    "dep:ds41f-shim", "ds41f-shim/cuda-ops", "ds41f-shim/vendor", "ds41f-shim/flashmla",
+    "ds41f-shim/indexer-device", "ds41f-shim/native-paged-index",
+]
+# CPU integration only: workers run the deterministic mock engine over a
+# cross-process vote group, so `inferground serve` runs end to end without a GPU.
+# Never part of a release build.
+mock-engine = []
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+# The shared resident mask pool (MaskWorkerPool) of the frontend process.
+inferground-grammar = { path = "../../../../crates/inferground-grammar" }
+# Cross-request prefix cache (the shared cache framework): one tree per rank in the worker.
+inferground-cache = { path = "../../../../crates/inferground-cache" }
+anyhow = "1"
+smallvec = "1"
+ds41f-cli = { path = "../ds41f-cli", optional = true }
+# Only to turn on the shim's build switches under `engine` (ds41f-cli links it).
+ds41f-shim = { path = "../ds41f-shim", optional = true }
+# The logit processors: SGLang penalties, logit bias and FlashInfer min-p on the device (engine
+# builds only; its pinned headers come from its own kernels.toml).
+inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

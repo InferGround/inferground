@@ -1,0 +1,284 @@
+{
+ "entry": "norm_tl",
+ "module": "tlop.cuda.norm.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.tlop.cuda.norm",
+ "variant": "d5120_fp8_ue8m0_npc128_nr",
+ "factory_args": {
+  "d": 5120,
+  "dtype": {
+   "__torch_dtype__": "bfloat16"
+  },
+  "reduce_dtype": "float",
+  "eps": 1e-20,
+  "out_scale": 1.0,
+  "shared_sf_block_m": 0,
+  "x_stride_s": 5120,
+  "y_stride_s": 5120,
+  "residual_stride_s": 5120,
+  "residual_out_stride_s": 5120,
+  "y_origin_stride_s": 5120,
+  "do_fp8_cast": true,
+  "use_tma_aligned_col_major_sf": true,
+  "round_sf": true,
+  "use_packed_ue8m0": true,
+  "return_origin_out": false,
+  "return_dtype": "float8_e4m3fn",
+  "has_residual": false,
+  "num_per_channels": 128,
+  "xdim": 2,
+  "sf_stride_s": 40
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "injected": [],
+ "injection_note": "image_embed_ops.py imports only tilelang/torch at module scope (lines 1-3); no tile_kernels/deepinfer-package injection needed.",
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "out_idx": "None",
+ "dynamic_symbols": [
+  "batch",
+  "residual_out_stride_b",
+  "residual_stride_b",
+  "seqlen",
+  "sf_stride_b",
+  "shared_sf_rows",
+  "x_stride_b",
+  "y_origin_stride_b",
+  "y_stride_b"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_norm_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_norm_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "decl": "uchar* sf",
+     "name": "sf",
+     "dtype": "uchar",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* w",
+     "name": "w",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* x",
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "fp8_e4_t* y",
+     "name": "y",
+     "dtype": "fp8_e4_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int batch",
+     "name": "batch",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int seqlen",
+     "name": "seqlen",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int x_stride_b",
+     "name": "x_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int y_stride_b",
+     "name": "y_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "grid": [
+    "seqlen",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "512",
+   "grid_confidence": "back_solved",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": true,
+   "pdl_trigger": true,
+   "host_c_authoritative": {
+    "num_args": 13,
+    "n_params": 8,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "sf",
+     "w",
+     "x",
+     "y",
+     "batch",
+     "seqlen",
+     "x_stride_b",
+     "y_stride_b",
+     "seqlen",
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "raw_tail_5": [
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "grid": [
+     "seqlen",
+     "1",
+     "1"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "512",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem is the LAST slot. When an extra trailing slot exists (dynamic smem present), block.x != __launch_bounds__, so block=raw[-4:-1] and smem=raw[-2] (grid_confidence=back_solved).",
+    "confidence": "back_solved"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w6norm/norm_tl/d5120_fp8_ue8m0_npc128_nr/kernel.cubin <export-root>/w6norm/norm_tl/d5120_fp8_ue8m0_npc128_nr/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 22344,
+  "sha256_cubin": "b4d383c7b5714c71e3bbd2b5ead9a8e25dd99d2de3a77b7073ebf646de53a225",
+  "obj_rc": 0,
+  "obj_bytes": 35848,
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "check_w5v.py rules (check)",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "d == 5120 in .cu",
+    "expected": 5120,
+    "actual": [
+     5120
+    ],
+    "ok": true
+   },
+   {
+    "name": "old d 4096 must NOT appear",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == 512 (ABI table)",
+    "expected": "512",
+    "actual": [
+     "512"
+    ],
+    "ok": true
+   },
+   {
+    "name": "threads",
+    "expected": 128,
+    "actual": [
+     128
+    ],
+    "ok": true
+   },
+   {
+    "name": "host asserts d",
+    "expected": 5120,
+    "actual": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     7,
+     8,
+     10,
+     70,
+     5120
+    ],
+    "ok": true
+   },
+   {
+    "name": "pdl",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "fp8_e4_t present",
+    "expected": "fp8_e4_t",
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "sf_stride_s == d/npc == 40",
+    "expected": 40,
+    "actual": [
+     8,
+     10,
+     16,
+     20,
+     23,
+     40,
+     63,
+     64,
+     127,
+     128,
+     160
+    ],
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "7c7944fc6e83b153a502dd104152edaddb98a47ecb7fba676661b109861717dd",
+ "sha256_host": "0470c079af9b6ad16e54e0a891aad06e72a8881602d8778ded32f6d83ca9e960",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 8218,
+  "cu_lines": 169,
+  "sha256_cu": "7c7944fc6e83b153a502dd104152edaddb98a47ecb7fba676661b109861717dd",
+  "sha256_host": "0470c079af9b6ad16e54e0a891aad06e72a8881602d8778ded32f6d83ca9e960",
+  "sha256_cubin": "b4d383c7b5714c71e3bbd2b5ead9a8e25dd99d2de3a77b7073ebf646de53a225"
+ }
+}

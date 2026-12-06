@@ -1,0 +1,19 @@
+# The C4 layers' device-side index combine of the varlen prefill (c4_device_plan): SGLang's Triton
+# _combine_topk_swa_indices_kernel (sparse_prefill_kernels.py), one cubin per SEARCH_STEPS 1-6, rebuilt
+# offline from the pinned SGLang with Triton 3.8.0 / ptxas 13.0.88 (scripts/dsv4/pro_triton_aot.py;
+# SEARCH_STEPS 1-5 byte-identical to the SGLang cache, 6 by scripts/dsv4/pro-varlen-c4-steps.py), with
+# the producer's receipt.json and generated.json. Host paths are masked and the receipts' hashes follow
+# the published files (RELOCATION.json inside, same rules as
+# models/dsv4/b200x8/dsv4pro-serve/tools/collect-k-assets.py). The launcher library is the verify-graph group's.
+# Pack with
+#   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/varlen-c4 ...
+[[asset]]
+name = "varlen-c4"
+version = "58eb62ab0ab44971"
+license = "Apache-2.0 AND MIT"
+files = ["**/*"]
+licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/sglang.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/triton.LICENSE"]
+regenerate = "scripts/dsv4/pro-varlen-c4-steps.py"
+dest = "dsv4pro/varlen-c4"
+kind = "kernel"
+toolchain = { sglang = "297e54fd105e974cdf401e5b4d20253a22c16f90", triton = "3.8.0", nvcc = "13.0.88", python = "3.12" }

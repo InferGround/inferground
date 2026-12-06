@@ -1,0 +1,17 @@
+# Release assets of the DSV41F Engram fetch (scripts/oss/release-assets.py pack, model dsv41f):
+# the two Triton _fetch_kernel cubins libd41f_engram_r11 loads with D41F_R11_ENGRAM_DI_FETCH=1.
+# Stage directory layout: <stage>/DS41F_R11_NATIVE_ENGRAM_FETCH_{ALIGNED,GENERIC}_DIR/kernel.cubin,
+# as regenerate.py writes it. The source is this repository's own (r11_nvl_engram.py), so the
+# license texts are the repository LICENSE and NOTICE (Apache-2.0 section 4(d)) and, for the
+# Triton AOT output, Triton's license.
+
+[[asset]]
+name = "engram-fetch-triton"
+version = "08ac6abf46f8"   # sha256 prefix of r11_nvl_engram.py
+license = "Apache-2.0 AND MIT"
+files = ["DS41F_R11_NATIVE_ENGRAM_FETCH_ALIGNED_DIR/kernel.cubin", "DS41F_R11_NATIVE_ENGRAM_FETCH_GENERIC_DIR/kernel.cubin"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/triton.LICENSE"]
+regenerate = "tools/dsv41f/engram-fetch/regenerate.py"
+dest = "dsv41f-cubins/engram-fetch"   # unpacks to inferground-kernels/dsv41f-cubins/engram-fetch/<ENV>/kernel.cubin
+kind = "kernel"
+toolchain = { triton = "3.8.0", python = "3.12" }

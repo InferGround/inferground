@@ -1,0 +1,27 @@
+[package]
+name = "ig-kernels"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "FFI to the ds CUDA kernel library (nvcc at build time, Linux only, ported from ds)."
+build = "build.rs"
+# The build script exports which switches it turned on (DEP_IG_KERNELS_FP8_GEMM,
+# DEP_IG_KERNELS_DENSE_LT), so ig-engine's mirrored cfgs follow its decision exactly.
+links = "ig_kernels"
+repository.workspace = true
+
+[features]
+# Build switches (build.rs; the old IG_FP8_GEMM=1 / IG_DENSE_LT=1 variables give the same
+# cfg). dsv4pro-serve turns on the official set through ig-engine.
+# The DeepGEMM FP8/FP4 C ABI, linked from DEEPGEMM_CABI_OUT (ig_fp8_gemm).
+fp8-gemm = []
+# The cuBLASLt FP8 dense GEMM (ig_dense_lt).
+dense-lt = []
+# B200: the architecture list defaults to sm_100a (IG_CUDA_ARCH still overrides).
+hw-b200x8 = []
+
+[build-dependencies]
+# parallel: one compiler process per .cpp/.cu TU, sharing the cargo -j budget through the jobserver.
+# Independent of nvcc --threads (arch passes in parallel inside one process; off by default
+# because of a dlink temporary-file race), see the IG_NVCC_THREADS comment in build.rs.
+cc = { version = "1", features = ["parallel"] }

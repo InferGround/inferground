@@ -1,0 +1,11 @@
+[package]
+name = "inferground-image-webp"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.80"
+description = "libwebp 1.5.0's decoder and animation demuxer (built from its release source) set up as Pillow 11.3.0 decodes WebP; the optional WebP decoder of inferground-image."
+repository.workspace = true
+
+[build-dependencies]
+cc = "1"

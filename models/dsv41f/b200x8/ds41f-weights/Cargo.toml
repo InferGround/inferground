@@ -1,0 +1,11 @@
+[package]
+name = "ds41f-weights"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ds41f-sys = { path = "../ds41f-sys" }
+serde_json = "1"

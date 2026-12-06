@@ -1,0 +1,30 @@
+# InferGround Tencent Hy4 (hy4) sub-workspace.
+#
+# Isolated on purpose, like every model line: `hy4-kernels` becomes a build crate (nvcc in
+# build.rs) once its first device kernel lands, and must never be folded into the main
+# InferGround workspace, where a missing CUDA toolchain would break a plain
+# `cargo check --workspace`. The root Cargo.toml excludes this directory; the `inferground`
+# binary reaches `hy4-serve` through an optional path dependency on its model axis
+# (feature `model-hy4`).
+#
+# Ordering constraint: that path dependency makes cargo fail at resolve time (rc=101)
+# while this directory is absent, so this skeleton lands before `model-hy4` is
+# registered.
+#
+# `hy4-engine`, `hy4-kernels` and `native/` started as a renamed copy of the sparse-MLA
+# line's engine, kernels and native tree (the derivation record and its check are
+# internal tools), then were adapted to Hy4. `hy4-serve` is the same line's
+# serve crate (its ModelBackend over the shared front), copied the same way and merged with the
+# first Hy4 skeleton, then wired to Hy4.
+[workspace]
+resolver = "2"
+members = ["hy4-kernels", "hy4-engine", "hy4-serve", "hy4-image", "hy4-vit"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

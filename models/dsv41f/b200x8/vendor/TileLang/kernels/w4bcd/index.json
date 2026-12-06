@@ -1,0 +1,5658 @@
+{
+ "batch": "dsv41f-W4bcd",
+ "gate": "check_w4bcd.py",
+ "gate_desc": "re-derives the constants the factory bakes into the code from the factory args + upstream formulas, compares them with kernel.cu/host.c; reverse-solves the launch config from host.c; compiles every .cu with nvcc -gencode arch=compute_100a,code=sm_100a",
+ "target": "sm_100a",
+ "entries": [
+  {
+   "entry": "gather_tl",
+   "module": "gather.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.gather",
+   "variants": [
+    {
+     "variant": "bf16_i32_d128",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_gather_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_gather_kernel grid agrees with host.c",
+       "expected": [
+        "(m + 15) >> 4"
+       ],
+       "actual": [
+        "(m + 15) >> 4",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "threads == default 256",
+       "expected": 256,
+       "actual": [
+        256
+       ],
+       "ok": true
+      },
+      {
+       "name": "D literal 128",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "index dtype int64 in signature",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "b649665c5c9f2a7a32a285f4397d9aa8fd70a5a71d6e503f6eff0e65faa2751c",
+     "cu_bytes": 2242,
+     "kernel_count": 1,
+     "symbols": [
+      "_gather_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(m + 15) >> 4",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "fp32_i64_d256",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_gather_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_gather_kernel grid agrees with host.c",
+       "expected": [
+        "(m + 63) >> 6"
+       ],
+       "actual": [
+        "(m + 63) >> 6",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "threads == default 256",
+       "expected": 256,
+       "actual": [
+        256
+       ],
+       "ok": true
+      },
+      {
+       "name": "D literal 256",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "index dtype int64 in signature",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "9a637a78e6ac67b8f717fedeb358f1cfc3a77cc95d9ec335131044de0d345089",
+     "cu_bytes": 3049,
+     "kernel_count": 1,
+     "symbols": [
+      "_gather_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(m + 63) >> 6",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bf16_i32_d128": [
+     "INDEX",
+     "X",
+     "Y",
+     "m",
+     "n"
+    ],
+    "fp32_i64_d256": [
+     "INDEX",
+     "X",
+     "Y",
+     "m",
+     "n"
+    ]
+   },
+   "variants_differ_by_signature": false,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 5291
+  },
+  {
+   "entry": "gather_engram_tokens_zos_tl",
+   "module": "gather_engram_tokens_zos.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.gather_engram_tokens_zos",
+   "variants": [
+    {
+     "variant": "q4_ng3",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_gather_engram_tokens_zos_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_gather_engram_tokens_zos_kernel grid agrees with host.c",
+       "expected": [
+        "n_seq"
+       ],
+       "actual": [
+        "n_seq",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "max_ngram_size 3 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "engram_compressed_pad_token 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "image_sentinel -100 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "098b50c140f54942d90cd66326c2daace2de9be1eb154337fa1d88172dd94f1f",
+     "cu_bytes": 6650,
+     "kernel_count": 1,
+     "symbols": [
+      "_gather_engram_tokens_zos_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "n_seq",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "q4_ng3": [
+     "cu_seqlens_q",
+     "curr_fresh",
+     "lookup_table",
+     "n_seq",
+     "out_ngram_token_ids",
+     "prev_n_seq",
+     "prev_num_accepted_tokens",
+     "prev_predict_token_ids",
+     "prev_sampled_token_ids",
+     "remap",
+     "seqlens_q",
+     "total_q",
+     "vocab",
+     "win_compressed"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 6650
+  },
+  {
+   "entry": "gather_input_ids_zos_tl",
+   "module": "gather_input_ids_zos.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.gather_input_ids_zos",
+   "variants": [
+    {
+     "variant": "q4",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_gather_input_ids_zos_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_gather_input_ids_zos_kernel grid agrees with host.c",
+       "expected": [
+        "n_seq"
+       ],
+       "actual": [
+        "n_seq",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "max_seqlen_q 4 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "21de33facfa378be32477185e15ccf43637b863df73a545789f56e8f23c3f39c",
+     "cu_bytes": 2737,
+     "kernel_count": 1,
+     "symbols": [
+      "_gather_input_ids_zos_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "n_seq",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "q4": [
+     "cu_seqlens_q",
+     "fresh_tokens",
+     "n_seq",
+     "out_input_ids",
+     "prev_n_seq",
+     "prev_predict_token_ids",
+     "prev_sampled_token_ids",
+     "remap",
+     "seqlens_q",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 2737
+  },
+  {
+   "entry": "load_paged_kv_cache_tl",
+   "module": "load_paged_kv_cache.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.load_paged_kv_cache",
+   "variants": [
+    {
+     "variant": "bf16_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_load_paged_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_load_paged_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "num_segments",
+        "8"
+       ],
+       "actual": [
+        "num_segments",
+        "8",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=False -> sf param present",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=none",
+       "expected": "bf16",
+       "actual": "bf16",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "49b6c6f50f0a21652f2d61a0ff4f2b041f4e7b314258541e21bd20e3aac1e523",
+     "cu_bytes": 2286,
+     "kernel_count": 1,
+     "symbols": [
+      "_load_paged_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_segments",
+       "8",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "fp8cast_ue8m0_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_load_paged_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_load_paged_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "num_segments",
+        "2"
+       ],
+       "actual": [
+        "num_segments",
+        "2",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=True -> sf param present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=e4m3",
+       "expected": "e4m3",
+       "actual": "fp8_e4",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "7c23751cdc30166b05b80c628ba0b971607c241bb67ae3c1c51c89b0b97adfa0",
+     "cu_bytes": 4857,
+     "kernel_count": 1,
+     "symbols": [
+      "_load_paged_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_segments",
+       "2",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "fp4cast_e4m3_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_load_paged_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_load_paged_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "num_segments",
+        "2"
+       ],
+       "actual": [
+        "num_segments",
+        "2",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=True -> sf param present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=e2m1",
+       "expected": "e2m1",
+       "actual": "fp8_e4",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "9017fc4b16efe439943493cf4d16c8e808f9c8ec3c7da0cba1ea1ffb03034134",
+     "cu_bytes": 4427,
+     "kernel_count": 1,
+     "symbols": [
+      "_load_paged_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_segments",
+       "2",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "mxue8m0_nocast_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_load_paged_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_load_paged_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "num_segments"
+       ],
+       "actual": [
+        "num_segments",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=True -> sf param present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=e4m3",
+       "expected": "e4m3",
+       "actual": "fp8_e4",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "55870644d9d7f6d1128d0d561e0eaf67b5e5e35f2cb4c3bac7c3cc63603e746a",
+     "cu_bytes": 3227,
+     "kernel_count": 1,
+     "symbols": [
+      "_load_paged_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_segments",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bf16_bs64": [
+     "kv",
+     "kv_cache_value",
+     "load_segments",
+     "num_segments",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block"
+    ],
+    "fp8cast_ue8m0_bs64": [
+     "kv",
+     "kv_cache_sf",
+     "kv_cache_value",
+     "load_segments",
+     "num_segments",
+     "stride_kvcache_sf",
+     "stride_kvcache_sf_block",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block"
+    ],
+    "fp4cast_e4m3_bs64": [
+     "kv",
+     "kv_cache_sf",
+     "kv_cache_value",
+     "load_segments",
+     "num_segments",
+     "stride_kvcache_sf_block"
+    ],
+    "mxue8m0_nocast_bs64": [
+     "kv",
+     "kv_cache_sf",
+     "kv_cache_value",
+     "kv_sf",
+     "load_segments",
+     "num_segments",
+     "stride_kvcache_sf",
+     "stride_kvcache_sf_block",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 14797
+  },
+  {
+   "entry": "store_kv_cache_tl",
+   "module": "store_kv_cache.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.store_kv_cache",
+   "variants": [
+    {
+     "variant": "bf16_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_store_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_store_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 31) >> 5"
+       ],
+       "actual": [
+        "(n + 31) >> 5",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=False -> sf param present",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=none",
+       "expected": "bf16",
+       "actual": "bf16",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "e20e37014881648246137dcebc8d527b026ff2ca9acd0435bb98ebfc375e127a",
+     "cu_bytes": 1858,
+     "kernel_count": 1,
+     "symbols": [
+      "_store_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 31) >> 5",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "fp8_ue8m0_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_store_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_store_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 7) >> 3"
+       ],
+       "actual": [
+        "(n + 7) >> 3",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=True -> sf param present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=e4m3",
+       "expected": "e4m3",
+       "actual": "fp8_e4",
+       "ok": true
+      },
+      {
+       "name": "ue8m0 exponent bias 127 present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "fa6d70aa66682071d473d60c737e7ea15fcd41af9b3c7f546a4be779997d7285",
+     "cu_bytes": 9211,
+     "kernel_count": 1,
+     "symbols": [
+      "_store_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 7) >> 3",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "fp4_e4m3_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_store_kv_cache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_store_kv_cache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 7) >> 3"
+       ],
+       "actual": [
+        "(n + 7) >> 3",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "quantized=True -> sf param present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "value dtype for quant=e2m1",
+       "expected": "e2m1",
+       "actual": "fp8_e4",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "6115fc8a8bb51bca76587548a1910ab6dfd755f1f5fb3b5a12b47e82e9c9c8ab",
+     "cu_bytes": 7304,
+     "kernel_count": 1,
+     "symbols": [
+      "_store_kv_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 7) >> 3",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bf16_bs64": [
+     "kv",
+     "kv_cache_value",
+     "n",
+     "slot_mapping",
+     "stride_kv",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block"
+    ],
+    "fp8_ue8m0_bs64": [
+     "kv",
+     "kv_cache_sf",
+     "kv_cache_value",
+     "n",
+     "num_blocks",
+     "slot_mapping",
+     "stride_kvcache_sf",
+     "stride_kvcache_sf_block",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block"
+    ],
+    "fp4_e4m3_bs64": [
+     "kv",
+     "kv_cache_sf",
+     "kv_cache_value",
+     "n",
+     "num_blocks",
+     "slot_mapping",
+     "stride_kvcache_sf_block"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 18373
+  },
+  {
+   "entry": "select_state_slice_tl",
+   "module": "state_cache.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.state_cache",
+   "variants": [
+    {
+     "variant": "bs64_256_l32_d128",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_select_state_slice_kernel pdl",
+       "expected": true,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "_select_state_slice_kernel grid agrees with host.c",
+       "expected": [
+        "32",
+        "256"
+       ],
+       "actual": [
+        "32",
+        "256",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "num_layers 32 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "feature_dim 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "threads is a power of two <= 1024",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "743734b76ab73c772e7663b0eb2790a8ba8f1053fb6597b68b5947b65942ced2",
+     "cu_bytes": 1495,
+     "kernel_count": 1,
+     "symbols": [
+      "_select_state_slice_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "32",
+       "256",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bs64_256_l32_d128": [
+     "cache_layer_stride",
+     "cache_token_stride",
+     "last_hit_position",
+     "state_cache",
+     "state_tensor",
+     "tensor_layer_stride",
+     "tensor_token_stride"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 1495
+  },
+  {
+   "entry": "load_state_to_cache_tl",
+   "module": "state_cache.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.state_cache",
+   "variants": [
+    {
+     "variant": "bs64_256_l32_d128",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_load_state_to_cache_kernel pdl",
+       "expected": true,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "_load_state_to_cache_kernel grid agrees with host.c",
+       "expected": [
+        "32",
+        "16"
+       ],
+       "actual": [
+        "32",
+        "16",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "num_layers 32 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "feature_dim 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "threads is a power of two <= 1024",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "1e82c975beef73e2246c6ca1296838ffdf7cb3e21856c49e8ca0c41017853da6",
+     "cu_bytes": 1715,
+     "kernel_count": 1,
+     "symbols": [
+      "_load_state_to_cache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "32",
+       "16",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bs64_256_l32_d128": [
+     "cache_layer_stride",
+     "cache_token_stride",
+     "last_hit_position",
+     "state_cache",
+     "state_tensor",
+     "tensor_layer_stride",
+     "tensor_token_stride"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 1715
+  },
+  {
+   "entry": "confidence_head_fused_tl",
+   "module": "dflash.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.dflash",
+   "variants": [
+    {
+     "variant": "e2048_r64_m1",
+     "status": "FAILED",
+     "checks": [
+      {
+       "name": "_confidence_head_fused_kernel pdl",
+       "expected": true,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "_confidence_head_fused_kernel grid agrees with host.c",
+       "expected": [
+        "n"
+       ],
+       "actual": [
+        "n",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "n_embed 2048 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_markov_emb=True -> markov_emb param",
+       "expected": true,
+       "actual": false,
+       "ok": false
+      },
+      {
+       "name": "markov_rank 64 literal when present",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [
+      {
+       "name": "has_markov_emb=True -> markov_emb param",
+       "expected": true,
+       "actual": false,
+       "ok": false
+      }
+     ],
+     "sha256_cu": "d79b76caa8e6d3185611466fce3c35f34c2db6367de128b22ac0c98da2a76948",
+     "cu_bytes": 4456,
+     "kernel_count": 1,
+     "symbols": [
+      "_confidence_head_fused_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "n",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "e1024_r0_m0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_confidence_head_fused_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_confidence_head_fused_kernel grid agrees with host.c",
+       "expected": [
+        "n"
+       ],
+       "actual": [
+        "n",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "n_embed 1024 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_markov_emb=False -> markov_emb param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "markov_rank 0 literal when present",
+       "expected": false,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "2ce1fa6ae0af39aa28bd1008b87d4c05a6ede9c5a9ed1953be251aef6bea1f9a",
+     "cu_bytes": 3351,
+     "kernel_count": 1,
+     "symbols": [
+      "_confidence_head_fused_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "n",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "FAILED",
+   "variant_signatures": {
+    "e2048_r64_m1": [
+     "hidden_stride",
+     "n",
+     "out",
+     "out_stride",
+     "temp",
+     "weight",
+     "x0",
+     "x1"
+    ],
+    "e1024_r0_m0": [
+     "hidden_stride",
+     "n",
+     "out",
+     "out_stride",
+     "temp",
+     "weight",
+     "x0"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 7807
+  },
+  {
+   "entry": "dflash_input_store_tl",
+   "module": "dflash.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.dflash",
+   "variants": [
+    {
+     "variant": "e2048_hc1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_dflash_input_store_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_dflash_input_store_kernel grid agrees with host.c",
+       "expected": [
+        "n",
+        "2"
+       ],
+       "actual": [
+        "n",
+        "2",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "n_embed 2048 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "hc_mult 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "091da56969a836ab87277abc58d608e15427acba5292c2063fb4c0a2a8de43f9",
+     "cu_bytes": 1308,
+     "kernel_count": 1,
+     "symbols": [
+      "_dflash_input_store_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "n",
+       "2",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "e2048_hc1": [
+     "n",
+     "out",
+     "out_stride",
+     "x"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 1308
+  },
+  {
+   "entry": "copy_dflash_decode_input_tl",
+   "module": "dflash_copy.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.dflash_copy",
+   "variants": [
+    {
+     "variant": "drv1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_copy_dflash_decode_input_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_copy_dflash_decode_input_kernel grid agrees with host.c",
+       "expected": [
+        "(dst_req_cnt + 127) >> 7"
+       ],
+       "actual": [
+        "(dst_req_cnt + 127) >> 7",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "has_driver_inputs=True -> driver params",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "114ccb93442d106300cf6193c03eab81f2fc3cc3178bb030c6fcbc1152c7d0c2",
+     "cu_bytes": 8464,
+     "kernel_count": 1,
+     "symbols": [
+      "_copy_dflash_decode_input_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(dst_req_cnt + 127) >> 7",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "drv0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_copy_dflash_decode_input_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_copy_dflash_decode_input_kernel grid agrees with host.c",
+       "expected": [
+        "(dst_req_cnt + 127) >> 7"
+       ],
+       "actual": [
+        "(dst_req_cnt + 127) >> 7",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "has_driver_inputs=False -> driver params",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "db6a77ad1103288a306d122b5d6d1f2a87eb73da73e74dbe2a084830dfc153f7",
+     "cu_bytes": 1861,
+     "kernel_count": 1,
+     "symbols": [
+      "_copy_dflash_decode_input_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(dst_req_cnt + 127) >> 7",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "drv1": [
+     "dst_first_token_positions",
+     "dst_golden_tokens",
+     "dst_last_valid_offset",
+     "dst_mtp_info_write_slots",
+     "dst_req_cnt",
+     "dst_sample_positions",
+     "dst_seq_seeds",
+     "dst_temperatures",
+     "dst_top_ks",
+     "dst_top_ps",
+     "padding_first_token_positions",
+     "padding_golden_tokens",
+     "padding_last_valid_offset",
+     "padding_mtp_info_write_slots",
+     "padding_req_cnt",
+     "padding_sample_positions",
+     "padding_seq_seeds",
+     "padding_temperatures",
+     "padding_top_ks",
+     "padding_top_ps",
+     "src_first_token_positions",
+     "src_golden_tokens",
+     "src_last_valid_offset",
+     "src_mtp_info_write_slots",
+     "src_req_cnt",
+     "src_sample_positions",
+     "src_seq_seeds",
+     "src_temperatures",
+     "src_top_ks",
+     "src_top_ps"
+    ],
+    "drv0": [
+     "dst_first_token_positions",
+     "dst_req_cnt",
+     "padding_first_token_positions",
+     "padding_req_cnt",
+     "src_first_token_positions",
+     "src_req_cnt"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 10325
+  },
+  {
+   "entry": "compress_and_update_state_prefill_tl",
+   "module": "compress.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.compress",
+   "variants": [
+    {
+     "variant": "r2_idx1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel grid agrees with host.c",
+       "expected": [
+        "total_c"
+       ],
+       "actual": [
+        "total_c",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 grid agrees with host.c",
+       "expected": [
+        "num_seqs",
+        "(32) < (v_) ? (32) : (v_)"
+       ],
+       "actual": [
+        "num_seqs",
+        "(32) < (v_) ? (32) : (v_)",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "COMPRESS_RATIO 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "DIM 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "HAS_INDEX=True -> reverse-index param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "74a6c6951c40af82f6652d8771d4e911fcfeeeba1c3c50675ead15a4723db54a",
+     "cu_bytes": 9088,
+     "kernel_count": 2,
+     "symbols": [
+      "_compress_and_update_state_prefill_kernel",
+      "_compress_and_update_state_prefill_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_c",
+       "1",
+       "1"
+      ],
+      [
+       "num_seqs",
+       "(32) < (v_) ? (32) : (v_)",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "r2_idx0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel grid agrees with host.c",
+       "expected": [
+        "total_c"
+       ],
+       "actual": [
+        "total_c",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 grid agrees with host.c",
+       "expected": [
+        "num_seqs",
+        "(32) < (v__3) ? (32) : (v__3)"
+       ],
+       "actual": [
+        "num_seqs",
+        "(32) < (v__3) ? (32) : (v__3)",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "COMPRESS_RATIO 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "DIM 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "HAS_INDEX=False -> reverse-index param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "5fb43713500772d1cd1c8f837c8f4bf329ef6a99b4241f2a2759705e17b884e0",
+     "cu_bytes": 8708,
+     "kernel_count": 2,
+     "symbols": [
+      "_compress_and_update_state_prefill_kernel",
+      "_compress_and_update_state_prefill_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_c",
+       "1",
+       "1"
+      ],
+      [
+       "num_seqs",
+       "(32) < (v__3) ? (32) : (v__3)",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "r1_idx0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel grid agrees with host.c",
+       "expected": [
+        "total_c"
+       ],
+       "actual": [
+        "total_c",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_prefill_kernel_1 grid agrees with host.c",
+       "expected": [
+        "num_seqs",
+        "(32) < (v__3) ? (32) : (v__3)"
+       ],
+       "actual": [
+        "num_seqs",
+        "(32) < (v__3) ? (32) : (v__3)",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "COMPRESS_RATIO 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "DIM 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "HAS_INDEX=False -> reverse-index param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "035f1790d762a85c4f04f68435dfa042be6271dfff0ff969337af74d88211434",
+     "cu_bytes": 6658,
+     "kernel_count": 2,
+     "symbols": [
+      "_compress_and_update_state_prefill_kernel",
+      "_compress_and_update_state_prefill_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_c",
+       "1",
+       "1"
+      ],
+      [
+       "num_seqs",
+       "(32) < (v__3) ? (32) : (v__3)",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "r2_idx1": [
+     "compressed_batch_mapping",
+     "cu_compressed_seqlens_q",
+     "cu_seqlens_k",
+     "cu_seqlens_q",
+     "kv_compressed",
+     "latent",
+     "latent_stride0",
+     "mirror_cp_reverse_index",
+     "score",
+     "score_stride0",
+     "state_block_idx",
+     "state_cache",
+     "state_cache_size",
+     "state_cache_stride0",
+     "total_c",
+     "total_q"
+    ],
+    "r2_idx0": [
+     "compressed_batch_mapping",
+     "cu_compressed_seqlens_q",
+     "cu_seqlens_k",
+     "cu_seqlens_q",
+     "kv_compressed",
+     "latent",
+     "latent_stride0",
+     "score",
+     "score_stride0",
+     "state_block_idx",
+     "state_cache",
+     "state_cache_size",
+     "state_cache_stride0",
+     "total_c"
+    ],
+    "r1_idx0": [
+     "compressed_batch_mapping",
+     "cu_compressed_seqlens_q",
+     "cu_seqlens_q",
+     "kv_compressed",
+     "latent",
+     "latent_stride0",
+     "score",
+     "score_stride0",
+     "state_block_idx",
+     "total_c"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 2,
+   "multi_kernel": true,
+   "total_cu_bytes": 24454
+  },
+  {
+   "entry": "compress_and_update_state_decode_tl",
+   "module": "compress.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.compress",
+   "variants": [
+    {
+     "variant": "r2",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "COMPRESS_RATIO 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "DIM 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "aedfd0255276f71740bba1736a02a4235f9cf6e54a35394fd2af923b92854fb5",
+     "cu_bytes": 6862,
+     "kernel_count": 2,
+     "symbols": [
+      "_compress_and_update_state_decode_kernel",
+      "_compress_and_update_state_decode_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "r1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_compress_and_update_state_decode_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "COMPRESS_RATIO 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "DIM 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "99a5ff80e50a36fb8370a3f65fa204a6be426a3067a64668f31f7b2041b8f4cb",
+     "cu_bytes": 5646,
+     "kernel_count": 2,
+     "symbols": [
+      "_compress_and_update_state_decode_kernel",
+      "_compress_and_update_state_decode_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "r2": [
+     "context_lens",
+     "kv_compressed",
+     "latent",
+     "latent_stride0",
+     "score",
+     "score_stride0",
+     "state_block_idx",
+     "state_cache",
+     "state_cache_size",
+     "state_cache_stride0",
+     "total_q"
+    ],
+    "r1": [
+     "context_lens",
+     "latent",
+     "latent_stride0",
+     "score",
+     "score_stride0",
+     "state_block_idx",
+     "state_cache",
+     "state_cache_size",
+     "state_cache_stride0",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 2,
+   "multi_kernel": true,
+   "total_cu_bytes": 12508
+  },
+  {
+   "entry": "norm_tl",
+   "module": "norm.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.norm",
+   "variants": [
+    {
+     "variant": "bf16_resid",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_norm_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_norm_kernel grid agrees with host.c",
+       "expected": [
+        "batch * seqlen"
+       ],
+       "actual": [
+        "batch * seqlen",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "d 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_residual=True -> residual param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_fp8_cast=False -> sf/quant param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "out_scale 1.0 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "61b9e57998809916f61b97549fd9ef528aa1fb954a68ce185a7257f33e11318e",
+     "cu_bytes": 8617,
+     "kernel_count": 1,
+     "symbols": [
+      "_norm_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "batch * seqlen",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "fp8_ue8m0_sf",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_norm_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_norm_kernel grid agrees with host.c",
+       "expected": [
+        "seqlen"
+       ],
+       "actual": [
+        "seqlen",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "d 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_residual=True -> residual param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_fp8_cast=True -> sf/quant param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "out_scale 1.0 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_per_channels 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "fp8 out dtype in signature",
+       "expected": "fp8_e4",
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "ca46b472a5d494ace434418dec3b74a07a685602942381ae254fb823f84aa140",
+     "cu_bytes": 15118,
+     "kernel_count": 1,
+     "symbols": [
+      "_norm_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "seqlen",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bf16_resid": [
+     "batch",
+     "residual",
+     "residual_out",
+     "residual_out_stride_b",
+     "residual_stride_b",
+     "seqlen",
+     "w",
+     "x",
+     "x_stride_b",
+     "y",
+     "y_stride_b"
+    ],
+    "fp8_ue8m0_sf": [
+     "batch",
+     "residual",
+     "residual_out",
+     "residual_out_stride_b",
+     "residual_stride_b",
+     "seqlen",
+     "sf",
+     "w",
+     "x",
+     "x_stride_b",
+     "y",
+     "y_origin",
+     "y_origin_stride_b",
+     "y_stride_b"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 23735
+  },
+  {
+   "entry": "detect_outlier_and_abort_tl",
+   "module": "outlier_detection.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.outlier_detection",
+   "variants": [
+    {
+     "variant": "bf16_1e4",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_detect_outlier_and_abort_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_detect_outlier_and_abort_kernel grid agrees with host.c",
+       "expected": [
+        "(numel + 1023) >> 10"
+       ],
+       "actual": [
+        "(numel + 1023) >> 10",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "max_abs 10000.0 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "dtype bf16 in signature",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "ad8c2000c7d277fbfccfda6f509c02683e1f204a2c9693c340c258dd8dbdd55c",
+     "cu_bytes": 1938,
+     "kernel_count": 1,
+     "symbols": [
+      "_detect_outlier_and_abort_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(numel + 1023) >> 10",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "bf16_1e4": [
+     "data",
+     "id",
+     "numel"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 1938
+  },
+  {
+   "entry": "fused_sample_tl",
+   "module": "fused_sample.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.fused_sample",
+   "variants": [
+    {
+     "variant": "v4096_s1_r1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_sample=True -> candidate_token_ids param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_reject_sampling=True -> accept param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "3d963aaddb412255656b3f7f89da4c759c5cfae485b9958435e2e987c136b94f",
+     "cu_bytes": 59570,
+     "kernel_count": 2,
+     "symbols": [
+      "_fused_sample_kernel",
+      "_fused_sample_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high",
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "v4096_s1_r0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_sample=True -> candidate_token_ids param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_reject_sampling=False -> accept param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "754d0c1c1f7553fa649120823dd8513f9d14ba312959e807ba7b409052c6bc10",
+     "cu_bytes": 40408,
+     "kernel_count": 2,
+     "symbols": [
+      "_fused_sample_kernel",
+      "_fused_sample_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high",
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "v4096_s0_r0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_sample_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel count == 2",
+       "expected": 2,
+       "actual": 2,
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_sample=False -> candidate_token_ids param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "do_reject_sampling=False -> accept param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "d190d5c6b1cb6c6fe320374ca77196f657f13bb44b8d4cc0bcecf2c2819de08b",
+     "cu_bytes": 34807,
+     "kernel_count": 2,
+     "symbols": [
+      "_fused_sample_kernel",
+      "_fused_sample_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high",
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "v4096_s1_r1": [
+     "logits",
+     "logits_stride",
+     "lse_workspace",
+     "temp_stride",
+     "temperatures",
+     "total_q"
+    ],
+    "v4096_s1_r0": [
+     "logits",
+     "logits_stride",
+     "lse_workspace",
+     "temp_stride",
+     "temperatures",
+     "total_q"
+    ],
+    "v4096_s0_r0": [
+     "logits",
+     "logits_stride",
+     "lse_workspace",
+     "temp_stride",
+     "temperatures",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": false,
+   "kernel_count_max": 2,
+   "multi_kernel": true,
+   "total_cu_bytes": 134785
+  },
+  {
+   "entry": "fused_norm_rope_hadamard_cast_store_kvcache_tl",
+   "module": "fused_transform.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.fused_transform",
+   "variants": [
+    {
+     "variant": "e4m3_ue8m0_norm_rope_store",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 7) >> 3"
+       ],
+       "actual": [
+        "(n + 7) >> 3",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "head_dim 512 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_heads 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_norm=True -> norm weight param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_rope=True -> positions/cos/sin params",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "cache_layout set -> cache_quant param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "cast_fmt e4m3 -> fp8 value dtype",
+       "expected": "fp8_e4",
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "4d791af06a447c3b19a51662dcf381a636137026fb4c026536a2347ee6f1af84",
+     "cu_bytes": 14643,
+     "kernel_count": 1,
+     "symbols": [
+      "_fused_norm_rope_hadamard_cast_store_kvcache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 7) >> 3",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "e4m3_ue8m0_neox_rot128",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 7) >> 3"
+       ],
+       "actual": [
+        "(n + 7) >> 3",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "head_dim 512 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_heads 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_norm=True -> norm weight param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_rope=True -> positions/cos/sin params",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "cache_layout set -> cache_quant param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "cast_fmt e4m3 -> fp8 value dtype",
+       "expected": "fp8_e4",
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "084153ab3953a08afc782872ae17f6722b68c909e77e2eb4e91c92cb7f5efc69",
+     "cu_bytes": 14334,
+     "kernel_count": 1,
+     "symbols": [
+      "_fused_norm_rope_hadamard_cast_store_kvcache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 7) >> 3",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "norm_only_bf16_nocache",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_fused_norm_rope_hadamard_cast_store_kvcache_kernel grid agrees with host.c",
+       "expected": [
+        "(n + 15) >> 4"
+       ],
+       "actual": [
+        "(n + 15) >> 4",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "head_dim 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_heads 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_norm=True -> norm weight param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_rope=False -> positions/cos/sin params",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "ab0ce6ce8d66ef0ee1c38fbd3e0cf29b3a25ace4e6d65ea1f81167596b930a42",
+     "cu_bytes": 4782,
+     "kernel_count": 1,
+     "symbols": [
+      "_fused_norm_rope_hadamard_cast_store_kvcache_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(n + 15) >> 4",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "e4m3_ue8m0_norm_rope_store": [
+     "cache_quant",
+     "cache_sf",
+     "cos_1",
+     "cos_sin_stride",
+     "n",
+     "num_blocks",
+     "out_bf16",
+     "positions",
+     "sin_1",
+     "slot_mapping",
+     "stride_cache_quant",
+     "stride_cache_sf",
+     "stride_cache_sf_block",
+     "weight",
+     "x",
+     "x_stride_n"
+    ],
+    "e4m3_ue8m0_neox_rot128": [
+     "cache_quant",
+     "cache_sf",
+     "cos_1",
+     "cos_sin_stride",
+     "n",
+     "num_blocks",
+     "out_quant",
+     "out_sf",
+     "positions",
+     "sin_1",
+     "slot_mapping",
+     "stride_cache_quant",
+     "stride_cache_sf",
+     "stride_cache_sf_block",
+     "weight",
+     "x",
+     "x_stride_n"
+    ],
+    "norm_only_bf16_nocache": [
+     "n",
+     "out_bf16",
+     "weight",
+     "x",
+     "x_stride_n"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 33759
+  },
+  {
+   "entry": "sum_smaller_probs_tl",
+   "module": "sum_smaller_probs.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sum_smaller_probs",
+   "variants": [
+    {
+     "variant": "v4096",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_sum_smaller_probs_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_sum_smaller_probs_kernel grid agrees with host.c",
+       "expected": [
+        "num_tokens"
+       ],
+       "actual": [
+        "num_tokens",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "2169120609c76b9706b242ab42779ab93a458f3c0ac2623ef2379d4b32584e40",
+     "cu_bytes": 2535,
+     "kernel_count": 1,
+     "symbols": [
+      "_sum_smaller_probs_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_tokens",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "v4096": [
+     "logprobs",
+     "logprobs_stride",
+     "num_tokens",
+     "output",
+     "sample_results"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 2535
+  },
+  {
+   "entry": "apply_token_bitmask_by_step_inplace_tl",
+   "module": "structure_output.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.structure_output",
+   "variants": [
+    {
+     "variant": "v4096_ftp1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_apply_token_bitmask_by_step_inplace_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_apply_token_bitmask_by_step_inplace_kernel grid agrees with host.c",
+       "expected": [
+        "1",
+        "num_rows"
+       ],
+       "actual": [
+        "1",
+        "num_rows",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_ftp=True -> ftp param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "e843a2145796b0ad529c429421de95853e08922c9eeaa3d5c33759838d67d8db",
+     "cu_bytes": 3320,
+     "kernel_count": 1,
+     "symbols": [
+      "_apply_token_bitmask_by_step_inplace_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "1",
+       "num_rows",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "v4096_ftp0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_apply_token_bitmask_by_step_inplace_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_apply_token_bitmask_by_step_inplace_kernel grid agrees with host.c",
+       "expected": [
+        "1",
+        "num_rows"
+       ],
+       "actual": [
+        "1",
+        "num_rows",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "has_ftp=False -> ftp param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "dfd1da1c1736fd431aca5a9339b8d655eb028265993d98e0307286e0ebed3057",
+     "cu_bytes": 2717,
+     "kernel_count": 1,
+     "symbols": [
+      "_apply_token_bitmask_by_step_inplace_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "1",
+       "num_rows",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "v4096_ftp1": [
+     "bitmask",
+     "bitmask_rows",
+     "bitmask_stride",
+     "ftp",
+     "indices",
+     "logits",
+     "logits_rows",
+     "logits_stride",
+     "num_requests",
+     "num_rows",
+     "step"
+    ],
+    "v4096_ftp0": [
+     "bitmask",
+     "bitmask_rows",
+     "bitmask_stride",
+     "indices",
+     "logits",
+     "logits_rows",
+     "logits_stride",
+     "num_rows"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 6037
+  },
+  {
+   "entry": "prepare_verification_metadata_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "steps3",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_prepare_verification_metadata_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_prepare_verification_metadata_kernel grid agrees with host.c",
+       "expected": [
+        "req_cnt"
+       ],
+       "actual": [
+        "req_cnt",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "num_steps 3 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "c1169fe3594507d924405e3458ad8cd985f18c38ffa6794a076ea69f507b412a",
+     "cu_bytes": 2230,
+     "kernel_count": 1,
+     "symbols": [
+      "_prepare_verification_metadata_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "req_cnt",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "steps3": [
+     "ftp",
+     "is_verify",
+     "local_step",
+     "req_cnt",
+     "row_to_req",
+     "seqlen_q",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 2230
+  },
+  {
+   "entry": "expand_sampling_params_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "default",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_expand_sampling_params_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_expand_sampling_params_kernel grid agrees with host.c",
+       "expected": [
+        "(total_q + 63) >> 6"
+       ],
+       "actual": [
+        "(total_q + 63) >> 6",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "kernel emitted",
+       "expected": true,
+       "actual": 1,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "e69d4a1a39306c928a389842c3fcb7e78292dbf29ba974618cc697ed9e85fd03",
+     "cu_bytes": 2868,
+     "kernel_count": 1,
+     "symbols": [
+      "_expand_sampling_params_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(total_q + 63) >> 6",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "default": [
+     "local_step",
+     "req_cnt",
+     "row_to_req",
+     "sample_positions",
+     "sample_positions_q",
+     "seq_seeds",
+     "seq_seeds_q",
+     "temperatures",
+     "temperatures_q",
+     "top_ks",
+     "top_ks_q",
+     "top_ps",
+     "top_ps_q",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 2868
+  },
+  {
+   "entry": "map_lookup_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "topk64_by_key_f32",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_map_lookup_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_map_lookup_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "force_topk 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "mode by_key -> key lookup",
+       "expected": "by_key",
+       "actual": "by_key",
+       "ok": true
+      },
+      {
+       "name": "value dtype float32 in signature",
+       "expected": "float32",
+       "actual": "float",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "7719cfffbfe723d1e3d32049b8a12ecf30aa27d92ecd86ef103c57602e99e341",
+     "cu_bytes": 1749,
+     "kernel_count": 1,
+     "symbols": [
+      "_map_lookup_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "topk32_by_index_i32",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_map_lookup_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_map_lookup_kernel grid agrees with host.c",
+       "expected": [
+        "(total_q + 31) >> 5"
+       ],
+       "actual": [
+        "(total_q + 31) >> 5",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "force_topk 32 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "mode by_index -> index lookup",
+       "expected": "by_index",
+       "actual": "by_index",
+       "ok": true
+      },
+      {
+       "name": "value dtype int32 in signature",
+       "expected": "int32",
+       "actual": "int",
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "2e45dc43b993b017527d49b117b0ff3119316ca7253538e4a33accc12a63f068",
+     "cu_bytes": 1712,
+     "kernel_count": 1,
+     "symbols": [
+      "_map_lookup_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(total_q + 31) >> 5",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "topk64_by_key_f32": [
+     "key",
+     "key_stride",
+     "out",
+     "out_stride",
+     "query",
+     "query_stride",
+     "total_q",
+     "value",
+     "value_stride"
+    ],
+    "topk32_by_index_i32": [
+     "out",
+     "out_stride",
+     "query",
+     "query_stride",
+     "total_q",
+     "value",
+     "value_stride"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 3461
+  },
+  {
+   "entry": "remap_draft_topk_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "topk64_v4096",
+     "status": "FAILED",
+     "checks": [
+      {
+       "name": "_remap_draft_topk_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_remap_draft_topk_kernel grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "force_topk 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": false,
+       "ok": false
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": false,
+       "ok": false
+      }
+     ],
+     "sha256_cu": "53e620cb288101bd617aaedb37d55705ed12f6fc3d9bbb919a9d39fdd55564f7",
+     "cu_bytes": 3886,
+     "kernel_count": 1,
+     "symbols": [
+      "_remap_draft_topk_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "FAILED",
+   "variant_signatures": {
+    "topk64_v4096": [
+     "aligned_logprobs",
+     "aligned_stride",
+     "draft_local_ids",
+     "draft_token_ids_pool",
+     "draft_topk_index",
+     "draft_topk_logprobs",
+     "identity_rows",
+     "pool_rows",
+     "read_rows",
+     "target_stride",
+     "target_topk_index",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 3886
+  },
+  {
+   "entry": "get_accept_result_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "golden1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_get_accept_result_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_get_accept_result_kernel grid agrees with host.c",
+       "expected": [
+        "(total_q + 31) >> 5"
+       ],
+       "actual": [
+        "(total_q + 31) >> 5",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "has_golden=True -> golden param",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "7ad47009b926648eb6da999de6362b2817ec70c9f5774d282e99500f6bf03639",
+     "cu_bytes": 4721,
+     "kernel_count": 1,
+     "symbols": [
+      "_get_accept_result_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(total_q + 31) >> 5",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "golden0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_get_accept_result_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_get_accept_result_kernel grid agrees with host.c",
+       "expected": [
+        "(total_q + 31) >> 5"
+       ],
+       "actual": [
+        "(total_q + 31) >> 5",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "has_golden=False -> golden param",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "bc45d0e8f7597acfa47699eb9a770926350f11c9ef6bfcf1a85f78cec0cbe09f",
+     "cu_bytes": 3132,
+     "kernel_count": 1,
+     "symbols": [
+      "_get_accept_result_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "(total_q + 31) >> 5",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "golden1": [
+     "accept_out",
+     "candidate_token_ids",
+     "draft_token_ids_pool",
+     "ftp",
+     "golden",
+     "is_final_out",
+     "is_verify",
+     "pool_rows",
+     "raw_accept",
+     "read_rows",
+     "req_cnt",
+     "row_to_req",
+     "token_ids_out",
+     "total_q"
+    ],
+    "golden0": [
+     "accept_out",
+     "candidate_token_ids",
+     "ftp",
+     "is_final_out",
+     "is_verify",
+     "raw_accept",
+     "req_cnt",
+     "row_to_req",
+     "token_ids_out",
+     "total_q"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 7853
+  },
+  {
+   "entry": "finalize_verification_tl",
+   "module": "sampler.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+   "variants": [
+    {
+     "variant": "ssp1_conf1_s3_st2",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_finalize_verification_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel grid agrees with host.c",
+       "expected": [
+        "1"
+       ],
+       "actual": [
+        "1",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "num_steps 3 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_stop_tokens 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "flag -> signature is not 1:1 (checked at entry level)",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "bf2d347d006115520e7f40fb8d6de55450fd10360e32328e97f978e0bdc381ec",
+     "cu_bytes": 9588,
+     "kernel_count": 2,
+     "symbols": [
+      "_finalize_verification_kernel",
+      "_finalize_verification_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "1",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "ssp0_conf0_s3_st1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_finalize_verification_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel grid agrees with host.c",
+       "expected": [
+        "1"
+       ],
+       "actual": [
+        "1",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel_1 pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_finalize_verification_kernel_1 grid agrees with host.c",
+       "expected": [
+        "total_q"
+       ],
+       "actual": [
+        "total_q",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "num_steps 3 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "num_stop_tokens 1 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "flag -> signature is not 1:1 (checked at entry level)",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "23d178d13390f3419cd46ae362956d485eee80d9f0867cf56636663e56695fc1",
+     "cu_bytes": 6265,
+     "kernel_count": 2,
+     "symbols": [
+      "_finalize_verification_kernel",
+      "_finalize_verification_kernel_1"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "1",
+       "1",
+       "1"
+      ],
+      [
+       "total_q",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low",
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "ssp1_conf1_s3_st2": [
+     "batch_confidence_error",
+     "num_generated_tokens",
+     "num_verified_tokens"
+    ],
+    "ssp0_conf0_s3_st1": [
+     "batch_confidence_error",
+     "num_generated_tokens",
+     "num_verified_tokens"
+    ]
+   },
+   "variants_differ_by_signature": false,
+   "kernel_count_max": 2,
+   "multi_kernel": true,
+   "total_cu_bytes": 15853
+  },
+  {
+   "entry": "random_sampling_tl",
+   "module": "random_sampling.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.random_sampling",
+   "variants": [
+    {
+     "variant": "v4096_nextn0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_random_sampling_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_random_sampling_kernel grid agrees with host.c",
+       "expected": [
+        "num_tokens"
+       ],
+       "actual": [
+        "num_tokens",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "is_nextn_predict=False reflected",
+       "expected": false,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "9075fe2d2067e0e527cd5c22c03611e28605f1aadd022e1151aea3842c7a4209",
+     "cu_bytes": 7323,
+     "kernel_count": 1,
+     "symbols": [
+      "_random_sampling_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_tokens",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    },
+    {
+     "variant": "v4096_nextn1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_random_sampling_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_random_sampling_kernel grid agrees with host.c",
+       "expected": [
+        "num_tokens"
+       ],
+       "actual": [
+        "num_tokens",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "vocab_size 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "is_nextn_predict=True reflected",
+       "expected": true,
+       "actual": false,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "673f4fe56a0ade950735777347e7edfa4336467797ff5bc8ac7645914fa4cc46",
+     "cu_bytes": 7329,
+     "kernel_count": 1,
+     "symbols": [
+      "_random_sampling_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_tokens",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "high"
+     ],
+     "low_confidence": false
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "v4096_nextn0": [
+     "num_tokens",
+     "out",
+     "probs",
+     "probs_stride",
+     "sample_positions",
+     "seq_seeds"
+    ],
+    "v4096_nextn1": [
+     "num_tokens",
+     "out",
+     "probs",
+     "probs_stride",
+     "sample_positions",
+     "seq_seeds"
+    ]
+   },
+   "variants_differ_by_signature": false,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 14652
+  },
+  {
+   "entry": "replace_input_embeds_tl",
+   "module": "image_embed_ops.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.image_embed_ops",
+   "variants": [
+    {
+     "variant": "h4096",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_replace_input_embeds_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_replace_input_embeds_kernel grid agrees with host.c",
+       "expected": [
+        "num_tokens"
+       ],
+       "actual": [
+        "num_tokens",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "hidden 4096 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "2281a3e3a9b25daca9ede9cb59cda5c2026c579a009f1182ba8402bcd0ef5555",
+     "cu_bytes": 3537,
+     "kernel_count": 1,
+     "symbols": [
+      "_replace_input_embeds_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_tokens",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "h4096": [
+     "image_pad_embeds",
+     "image_pad_token_ids",
+     "image_token_id",
+     "image_token_offset",
+     "images_embeds",
+     "img_tokens",
+     "input_embeds",
+     "input_ids",
+     "num_pad_tokens",
+     "num_tokens"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 3537
+  },
+  {
+   "entry": "rgb_pad_to_patches_tl",
+   "module": "image_embed_ops.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.image_embed_ops",
+   "variants": [
+    {
+     "variant": "p14",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_rgb_pad_to_patches_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_rgb_pad_to_patches_kernel grid agrees with host.c",
+       "expected": [
+        "total_patches"
+       ],
+       "actual": [
+        "total_patches",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "patch_size 14 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "151a255db5826af386d93d65cdddead332c465768be951cfeecb96a05eedb9c4",
+     "cu_bytes": 5869,
+     "kernel_count": 1,
+     "symbols": [
+      "_rgb_pad_to_patches_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "total_patches",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "p14": [
+     "cu_raw_bytes",
+     "cu_seqlens_vit",
+     "image_raw_concat",
+     "image_real_sizes",
+     "images_spatial_crop",
+     "mean",
+     "num_imgs",
+     "output",
+     "pad_color",
+     "std",
+     "total_patches",
+     "total_raw_bytes"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 5869
+  },
+  {
+   "entry": "batch_downsample_tl",
+   "module": "image_embed_ops.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.image_embed_ops",
+   "variants": [
+    {
+     "variant": "r2_d128_ds1",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_batch_downsample_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_batch_downsample_kernel grid agrees with host.c",
+       "expected": [
+        "num_downsampled_patch"
+       ],
+       "actual": [
+        "num_downsampled_patch",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "dim 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "downsample_ratio 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_downsample=True changes codegen",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "dadb4acb83ed1af6853e5516db339d76a6abdc5b290a70ad475dd636bedb5b12",
+     "cu_bytes": 4206,
+     "kernel_count": 1,
+     "symbols": [
+      "_batch_downsample_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_downsampled_patch",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    },
+    {
+     "variant": "r2_d128_ds0",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_batch_downsample_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_batch_downsample_kernel grid agrees with host.c",
+       "expected": [
+        "num_downsampled_patch"
+       ],
+       "actual": [
+        "num_downsampled_patch",
+        "1",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "dim 128 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "downsample_ratio 2 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "do_downsample=False changes codegen",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "b04205e27f7121892973886e031c1d8c505aa640ba163a8a03b0657537ee974f",
+     "cu_bytes": 3721,
+     "kernel_count": 1,
+     "symbols": [
+      "_batch_downsample_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "num_downsampled_patch",
+       "1",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "r2_d128_ds1": [
+     "cu_seqlen",
+     "cu_seqlen_downsp",
+     "images_embeds_sum",
+     "images_feature",
+     "images_id",
+     "images_spatial_crop",
+     "num_downsampled_patch",
+     "num_img",
+     "num_patches"
+    ],
+    "r2_d128_ds0": [
+     "cu_seqlen",
+     "cu_seqlen_downsp",
+     "images_embeds",
+     "images_feature",
+     "images_id",
+     "images_spatial_crop",
+     "num_downsampled_patch",
+     "num_img",
+     "num_patches"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 7927
+  },
+  {
+   "entry": "convert_kv_index_tl",
+   "module": "flash_mla_utils.py",
+   "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.flash_mla_utils",
+   "variants": [
+    {
+     "variant": "s4_k8_n64_bs64",
+     "status": "PASS",
+     "checks": [
+      {
+       "name": "_convert_kv_index_kernel pdl",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "_convert_kv_index_kernel grid agrees with host.c",
+       "expected": [
+        "4",
+        "b"
+       ],
+       "actual": [
+        "4",
+        "b",
+        "1"
+       ],
+       "ok": true
+      },
+      {
+       "name": "block_size 64 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "k 8 literal",
+       "expected": true,
+       "actual": true,
+       "ok": true
+      },
+      {
+       "name": "threads == 128",
+       "expected": 128,
+       "actual": [
+        128
+       ],
+       "ok": true
+      },
+      {
+       "name": "nvcc --cubin rc == 0",
+       "expected": 0,
+       "actual": 0,
+       "ok": true
+      },
+      {
+       "name": "cuobjdump arch sm_100a",
+       "expected": "sm_100a",
+       "actual": "sm_100a",
+       "ok": true
+      }
+     ],
+     "failures": [],
+     "sha256_cu": "1f1beaebeb9368d6d4cc7ecc2a5815a5bfeacc0d9b335747a89154026f7974dd",
+     "cu_bytes": 1739,
+     "kernel_count": 1,
+     "symbols": [
+      "_convert_kv_index_kernel"
+     ],
+     "nvcc_rc": 0,
+     "cuobjdump_arch": "sm_100a",
+     "grid": [
+      [
+       "4",
+       "b",
+       "1"
+      ]
+     ],
+     "grid_confidence": [
+      "low"
+     ],
+     "low_confidence": true
+    }
+   ],
+   "status": "PASS",
+   "variant_signatures": {
+    "s4_k8_n64_bs64": [
+     "b",
+     "block_tables",
+     "context_lens",
+     "topk_idxs"
+    ]
+   },
+   "variants_differ_by_signature": true,
+   "kernel_count_max": 1,
+   "multi_kernel": false,
+   "total_cu_bytes": 1739
+  }
+ ],
+ "totals": {
+  "entries": 29,
+  "entries_pass": 27,
+  "variants": 51,
+  "pass": 49,
+  "failed": 2,
+  "not_attempted": 0,
+  "cu_bytes": 380124,
+  "nvcc_ok": 51,
+  "arch_sm_100a": 51
+ },
+ "multi_kernel_entries": [
+  {
+   "entry": "compress_and_update_state_prefill_tl",
+   "module": "compress.py",
+   "kernels": 2
+  },
+  {
+   "entry": "compress_and_update_state_decode_tl",
+   "module": "compress.py",
+   "kernels": 2
+  },
+  {
+   "entry": "fused_sample_tl",
+   "module": "fused_sample.py",
+   "kernels": 2
+  },
+  {
+   "entry": "finalize_verification_tl",
+   "module": "sampler.py",
+   "kernels": 2
+  }
+ ],
+ "low_confidence_entries": [
+  {
+   "entry": "gather_tl",
+   "variant": "bf16_i32_d128",
+   "grid": [
+    [
+     "(m + 15) >> 4",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "gather_tl",
+   "variant": "fp32_i64_d256",
+   "grid": [
+    [
+     "(m + 63) >> 6",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "gather_engram_tokens_zos_tl",
+   "variant": "q4_ng3",
+   "grid": [
+    [
+     "n_seq",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "gather_input_ids_zos_tl",
+   "variant": "q4",
+   "grid": [
+    [
+     "n_seq",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "load_paged_kv_cache_tl",
+   "variant": "bf16_bs64",
+   "grid": [
+    [
+     "num_segments",
+     "8",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "load_paged_kv_cache_tl",
+   "variant": "fp8cast_ue8m0_bs64",
+   "grid": [
+    [
+     "num_segments",
+     "2",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "load_paged_kv_cache_tl",
+   "variant": "fp4cast_e4m3_bs64",
+   "grid": [
+    [
+     "num_segments",
+     "2",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "load_paged_kv_cache_tl",
+   "variant": "mxue8m0_nocast_bs64",
+   "grid": [
+    [
+     "num_segments",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "store_kv_cache_tl",
+   "variant": "bf16_bs64",
+   "grid": [
+    [
+     "(n + 31) >> 5",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "store_kv_cache_tl",
+   "variant": "fp8_ue8m0_bs64",
+   "grid": [
+    [
+     "(n + 7) >> 3",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "store_kv_cache_tl",
+   "variant": "fp4_e4m3_bs64",
+   "grid": [
+    [
+     "(n + 7) >> 3",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "select_state_slice_tl",
+   "variant": "bs64_256_l32_d128",
+   "grid": [
+    [
+     "32",
+     "256",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "load_state_to_cache_tl",
+   "variant": "bs64_256_l32_d128",
+   "grid": [
+    [
+     "32",
+     "16",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "dflash_input_store_tl",
+   "variant": "e2048_hc1",
+   "grid": [
+    [
+     "n",
+     "2",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "copy_dflash_decode_input_tl",
+   "variant": "drv1",
+   "grid": [
+    [
+     "(dst_req_cnt + 127) >> 7",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "copy_dflash_decode_input_tl",
+   "variant": "drv0",
+   "grid": [
+    [
+     "(dst_req_cnt + 127) >> 7",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "compress_and_update_state_prefill_tl",
+   "variant": "r2_idx1",
+   "grid": [
+    [
+     "total_c",
+     "1",
+     "1"
+    ],
+    [
+     "num_seqs",
+     "(32) < (v_) ? (32) : (v_)",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "compress_and_update_state_prefill_tl",
+   "variant": "r2_idx0",
+   "grid": [
+    [
+     "total_c",
+     "1",
+     "1"
+    ],
+    [
+     "num_seqs",
+     "(32) < (v__3) ? (32) : (v__3)",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "compress_and_update_state_prefill_tl",
+   "variant": "r1_idx0",
+   "grid": [
+    [
+     "total_c",
+     "1",
+     "1"
+    ],
+    [
+     "num_seqs",
+     "(32) < (v__3) ? (32) : (v__3)",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "compress_and_update_state_decode_tl",
+   "variant": "r2",
+   "grid": [
+    [
+     "total_q",
+     "1",
+     "1"
+    ],
+    [
+     "total_q",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "compress_and_update_state_decode_tl",
+   "variant": "r1",
+   "grid": [
+    [
+     "total_q",
+     "1",
+     "1"
+    ],
+    [
+     "total_q",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "detect_outlier_and_abort_tl",
+   "variant": "bf16_1e4",
+   "grid": [
+    [
+     "(numel + 1023) >> 10",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "fused_norm_rope_hadamard_cast_store_kvcache_tl",
+   "variant": "norm_only_bf16_nocache",
+   "grid": [
+    [
+     "(n + 15) >> 4",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "prepare_verification_metadata_tl",
+   "variant": "steps3",
+   "grid": [
+    [
+     "req_cnt",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "expand_sampling_params_tl",
+   "variant": "default",
+   "grid": [
+    [
+     "(total_q + 63) >> 6",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "map_lookup_tl",
+   "variant": "topk64_by_key_f32",
+   "grid": [
+    [
+     "total_q",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "map_lookup_tl",
+   "variant": "topk32_by_index_i32",
+   "grid": [
+    [
+     "(total_q + 31) >> 5",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "get_accept_result_tl",
+   "variant": "golden1",
+   "grid": [
+    [
+     "(total_q + 31) >> 5",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "get_accept_result_tl",
+   "variant": "golden0",
+   "grid": [
+    [
+     "(total_q + 31) >> 5",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "finalize_verification_tl",
+   "variant": "ssp1_conf1_s3_st2",
+   "grid": [
+    [
+     "1",
+     "1",
+     "1"
+    ],
+    [
+     "total_q",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "finalize_verification_tl",
+   "variant": "ssp0_conf0_s3_st1",
+   "grid": [
+    [
+     "1",
+     "1",
+     "1"
+    ],
+    [
+     "total_q",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low",
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "replace_input_embeds_tl",
+   "variant": "h4096",
+   "grid": [
+    [
+     "num_tokens",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "rgb_pad_to_patches_tl",
+   "variant": "p14",
+   "grid": [
+    [
+     "total_patches",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "batch_downsample_tl",
+   "variant": "r2_d128_ds1",
+   "grid": [
+    [
+     "num_downsampled_patch",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "batch_downsample_tl",
+   "variant": "r2_d128_ds0",
+   "grid": [
+    [
+     "num_downsampled_patch",
+     "1",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  },
+  {
+   "entry": "convert_kv_index_tl",
+   "variant": "s4_k8_n64_bs64",
+   "grid": [
+    [
+     "4",
+     "b",
+     "1"
+    ]
+   ],
+   "grid_confidence": [
+    "low"
+   ],
+   "status": "PASS"
+  }
+ ],
+ "kernel_count_note": "SPEC_NKERN counts every __global__ in a module across all its prim_funcs; a variant exports the whole prim_func, so per-variant kernel_count is the right comparison (see multi_kernel_entries)."
+}

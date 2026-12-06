@@ -1,0 +1,61 @@
+# Environment variables a build script may read without the model's kernels.toml
+# declaring them (scripts/build/check-build-env.py). They describe the build
+# host, not what the binary contains: compilers and their flags, toolchain
+# locations, variables cargo sets for every build script, and build.sh's own
+# outputs. A switch that selects code paths never belongs here: declare it in
+# the model's kernels.toml ([build] env or off). Shell patterns (fnmatch).
+
+# cargo, for every build script
+CARGO*
+OUT_DIR
+TARGET
+HOST
+PROFILE
+OPT_LEVEL
+DEBUG
+NUM_JOBS
+RUSTC*
+RUSTDOC*
+# set by cargo from a dependency's `links` metadata (cargo:KEY=VALUE of its build script)
+DEP_*
+
+# host
+PATH
+HOME
+
+# C / C++ compilers (cc crate and build scripts that call them)
+CC
+CXX
+AR
+CFLAGS
+CXXFLAGS
+ARFLAGS
+CRATE_CC_NO_DEFAULTS
+LIBRARY_PATH
+
+# CUDA toolchain location and nvcc
+CUDA_HOME
+CUDA_PATH
+CUDAFLAGS
+NVCC
+NVCC_CCBIN
+NVCC_PREPEND_FLAGS
+NVCC_APPEND_FLAGS
+IG_NVCC
+IG_NVCC_THREADS
+IG_CUDA_LIB_DIR
+IG_CUDA_HOME
+DS41F_CUDA_HOME
+DS41F_PY_INCLUDE
+
+# CPU-only builds (declarations only, no device code)
+IG_NO_CUDA
+IG_CUDA_TYPECHECK
+
+# set by build.sh itself (commit id, path maps)
+INFERGROUND_GIT_SHA
+INFERGROUND_NVCC_PREFIX_MAP
+INFERGROUND_CC_PREFIX_MAP
+
+# build-script self-tests (never set by a build)
+IG_KERNELS_CACHE_SELFTEST*

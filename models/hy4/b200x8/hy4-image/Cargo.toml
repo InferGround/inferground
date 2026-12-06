@@ -1,0 +1,27 @@
+[package]
+name = "hy4-image"
+version = "0.1.0"
+edition.workspace = true
+# Apache-2.0 for the files copied from vLLM and llm-multimodal (src/vllm_processor.rs,
+# src/torch_resample.rs, src/pixel_norm.rs).
+license = "Apache-2.0"
+description = "Hy4 image path on the host: decode, smart_resize, the torchvision antialiased bicubic resize and the placeholder expansion (the backend's image hook), and the normalization and patching of the worker."
+repository.workspace = true
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+# JPEG through libjpeg-turbo and WebP through libwebp, linked when the build has their
+# release sources (INFERGROUND_LIBJPEG_TURBO_SRC, INFERGROUND_LIBWEBP_SRC); without them those
+# formats are refused as unsupported.
+inferground-image = { path = "../../../../crates/inferground-image", features = ["jpeg", "webp"] }
+anyhow = "1"
+serde_json = "1"
+sha2 = "0.10"
+# hy4's own PNG decode into reused buffers (src/png_decode.rs), the version inferground-image
+# decodes with; the tests also encode their synthetic PNGs with it.
+png = "0.18"
+
+[dev-dependencies]
+# Test-only: the encoders of the synthetic JPEG and lossless WebP test images and the `image`
+# crate's own JPEG decoder for the comparison report.
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }

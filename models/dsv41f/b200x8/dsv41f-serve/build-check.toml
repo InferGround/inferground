@@ -1,0 +1,53 @@
+# What the official DeepSeek-V4.1-Flash build (./build.sh --model dsv41f --hw b200x8 --profile
+# release, with --fa4 on or --fa4 off: the binary is the same) compiles in. crates/inferground embeds this file: `inferground info` reports caps_check,
+# `inferground info --check` exits non-zero on a difference, and a release-profile serve refuses to
+# start. The values come from Backend::build_caps (dsv41f-serve) and ds41f_shim::BUILD_CAPS.
+[caps]
+# The DSV4.1-Flash engine is linked (dsv41f-serve/engine, kernels.toml [build] features).
+engine = "true"
+# The CUDA operators under ds41f-shim/csrc/cuda: the Engram device path, EP, top-k, prefill
+# attention and the Engram fetch come with them.
+cuda_ops = "true"
+# The vendor translation unit (libtorch, DeepGEMM, DeepJIT).
+shim_vendor = "true"
+# FlashMLA, compiled from models/dsv41f/b200x8/vendor/FlashMLA.
+flashmla = "true"
+# The device indexer selection (no host oracle).
+indexer_device = "true"
+# The native paged index (DeepSelect).
+native_paged_index = "true"
+# Never the pure-Rust stub shim.
+shim_stub = "false"
+# The frontend decodes JPEG images (libjpeg-turbo 3.1.1 built from the kernels.toml source;
+# reported by crates/inferground, not by the model crates).
+image_jpeg = "true"
+# The frontend decodes WebP images (libwebp 1.5.0 built from the kernels.toml source).
+image_webp = "true"
+# Not a cap: the public build carries no NVTX ranges in its CCCL (CUB) code. CCCL compiles them in
+# only when <nvtx3/nvToolsExt.h> is found, and the CUDA 13.2.86 toolkit build.sh assembles from
+# the pinned wheels has no nvtx3 headers (a full CUDA 13.2 install has them). The ranges only act
+# under a profiler such as Nsight; results are the same.
+
+[binary]
+# The official binary's NEEDED beyond the system libraries (readelf -d, identical to the
+# official measurement binary): libtorch, CUDA runtime and cuBLAS from inferground-kernels/runtime.
+needed = ["libcudart.so.13", "libtorch.so", "libtorch_cpu.so", "libtorch_cuda.so", "libc10.so",
+          "libc10_cuda.so", "libcublas.so.13", "libcublasLt.so.13"]
+# The DT_RPATH entries (in the order of the kernels.toml `lib:` comments; only the nccl entry has
+# a libnccl.so.2, so the 2.32.3 one is loaded whatever the order).
+rpath = [
+    "$ORIGIN/inferground-kernels/runtime/nccl/nvidia/nccl/lib",
+    "$ORIGIN/inferground-kernels/runtime/torch/torch/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cudnn-cu13/nvidia/cudnn/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cusparselt-cu13/nvidia/cusparselt/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-nvshmem-cu13/nvidia/nvshmem/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cublas/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cuda-runtime/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cuda-nvrtc/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cufft/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cufile/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cuda-cupti/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-curand/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvidia-cusparse/nvidia/cu13/lib",
+]
+resolve_under = "inferground-kernels"

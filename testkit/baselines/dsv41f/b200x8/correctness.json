@@ -1,0 +1,219 @@
+{
+ "entries": [
+  {
+   "argmax_hit": "32/32",
+   "artifact": {
+    "path": "artifacts/sglang/correctness.cache_equiv.device_logprobs.mae_hit.json.gz",
+    "sha256": "7b326189103ab051c48e7156e759b20b3a15bb272449688629d9e73707adc07e"
+   },
+   "case": "correctness.cache_equiv.device_logprobs",
+   "flat": {
+    "argmax_hit": "5/8",
+    "argmax_self": "6/8",
+    "hit_tail_tokens": {
+     "distinct": 8,
+     "max": 230,
+     "min": 13,
+     "p50": 125
+    },
+    "hits": "8/8",
+    "mae_hit": 0.06651,
+    "mae_hit_page_aligned": null,
+    "mae_p05_hit": 0.06706,
+    "mae_p05_self": 0.06129,
+    "mae_self": 0.06351,
+    "top1_hit": 0.08692,
+    "top1_self": 0.09898
+   },
+   "mae_p05_hit": 0.00082,
+   "mean": 0.2221,
+   "metric": "mae_hit",
+   "n": 32,
+   "prompts_sha": "ba7e29a77adde6ac",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-11-21",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-032651-5975"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "a8ac025e7b3b0adcbfed8a3fdf10be83c8b0b7079f9dedba264b4b7451c0ccb1"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/deepinfer/correctness.greedy_raw.greedy_raw_outputs.json.gz",
+    "sha256": "b7694cf39503a4246ca6d5455055d20464c04913b9bf41b5c9eebbd3b070eb2b"
+   },
+   "case": "correctness.greedy_raw",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 6
+   },
+   "mean": 0.8849206349206349,
+   "metric": "greedy_raw_outputs",
+   "n": 504,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
+    "date": "2026-11-19",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261119-131313-2709"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3a8aed148caf0296fd7963e5578e33e111e6621dfa551e7fa5437c5670191afc"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.logprobs.logprobs.json.gz",
+    "sha256": "3da2eda647c324c669b65d2d1f2cfbf6b90ec403351c24758b10cc9aeb223732"
+   },
+   "case": "correctness.logprobs",
+   "mean": 0.00028427787332888435,
+   "metric": "logprobs",
+   "n": 1975,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-11-25",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261125-183617-7957"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "1be0dd88746f5c9380544b9a0afdb1fe008f27ce0be8a0ec40ff8629ec31d8eb"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": null
+  },
+  {
+   "case": "correctness.sampling.not_greedy",
+   "mean": 0.0,
+   "metric": "identical_rate",
+   "n": 64,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-121415-1407"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "de9ef32929c2d3693ab0409aee32de205cb2cedecd8417cb8b35155af94111a2"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/deepinfer/correctness.sampling.self.first_token_hist.json.gz",
+    "sha256": "5e6aacedba0ae8dd82b2c274f4f0a2ac7e602945e51818634435cf789493e888"
+   },
+   "case": "correctness.sampling.self",
+   "mean": 0.0,
+   "metric": "first_token_hist",
+   "n": 2000,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
+    "date": "2026-11-19",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261119-131313-2709"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3a8aed148caf0296fd7963e5578e33e111e6621dfa551e7fa5437c5670191afc"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/deepinfer/correctness.self_consistency.greedy_outputs.json.gz",
+    "sha256": "1df835147e1405bec37a468333e7043d119b0df3615b900f9c8939e056295d87"
+   },
+   "case": "correctness.self_consistency",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 2
+   },
+   "mean": 0.17450980392156862,
+   "metric": "greedy_outputs",
+   "n": 510,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
+    "date": "2026-11-19",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261119-131313-2709"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3a8aed148caf0296fd7963e5578e33e111e6621dfa551e7fa5437c5670191afc"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "dsv41f",
+ "schema": 1,
+ "suite": "correctness"
+}

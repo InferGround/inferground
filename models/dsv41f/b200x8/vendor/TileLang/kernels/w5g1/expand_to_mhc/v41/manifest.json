@@ -1,0 +1,204 @@
+{
+ "entry": "expand_to_mhc",
+ "variant": "v41",
+ "module": "tile_kernels.mhc.expand_cuda",
+ "factory": "expand_to_mhc_fwd_cuda",
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "factory_args": {
+  "n": 128,
+  "hidden": 5120,
+  "hc_mult": 4,
+  "mhc_mult3": 24,
+  "n_splits": 16,
+  "rms_group_size": 20480,
+  "use_pdl": false
+ },
+ "tensors": [
+  {
+   "name": "x",
+   "shape": [
+    128,
+    5120
+   ],
+   "dtype": "bf16"
+  },
+  {
+   "name": "o",
+   "shape": [
+    128,
+    4,
+    5120
+   ],
+   "dtype": "bf16"
+  }
+ ],
+ "assumed_args": {
+  "mhc_pre_eps": 1e-06,
+  "mhc_post_mult_value": 0.01,
+  "note": "floats baked into the kernel as literals; taken from cfg defaults / contract, not from a dump. Re-export if the checkpoint config differs."
+ },
+ "injected": [
+  {
+   "symbol": "tile_kernels.config.get_pdl",
+   "injected_value": false,
+   "reason": "get_pdl() only selects whether T.pdl_sync/trigger are emitted; default False in config.py.",
+   "codegen_impact": "PDL prologue/epilogue only."
+  }
+ ],
+ "export_isolation": "one fresh process per entry; TILELANG_DISABLE_CACHE=1",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "expand_to_mhc_fwd_cuda_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "expand_to_mhc_fwd_cuda_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "decl": "bfloat16_t* __restrict__ o",
+     "name": "o",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* __restrict__ x",
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int n",
+     "name": "n",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "grid": [
+    "n + 31) >> 5",
+    "40",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "pdl": false,
+   "pdl_trigger": false,
+   "host_c_authoritative": {
+    "num_args": 8,
+    "n_params": 3,
+    "n_grid_dims": 2,
+    "raw_launch_stack": [
+     "o_1",
+     "x_1",
+     "n",
+     "n + 31) >> 5",
+     "40",
+     "128",
+     "1",
+     "1",
+     "0"
+    ],
+    "raw_tail_5": [
+     "40",
+     "128",
+     "1",
+     "1",
+     "0"
+    ],
+    "grid": [
+     "n + 31) >> 5",
+     "40",
+     "1"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem = LAST slot. If an extra trailing slot exists (dynamic smem present) block.x != __launch_bounds__, then block=raw[-4:-1], smem=raw[-2] (confidence=back_solved).",
+    "confidence": "high"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w5g1/expand_to_mhc/v41/k.cubin <export-root>/w5g1/expand_to_mhc/v41/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6640,
+  "sha256_cubin": "3295928c3d07a7ccfd6cec12e02cb5281dcf601f082696c869e544f893df7648",
+  "obj_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "export_w5g1.py literal+structure rules",
+  "status": "PASS",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "literal 5120 present",
+    "expected": 5120,
+    "actual": [
+     5120,
+     20480,
+     81920
+    ],
+    "ok": true
+   },
+   {
+    "name": "literal 4 present",
+    "expected": 4,
+    "actual": [
+     4,
+     7,
+     16
+    ],
+    "ok": true
+   },
+   {
+    "name": "pdl matches use_pdl=False",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "host_c_authoritative present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   }
+  ],
+  "failures": []
+ },
+ "sha256_cu": "03d8657cc69dcfb267dd469e2e867d0f93f798ac5894bc118eb8ac4841e37054",
+ "sha256_host": "04c53d8a88e8274a4a0b865812ec2052c02d973671e32737584056360272811b",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2464,
+  "cu_lines": 42,
+  "sha256_cu": "03d8657cc69dcfb267dd469e2e867d0f93f798ac5894bc118eb8ac4841e37054",
+  "sha256_host": "04c53d8a88e8274a4a0b865812ec2052c02d973671e32737584056360272811b"
+ }
+}

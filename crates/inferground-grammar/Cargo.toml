@@ -1,0 +1,36 @@
+[package]
+name = "inferground-grammar"
+version = "0.1.0"
+edition = "2021"
+description = "InferGround host-side constrained decoding (grammar / JSON schema / regex) on llguidance and toktrie."
+license = "Apache-2.0"
+repository.workspace = true
+# llguidance declares rust-version = 1.87, so this crate's MSRV follows it
+# (the other InferGround crates stay at 1.75; only this one is raised).
+rust-version = "1.87"
+categories = ["algorithms", "text-processing"]
+keywords = ["grammar", "constrained-decoding", "json-schema", "llguidance", "inferground"]
+documentation = "https://docs.rs/inferground-grammar"
+exclude = ["/crates"]
+
+[dependencies]
+# The grammar engine is llguidance (MIT) rather than a hand-written parser;
+# llguidance re-exports toktrie (token trie, SimpleVob).
+# 1.9.1 = the llguidance the SGLang reference environment runs (Python
+# llguidance 1.9.1), so masks are compared against the same implementation.
+llguidance = "1.9.1"
+# HF tokenizer.json -> token trie (the toktrie_hf_tokenizers port in hf_env.rs).
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"] }
+log = "0.4"
+# Rule names of the GLM tool-call grammar are sha256 prefixes, as in SGLang.
+sha2 = "0.10"
+# preserve_order: parameter and property order follows the request (xgrammar does).
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+# The matcher trait the backends drive (GrammarMatcher): a packed allowed-token
+# mask per row, token acceptance and rollback.
+inferground-backend = { path = "../inferground-backend" }
+
+[dev-dependencies]
+# Only the mask_bench_mimalloc example (allocator comparison); never linked into the library.
+mimalloc = "0.1.52"

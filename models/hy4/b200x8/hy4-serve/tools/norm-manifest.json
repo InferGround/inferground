@@ -1,0 +1,171 @@
+{
+ "arch": "sm_100a",
+ "capacity_rows": 4096,
+ "compiler": "nvidia-cutlass-dsl 4.8.0 cu13",
+ "modules": {
+  "libcute_dsl_runtime.so": {
+   "bytes": 43648040,
+   "fnv1a64": 7965500576491865133,
+   "sha256": "e1fd67130827e49253c43c0a9997712eff78c82f1a066d80d583c439424fefd5"
+  },
+  "libnorm.so": {
+   "bytes": 15616,
+   "fnv1a64": 18601371493288671,
+   "sha256": "0b0306eb421186e52f0fbe0f27a291af42baf5e94f2ea25f3b346e8d0eb2348d"
+  },
+  "libnormkernels.so": {
+   "bytes": 506080,
+   "fnv1a64": 15717684334491718971,
+   "sha256": "4501e1f3b0fd0f2e160962448f18d210e76d30fe6d45dc10c2ce53346125f9dd"
+  }
+ },
+ "objects": [
+  {
+   "compact": true,
+   "file": "r5_norm_512_0_1.o",
+   "pdl": false,
+   "sha256": "91e829950e9abc6754b47e8df091024cb9d93d8e1f9b7cbc092cdc5dda1fb978",
+   "symbol": "r5_norm_512_0_1",
+   "width": 512
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_512_0_0.o",
+   "pdl": false,
+   "sha256": "09b6fca7fc172ee0023d7236b933c866dccb414adc98d8ea9722f890fa78576e",
+   "symbol": "r5_norm_512_0_0",
+   "width": 512
+  },
+  {
+   "compact": true,
+   "file": "r5_norm_512_1_1.o",
+   "pdl": true,
+   "sha256": "d465c45d7bf315b57756a2c4b5fab5f7c6d04a7b9714030138d07e2a72a95b22",
+   "symbol": "r5_norm_512_1_1",
+   "width": 512
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_512_1_0.o",
+   "pdl": true,
+   "sha256": "40270c8a294972f61304a8109d8b75423032ab97a2fa3064be3434f7cb65d34c",
+   "symbol": "r5_norm_512_1_0",
+   "width": 512
+  },
+  {
+   "compact": true,
+   "file": "r5_norm_2048_0_1.o",
+   "pdl": false,
+   "sha256": "5b730ef85b0b312a41b1ae9d30407bf26cd91d2cc069b3edf1caed786f54b2cb",
+   "symbol": "r5_norm_2048_0_1",
+   "width": 2048
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_2048_0_0.o",
+   "pdl": false,
+   "sha256": "31cefe5fd7f9cf1d508bff9e3d34fbd80e253c3dd77c4e93ba8fee15d16986ce",
+   "symbol": "r5_norm_2048_0_0",
+   "width": 2048
+  },
+  {
+   "compact": true,
+   "file": "r5_norm_2048_1_1.o",
+   "pdl": true,
+   "sha256": "229dd4861ea2b633897beceec647c25e62835d848eabcf9643fa6dc4719f4bd6",
+   "symbol": "r5_norm_2048_1_1",
+   "width": 2048
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_2048_1_0.o",
+   "pdl": true,
+   "sha256": "d3530f13c572f88d7464a43815f1d363c373118a40528c3cc3de33f15c437525",
+   "symbol": "r5_norm_2048_1_0",
+   "width": 2048
+  },
+  {
+   "compact": true,
+   "file": "r5_norm_6144_0_1.o",
+   "pdl": false,
+   "sha256": "8fea66bdbc30ee4f8404e633ae74a8ff4651438ca348a587b80b0114840283d6",
+   "symbol": "r5_norm_6144_0_1",
+   "width": 6144
+  },
+  {
+   "compact": true,
+   "file": "r5_addnorm_6144_0_1.o",
+   "pdl": false,
+   "sha256": "be10a2631a6d9e627d48e368721b148d55ba8adc861a0537817402653a0ceced",
+   "symbol": "r5_addnorm_6144_0_1",
+   "width": 6144
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_6144_0_0.o",
+   "pdl": false,
+   "sha256": "f03c6bea45136800659566069e580d63406241ce4fc54cc207d2e191bbd656b4",
+   "symbol": "r5_norm_6144_0_0",
+   "width": 6144
+  },
+  {
+   "compact": false,
+   "file": "r5_addnorm_6144_0_0.o",
+   "pdl": false,
+   "sha256": "3d3e13eaf262c64ff74c03cfbefc704581fb3a316ef64cc90043512b4f470cb0",
+   "symbol": "r5_addnorm_6144_0_0",
+   "width": 6144
+  },
+  {
+   "compact": true,
+   "file": "r5_norm_6144_1_1.o",
+   "pdl": true,
+   "sha256": "82ec6c9e39c7ecdf5dc84bdcc26b17467baee5095bdeed92b94a1f28478ecde6",
+   "symbol": "r5_norm_6144_1_1",
+   "width": 6144
+  },
+  {
+   "compact": true,
+   "file": "r5_addnorm_6144_1_1.o",
+   "pdl": true,
+   "sha256": "fc0c24feeaa73c5f4731627080114123d0f08d266005d11e56bd8f08e1681852",
+   "symbol": "r5_addnorm_6144_1_1",
+   "width": 6144
+  },
+  {
+   "compact": false,
+   "file": "r5_norm_6144_1_0.o",
+   "pdl": true,
+   "sha256": "9e475d846094fc90c510380ec0ecdc89e3784ac88c3063cdd159c564857a3d36",
+   "symbol": "r5_norm_6144_1_0",
+   "width": 6144
+  },
+  {
+   "compact": false,
+   "file": "r5_addnorm_6144_1_0.o",
+   "pdl": true,
+   "sha256": "cc8e416b60745437ca7e5e998acdf6200dbe7fd19b42f08d02c659c730afbca6",
+   "symbol": "r5_addnorm_6144_1_0",
+   "width": 6144
+  }
+ ],
+ "source": {
+  "availability.py": "39d47171f5dc1c92d73290a5dfdc7c018da7fd2bcdee498b16547e6ea08bc024",
+  "cute_utils.py": "971faf2b712c8d973cf7b81fdb97b12d04d0fb9ff350c314981c1049b3816a25",
+  "fused_add_rmsnorm.py": "e2ed311cf8e4fe9fea3f6aa997ac220322acc6781524b129e9ffbeb8f19c2d5e",
+  "norm_init.py": "fdd12d976c3e57300e72efc9e29367ca9993f7def84b20b30082b0edef47e2b7",
+  "norm_utils.py": "3f44ac6727c58883420068bf0aa5b239b12d2e86819ad80e54bc1bc016ec881a",
+  "rmsnorm.py": "7d42251b7a880af07799b26ddcfc768857d74c617755f1bcd35623cba241f114"
+ },
+ "tvm_ffi": "0.1.11",
+ "shapes": {
+  "widths": [
+   512,
+   2048,
+   6144
+  ]
+ },
+ "shapes_origin": {
+  "widths": "exports of libnormkernels.so (__cute_internal_r5_[add]norm_<width>_*_cuda_init)"
+ }
+}

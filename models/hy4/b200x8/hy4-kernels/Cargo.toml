@@ -1,0 +1,16 @@
+[package]
+name = "hy4-kernels"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Host-side primitives and the FFI surface for the GLM-5.3 CUDA kernels (nvcc at build time, Linux only). Phase 3 skeleton."
+build = "build.rs"
+
+# Leaf crate: no runtime dependencies. Everything it needs from the outside world
+# is declared as an `extern "C"` symbol and resolved against cudart / the compiled
+# kernel library once the kernels land. Keeping `[dependencies]` empty is a hard
+# requirement of the sub-workspace boundary: a dependency in the other
+# direction (kernels -> engine) would close a package cycle with the host model axis.
+repository.workspace = true
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

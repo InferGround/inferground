@@ -1,0 +1,888 @@
+{
+ "family": "deepseek_v4",
+ "sglang": "0.5.23",
+ "tokenizer_sha256": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf",
+ "config": {
+  "architectures": [
+   "DeepseekV4ForCausalLM"
+  ],
+  "model_type": "deepseek_v4"
+ },
+ "cases": [
+  {
+   "name": "rf_schema",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 66,
+   "token_sha256": "b5dfa630bcaa9a67ee7f5b24772d076308070e99e1b835448486bb5fbd917c9c",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_described",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      },
+      "description": "the answer"
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 66,
+   "token_sha256": "b5dfa630bcaa9a67ee7f5b24772d076308070e99e1b835448486bb5fbd917c9c",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_strict_false",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      },
+      "strict": false
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 66,
+   "token_sha256": "b5dfa630bcaa9a67ee7f5b24772d076308070e99e1b835448486bb5fbd917c9c",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_nested",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Places?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "$defs": {
+        "place": {
+         "type": "object",
+         "properties": {
+          "lat": {
+           "type": "number"
+          },
+          "lon": {
+           "type": "number"
+          }
+         }
+        }
+       },
+       "properties": {
+        "places": {
+         "type": "array",
+         "items": {
+          "$ref": "#/$defs/place"
+         },
+         "minItems": 1
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "a/b \"q\" é"
+        },
+        "ratio": {
+         "type": "number",
+         "minimum": 1.0,
+         "maximum": 2.5
+        },
+        "ok": {
+         "type": "boolean",
+         "default": false
+        }
+       },
+       "additionalProperties": false
+      }
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"$defs\": {\"place\": {\"type\": \"object\", \"properties\": {\"lat\": {\"type\": \"number\"}, \"lon\": {\"type\": \"number\"}}}}, \"properties\": {\"places\": {\"type\": \"array\", \"items\": {\"$ref\": \"#/$defs/place\"}, \"minItems\": 1}, \"note\": {\"type\": [\"string\", \"null\"], \"description\": \"a/b \\\"q\\\" é\"}, \"ratio\": {\"type\": \"number\", \"minimum\": 1.0, \"maximum\": 2.5}, \"ok\": {\"type\": \"boolean\", \"default\": false}}, \"additionalProperties\": false}<｜User｜>Places?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 166,
+   "token_sha256": "defc7032b16db085bd967f3f28c26f55e404dfa848570d09da7bc35511970e86",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_scalar",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "A ratio?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "number",
+       "minimum": 1.0
+      }
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"number\", \"minimum\": 1.0}<｜User｜>A ratio?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 37,
+   "token_sha256": "aebbb0570d9b2e7cc91fb090c9bfd29e50e135a4adf2cddae3f392430bc751e3",
+   "token_ids": [
+    0,
+    271,
+    372,
+    17038,
+    29478,
+    979,
+    3476,
+    74366,
+    29851,
+    42917,
+    304,
+    270,
+    2502,
+    37913,
+    304,
+    20430,
+    1137,
+    24313,
+    4611,
+    3362,
+    582,
+    14360,
+    1760,
+    582,
+    89583,
+    3362,
+    223,
+    19,
+    16,
+    18,
+    95,
+    128803,
+    35,
+    7655,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>Be brief.\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 68,
+   "token_sha256": "605303944c3a74f86cb8de953f1774068f5339f3e14da2fb0b1ac35ad797870c",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_tools_none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 66,
+   "token_sha256": "b5dfa630bcaa9a67ee7f5b24772d076308070e99e1b835448486bb5fbd917c9c",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_multiturn",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     },
+     {
+      "role": "assistant",
+      "content": "{\"city\": \"Berlin\"}"
+     },
+     {
+      "role": "user",
+      "content": "And Paris?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>{\"city\": \"Berlin\"}<｜end▁of▁sentence｜><｜User｜>And Paris?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 79,
+   "token_sha256": "18fbcfde8f3529dec3c0e36d29b1231b4552a1b5d0319331b51df61d6e848098",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_schema_continue",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     },
+     {
+      "role": "assistant",
+      "content": "{\"city\": \"Be"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "answer",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "city": {
+         "type": "string",
+         "description": "城市名"
+        },
+        "days": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "city"
+       ]
+      }
+     }
+    },
+    "continue_final_message": true
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}<｜User｜>Weather in Berlin?<｜Assistant｜></think>{\"city\": \"Be",
+   "prefix": "",
+   "token_count": 71,
+   "token_sha256": "63575718098779d9f048a5aabd10fcac8aebf835d8d350f663d637b71d229127",
+   "token_ids": null,
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_text",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "text"
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Weather in Berlin?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 8,
+   "token_sha256": "1a32efad7ffae1bb1c6535f96c9624d749754cdd737a51901609f7785981cbbf",
+   "token_ids": [
+    0,
+    128803,
+    58565,
+    295,
+    17575,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Describe a fruit as a JSON object."
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\nYou are a helpful assistant designed to output JSON.\n## Response Format:\n\nReply with JSON object ONLY.<｜User｜>Describe a fruit as a JSON object.<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 33,
+   "token_sha256": "d0402772846cb6b9ae158c54372ca6549ee5ebf37e54f0f5bde750e12d0ef873",
+   "token_ids": [
+    0,
+    271,
+    3476,
+    477,
+    260,
+    11502,
+    22896,
+    6558,
+    304,
+    5238,
+    26639,
+    603,
+    372,
+    17038,
+    29478,
+    979,
+    19905,
+    418,
+    26639,
+    2873,
+    68861,
+    16,
+    128803,
+    72188,
+    260,
+    11670,
+    412,
+    260,
+    26639,
+    2873,
+    16,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object_system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "Describe a fruit as a JSON object."
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>Be brief.\n\nYou are a helpful assistant designed to output JSON.\n## Response Format:\n\nReply with JSON object ONLY.<｜User｜>Describe a fruit as a JSON object.<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 35,
+   "token_sha256": "dd48739cf1d9996e5dd437c3a3cf11376d17c2d84c2989c662c5f9e8e93392fe",
+   "token_ids": [
+    0,
+    7153,
+    9708,
+    339,
+    3476,
+    477,
+    260,
+    11502,
+    22896,
+    6558,
+    304,
+    5238,
+    26639,
+    603,
+    372,
+    17038,
+    29478,
+    979,
+    19905,
+    418,
+    26639,
+    2873,
+    68861,
+    16,
+    128803,
+    72188,
+    260,
+    11670,
+    412,
+    260,
+    26639,
+    2873,
+    16,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object_empty_system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": ""
+     },
+     {
+      "role": "user",
+      "content": "Describe a fruit as a JSON object."
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\nYou are a helpful assistant designed to output JSON.\n## Response Format:\n\nReply with JSON object ONLY.<｜User｜>Describe a fruit as a JSON object.<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 33,
+   "token_sha256": "d0402772846cb6b9ae158c54372ca6549ee5ebf37e54f0f5bde750e12d0ef873",
+   "token_ids": [
+    0,
+    271,
+    3476,
+    477,
+    260,
+    11502,
+    22896,
+    6558,
+    304,
+    5238,
+    26639,
+    603,
+    372,
+    17038,
+    29478,
+    979,
+    19905,
+    418,
+    26639,
+    2873,
+    68861,
+    16,
+    128803,
+    72188,
+    260,
+    11670,
+    412,
+    260,
+    26639,
+    2873,
+    16,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object_multiturn",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "A fruit as JSON?"
+     },
+     {
+      "role": "assistant",
+      "content": "{\"name\": \"apple\"}"
+     },
+     {
+      "role": "user",
+      "content": "And a pear?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\nYou are a helpful assistant designed to output JSON.\n## Response Format:\n\nReply with JSON object ONLY.<｜User｜>A fruit as JSON?<｜Assistant｜></think>{\"name\": \"apple\"}<｜end▁of▁sentence｜><｜User｜>And a pear?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 44,
+   "token_sha256": "aa219593fe6ec8e8a833d57d1c968e01b813d7bce6f27f3823cf4188d71b5754",
+   "token_ids": [
+    0,
+    271,
+    3476,
+    477,
+    260,
+    11502,
+    22896,
+    6558,
+    304,
+    5238,
+    26639,
+    603,
+    372,
+    17038,
+    29478,
+    979,
+    19905,
+    418,
+    26639,
+    2873,
+    68861,
+    16,
+    128803,
+    35,
+    11670,
+    412,
+    26639,
+    33,
+    128804,
+    128822,
+    24313,
+    2852,
+    3362,
+    582,
+    42123,
+    62773,
+    1,
+    128803,
+    4195,
+    260,
+    41515,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object_tools_none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Berlin as JSON?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "prompt": "<｜begin▁of▁sentence｜>\n\nYou are a helpful assistant designed to output JSON.\n## Response Format:\n\nReply with JSON object ONLY.<｜User｜>Weather in Berlin as JSON?<｜Assistant｜></think>",
+   "prefix": "",
+   "token_count": 31,
+   "token_sha256": "59bb770dfaf0a5a2b5a8c4b1b8d7b6b72c81ce79429a351a572cf1963d8f43bf",
+   "token_ids": [
+    0,
+    271,
+    3476,
+    477,
+    260,
+    11502,
+    22896,
+    6558,
+    304,
+    5238,
+    26639,
+    603,
+    372,
+    17038,
+    29478,
+    979,
+    19905,
+    418,
+    26639,
+    2873,
+    68861,
+    16,
+    128803,
+    58565,
+    295,
+    17575,
+    412,
+    26639,
+    33,
+    128804,
+    128822
+   ],
+   "force_reasoning": false
+  },
+  {
+   "name": "rf_object_continue",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "A fruit as JSON?"
+     },
+     {
+      "role": "assistant",
+      "content": "{\"na"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    },
+    "response_format": {
+     "type": "json_object"
+    },
+    "continue_final_message": true
+   },
+   "error": "ValueError: response_format json_object should not be used with prefix"
+  }
+ ]
+}

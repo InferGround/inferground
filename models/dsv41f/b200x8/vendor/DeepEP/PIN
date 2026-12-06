@@ -1,0 +1,6 @@
+repo: https://github.com/deepseek-ai/DeepEP
+commit: 93eb6eb238127e96c6d7a4a625a6dad158348509
+source: DeepInfer vendor/DeepEP submodule (DeepInfer 774ce244b87cc0eb8d4b94ab9f5de2ab22049f01)
+license: MIT (see LICENSE)
+deep_jit: submodule cba802df081985141eeee36803685775c183a047, vendored separately under vendor/DeepJIT-deepep (vendor/DeepJIT is the DeepGEMM pin 2efdab42)
+modifications: python packaging, figures and tests removed; no code change

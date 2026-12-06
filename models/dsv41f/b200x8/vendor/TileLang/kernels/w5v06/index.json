@@ -1,0 +1,93 @@
+{
+ "batch": "dsv41f-W5V-06",
+ "entries": [
+  {
+   "entry": "swiglu_forward",
+   "variant": "bf16_2816",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "swiglu_forward_and_per_token_cast_kernel_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "148",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "1024",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "c4c298d75dde8991c27db6ac2b2d2aa96ae6942507ff8692a0e3f0a06da36fd6",
+   "cu_bytes": 4285,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "minimum_sm_count": 143
+  },
+  {
+   "entry": "apply_rotary",
+   "variant": "interleaved_false",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_rope_kernel_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "32",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "79fe34f93966428c94b53aedf38cf2edaaf28ac2a2b29484bbd2cfd171560232",
+   "cu_bytes": 3651,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "struct_check": "PASS",
+   "coverage": 1024
+  }
+ ],
+ "totals": {
+  "variants": 2,
+  "pass": 2,
+  "failed": 0
+ }
+}

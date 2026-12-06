@@ -1,0 +1,29 @@
+# The DeepSeek-V4 engine workspace of InferGround (models/dsv4/b200x8): ig-engine and
+# ig-kernels, with relative path dependencies between them (both crates
+# share this workspace).
+#
+# It is a separate workspace because ig-kernels is a build crate (build.rs
+# compiles CUDA with nvcc, Linux with a CUDA toolkit only); keeping it apart
+# lets `cargo check` of the main InferGround workspace run on hosts without
+# nvcc. Release builds of this workspace run on B200 hosts with nvcc.
+[workspace]
+resolver = "2"
+members = ["ig-kernels", "ig-engine", "dsv4pro-serve"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Fast profile for correctness, equivalence and smoke runs only.
+# Timing and bandwidth measurements must keep using the canonical release
+# profile (thin LTO, one codegen unit) so reported numbers stay comparable.
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "symbols"

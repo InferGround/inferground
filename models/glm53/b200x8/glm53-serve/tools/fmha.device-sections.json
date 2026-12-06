@@ -1,0 +1,15 @@
+{
+  "files": {
+    "libfmha.so": {
+      "device_digest": "12c7c8b32178be217c61b63a799e914c5a93c959b012abba2c0fc4d59aab63ea",
+      "elf": {
+        "1.sm_100a.cubin": "451eb1fec2848c905a4fddda9efb705162e80a4a96485519aad87a603dc435fe",
+        "2.sm_100a.cubin": "160df62e019a7a02637da04bc800ef8f1fc8886f1fb087dbd52a4ede52895e76",
+        "3.sm_100a.cubin": "6de6d63e9b823b876578b6ae96b5f5c683db4e1d608c91b914e4983052a979b6",
+        "4.sm_100a.cubin": "6e0f2efb8d669b25391a315e7411b4f71cb466b60456ddf924f25ae6f62cf7ff"
+      }
+    }
+  },
+  "nvcc": "13.0.88",
+  "schema": "inferground-native-device/2"
+}

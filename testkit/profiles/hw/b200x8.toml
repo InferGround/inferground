@@ -1,0 +1,25 @@
+# Hardware profile: one node, 8x NVIDIA B200. Format: see README (profiles).
+
+[hw]
+id = "b200x8"
+gpus = 8
+gpu_mem_gib = 183
+host_mem_gib = 2015
+kv_host_cache = "512G"            # host tier size used by the cache suite
+kv_disk_cache = "1T"
+
+[budgets]                         # per-suite wall clock; exceeding it yields TEST_BOUND
+smoke = "15m"
+api = "45m"
+correctness = "90m"
+accuracy = "4h"
+cache = "2h"
+stability = "13h"
+perf = "4h"
+
+[load]
+# Client fan-out for load generators: a multi-process client, so the host side is never the
+# bottleneck.
+client_procs = 16
+overload_concurrency = 4096       # draft: >= 2x (running + queued) capacity
+soak_hours = 12

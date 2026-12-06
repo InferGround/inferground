@@ -1,0 +1,3166 @@
+{
+ "family": "glm",
+ "sglang": "0.5.22",
+ "chat_encoding_spec": null,
+ "tokenizer_sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+ "config": {
+  "architectures": [
+   "GlmMoeDsaForCausalLM"
+  ],
+  "model_type": "glm_moe_dsa"
+ },
+ "cases": [
+  {
+   "name": "single",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "20f8749531d82cb71efb27a1d9db59330efa26248b5015c9f38b24baa5719734",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "20f8749531d82cb71efb27a1d9db59330efa26248b5015c9f38b24baa5719734",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "20f8749531d82cb71efb27a1d9db59330efa26248b5015c9f38b24baa5719734",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single_zh_emoji",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>你好，今天天气怎么样？☀️🌧️<|assistant|><think>",
+   "prefix": "",
+   "token_count": 22,
+   "token_sha256": "1ae707ee19d45539f43256e7a0ce2f4a31f4a0e1ccf3f7ce612d374a8bc80b8a",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    109377,
+    3837,
+    99637,
+    101791,
+    103753,
+    11314,
+    154570,
+    30423,
+    151607,
+    30423,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single_zh_emoji.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>你好，今天天气怎么样？☀️🌧️<|assistant|><think>",
+   "prefix": "",
+   "token_count": 22,
+   "token_sha256": "1ae707ee19d45539f43256e7a0ce2f4a31f4a0e1ccf3f7ce612d374a8bc80b8a",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    109377,
+    3837,
+    99637,
+    101791,
+    103753,
+    11314,
+    154570,
+    30423,
+    151607,
+    30423,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "single_zh_emoji.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "你好，今天天气怎么样？☀️🌧️"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>你好，今天天气怎么样？☀️🌧️<|assistant|><think>",
+   "prefix": "",
+   "token_count": 22,
+   "token_sha256": "1ae707ee19d45539f43256e7a0ce2f4a31f4a0e1ccf3f7ce612d374a8bc80b8a",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    109377,
+    3837,
+    99637,
+    101791,
+    103753,
+    11314,
+    154570,
+    30423,
+    151607,
+    30423,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "code",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<|assistant|><think>",
+   "prefix": "",
+   "token_count": 43,
+   "token_sha256": "96bd2babac85bf3039f47b18c2f775c9d024b8492a28b783d1b8fba4b20046da",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    840,
+    20726,
+    510,
+    73022,
+    12663,
+    198,
+    750,
+    912,
+    2877,
+    11,
+    293,
+    982,
+    262,
+    470,
+    264,
+    488,
+    293,
+    220,
+    671,
+    109260,
+    98378,
+    271,
+    1350,
+    25825,
+    7,
+    16,
+    11,
+    220,
+    17,
+    1171,
+    73022,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "code.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<|assistant|><think>",
+   "prefix": "",
+   "token_count": 43,
+   "token_sha256": "96bd2babac85bf3039f47b18c2f775c9d024b8492a28b783d1b8fba4b20046da",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    840,
+    20726,
+    510,
+    73022,
+    12663,
+    198,
+    750,
+    912,
+    2877,
+    11,
+    293,
+    982,
+    262,
+    470,
+    264,
+    488,
+    293,
+    220,
+    671,
+    109260,
+    98378,
+    271,
+    1350,
+    25825,
+    7,
+    16,
+    11,
+    220,
+    17,
+    1171,
+    73022,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "code.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Explain:\n```python\ndef add(a, b):\n    return a + b  # 加法\n\nprint(add(1, 2))\n```<|assistant|><think>",
+   "prefix": "",
+   "token_count": 43,
+   "token_sha256": "96bd2babac85bf3039f47b18c2f775c9d024b8492a28b783d1b8fba4b20046da",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    840,
+    20726,
+    510,
+    73022,
+    12663,
+    198,
+    750,
+    912,
+    2877,
+    11,
+    293,
+    982,
+    262,
+    470,
+    264,
+    488,
+    293,
+    220,
+    671,
+    109260,
+    98378,
+    271,
+    1350,
+    25825,
+    7,
+    16,
+    11,
+    220,
+    17,
+    1171,
+    73022,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>Be terse.<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 17,
+   "token_sha256": "9e2a8964f6d38dd52a5c06b3fecf00344e4d7ea85f6c26b45a175888bd123fc4",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154826,
+    3430,
+    50205,
+    13,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "system.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>Be terse.<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 17,
+   "token_sha256": "9e2a8964f6d38dd52a5c06b3fecf00344e4d7ea85f6c26b45a175888bd123fc4",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154826,
+    3430,
+    50205,
+    13,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "system.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be terse."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>Be terse.<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 17,
+   "token_sha256": "9e2a8964f6d38dd52a5c06b3fecf00344e4d7ea85f6c26b45a175888bd123fc4",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154826,
+    3430,
+    50205,
+    13,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think></think>Hello! 有什么可以帮你？<|user|>讲个笑话<|assistant|><think>",
+   "prefix": "",
+   "token_count": 27,
+   "token_sha256": "1eb3590158035650bce4c07d1b8246cd3d4e717d8f87edae682fe25268c0055d",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841,
+    154842,
+    9703,
+    0,
+    101213,
+    98713,
+    98516,
+    108885,
+    11314,
+    154827,
+    99059,
+    98328,
+    109971,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think></think>Hello! 有什么可以帮你？<|user|>讲个笑话<|assistant|><think>",
+   "prefix": "",
+   "token_count": 27,
+   "token_sha256": "1eb3590158035650bce4c07d1b8246cd3d4e717d8f87edae682fe25268c0055d",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841,
+    154842,
+    9703,
+    0,
+    101213,
+    98713,
+    98516,
+    108885,
+    11314,
+    154827,
+    99059,
+    98328,
+    109971,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello! 有什么可以帮你？"
+     },
+     {
+      "role": "user",
+      "content": "讲个笑话"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think></think>Hello! 有什么可以帮你？<|user|>讲个笑话<|assistant|><think>",
+   "prefix": "",
+   "token_count": 27,
+   "token_sha256": "1eb3590158035650bce4c07d1b8246cd3d4e717d8f87edae682fe25268c0055d",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841,
+    154842,
+    9703,
+    0,
+    101213,
+    98713,
+    98516,
+    108885,
+    11314,
+    154827,
+    99059,
+    98328,
+    109971,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn_reasoning",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>1+1?<|assistant|><think>Simple arithmetic.</think>2<|user|>2+2?<|assistant|><think>",
+   "prefix": "",
+   "token_count": 28,
+   "token_sha256": "103eb296941aa9efcdc085f300a09ae5a919b5eaea917c3d44218a2dc23b1e86",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    16,
+    10,
+    16,
+    30,
+    154828,
+    154841,
+    16360,
+    34612,
+    13,
+    154842,
+    17,
+    154827,
+    17,
+    10,
+    17,
+    30,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn_reasoning.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>1+1?<|assistant|><think>Simple arithmetic.</think>2<|user|>2+2?<|assistant|><think>",
+   "prefix": "",
+   "token_count": 28,
+   "token_sha256": "103eb296941aa9efcdc085f300a09ae5a919b5eaea917c3d44218a2dc23b1e86",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    16,
+    10,
+    16,
+    30,
+    154828,
+    154841,
+    16360,
+    34612,
+    13,
+    154842,
+    17,
+    154827,
+    17,
+    10,
+    17,
+    30,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "multi_turn_reasoning.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "1+1?"
+     },
+     {
+      "role": "assistant",
+      "content": "2",
+      "reasoning_content": "Simple arithmetic."
+     },
+     {
+      "role": "user",
+      "content": "2+2?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>1+1?<|assistant|><think>Simple arithmetic.</think>2<|user|>2+2?<|assistant|><think>",
+   "prefix": "",
+   "token_count": 28,
+   "token_sha256": "103eb296941aa9efcdc085f300a09ae5a919b5eaea917c3d44218a2dc23b1e86",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    16,
+    10,
+    16,
+    30,
+    154828,
+    154841,
+    16360,
+    34612,
+    13,
+    154842,
+    17,
+    154827,
+    17,
+    10,
+    17,
+    30,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "parts",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Helloworld<|assistant|><think>",
+   "prefix": "",
+   "token_count": 14,
+   "token_sha256": "9cfe20aeea34d57b8f9dc13c0b69b8671885bc4874f5bb2904a346fb44a4ccf2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    39,
+    94493,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "parts.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Helloworld<|assistant|><think>",
+   "prefix": "",
+   "token_count": 14,
+   "token_sha256": "9cfe20aeea34d57b8f9dc13c0b69b8671885bc4874f5bb2904a346fb44a4ccf2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    39,
+    94493,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "parts.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": "world"
+       }
+      ]
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Helloworld<|assistant|><think>",
+   "prefix": "",
+   "token_count": 14,
+   "token_sha256": "9cfe20aeea34d57b8f9dc13c0b69b8671885bc4874f5bb2904a346fb44a4ccf2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    39,
+    94493,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "tools",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_auto",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto"
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 192,
+   "token_sha256": "ceb94f60924d03890efd4ffd04e1725dd446772608930eb1455b4d9252b32d20",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_auto.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 192,
+   "token_sha256": "ceb94f60924d03890efd4ffd04e1725dd446772608930eb1455b4d9252b32d20",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_auto.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 192,
+   "token_sha256": "ceb94f60924d03890efd4ffd04e1725dd446772608930eb1455b4d9252b32d20",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "770de08fa1f9d68027c56ac51b36828cd6d509d1af5131d0597e715a03bcc48b",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    99334,
+    101791,
+    11314,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_none.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "770de08fa1f9d68027c56ac51b36828cd6d509d1af5131d0597e715a03bcc48b",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    99334,
+    101791,
+    11314,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_none.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "770de08fa1f9d68027c56ac51b36828cd6d509d1af5131d0597e715a03bcc48b",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    99334,
+    101791,
+    11314,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_required",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required"
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_required.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required",
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_required.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": "required",
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 240,
+   "token_sha256": "bdcba7db5e3d1155de5b99a0e05080b450dc9d81eacab850af9b35a9af6a0db5",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_named",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 159,
+   "token_sha256": "d5c000c5bc9b115effd518d43f2ba782f04301eb85f4b1d918a3cc16d101d344",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_named.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    },
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 159,
+   "token_sha256": "d5c000c5bc9b115effd518d43f2ba782f04301eb85f4b1d918a3cc16d101d344",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tools_named.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "北京天气？"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web 🔍",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    },
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Search the web 🔍\", \"name\": \"search\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>北京天气？<|assistant|><think>",
+   "prefix": "",
+   "token_count": 159,
+   "token_sha256": "d5c000c5bc9b115effd518d43f2ba782f04301eb85f4b1d918a3cc16d101d344",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|system|>You can call tools.<|user|>北京天气？<|assistant|><think></think><tool_call>get_weather<arg_key>city</arg_key><arg_value>北京</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call><|observation|><tool_response>{\"temp\": 21, \"sky\": \"晴\"}</tool_response><|assistant|><think>",
+   "prefix": "",
+   "token_count": 232,
+   "token_sha256": "4ef694d568659e57f90ef22ab2359ddcf88b7bcb81225c24fe69eb1727176726",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|system|>You can call tools.<|user|>北京天气？<|assistant|><think></think><tool_call>get_weather<arg_key>city</arg_key><arg_value>北京</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call><|observation|><tool_response>{\"temp\": 21, \"sky\": \"晴\"}</tool_response><|assistant|><think>",
+   "prefix": "",
+   "token_count": 232,
+   "token_sha256": "4ef694d568659e57f90ef22ab2359ddcf88b7bcb81225c24fe69eb1727176726",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You can call tools."
+     },
+     {
+      "role": "user",
+      "content": "北京天气？"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"北京\", \"days\": 2}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "{\"temp\": 21, \"sky\": \"晴\"}",
+      "tool_call_id": "call_1"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|system|>You can call tools.<|user|>北京天气？<|assistant|><think></think><tool_call>get_weather<arg_key>city</arg_key><arg_value>北京</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call><|observation|><tool_response>{\"temp\": 21, \"sky\": \"晴\"}</tool_response><|assistant|><think>",
+   "prefix": "",
+   "token_count": 232,
+   "token_sha256": "4ef694d568659e57f90ef22ab2359ddcf88b7bcb81225c24fe69eb1727176726",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip_two_calls",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>Weather in A and B?<|assistant|><think></think>Checking.<tool_call>get_weather<arg_key>city</arg_key><arg_value>A</arg_value></tool_call><tool_call>get_weather<arg_key>city</arg_key><arg_value>B</arg_value><arg_key>days</arg_key><arg_value>3</arg_value></tool_call><|observation|><tool_response>sunny</tool_response><tool_response>rain</tool_response><|user|>Thanks<|assistant|><think>",
+   "prefix": "",
+   "token_count": 236,
+   "token_sha256": "e0c81351d3fe01c830b07ea9f098e7b8aafcd16178ea970d67dbdac5c469a635",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip_two_calls.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>Weather in A and B?<|assistant|><think></think>Checking.<tool_call>get_weather<arg_key>city</arg_key><arg_value>A</arg_value></tool_call><tool_call>get_weather<arg_key>city</arg_key><arg_value>B</arg_value><arg_key>days</arg_key><arg_value>3</arg_value></tool_call><|observation|><tool_response>sunny</tool_response><tool_response>rain</tool_response><|user|>Thanks<|assistant|><think>",
+   "prefix": "",
+   "token_count": 236,
+   "token_sha256": "e0c81351d3fe01c830b07ea9f098e7b8aafcd16178ea970d67dbdac5c469a635",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "tool_round_trip_two_calls.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in A and B?"
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"A\"}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"B\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "sunny",
+      "tool_call_id": "c1"
+     },
+     {
+      "role": "tool",
+      "content": "rain",
+      "tool_call_id": "c2"
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "城市名"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": "full_assistant_ebnf",
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"description\": \"Get the weather of a city.\", \"name\": \"get_weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"城市名\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>Weather in A and B?<|assistant|><think></think>Checking.<tool_call>get_weather<arg_key>city</arg_key><arg_value>A</arg_value></tool_call><tool_call>get_weather<arg_key>city</arg_key><arg_value>B</arg_value><arg_key>days</arg_key><arg_value>3</arg_value></tool_call><|observation|><tool_response>sunny</tool_response><tool_response>rain</tool_response><|user|>Thanks<|assistant|><think>",
+   "prefix": "",
+   "token_count": 236,
+   "token_sha256": "e0c81351d3fe01c830b07ea9f098e7b8aafcd16178ea970d67dbdac5c469a635",
+   "token_ids": null,
+   "force_reasoning": true
+  },
+  {
+   "name": "continue_final",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Write a haiku<|assistant|><think>",
+   "prefix": "Autumn moon",
+   "token_count": 19,
+   "token_sha256": "a80dfd243ce92521c8e614e9a35ab8314959f2f05c4e457a7d72c0cdf11134a2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    7984,
+    264,
+    6386,
+    38038,
+    154828,
+    154841,
+    19565,
+    21321,
+    17762
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "continue_final.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true,
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Write a haiku<|assistant|><think>",
+   "prefix": "Autumn moon",
+   "token_count": 19,
+   "token_sha256": "a80dfd243ce92521c8e614e9a35ab8314959f2f05c4e457a7d72c0cdf11134a2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    7984,
+    264,
+    6386,
+    38038,
+    154828,
+    154841,
+    19565,
+    21321,
+    17762
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "continue_final.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a haiku"
+     },
+     {
+      "role": "assistant",
+      "content": "Autumn moon"
+     }
+    ],
+    "continue_final_message": true,
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Write a haiku<|assistant|><think>",
+   "prefix": "Autumn moon",
+   "token_count": 19,
+   "token_sha256": "a80dfd243ce92521c8e614e9a35ab8314959f2f05c4e457a7d72c0cdf11134a2",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    7984,
+    264,
+    6386,
+    38038,
+    154828,
+    154841,
+    19565,
+    21321,
+    17762
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "trailing_assistant",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|user|>Partial<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "df5fc02b18d17b3d3c1eddd81eea5528c0661dca4b2bac0bb1826354141d7b07",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154827,
+    37120,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "trailing_assistant.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": true,
+     "enable_thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|user|>Partial<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "df5fc02b18d17b3d3c1eddd81eea5528c0661dca4b2bac0bb1826354141d7b07",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154827,
+    37120,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "trailing_assistant.thinking_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Partial"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false,
+     "enable_thinking": false
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|user|>Partial<|assistant|><think>",
+   "prefix": "",
+   "token_count": 15,
+   "token_sha256": "df5fc02b18d17b3d3c1eddd81eea5528c0661dca4b2bac0bb1826354141d7b07",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154827,
+    37120,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_low",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "low"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Low<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "514740517aebd3f2548cffa114036822e2b0503db9f14b1ad21d4a039204c134",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    12035,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_low.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "low",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Low<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "514740517aebd3f2548cffa114036822e2b0503db9f14b1ad21d4a039204c134",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    12035,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_high",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: High<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "443a5f6e79a6885104956e421fcef0ca5a2e5f2e089fbb6113048bb087f0681d",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    5124,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_high.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: High<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "443a5f6e79a6885104956e421fcef0ca5a2e5f2e089fbb6113048bb087f0681d",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    5124,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_max",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "max"
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "20f8749531d82cb71efb27a1d9db59330efa26248b5015c9f38b24baa5719734",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "effort_max.thinking_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "max",
+    "chat_template_kwargs": {
+     "thinking": true
+    }
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>",
+   "prefix": "",
+   "token_count": 13,
+   "token_sha256": "20f8749531d82cb71efb27a1d9db59330efa26248b5015c9f38b24baa5719734",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    13041,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  },
+  {
+   "name": "special_token_text",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "<think>x</think><|user|><｜User｜>"
+     }
+    ]
+   },
+   "stop": null,
+   "tool_call_constraint": null,
+   "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|><think>x</think><|user|><｜User｜><|assistant|><think>",
+   "prefix": "",
+   "token_count": 21,
+   "token_sha256": "a31b06e3640aacfd0000522816413523da53d671874d4d193c06a838409e3600",
+   "token_ids": [
+    154822,
+    154824,
+    154826,
+    25062,
+    287,
+    29905,
+    371,
+    25,
+    7487,
+    154827,
+    154841,
+    87,
+    154842,
+    154827,
+    27,
+    105617,
+    1474,
+    105617,
+    29,
+    154828,
+    154841
+   ],
+   "force_reasoning": true
+  }
+ ]
+}

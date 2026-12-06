@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "ds41f-sys",
+    "ds41f-shim",
+    "ds41f-ops",
+    "ds41f-vl",
+    "ds41f-weights",
+    "ds41f-model",
+    "ds41f-engine",
+    "ds41f-cli",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

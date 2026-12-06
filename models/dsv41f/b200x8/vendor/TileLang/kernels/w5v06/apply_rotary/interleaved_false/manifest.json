@@ -1,0 +1,340 @@
+{
+ "entry": "apply_rotary",
+ "variant": "interleaved_false",
+ "module": "tile_kernels.transform.rope_cuda",
+ "factory": "get_rope_kernel_cuda",
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [],
+ "injected_device_props": [
+  {
+   "symbol": "get_device_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_vec_cores",
+   "injected_value": 296,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_max_smem_per_sm",
+   "injected_value": 232448,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  }
+ ],
+ "export_isolation": "one fresh process per entry; TILELANG_DISABLE_CACHE=1",
+ "rope_cache_column_order": "(cos_row, cos_col, sin_row, sin_col) per vit.py:203 -- i.e. 4 segments of half=16: cos[0:16]=cos_row, cos[16:32]=cos_col, sin[32:48], sin[48:64]. The wheel kernel splits the cache at rotary_dim/2=32 (cos=[:, :32], sin=[:, 32:]) and pairs x[..., i] with x[..., i+32] (NeoX, interleaved=False).",
+ "thread_geometry": "half_dim=32, vec=4, threads_per_head=8, threads=32, heads_per_thread=4, tokens_per_cta=1 => one CTA per token, all 16 heads; each thread handles 4 heads x {cols [vo*4,vo*4+4) and [32+vo*4,+4)} = 32 elements; CTA total = 32*32 = 1024 = 16*64.",
+ "expected_coverage_per_position": "1024/1024",
+ "rot_dim_semantics": "half_dim = rotary_dim//2 = 32 inside the kernel; the 'half=16' seen in vit.py is the per-axis rope_half of the 2x2 (row,col) table, four of which fill the 64-wide cache.",
+ "factory_args": {
+  "dtype": "bfloat16",
+  "positions_dtype": "int32",
+  "nheads": 16,
+  "rotary_dim": 64,
+  "has_position_tensor": false,
+  "batch_is_one": true,
+  "interleaved": false,
+  "conjugate": false,
+  "cos_sin_stride": 64,
+  "x_stride_0": 1024,
+  "x_stride_1": 64,
+  "use_pdl": false,
+  "stride_semantics": "rope_cuda.py:32-33 declares x_shape=(batch, seqlen, nheads, rotary_dim) with x_strides=(x_stride_b, x_stride_0, x_stride_1, 1). Therefore x_stride_0 is the SEQLEN-dim stride and x_stride_1 is the NHEADS-dim stride -- NOT (head_dim, 1). For vit.py:105 q.view(-1,16,64) (contiguous [n,16,64], unsqueezed to [1,n,16,64]) the correct values are x_stride_0=1024 (=16*64) and x_stride_1=64. cos_sin_stride = cos_sin_cache.stride(0) = 64 for a contiguous [seqlen_ro,64] f32 cache (rope_kernel.py:126)."
+ },
+ "compile_path": "factory_returns_jitkernel",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_rope_kernel_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_rope_kernel_kernel",
+   "launch_bounds": "32, 1",
+   "params_cu_order": [
+    {
+     "decl": "const float* __restrict__ cos_sin_cache",
+     "name": "cos_sin_cache",
+     "dtype": "float",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* __restrict__ x",
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int seqlen",
+     "name": "seqlen",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int seqlen_offsets",
+     "name": "seqlen_offsets",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int seqlen_ro",
+     "name": "seqlen_ro",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "grid": [
+    "seqlen",
+    "1",
+    "1"
+   ],
+   "block": [
+    "32",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": false,
+   "host_c_authoritative": {
+    "num_args": 10,
+    "n_params": 5,
+    "n_grid_dims": 2,
+    "raw_launch_stack": [
+     "cos_sin_cache",
+     "x",
+     "seqlen",
+     "seqlen_offsets",
+     "seqlen_ro",
+     "seqlen",
+     "1",
+     "32",
+     "1",
+     "1",
+     "0"
+    ],
+    "raw_tail_5": [
+     "1",
+     "32",
+     "1",
+     "1",
+     "0"
+    ],
+    "grid": [
+     "seqlen",
+     "1",
+     "1"
+    ],
+    "block": [
+     "32",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem = LAST slot; if an extra trailing slot exists block.x != __launch_bounds__ and smem = raw[-2] (confidence=back_solved).",
+    "confidence": "high"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w5v06/apply_rotary/interleaved_false/k.cubin <export-root>/w5v06/apply_rotary/interleaved_false/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 8880,
+  "sha256_cubin": "b2fe6294f3ee731d42592fb12160e2010477f5f4231b8c1738336afdad11412f",
+  "obj_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "export_w5v06.py",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "host_c_authoritative present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == back-solve (raw last slot)",
+    "expected": "consistency",
+    "actual": {
+     "dyn_smem": "0",
+     "raw_tail5": [
+      "1",
+      "32",
+      "1",
+      "1",
+      "0"
+     ],
+     "conf": "high"
+    },
+    "ok": true
+   },
+   {
+    "name": "threads == __launch_bounds__",
+    "expected": "consistency",
+    "actual": {
+     "lb": "32, 1",
+     "block": [
+      "32",
+      "1",
+      "1"
+     ]
+    },
+    "ok": true
+   },
+   {
+    "name": "pdl == use_pdl(False)",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "rotary_dim 64 present",
+    "expected": 64,
+    "actual": [
+     32,
+     64,
+     256
+    ],
+    "ok": true
+   },
+   {
+    "name": "half_dim 32 (rot/2) used",
+    "expected": 32,
+    "actual": [
+     8,
+     16,
+     32,
+     64
+    ],
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "79fe34f93966428c94b53aedf38cf2edaaf28ac2a2b29484bbd2cfd171560232",
+ "sha256_host": "e5323cddd417e0d6a168eac8e7052584550021d2cc10ffb8adfeadd559731591",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 3651,
+  "cu_lines": 64,
+  "sha256_cu": "79fe34f93966428c94b53aedf38cf2edaaf28ac2a2b29484bbd2cfd171560232",
+  "sha256_host": "e5323cddd417e0d6a168eac8e7052584550021d2cc10ffb8adfeadd559731591"
+ },
+ "struct_check": {
+  "cu": "<export-root>/w5v06/apply_rotary/interleaved_false/kernel.cu",
+  "n_x_operands": 4,
+  "n_cos_operands": 2,
+  "x_operands": [
+   "((((((bx)) * 1024) + ((((tid)) >> 3) * 256)) + ((i) * 64)) + ((((tid)) & 7) * 4))",
+   "(((((((bx)) * 1024) + ((((tid)) >> 3) * 256)) + ((i) * 64)) + ((((tid)) & 7) * 4)) + 32)",
+   "((((((bx)) * 1024) + ((((tid)) >> 3) * 256)) + ((i_2) * 64)) + ((((tid)) & 7) * 4))",
+   "(((((((bx)) * 1024) + ((((tid)) >> 3) * 256)) + ((i_2) * 64)) + ((((tid)) & 7) * 4)) + 32)"
+  ],
+  "cos_operands": [
+   "(((position) * 64) + ((((tid)) & 7) * 4))",
+   "((((position) * 64) + ((((tid)) & 7) * 4)) + 32)"
+  ],
+  "checks": [
+   {
+    "name": "distinct elements == nheads*rotary_dim",
+    "expected": 1024,
+    "actual": 1024,
+    "ok": true
+   },
+   {
+    "name": "no duplicate writes (no last-write-wins)",
+    "expected": 0,
+    "actual": 0,
+    "ok": true
+   },
+   {
+    "name": "no row-tail overflow (max col < rotary_dim)",
+    "expected": 64,
+    "actual": 63,
+    "ok": true
+   },
+   {
+    "name": "covers all heads",
+    "expected": 15,
+    "actual": 15,
+    "ok": true
+   },
+   {
+    "name": "angle == column for every element",
+    "expected": 0,
+    "actual": 0,
+    "ok": true
+   },
+   {
+    "name": "row stride == nheads*rotary_dim",
+    "expected": [
+     1024
+    ],
+    "actual": [
+     1024
+    ],
+    "ok": true
+   },
+   {
+    "name": "per-iteration run is contiguous vec lanes",
+    "expected": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "actual": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "ok": true
+   }
+  ],
+  "ok": true,
+  "nhead_iter": 4,
+  "vector_cast": "float4",
+  "vec_lanes": 4,
+  "distinct_elements": 1024,
+  "duplicate_writes": 0,
+  "row_tail_overflow": 0,
+  "max_head": 15,
+  "max_col": 63,
+  "angle_mismatches": 0,
+  "angle_mismatch_sample": [],
+  "row_stride_observed": [
+   1024
+  ]
+ },
+ "struct_check_status": "PASS"
+}

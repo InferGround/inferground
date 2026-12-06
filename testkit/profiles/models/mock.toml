@@ -1,0 +1,70 @@
+# Profile for the oss-core CPU mock backend (`inferground` built with model-mock,hw-b200x8).
+# Weights: crates/inferground-backend/fixtures/mock-weights.
+# Mock rule: greedy output echoes the last user turn (stop ids removed), then EOS;
+# with ignore_eos the echo repeats up to the length limit. Reasoning uses <think>
+# tags, tool calls the hermes <tool_call> format. Not a product profile.
+
+[model]
+id = "mock"
+served_name = "mock"
+weights_sha256 = "mock"
+max_model_len = 32768
+chat_format = "chatml"
+tool_call_format = "hermes"
+reasoning = { parser = "think-tags", toggle = "", default_on = false }
+vision = false
+spec_decode = "none"
+bitwise_deterministic = true
+
+[features]
+tools = true
+parallel_tools = true
+reasoning = true
+structured = []                  # 400 until oss-format lands the grammar; those cases SKIP
+anthropic = true
+max_top_logprobs = 20
+cache_tiers = ["device"]          # mock hits are SIMULATED by oss-core (page-aligned prefix per cache_salt), not a real cache
+
+[api]
+# The mock build has no grammar compiler: forced tool_choice (required / named) is rejected with
+# HTTP 400, so api.tools.required / .named assert that 400 (auto is parse-only and still tested).
+tools_forced_choice = "interim_400"
+
+[api.prompts]
+# The echo mock returns these verbatim, so the server's parsers see a well-formed call.
+tools_auto = "<tool_call>\n{\"name\": \"get_current_weather\", \"arguments\": {\"city\": \"Paris\", \"unit\": \"celsius\"}}\n</tool_call>"
+tools_required = "<tool_call>\n{\"name\": \"get_current_weather\", \"arguments\": {\"city\": \"Tokyo\", \"unit\": \"celsius\"}}\n</tool_call>"
+tools_named = "<tool_call>\n{\"name\": \"get_local_time\", \"arguments\": {\"city\": \"Berlin\"}}\n</tool_call>"
+tools_parallel = "<tool_call>\n{\"name\": \"get_current_weather\", \"arguments\": {\"city\": \"Paris\", \"unit\": \"celsius\"}}\n</tool_call>\n<tool_call>\n{\"name\": \"get_current_weather\", \"arguments\": {\"city\": \"Tokyo\", \"unit\": \"celsius\"}}\n</tool_call>"
+reasoning = "<think>17 times 23 is 391.</think>391"
+
+[sampling]
+temperature = 1.0
+top_p = 1.0
+
+[accuracy]
+thinking = false
+max_tokens = 256
+repeats = 1
+longbench_max_chars = 30000
+
+[correctness]
+max_tokens = 64
+concurrency = 16
+
+[cache]
+kv_bytes_per_token = 1024
+page_tokens = 16
+
+[perf]
+official_corpus = "selftest-corpus"
+official_concurrency = 16
+official_output_len = 64
+
+[gates]
+greedy_agreement_min = 0.96
+perf_regression_max = 0.5         # CPU mock timing noise; not a product gate
+
+[stability]
+# The mock build serves a 32,768-token context: long soak requests stay well inside it.
+long_chars = 16000

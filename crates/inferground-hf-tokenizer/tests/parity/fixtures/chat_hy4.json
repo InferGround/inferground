@@ -1,0 +1,3263 @@
+{
+ "family": "hy4",
+ "reference": "SGLang 0.0.0.dev70+g74c6c8eed (74c6c8e), transformers 5.19.0 (the checkpoint's generation_config names 5.24.0)",
+ "auto": {
+  "reasoning_parser": "hunyuan",
+  "tool_call_parser": "hunyuan",
+  "reasoning_config": "ReasoningToggleConfig(toggle_param=None, default_enabled=None, special_case='hunyuan_effort', effort_kwarg=None)"
+ },
+ "tokenizer_sha256": "2e3f3d22065c2be5765ce99ab2410411ae338b32ce809ea20dcdb61d00198e83",
+ "chat_template_sha256": "11b12531403da5726b7e1f6003f479043b05999e6746d39af949cbcdfd715c35",
+ "config": {
+  "architectures": [
+   "HYV4VLForConditionalGeneration"
+  ]
+ },
+ "cases": [
+  {
+   "name": "plain",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "system",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>You are a helpful assistant.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 28,
+   "token_sha256": "5680e3edaba31a5032f77cfba09a54e7f93c2683af3ebb76a897cd4d9f979cf6",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    3681,
+    488,
+    259,
+    12649,
+    30645,
+    13,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "system_empty",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": ""
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "two_systems",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "system",
+      "content": "Second."
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>You are a helpful assistant.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>Second.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 34,
+   "token_sha256": "0260ad7a4a4e7a38563f733a36587542482c583c90ab90e5956247c21388f992",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    3681,
+    488,
+    259,
+    12649,
+    30645,
+    13,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    13251,
+    120001,
+    20115,
+    13,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "developer",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "developer",
+      "content": "Dev note."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>developer<\uff5chy_middle:opensource\uff5c>Dev note.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 29,
+   "token_sha256": "55c93704dbf501c5942e6488432dce04b9fcd1116844d95b04639b1699bfad10",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    48012,
+    120001,
+    12051,
+    7249,
+    13,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "multiturn",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Simple sum."
+     },
+     {
+      "role": "user",
+      "content": "\u90a3 3+3 \u5462\uff1f"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>Be brief.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>What is 2+2?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>4<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>\u90a3 3+3 \u5462\uff1f<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 51,
+   "token_sha256": "065f7e30c0396886b558e6bde8315b02eb887b260bba35367874837335a65694",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    6043,
+    13045,
+    13,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    3462,
+    341,
+    220,
+    17,
+    10,
+    17,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030,
+    19,
+    120025,
+    120000,
+    3717,
+    120001,
+    1621,
+    220,
+    18,
+    10,
+    18,
+    220,
+    4522,
+    1530,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "multiturn_no_think",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Simple sum."
+     },
+     {
+      "role": "user",
+      "content": "\u90a3 3+3 \u5462\uff1f"
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "no_think"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>Be brief.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>What is 2+2?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>4<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>\u90a3 3+3 \u5462\uff1f<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 54,
+   "token_sha256": "aa89b8171ffc0633e0fe51012d23b96662ac38369b7502b1a438c1945fc27bb8",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    6043,
+    13045,
+    13,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    3202,
+    32980,
+    1121,
+    120025,
+    120000,
+    3717,
+    120001,
+    3462,
+    341,
+    220,
+    17,
+    10,
+    17,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030,
+    19,
+    120025,
+    120000,
+    3717,
+    120001,
+    1621,
+    220,
+    18,
+    10,
+    18,
+    220,
+    4522,
+    1530,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030
+   ],
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "multiturn_preserved",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Simple sum."
+     },
+     {
+      "role": "user",
+      "content": "\u90a3 3+3 \u5462\uff1f"
+     }
+    ],
+    "chat_template_kwargs": {
+     "preserved_thinking": true
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c>Be brief.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>What is 2+2?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Simple sum.</think:opensource>4<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>\u90a3 3+3 \u5462\uff1f<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 54,
+   "token_sha256": "921ea45156269a82c80a2b92940b01521dbb866d36db3a967ee73a1cbade519f",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    6043,
+    13045,
+    13,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    3462,
+    341,
+    220,
+    17,
+    10,
+    17,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    28180,
+    3293,
+    13,
+    120030,
+    19,
+    120025,
+    120000,
+    3717,
+    120001,
+    1621,
+    220,
+    18,
+    10,
+    18,
+    220,
+    4522,
+    1530,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "no_think",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "no_think"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 25,
+   "token_sha256": "384d06200d7f73121302e88d749a66c8732173a3f400bc498c9597c984f28b17",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    3202,
+    32980,
+    1121,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030
+   ],
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "high_kwarg",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "high"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "effort_high",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "effort_low",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "low"
+   },
+   "error": "ValueError: reasoning_effort error : low, should be no_think/high"
+  },
+  {
+   "name": "effort_none",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "none"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 25,
+   "token_sha256": "384d06200d7f73121302e88d749a66c8732173a3f400bc498c9597c984f28b17",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    3202,
+    32980,
+    1121,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030
+   ],
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "kwarg_effort_bad",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "medium"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tools",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "query"
+        ]
+       },
+       "strict": true
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"search\", \"description\": \"Search the web.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"integer\"}}, \"required\": [\"query\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 271,
+   "token_sha256": "30dca9b057d028908b126ee35a62d9480dedd3bb899bc48d405d215ca0f24754",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "images": []
+  },
+  {
+   "name": "tools_system",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource>\n\nYou are a helpful assistant.<\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 225,
+   "token_sha256": "56d9b05cab9755be9fff02c3603ebeb16e83cbd115bda5f2352c2512920d74d9",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tools_system_empty",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": ""
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 218,
+   "token_sha256": "1ce25483d9b3eba31a245b72e3c2a11a3d22b68b335880df18db962eafe9da1a",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tools_no_think",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "no_think"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 221,
+   "token_sha256": "a8354d6a31e3ffa6edcd3d5c463ddf73577abaff21f077d69608dce3372e96c9",
+   "token_ids": null,
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tools_defer",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "query"
+        ]
+       },
+       "strict": true,
+       "defer_loading": true
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 218,
+   "token_sha256": "1ce25483d9b3eba31a245b72e3c2a11a3d22b68b335880df18db962eafe9da1a",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "images": []
+  },
+  {
+   "name": "tool_choice_none",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_history",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c2",
+      "content": "2026-11-28"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "{\"temp\": 12}"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>{\"temp\": 12}</tool_response:opensource><tool_response:opensource>2026-11-28</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 306,
+   "token_sha256": "29acbefe854a5abc32127433616401c08451cc6fa995dfa7ba6925a41cc23a74",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_history_not_preserved",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c2",
+      "content": "2026-11-28"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "{\"temp\": 12}"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "preserved_thinking": false
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>{\"temp\": 12}</tool_response:opensource><tool_response:opensource>2026-11-28</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 306,
+   "token_sha256": "29acbefe854a5abc32127433616401c08451cc6fa995dfa7ba6925a41cc23a74",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_history_no_tools",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c2",
+      "content": "2026-11-28"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "{\"temp\": 12}"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>{\"temp\": 12}</tool_response:opensource><tool_response:opensource>2026-11-28</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 83,
+   "token_sha256": "2a210e6299227d283638caaf48f8ca6bc8d8a62b559dd315dabf2c06b133dca8",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_history_then_answer",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c2",
+      "content": "2026-11-28"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "{\"temp\": 12}"
+     },
+     {
+      "role": "assistant",
+      "content": "Sunny, 12C."
+     },
+     {
+      "role": "user",
+      "content": "Thanks"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>{\"temp\": 12}</tool_response:opensource><tool_response:opensource>2026-11-28</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>Sunny, 12C.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Thanks<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 325,
+   "token_sha256": "92b5d8459cd18e29a4850a9270ca67f23ec7fd6b1e1741105faf4703d6044f62",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_unicode_args",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "c9",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"\u4e0a\u6d77\", \"unit\": \"c\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c9",
+      "content": "\u6674"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>x<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>\u4e0a\u6d77</arg_value:opensource><arg_key:opensource>unit</arg_key:opensource><arg_value:opensource>c</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>3</arg_value:opensource></tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>\u6674</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 257,
+   "token_sha256": "1745480f61b62854ce4a240adf4f317fad10ebb4e5625f557c6f446b36467fd4",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_nested_args",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     },
+     {
+      "role": "assistant",
+      "content": "ok",
+      "tool_calls": [
+       {
+        "id": "c3",
+        "type": "function",
+        "function": {
+         "name": "search",
+         "arguments": "{\"query\": \"a \\\"b\\\"\", \"top_k\": 5, \"filters\": {\"lang\": [\"en\", \"zh\"]}, \"flag\": true, \"none\": null}"
+        }
+       }
+      ]
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "query"
+        ]
+       },
+       "strict": true
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"search\", \"description\": \"Search the web.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"integer\"}}, \"required\": [\"query\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>x<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>ok<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 194,
+   "token_sha256": "2edde222c14d62a4f5ae38e253027412a3120b4af03a2edad5229a236882c226",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "images": []
+  },
+  {
+   "name": "parts_text",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Part one."
+       },
+       {
+        "type": "text",
+        "text": "Part two."
+       }
+      ]
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Part one.Part two.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 27,
+   "token_sha256": "c47c8a6f24576809f9919036bd835591fa0b7ce18bcdea24521ae5da6a509dde",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    9362,
+    936,
+    6184,
+    545,
+    1404,
+    13,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "image_one",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       },
+       {
+        "type": "text",
+        "text": "What color?"
+       }
+      ]
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c>What color?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 27,
+   "token_sha256": "290e6e9b2a0e556fc461cf3403f6e1ca7489c838948895d5675d0d913ed92332",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    120118,
+    120120,
+    120119,
+    3462,
+    4031,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+   ]
+  },
+  {
+   "name": "image_after_text",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Compare:"
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJ0lEQVR4nGNkYPjPQG3ARHUTRw0dNXTU0FFDRw0dNXTU0FFDB6WhAE3pATdOVc9aAAAAAElFTkSuQmCC"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Compare:<\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 29,
+   "token_sha256": "db919d39a5f6e27b63266e08b37a6db0d2ef8ccead4a84807f277a1a02298c58",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    37660,
+    25,
+    120118,
+    120120,
+    120119,
+    120118,
+    120120,
+    120119,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg==",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJ0lEQVR4nGNkYPjPQG3ARHUTRw0dNXTU0FFDRw0dNXTU0FFDB6WhAE3pATdOVc9aAAAAAElFTkSuQmCC"
+   ]
+  },
+  {
+   "name": "image_two_turns",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       },
+       {
+        "type": "text",
+        "text": "A?"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": "Red."
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJ0lEQVR4nGNkYPjPQG3ARHUTRw0dNXTU0FFDRw0dNXTU0FFDB6WhAE3pATdOVc9aAAAAAElFTkSuQmCC"
+        }
+       },
+       {
+        "type": "text",
+        "text": "B?"
+       }
+      ]
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c>A?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>Red.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c>B?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 44,
+   "token_sha256": "22abdb78794bcf8d0356badb5b952d826838d9a9a7be0d14a518dae7cbe87e54",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    120118,
+    120120,
+    120119,
+    32,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030,
+    9560,
+    13,
+    120025,
+    120000,
+    3717,
+    120001,
+    120118,
+    120120,
+    120119,
+    33,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg==",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJ0lEQVR4nGNkYPjPQG3ARHUTRw0dNXTU0FFDRw0dNXTU0FFDB6WhAE3pATdOVc9aAAAAAElFTkSuQmCC"
+   ]
+  },
+  {
+   "name": "image_in_system",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "system",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 25,
+   "token_sha256": "d194935bbec6dd3ff76fd02a2c3de4fe9a8a039c1e4c1d4582e23b1844d6b1d5",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120118,
+    120120,
+    120119,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+   ]
+  },
+  {
+   "name": "continue_final",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello"
+     }
+    ],
+    "continue_final_message": true,
+    "add_generation_prompt": false
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Hello",
+   "token_count": 23,
+   "token_sha256": "47595c0ac30daff31b3e230a2b1f157fe49ad55ea3a955fc24cdfc09d72767d8",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    12433
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "last_assistant_closed",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hello<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 27,
+   "token_sha256": "c854ec3456a72ff0d72b3d464ff5b2febea3ebf19d1dfe94d2d7533764b5cade",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    3717,
+    120001,
+    12433,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "no_generation_prompt",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "add_generation_prompt": false
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "raw_last_assistant",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Par"
+     }
+    ],
+    "add_generation_prompt": false,
+    "chat_template_kwargs": {
+     "raw_last_assistant": true
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Par<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 27,
+   "token_sha256": "1b72dbbc71310c20cdd37e0de643501539c5021eb8f209e43a7ad2306996a0af",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    3717,
+    120001,
+    4349,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "add_vision_id",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       },
+       {
+        "type": "text",
+        "text": "?"
+       }
+      ]
+     }
+    ],
+    "chat_template_kwargs": {
+     "add_vision_id": true
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Picture 1: <\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c>?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 30,
+   "token_sha256": "db86c87e76f757e431d795213d61c0117ad928d694f8972e47dc330654a1f52c",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    54870,
+    220,
+    16,
+    25,
+    220,
+    120118,
+    120120,
+    120119,
+    30,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+   ]
+  },
+  {
+   "name": "unknown_role",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "observer",
+      "content": "note"
+     }
+    ]
+   },
+   "error": "ValidationError: 2 validation errors for ChatCompletionRequest\nmessages.1.function-after[validate_assistant_tool_call_names(), ChatCompletionMessageGenericParam].role\n  Value error, 'role' must be one of 'system', 'assistant', 'tool', 'function', 'developer', 'latest_reminder', 'root' (case-insensitive). [type=value"
+  },
+  {
+   "name": "reasoning_field",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "q"
+     },
+     {
+      "role": "assistant",
+      "content": "a",
+      "reasoning": "r1",
+      "reasoning_content": "r2"
+     },
+     {
+      "role": "user",
+      "content": "q2"
+     },
+     {
+      "role": "assistant",
+      "content": "a2",
+      "reasoning_content": "r3"
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>q<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>a<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>q2<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>a2<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 42,
+   "token_sha256": "7986ecb61b8ff591ceb5390291d8453edd44a10d9d69c12e44ed3ec91570b946",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    80,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030,
+    64,
+    120025,
+    120000,
+    3717,
+    120001,
+    80,
+    17,
+    120025,
+    120000,
+    3717,
+    120001,
+    64,
+    17,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "special_text",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Say <think:opensource> and </tool_calls:opensource> literally."
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Say <think:opensource> and </tool_calls:opensource> literally.<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 29,
+   "token_sha256": "1e53be717bf6269180b6836b098c15266c01dd786ed3289ce994d48d3591d3e7",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    64632,
+    220,
+    120029,
+    303,
+    220,
+    120036,
+    24854,
+    13,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_results_without_ids",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "content": "second"
+     },
+     {
+      "role": "tool",
+      "content": "first"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>second</tool_response:opensource><tool_response:opensource>first</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 296,
+   "token_sha256": "a77e09162a46acf65d08bd22436af5ebdff729851cc8701076f98579e65aed0a",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_results_duplicate_ids",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "a"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "b"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>a</tool_response:opensource><tool_response:opensource>b</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 296,
+   "token_sha256": "b6911322d67f1b224542f6518bcba3405fd685856e6d1ef2d45bb927f4f7f527",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_result_parts",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and the date?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Need two tools.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 2}"
+        }
+       },
+       {
+        "id": "c2",
+        "type": "function",
+        "function": {
+         "name": "get_current_date",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       },
+       {
+        "type": "text",
+        "text": "y"
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c2",
+      "content": "z"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_current_date",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n{\"name\": \"get_current_date\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Weather in Paris and the date?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>Need two tools.</think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Paris</arg_value:opensource><arg_key:opensource>days</arg_key:opensource><arg_value:opensource>2</arg_value:opensource></tool_call:opensource><tool_call:opensource>get_current_date</tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>x y</tool_response:opensource><tool_response:opensource>z</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 297,
+   "token_sha256": "80271f77e04355a882b4402cdc0ccca1a612e0cbd3a1a23fd82bbd0e0454c4fb",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "tool_choice_named",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search the web.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "query"
+        ]
+       },
+       "strict": true
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"search\", \"description\": \"Search the web.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"integer\"}}, \"required\": [\"query\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 189,
+   "token_sha256": "522813710f17a187ed69d3b680e346ebc1984474c204cb0c0b4d2624af8c6464",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "images": []
+  },
+  {
+   "name": "tool_choice_required",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "tool_choice": "required"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 218,
+   "token_sha256": "1ce25483d9b3eba31a245b72e3c2a11a3d22b68b335880df18db962eafe9da1a",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "structural_tag",
+   "images": []
+  },
+  {
+   "name": "effort_xhigh",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "xhigh"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "effort_max",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "max"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "effort_minimal",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "minimal"
+   },
+   "error": "ValueError: reasoning_effort error : low, should be no_think/high"
+  },
+  {
+   "name": "effort_medium",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "medium"
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 22,
+   "token_sha256": "f5fe6db8dcadda02e1c84b168098fcd5eb200844615473731ed9e8af8b360c18",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    19369,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029
+   ],
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "effort_both",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "none",
+    "chat_template_kwargs": {
+     "reasoning_effort": "high"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>Hi<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 25,
+   "token_sha256": "384d06200d7f73121302e88d749a66c8732173a3f400bc498c9597c984f28b17",
+   "token_ids": [
+    120000,
+    13251,
+    120001,
+    120039,
+    59785,
+    287,
+    62,
+    4138,
+    506,
+    25,
+    3202,
+    32980,
+    1121,
+    120025,
+    120000,
+    3717,
+    120001,
+    10648,
+    120025,
+    120000,
+    611,
+    10372,
+    120001,
+    120029,
+    120030
+   ],
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  },
+  {
+   "name": "image_with_tools",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+        }
+       },
+       {
+        "type": "text",
+        "text": "Weather here?"
+       }
+      ]
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:high<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c><\uff5chy_image\u2581start:opensource\uff5c><\uff5chy_image\u2581pad:opensource\uff5c><\uff5chy_image\u2581end:opensource\uff5c>Weather here?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource>",
+   "token_count": 223,
+   "token_sha256": "c0e9f9591e6328021545f2b76ea6cdd88730ec010289bc8ac20781df08c7f096",
+   "token_ids": null,
+   "force_reasoning": true,
+   "reasoning_effort": "high",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAAJUlEQVR4nGP8z0B9wEQDM0cNHTV01NBRQ0cNHTV01NBRQwehoQBP5wE3s4x89AAAAABJRU5ErkJggg=="
+   ]
+  },
+  {
+   "name": "tool_args_string",
+   "request": {
+    "model": "hy4",
+    "messages": [
+     {
+      "role": "user",
+      "content": "x"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "c4",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Rome\"}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c4",
+      "content": "ok"
+     },
+     {
+      "role": "user",
+      "content": "and?"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather of a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "\u57ce\u5e02\u540d"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ],
+    "chat_template_kwargs": {
+     "reasoning_effort": "no_think"
+    }
+   },
+   "prompt": "<\uff5chy_start:opensource\uff5c>system<\uff5chy_middle:opensource\uff5c># Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Get the weather of a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\", \"description\": \"\u57ce\u5e02\u540d\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}}, \"required\": [\"city\"]}}\n</tools>\n\nFor function call returns, you should first print <tool_calls:opensource>\nFor each function call, you should return object like:\n<tool_call:opensource>{function-name}<arg_key:opensource>{arg-key-1}</arg_key:opensource><arg_value:opensource>{arg-value-1}</arg_value:opensource><arg_key:opensource>{arg-key-2}</arg_key:opensource><arg_value:opensource>{arg-value-2}</arg_value:opensource>...</tool_call:opensource>\nAt the end of function call returns, you should print </tool_calls:opensource><\uff5creasoning_mode:opensource\uff5c>reasoning_effort:no_think<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>x<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource><tool_calls:opensource><tool_call:opensource>get_weather<arg_key:opensource>city</arg_key:opensource><arg_value:opensource>Rome</arg_value:opensource></tool_call:opensource></tool_calls:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>tool<\uff5chy_middle:opensource\uff5c><tool_response:opensource>ok</tool_response:opensource><\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>user<\uff5chy_middle:opensource\uff5c>and?<\uff5chy_end:opensource\uff5c><\uff5chy_start:opensource\uff5c>assistant<\uff5chy_middle:opensource\uff5c><think:opensource></think:opensource>",
+   "token_count": 255,
+   "token_sha256": "1924cd7973cd1fe783a08fdf912bddb2201a5fccc38739ac8c487c9f02cc0e68",
+   "token_ids": null,
+   "force_reasoning": false,
+   "reasoning_effort": "no_think",
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null,
+   "images": []
+  }
+ ]
+}

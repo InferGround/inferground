@@ -1,0 +1,18 @@
+[
+ {"symbol": "r5_norm_512_0_1", "width": 512, "pdl": false, "compact": true, "sha256": "91e829950e9abc6754b47e8df091024cb9d93d8e1f9b7cbc092cdc5dda1fb978"},
+ {"symbol": "r5_norm_512_0_0", "width": 512, "pdl": false, "compact": false, "sha256": "09b6fca7fc172ee0023d7236b933c866dccb414adc98d8ea9722f890fa78576e"},
+ {"symbol": "r5_norm_512_1_1", "width": 512, "pdl": true, "compact": true, "sha256": "d465c45d7bf315b57756a2c4b5fab5f7c6d04a7b9714030138d07e2a72a95b22"},
+ {"symbol": "r5_norm_512_1_0", "width": 512, "pdl": true, "compact": false, "sha256": "40270c8a294972f61304a8109d8b75423032ab97a2fa3064be3434f7cb65d34c"},
+ {"symbol": "r5_norm_2048_0_1", "width": 2048, "pdl": false, "compact": true, "sha256": "5b730ef85b0b312a41b1ae9d30407bf26cd91d2cc069b3edf1caed786f54b2cb"},
+ {"symbol": "r5_norm_2048_0_0", "width": 2048, "pdl": false, "compact": false, "sha256": "31cefe5fd7f9cf1d508bff9e3d34fbd80e253c3dd77c4e93ba8fee15d16986ce"},
+ {"symbol": "r5_norm_2048_1_1", "width": 2048, "pdl": true, "compact": true, "sha256": "229dd4861ea2b633897beceec647c25e62835d848eabcf9643fa6dc4719f4bd6"},
+ {"symbol": "r5_norm_2048_1_0", "width": 2048, "pdl": true, "compact": false, "sha256": "d3530f13c572f88d7464a43815f1d363c373118a40528c3cc3de33f15c437525"},
+ {"symbol": "r5_norm_6144_0_1", "width": 6144, "pdl": false, "compact": true, "sha256": "8fea66bdbc30ee4f8404e633ae74a8ff4651438ca348a587b80b0114840283d6"},
+ {"symbol": "r5_addnorm_6144_0_1", "width": 6144, "pdl": false, "compact": true, "sha256": "be10a2631a6d9e627d48e368721b148d55ba8adc861a0537817402653a0ceced"},
+ {"symbol": "r5_norm_6144_0_0", "width": 6144, "pdl": false, "compact": false, "sha256": "f03c6bea45136800659566069e580d63406241ce4fc54cc207d2e191bbd656b4"},
+ {"symbol": "r5_addnorm_6144_0_0", "width": 6144, "pdl": false, "compact": false, "sha256": "3d3e13eaf262c64ff74c03cfbefc704581fb3a316ef64cc90043512b4f470cb0"},
+ {"symbol": "r5_norm_6144_1_1", "width": 6144, "pdl": true, "compact": true, "sha256": "82ec6c9e39c7ecdf5dc84bdcc26b17467baee5095bdeed92b94a1f28478ecde6"},
+ {"symbol": "r5_addnorm_6144_1_1", "width": 6144, "pdl": true, "compact": true, "sha256": "fc0c24feeaa73c5f4731627080114123d0f08d266005d11e56bd8f08e1681852"},
+ {"symbol": "r5_norm_6144_1_0", "width": 6144, "pdl": true, "compact": false, "sha256": "9e475d846094fc90c510380ec0ecdc89e3784ac88c3063cdd159c564857a3d36"},
+ {"symbol": "r5_addnorm_6144_1_0", "width": 6144, "pdl": true, "compact": false, "sha256": "cc8e416b60745437ca7e5e998acdf6200dbe7fd19b42f08d02c659c730afbca6"}
+]

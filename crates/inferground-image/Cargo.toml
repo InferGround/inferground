@@ -1,0 +1,32 @@
+[package]
+name = "inferground-image"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.80"
+description = "Model-agnostic image preprocessing for the InferGround frontend: decode, Pillow-compatible contain sizing and two-pass bicubic resize."
+repository.workspace = true
+
+[dependencies]
+fast_image_resize = "6.0.0"
+png = "0.18.1"
+serde_json = "1"
+thiserror = "2"
+inferground-image-jpeg = { path = "../inferground-image-jpeg", version = "0.1.0", optional = true }
+inferground-image-webp = { path = "../inferground-image-webp", version = "0.1.0", optional = true }
+
+[features]
+# JPEG through libjpeg-turbo (inferground-image-jpeg; linked when the build has its source).
+# Only the models that take images turn it on, so the others' builds never read its source.
+jpeg = ["dep:inferground-image-jpeg"]
+# WebP through libwebp (inferground-image-webp; linked when the build has its source).
+webp = ["dep:inferground-image-webp"]
+
+
+[[example]]
+name = "jpeg_compare"
+required-features = ["jpeg"]
+
+[[example]]
+name = "webp_compare"
+required-features = ["webp"]

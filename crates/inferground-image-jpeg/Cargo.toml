@@ -1,0 +1,11 @@
+[package]
+name = "inferground-image-jpeg"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.80"
+description = "libjpeg-turbo 3.1.1 (built from its release source, C only) set up as Pillow 11.3.0 decodes JPEG; the optional JPEG decoder of inferground-image."
+repository.workspace = true
+
+[build-dependencies]
+cc = "1"

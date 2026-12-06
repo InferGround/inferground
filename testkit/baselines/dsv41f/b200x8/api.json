@@ -1,0 +1,192 @@
+{
+ "entries": [
+  {
+   "agrees_with": "sglang",
+   "artifact": {
+    "path": "artifacts/deepinfer/api.prompt_lengths.logprobs.json.gz",
+    "sha256": "d883845776cc4e536ebe765470fece11196874df7b460e3ebfc9ffd771135227"
+   },
+   "case": "api.prompt_lengths",
+   "flush": "/flush_cache",
+   "judging_rule": "judged against the reference with the lower own run-to-run MAE of the two (deepinfer 0.0, three bitwise-equal runs; sglang 0.075), a rule fixed before the engine under test was measured on these references; positions: per length, the common token prefix of the engine and every run of both references (on the two references alone at most 66 positions, MAE between their means 0.0799); threshold max(logprob_mae_max, the MAE between the two references' means on the run's positions); fewer than 20 shared positions: the engine's common prefix with the judging reference, threshold logprob_mae_max alone; the position rule is the same for every model, and replaced an earlier one that took the threshold on the two references' common positions and the measured value on the engine's common positions with the judging reference, two different position sets; the deepinfer - sglang gap is spread over flat positions (sharp positions differ by < 0.003), not a constant offset",
+   "logprob_method": "greedy logprobs in two passes through the reference front (front.greedy_logprobs = \"two_pass\"): pass A greedy, pass B at T=1, top_p 1, top_k -1 with golden_token_ids = pass A's tokens, same tokens checked; one greedy pass reports a one-hot distribution",
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 7,
+   "prompt_by_length": {
+    "143": "52fa9f7352b46bfb",
+    "144": "dfdc03c453fda5be",
+    "145": "dfdc03c453fda5be",
+    "146": "dfdc03c453fda5be",
+    "511": "dfdc03c453fda5be",
+    "512": "dfdc03c453fda5be",
+    "8191": "dfdc03c453fda5be"
+   },
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=0 override_experts=False enable_eplb=False",
+    "date": "2026-11-29",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-140656-4668"
+    ],
+    "options": {
+     "api.prompt_lengths_agree_with": "sglang"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "a0a965c2cb82877575a29d7b92d91e442a7a531aa6ca4c7944beb0aee2feb988"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "reference_basis": "mean of 3 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 3,
+   "reference_self_mae": 0.0,
+   "replaced": {
+    "143": {
+     "first_tokens": [
+      " when",
+      ",",
+      " when"
+     ],
+     "prompt": "dfdc03c453fda5be"
+    }
+   },
+   "selection_rule": "per length, the first corpus prompt (corpus order, MANIFEST exclusions dropped) whose 3 cold runs agree on the first token, at most 8 tried",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.prompt_lengths.logprobs.json.gz",
+    "sha256": "c21c728fe3c05da36dbb49ff87f55d1e13ff33d543ce9a04039f1afba2a55636"
+   },
+   "case": "api.prompt_lengths",
+   "flush": "/flush_cache",
+   "mean": 0.0,
+   "metric": "logprobs",
+   "n": 7,
+   "prompt_by_length": {
+    "143": "52fa9f7352b46bfb",
+    "144": "dfdc03c453fda5be",
+    "145": "dfdc03c453fda5be",
+    "146": "dfdc03c453fda5be",
+    "511": "dfdc03c453fda5be",
+    "512": "dfdc03c453fda5be",
+    "8191": "dfdc03c453fda5be"
+   },
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-11-29",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-073903-6113"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "a0a965c2cb82877575a29d7b92d91e442a7a531aa6ca4c7944beb0aee2feb988"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "reference_basis": "mean of 3 cold runs (logprobs_runs) where they agree; this artifact is run 1",
+   "reference_runs": 3,
+   "reference_self_mae": 0.07516497133666095,
+   "replaced": {
+    "143": {
+     "first_tokens": [
+      " when",
+      ",",
+      " when"
+     ],
+     "prompt": "dfdc03c453fda5be"
+    }
+   },
+   "selection_rule": "per length, the first corpus prompt (corpus order, MANIFEST exclusions dropped) whose 3 cold runs agree on the first token, at most 8 tried",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/deepinfer/api.prompt_lengths.logprobs_runs.json.gz",
+    "sha256": "53865ec21250b6a3cb0fd44d9ac3c2c999b6d10d661298d95965f5bb3fd003ab"
+   },
+   "case": "api.prompt_lengths",
+   "logprob_method": "greedy logprobs in two passes through the reference front (front.greedy_logprobs = \"two_pass\"): pass A greedy, pass B at T=1, top_p 1, top_k -1 with golden_token_ids = pass A's tokens, same tokens checked; one greedy pass reports a one-hot distribution",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 7,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=0 override_experts=False enable_eplb=False",
+    "date": "2026-11-29",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-140656-4668"
+    ],
+    "options": {
+     "api.prompt_lengths_agree_with": "sglang"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "a0a965c2cb82877575a29d7b92d91e442a7a531aa6ca4c7944beb0aee2feb988"
+    },
+    "runs": 1,
+    "version": "r9-reference-v1",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "reference_runs": 3,
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/api.prompt_lengths.logprobs_runs.json.gz",
+    "sha256": "eecfe03d43a92aded7d1d6d96cea7fdab8eee69905ec245b0aebdc60eca6df40"
+   },
+   "case": "api.prompt_lengths",
+   "mean": 0.0,
+   "metric": "logprobs_runs",
+   "n": 7,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-11-29",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261129-073903-6113"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "a0a965c2cb82877575a29d7b92d91e442a7a531aa6ca4c7944beb0aee2feb988"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "reference_runs": 3,
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "dsv41f",
+ "schema": 1,
+ "suite": "api"
+}

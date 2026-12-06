@@ -1,0 +1,17 @@
+# The varlen prefill mHC kernels per row bucket (256 / 512 / 1024 rows): DeepGEMM
+# sm100_tf32_hc_prenorm_gemm cubins and TileLang mhc_pre_big_fuse_with_norm modules harvested
+# from the pinned SGLang's own prewarm cache (scripts/dsv4/pro-varlen-mhc-harvest.py), and the
+# row-count mHC bridge (scripts/dsv4/pro-mhc-rows-bridge-build.sh). Host paths are masked and the
+# harvest receipt's hashes follow the published files (RELOCATION.json inside, same rules as
+# models/dsv4/b200x8/dsv4pro-serve/tools/collect-k-assets.py). Pack with
+#   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/varlen-mhc ...
+[[asset]]
+name = "varlen-mhc"
+version = "3199a1c066a3c55e"
+license = "Apache-2.0 AND MIT AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sglang.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/tilelang.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/dsv4/pro-varlen-mhc-harvest.py"
+dest = "dsv4pro/varlen-mhc"
+kind = "kernel"
+toolchain = { sglang = "297e54fd105e974cdf401e5b4d20253a22c16f90", tilelang = "0.1.12", triton = "3.8.0", sgl-deep-gemm = "0.2.3.post2", sgl-flash-mla = "1.0.0", nvcc = "13.0.88", python = "3.12" }

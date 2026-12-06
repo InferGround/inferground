@@ -1,0 +1,21 @@
+[package]
+name = "hy4-vit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Hy4 vision tower (P6): the 649 vit.* tensors in device layout, the host position interpolation and the BF16 forward over cuBLASLt, trtllm-gen and FlashInfer kernels (libhy4_vit.so, opened at run time)."
+
+# No build script and no CUDA library at link time: the device library (built on the host by
+# hy4-serve/tools/build-vit.py) is opened with dlopen only after the hidden-GPU guard, so a CPU-only process never maps the
+# driver.
+repository.workspace = true
+[dependencies]
+hy4-image = { path = "../hy4-image" }
+anyhow = "1"
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"
+
+[[bin]]
+name = "hy4-vit-arm"
+path = "src/bin/hy4_vit_arm.rs"

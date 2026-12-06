@@ -1,0 +1,27 @@
+# Files allowed to hold non-English text (scripts/check-code-english.sh --all).
+#
+# The public repository is English only. The exceptions are test data that must
+# keep the characters it tests, third-party files kept as their authors wrote
+# them, and the project introduction (a README block between
+# <!-- non-english:begin --> and <!-- non-english:end -->, which needs no entry).
+# Files that are not UTF-8 text (binary fixtures) are skipped by the check.
+#
+# Each entry: path (a glob on the path relative to the tree root; "**/" is any
+# number of directories) and reason. An entry that matches no non-English file
+# is reported, so stale entries show up.
+
+[[exempt]]
+path = "**/tests/**/fixtures/**"
+reason = "test fixtures: inputs and the outputs reference implementations produce for them (tokenizer, chat template and grammar parity), which must keep the characters under test"
+
+[[exempt]]
+path = "**/vendor/**"
+reason = "vendored third-party files, kept as upstream wrote them"
+
+[[exempt]]
+path = "crates/*/tests/parity/gen_tokenize.py"
+reason = "generator of the tokenizer parity fixtures: its test inputs include Japanese and Korean text"
+
+[[exempt]]
+path = "README.zh-CN.md"
+reason = "the Simplified Chinese edition of the README, linked from README.md"

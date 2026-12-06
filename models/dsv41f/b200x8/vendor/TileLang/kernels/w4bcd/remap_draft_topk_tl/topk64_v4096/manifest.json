@@ -1,0 +1,219 @@
+{
+ "entry": "remap_draft_topk_tl",
+ "module": "sampler.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.sampler",
+ "variant": "topk64_v4096",
+ "factory_args": {
+  "force_topk": 64,
+  "vocab_size": 4096
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [
+  {
+   "symbol": "deepinfer (package root)",
+   "injected_value": "SimpleNamespace(is_npu=False)",
+   "source": "pkg/deepinfer/__init__.py (export-only stand-in)",
+   "reason": "upstream deepinfer/__init__.py imports the whole engine; only cache_common.py reads deepinfer.PLATFORM, and only PLATFORM.is_npu (once, to build SUPPORTED_KV_CACHE_FORMATS).",
+   "codegen_impact": "none on device code; selecting is_npu=False only keeps FP8_FLOAT32_SF_INDEX_KV_FORMAT in the supported list, which is a Python-side list the factories never read."
+  },
+  {
+   "symbol": "tile_kernels (wheel)",
+   "injected_value": "get_num_sms()->148; quant/torch.cast stubs",
+   "source": "pkg/tile_kernels/{__init__,quant,torch}.py",
+   "reason": "the upstream tile_kernels wheel is not installed in the export venv; cache_common.py imports it at module scope for ref helpers only.",
+   "codegen_impact": "none: none of the stubbed symbols is called while building a prim_func (get_num_sms is W4a's candidate_block_max_tl only)."
+  },
+  {
+   "symbol": "package layout",
+   "injected_value": "upstream cuda/*.py copied verbatim under deepinfer/model_executor/layers/tilelang_ops/{common,cache_common}.py",
+   "source": "DeepInfer@774ce244 deepinfer/model_executor/layers/tilelang_ops/",
+   "reason": "the modules use package-relative imports (from ..common, from .quant, from ..cache_common); mirroring the real package path lets them be imported unmodified instead of rewriting imports.",
+   "codegen_impact": "zero source edits: files are byte-identical to upstream."
+  }
+ ],
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "tilelang": "0.1.15",
+ "compile_path": "tilelang.compile(get_tir(...)) fallback",
+ "compile_path_error": "tilelang/backend/module.py\", line 320, in create_backend_context\n    normalized_target = determine_target(target, return_object=True)\n                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<tilelang-0.1.15-site-packages>/tilelang/backend/target.py\", line 130, in determine_target\n    return_var = current_target if current_target is not None else auto_detect_target()\n                                                                   ^^^^^^^^^^^^^^^^^^^^\n  File \"<tilelang-0.1.15-site-packages>/tilelang/backend/target.py\", line 78, in auto_detect_target\n    raise ValueError(f\"No registered target detector found an available target.{details}\")\nValueError: No registered target detector found an available target.\n",
+ "pass_configs": {
+  "tl.disable_warp_specialized": true,
+  "tl.disable_tma_lower": true,
+  "tl.disable_data_race_check": true
+ },
+ "out_idx": "None",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_remap_draft_topk_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_remap_draft_topk_kernel",
+   "launch_bounds": "256, 1",
+   "params_cu_order": [
+    {
+     "name": "aligned_logprobs",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "float* aligned_logprobs"
+    },
+    {
+     "name": "draft_local_ids",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* draft_local_ids"
+    },
+    {
+     "name": "draft_token_ids_pool",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* draft_token_ids_pool"
+    },
+    {
+     "name": "draft_topk_index",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* draft_topk_index"
+    },
+    {
+     "name": "draft_topk_logprobs",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "const float* draft_topk_logprobs"
+    },
+    {
+     "name": "identity_rows",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* identity_rows"
+    },
+    {
+     "name": "read_rows",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* read_rows"
+    },
+    {
+     "name": "target_topk_index",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* target_topk_index"
+    },
+    {
+     "name": "aligned_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int aligned_stride"
+    },
+    {
+     "name": "pool_rows",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int pool_rows"
+    },
+    {
+     "name": "target_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int target_stride"
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q"
+    }
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid": [
+    "total_q",
+    "1",
+    "1"
+   ],
+   "grid_source": "host.c TVM launch stack, blockIdx-pinned",
+   "grid_confidence": "high",
+   "grid_confidence_rule": "blockIdx-pinned: block.x == __launch_bounds__[0]==256 at host-stack slot 1; grid = slots before it; block.y/z + smem after",
+   "n_grid_dims": 1,
+   "host_c_authoritative": {
+    "raw_launch_stack": [
+     "aligned_logprobs",
+     "draft_local_ids",
+     "draft_token_ids_pool",
+     "draft_topk_index",
+     "draft_topk_logprobs",
+     "identity_rows",
+     "read_rows",
+     "target_topk_index",
+     "aligned_stride",
+     "pool_rows",
+     "target_stride",
+     "total_q",
+     "total_q",
+     "256",
+     "1",
+     "1",
+     "103424",
+     "0"
+    ],
+    "num_args": 17,
+    "pre_block_slice": [
+     "total_q",
+     "256"
+    ],
+    "grid": [
+     "total_q"
+    ],
+    "block": [
+     "256",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "note": "reverse-solved from host.c; use this if grid_confidence != high"
+   },
+   "dyn_smem": "0",
+   "pdl": true,
+   "pdl_trigger": false,
+   "block_idx_used": [
+    "x"
+   ],
+   "host_launch_raw": [
+    "aligned_logprobs",
+    "draft_local_ids",
+    "draft_token_ids_pool",
+    "draft_topk_index",
+    "draft_topk_logprobs",
+    "identity_rows",
+    "read_rows",
+    "target_topk_index",
+    "aligned_stride",
+    "pool_rows",
+    "target_stride",
+    "total_q",
+    "total_q",
+    "256",
+    "1",
+    "1",
+    "103424",
+    "0"
+   ]
+  }
+ ],
+ "dynamic_symbols": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 3886,
+  "cu_lines": 91,
+  "sha256_cu": "53e620cb288101bd617aaedb37d55705ed12f6fc3d9bbb919a9d39fdd55564f7",
+  "sha256_host": "c59c8d66fe3849b0f96bdcb864e4806f039601a116fe9fa7f4b0169761d59938"
+ }
+}

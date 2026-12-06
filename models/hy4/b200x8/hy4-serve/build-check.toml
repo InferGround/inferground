@@ -1,0 +1,42 @@
+# What the official Hy4 build compiles in (checked by `inferground info --check`; a
+# release-profile `serve` refuses to start when the binary differs). Only values every
+# official build satisfies.
+[caps]
+cuda_arch = "100"
+# The frontend decodes JPEG images (libjpeg-turbo 3.1.1 built from the kernels.toml source;
+# reported by crates/inferground, not by the model crates).
+image_jpeg = "true"
+# The frontend decodes WebP images (libwebp 1.5.0 built from the kernels.toml source).
+image_webp = "true"
+
+# The binary itself (scripts/build/check-binary.py): the CUDA runtime it links, and the
+# DT_RPATH that resolves it and the other pinned runtime libraries from the installed
+# inferground-kernels/runtime layout (the `# lib:` directories of kernels.toml), so a
+# serving host needs no CUDA toolkit. Everything ldd resolves outside the system
+# libraries lies under inferground-kernels.
+[binary]
+needed = ["libcudart.so.13"]
+rpath = [
+    "$ORIGIN/inferground-kernels/runtime/nccl/nvidia/nccl/lib",
+    "$ORIGIN/inferground-kernels/runtime/torch/torch/lib",
+    "$ORIGIN/inferground-kernels/runtime/tvm-ffi/tvm_ffi/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvshmem/nvidia/nvshmem/lib",
+    "$ORIGIN/inferground-kernels/runtime/cuda/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cublas/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cudnn/nvidia/cudnn/lib",
+    "$ORIGIN/inferground-kernels/runtime/cufft/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cufile/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/curand/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cusparse/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cusparselt/nvidia/cusparselt/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvrtc/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/cupti/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvjitlink/nvidia/cu13/lib",
+]
+resolve_under = "inferground-kernels"
+
+# libcapacity_absorb.so keeps the DT_RUNPATH $ORIGIN it was built with (NEEDED libcudart.so.13,
+# libtorch.so).
+[[binary.runpath_ok]]
+glob = "hy4/projection/libcapacity_absorb.so"
+reason = "the workers get LD_LIBRARY_PATH set to the layout's library directories only (hy4-engine serve_launch.rs worker_env); the caller's value is not inherited"

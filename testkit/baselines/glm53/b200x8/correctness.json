@@ -1,0 +1,656 @@
+{
+ "entries": [
+  {
+   "argmax_hit": "32/32",
+   "artifact": {
+    "path": "artifacts/sglang/correctness.cache_equiv.device_logprobs.mae_hit.json.gz",
+    "sha256": "a7c1f616cccf6b7b4088dd93c1539221c1a2ef2dff9db0fd1992368578da31ba"
+   },
+   "case": "correctness.cache_equiv.device_logprobs",
+   "flat": {
+    "argmax_hit": "6/8",
+    "argmax_self": "8/8",
+    "hit_tail_tokens": {
+     "distinct": 7,
+     "max": 60,
+     "min": 4,
+     "p50": 33
+    },
+    "hits": "8/8",
+    "mae_hit": 0.09289,
+    "mae_hit_page_aligned": null,
+    "mae_p05_hit": 0.09411,
+    "mae_p05_self": 0.0,
+    "mae_self": 0.0,
+    "top1_hit": 0.12559,
+    "top1_self": 0.0
+   },
+   "mae_p05_hit": 0.00591,
+   "mean": 0.68296,
+   "metric": "mae_hit",
+   "n": 32,
+   "prompts_sha": "22440266d81453a5",
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --enable-cache-report --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-12-03",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "context": 1048576,
+      "deepgemm_kernels": 0,
+      "job": "20261203-141241-9408",
+      "kernels": [],
+      "new_files": 49,
+      "new_files_by_cache": {
+       "flashinfer": 1,
+       "triton": 48
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-long-context",
+      "testkit_rc": 1
+     },
+     {
+      "context": 10240,
+      "deepgemm_kernels": 1,
+      "job": "20261203-142121-9221",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 18,
+      "new_files_by_cache": {
+       "deepgemm": 2,
+       "triton": 16
+      },
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-cache",
+      "testkit_rc": 1
+     }
+    ],
+    "job_ids": [
+     "20261203-143100-2881"
+    ],
+    "options": {
+     "correctness.cache_routed_dp": 8
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "51ffbf50bcb83b098070ccb6ff88f172817e7987d8d4eead00ad96d085e8a604"
+    },
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.greedy_raw.greedy_raw_outputs.json.gz",
+    "sha256": "5ad32c339d836c923b9e1d3163e68dfe47c5183f021d5ea52e6ca93a6a99aec6"
+   },
+   "case": "correctness.greedy_raw",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 6
+   },
+   "mean": 0.9642857142857143,
+   "metric": "greedy_raw_outputs",
+   "n": 504,
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-11-18",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-175735-4820",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 3,
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-core"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261118-175856-7392",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-a"
+     },
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-180820-3159",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 314,
+      "nvcc_commands": 1,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-b"
+     }
+    ],
+    "job_ids": [
+     "20261118-215409-0850"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "c8f51a5b330288990ebf54f2105ab87dde15637d514417fbf4c869606dc55620"
+    },
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/correctness.greedy_raw.greedy_raw_outputs.json.gz",
+    "sha256": "5f3ff57feb8bd01a05d8ea10b1463902d3751a043d4943d2fe693a8dbd60ab09"
+   },
+   "case": "correctness.greedy_raw",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 6
+   },
+   "mean": 0.9662698412698413,
+   "metric": "greedy_raw_outputs",
+   "n": 504,
+   "provenance": {
+    "commit": "release",
+    "config": "python -m vllm.entrypoints.openai.api_server --model <weights> --served-model-name glm-5.3 --tensor-parallel-size 1 --data-parallel-size 8 --enable-expert-parallel --all2all-backend flashinfer_nvlink_one_sided --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype fp8_e4m3 --gpu-memory-utilization 0.90 --max-model-len 10240 --max-num-seqs 40 --max-num-batched-tokens 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45 --host 127.0.0.1 --port {port}",
+    "date": "2026-11-28",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-094920-8492"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "8ea51b5e51177bcf6b1f7c60b2db348983cba2786f5d657d2cb74c8b99ee6078"
+    },
+    "runs": 1,
+    "version": "0.33.0",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.logprobs.logprobs.json.gz",
+    "sha256": "6695c2c1283271adc02400c8109179056fa001217cb586308c67148007b4bcda"
+   },
+   "case": "correctness.logprobs",
+   "mean": 0.012254563386005644,
+   "metric": "logprobs",
+   "n": 1680,
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-11-18",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-175735-4820",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 3,
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-core"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261118-175856-7392",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-a"
+     },
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-180820-3159",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 314,
+      "nvcc_commands": 1,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-b"
+     }
+    ],
+    "job_ids": [
+     "20261118-215409-0850"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "c8f51a5b330288990ebf54f2105ab87dde15637d514417fbf4c869606dc55620"
+    },
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/correctness.logprobs.logprobs.json.gz",
+    "sha256": "d8a1a47c9d8a984d42c43b2f7ea3bbdea86de77a6a42f88de2c2ba731c4c0bfb"
+   },
+   "case": "correctness.logprobs",
+   "mean": 0.03298415890005295,
+   "metric": "logprobs",
+   "n": 1291,
+   "provenance": {
+    "commit": "release",
+    "config": "python -m vllm.entrypoints.openai.api_server --model <weights> --served-model-name glm-5.3 --tensor-parallel-size 1 --data-parallel-size 8 --enable-expert-parallel --all2all-backend flashinfer_nvlink_one_sided --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype fp8_e4m3 --gpu-memory-utilization 0.90 --max-model-len 10240 --max-num-seqs 40 --max-num-batched-tokens 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45 --host 127.0.0.1 --port {port}",
+    "date": "2026-11-18",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261118-220232-1045"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "15e7e844e8676308828b4ef6278e5bc63fadfaf4e1cb955273a4fb3e4d2c9300"
+    },
+    "runs": 1,
+    "version": "0.33.0",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "case": "correctness.sampling.not_greedy",
+   "mean": 0.0,
+   "metric": "identical_rate",
+   "n": 64,
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-11-22",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-175735-4820",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 3,
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-core"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261118-175856-7392",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-a"
+     },
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-180820-3159",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 314,
+      "nvcc_commands": 1,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-b"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261119-115017-7492",
+      "kernels": [],
+      "new_files": 392,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-gpqa-65k",
+      "testkit_rc": 0
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261121-103358-7453",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-acc-a",
+      "testkit_rc": 0
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261121-104944-1651",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-acc-lb",
+      "testkit_rc": 0
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261121-174114-7218",
+      "kernels": [],
+      "new_files": 16,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-cache",
+      "testkit_rc": 1
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261121-175050-6882",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-cache",
+      "testkit_rc": 1
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261121-211008-0914",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "prewarm_ok": true,
+      "stage": "prewarm-latency",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261122-114352-7731"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "ede557f3ef78e0057019a1091794b6e9cfc798e54c9472b61a21006e260a7edd"
+    },
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "case": "correctness.sampling.not_greedy",
+   "mean": 0.0,
+   "metric": "identical_rate",
+   "n": 64,
+   "provenance": {
+    "commit": "release",
+    "config": "python -m vllm.entrypoints.openai.api_server --model <weights> --served-model-name glm-5.3 --tensor-parallel-size 1 --data-parallel-size 8 --enable-expert-parallel --all2all-backend flashinfer_nvlink_one_sided --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype fp8_e4m3 --gpu-memory-utilization 0.90 --max-model-len 10240 --max-num-seqs 40 --max-num-batched-tokens 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45 --host 127.0.0.1 --port {port}",
+    "date": "2026-11-22",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-120506-7596"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "f03f46bb902d8d610f870f5b0dac7ecf9eba8a3ca6d686c505396c6db11ec866"
+    },
+    "runs": 1,
+    "version": "0.33.0",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.sampling.self.first_token_hist.json.gz",
+    "sha256": "08ca1e9a43f7fb9f1502959cf78a8a9b10d69e9bd8c0ba708313a0fffea8f6c6"
+   },
+   "case": "correctness.sampling.self",
+   "mean": 0.0,
+   "metric": "first_token_hist",
+   "n": 2000,
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-11-18",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-175735-4820",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 3,
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-core"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261118-175856-7392",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-a"
+     },
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-180820-3159",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 314,
+      "nvcc_commands": 1,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-b"
+     }
+    ],
+    "job_ids": [
+     "20261118-215409-0850"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "c8f51a5b330288990ebf54f2105ab87dde15637d514417fbf4c869606dc55620"
+    },
+    "recorded_from": "the same run's artifacts/sampling.self.json: SGLang fails sampling.self (shared RNG across DP ranks); kept only as the second reference of the sampling.reference KL pair (decided 2026-11-21)",
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "reference_verdict": "FAIL",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/correctness.sampling.self.first_token_hist.json.gz",
+    "sha256": "3da0b0d988b28509e5909b834324b5253c42c0d952c750753e815d2364a46060"
+   },
+   "case": "correctness.sampling.self",
+   "mean": 0.0,
+   "metric": "first_token_hist",
+   "n": 2000,
+   "provenance": {
+    "commit": "release",
+    "config": "python -m vllm.entrypoints.openai.api_server --model <weights> --served-model-name glm-5.3 --tensor-parallel-size 1 --data-parallel-size 8 --enable-expert-parallel --all2all-backend flashinfer_nvlink_one_sided --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype fp8_e4m3 --gpu-memory-utilization 0.90 --max-model-len 10240 --max-num-seqs 40 --max-num-batched-tokens 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45 --host 127.0.0.1 --port {port}",
+    "date": "2026-11-18",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261118-220232-1045"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "15e7e844e8676308828b4ef6278e5bc63fadfaf4e1cb955273a4fb3e4d2c9300"
+    },
+    "runs": 1,
+    "version": "0.33.0",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.self_consistency.greedy_outputs.json.gz",
+    "sha256": "adeb321a8535b6c683521e0f3ae07586ca87b611c91405bab1ce588176ba556b"
+   },
+   "case": "correctness.self_consistency",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 2
+   },
+   "mean": 0.00980392156862745,
+   "metric": "greedy_outputs",
+   "n": 510,
+   "provenance": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
+    "date": "2026-11-18",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "compile guard on, prewarmed private cache",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-175735-4820",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 3,
+      "nvcc_commands": 8,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-core"
+     },
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261118-175856-7392",
+      "kernels": [],
+      "new_files": 0,
+      "nvcc_commands": 0,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-a"
+     },
+     {
+      "deepgemm_kernels": 1,
+      "job": "20261118-180820-3159",
+      "kernels": [
+       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
+      ],
+      "new_files": 314,
+      "nvcc_commands": 1,
+      "official_runtime_untouched": true,
+      "stage": "prewarm-acc-b"
+     }
+    ],
+    "job_ids": [
+     "20261118-215409-0850"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "c8f51a5b330288990ebf54f2105ab87dde15637d514417fbf4c869606dc55620"
+    },
+    "runs": 1,
+    "version": "20a491d1",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/vllm/correctness.self_consistency.greedy_outputs.json.gz",
+    "sha256": "9b829452cb34ea72e65f133a1b5ed46ef1f56c7c0e7c060a5c592addb1a81f47"
+   },
+   "case": "correctness.self_consistency",
+   "excluded": {
+    "list": "data/MANIFEST exclude",
+    "prompts": 2
+   },
+   "mean": 0.0,
+   "metric": "greedy_outputs",
+   "n": 510,
+   "provenance": {
+    "commit": "release",
+    "config": "python -m vllm.entrypoints.openai.api_server --model <weights> --served-model-name glm-5.3 --tensor-parallel-size 1 --data-parallel-size 8 --enable-expert-parallel --all2all-backend flashinfer_nvlink_one_sided --attention-backend FLASHINFER_MLA_SPARSE --kv-cache-dtype fp8_e4m3 --gpu-memory-utilization 0.90 --max-model-len 10240 --max-num-seqs 40 --max-num-batched-tokens 4096 --speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":3}' --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45 --host 127.0.0.1 --port {port}",
+    "date": "2026-11-18",
+    "engine": "vllm",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261118-220232-1045"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "15e7e844e8676308828b4ef6278e5bc63fadfaf4e1cb955273a4fb3e4d2c9300"
+    },
+    "runs": 1,
+    "version": "0.33.0",
+    "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "glm53",
+ "schema": 1,
+ "suite": "correctness"
+}

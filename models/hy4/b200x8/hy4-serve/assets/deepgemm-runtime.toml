@@ -1,0 +1,14 @@
+# Hy4 kernel group deepgemm-runtime as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (922 files).
+[[asset]]
+name = "deepgemm-runtime"
+version = "cd6306cf6589"
+license = "MIT AND Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "LICENSES/DeepJIT.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/pybind11.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/hy4/assemble-kernels.py"
+dest = "hy4/deepgemm-runtime"
+kind = "kernel"
+toolchain = {"sgl-deep-gemm" = "0.2.2"}

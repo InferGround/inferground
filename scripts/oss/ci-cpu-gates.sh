@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# scripts/oss/ci-cpu-gates.sh -- CPU-only release gates (no GPU, no nvcc).
+#
+# Usage:
+#   scripts/oss/ci-cpu-gates.sh [--root DIR] [--only LEG[,LEG...]] [--no-run]
+#                               [--allow-missing]
+#
+# Legs (default: all, in this order):
+#   tools      self-tests of the snapshot exporter, the scan gate, the
+#              third-party fetcher, the build artifact fetcher, the
+#              binary check (scripts/build/check-binary.py), the native
+#              build and the target-owner guard below
+#   buildenv   every variable a build script of a model's binary reads is
+#              declared by its kernels.toml (scripts/build/check-build-env.py;
+#              models without a [build] table are reported as SKIP)
+#   scan       scan gate on the tree (public rules only)
+#   licenses   every Rust dependency license is allowed, and
+#              LICENSES/CARGO-DEPENDENCIES.md matches the lock files; every
+#              release-asset URL in models/*/b200x8/*/kernels.toml follows the
+#              naming rule of scripts/oss/release-assets.py. The table
+#              describes the public snapshot only, so in the internal tree
+#              (where scripts/oss/snapshot.py exists) the leg exports the
+#              committed HEAD without scanning into a temporary directory
+#              .ci-licenses.* at the root and checks the table there;
+#              uncommitted changes are not seen and are reported as a NOTE
+#   english    scripts/check-code-english.sh --strict on the internal tree; on a
+#              public tree (no scripts/oss/snapshot.py) --all: every file English,
+#              with the exceptions of scripts/oss/english-exceptions.toml
+#   isolation  scripts/model-isolation-check.sh --strict
+#   root       IG_NO_CUDA=1 `cargo check`, `cargo clippy`, `cargo test` of the
+#              root workspace's default members (everything but crates/inferground)
+#   mock       the inferground binary with the CPU mock backend (model-mock),
+#              the backend and server tests, `./build.sh --model mock
+#              --profile dev --no-fetch`, and the feature-axis negative cases
+#   glm53, dsv4pro, dsv41f, hy4
+#              per model: check, clippy and test of the inferground binary crate
+#              with `model-<m>,hw-b200x8` (once that feature pulls in the
+#              model's serve crate), `./build.sh --model <m> --profile dev
+#              --no-fetch` (dsv41f with `--fa4 off`: its build has no FA4
+#              default), then the model's sub-workspace
+#
+#   --only cargo     the legs the public CI runs: root, mock and every model
+#                    (check, clippy and test with IG_NO_CUDA=1, and the dev builds);
+#                    the other legs are the maintainers' release gates
+#   --no-run         compile tests without executing them (`--no-run`); used
+#                    on hosts where test binaries must not be run
+#   --allow-missing  report a leg whose inputs do not exist yet (for example
+#                    crates/inferground before oss-core lands) as SKIP instead
+#                    of FAIL; CI on the public repository never passes this
+#
+# A CARGO_TARGET_DIR outside the tree is bound to the first tree that builds in it
+# (target-owner, before the cargo legs): use one target directory per tree.
+#
+# Prints one GATE line per step and CPU_GATES_OK / CPU_GATES_FAIL at the end.
+set -uo pipefail
+
+# Lowest CPU priority unless the caller opts out (CI_NICE=0).
+if [ "${CI_NICE:-1}" = 1 ] && [ -z "${CI_GATES_NICED:-}" ]; then
+  export CI_GATES_NICED=1
+  exec nice -n 19 bash "$0" "$@"
+fi
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ONLY="tools,buildenv,scan,licenses,english,isolation,root,mock,glm53,dsv4pro,dsv41f,hy4"
+NO_RUN=0
+ALLOW_MISSING=0
+MODELS=(glm53 dsv4pro dsv41f hy4)
+HW="hw-b200x8"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) ROOT="$(cd "$2" && pwd)"; shift 2 ;;
+    --only) ONLY="$2"; shift 2 ;;
+    --no-run) NO_RUN=1; shift ;;
+    --allow-missing) ALLOW_MISSING=1; shift ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+# "cargo" names the legs a contributor and the public CI run: the root workspace, the
+# mock binary and every model, with no release tools needed.
+case ",$ONLY," in
+  *",cargo,"*) ONLY="${ONLY//cargo/root,mock,$(IFS=,; echo "${MODELS[*]}")}" ;;
+esac
+
+# CPU only, always: a test that sees a GPU would run its CUDA self-tests on it.
+export IG_NO_CUDA=1
+export CUDA_VISIBLE_DEVICES=""
+echo "== CPU gates: CUDA_VISIBLE_DEVICES=\"\" IG_NO_CUDA=1 (no GPU is used)"
+cd "$ROOT" || exit 2
+fail=0
+
+gate() {
+  local name="$1"; shift
+  echo "== $name: $*"
+  if "$@"; then echo "GATE $name OK"; else echo "GATE $name FAIL"; fail=1; fi
+}
+
+missing() {
+  local name="$1" what="$2"
+  if [ "$ALLOW_MISSING" = 1 ]; then echo "GATE $name SKIP ($what not present)"
+  else echo "GATE $name FAIL ($what not present)"; fail=1; fi
+}
+
+want() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+
+# Bounded parallelism: shared hosts run GPU benchmarks that are sensitive to
+# host CPU load, so builds and test harnesses default to 4 jobs/threads.
+# CI sets CI_JOBS / CI_TEST_THREADS explicitly (raise them on a dedicated runner).
+CI_JOBS="${CI_JOBS:-4}"
+CI_TEST_THREADS="${CI_TEST_THREADS:-4}"
+export CARGO_BUILD_JOBS="$CI_JOBS"
+test_args() {
+  if [ "$NO_RUN" = 1 ]; then echo "--no-run"; else echo "-- --test-threads=$CI_TEST_THREADS"; fi
+}
+
+# One target directory per tree. Dev and test builds carry no path map, so when a
+# CARGO_TARGET_DIR is shared and this tree's sources are older than another tree's build
+# there, cargo reuses that tree's crates as fresh and the gates check the wrong code. A
+# target directory outside the tree belongs to the first tree that builds in it (recorded
+# in its .inferground-target-tree); any other tree is refused, and so is a target that
+# already holds a build with no record. A target under the tree is always that tree's.
+target_owner() {
+  local td="${CARGO_TARGET_DIR:-}" me rec
+  [ -n "$td" ] || return 0
+  case "$td" in /*) ;; *) td="$ROOT/$td" ;; esac
+  me="$(cd "$ROOT" && pwd -P)" || return 1
+  mkdir -p "$td" && td="$(cd "$td" && pwd -P)" || return 1
+  case "$td/" in "$me"/*) return 0 ;; esac
+  rec="$td/.inferground-target-tree"
+  if [ -f "$rec" ]; then
+    [ "$(cat "$rec")" = "$me" ] && return 0
+    echo "CARGO_TARGET_DIR $td was used for $(cat "$rec"), not $me: use one target directory per tree" >&2
+    return 1
+  fi
+  if ls -A "$td" | grep -qvx 'CACHEDIR.TAG'; then
+    echo "CARGO_TARGET_DIR $td holds a build with no record of its tree: use a new target directory for $me" >&2
+    return 1
+  fi
+  printf '%s\n' "$me" > "$rec"
+}
+want_cargo() {
+  local m
+  if want root || want mock; then return 0; fi
+  for m in "${MODELS[@]}"; do want "$m" && return 0; done
+  return 1
+}
+if want_cargo; then
+  gate target-owner target_owner
+  if [ "$fail" != 0 ]; then echo CPU_GATES_FAIL; exit 1; fi
+fi
+
+if want tools; then
+  # snapshot.py and fetch-third-party.py are internal (not in the public tree).
+  [ -f scripts/oss/snapshot.py ] && gate tools-snapshot python3 scripts/oss/snapshot.py self-test
+  gate tools-scan python3 scripts/oss/scan-snapshot.py --self-test
+  [ -f scripts/oss/internal/test-private-rules.py ] && gate tools-private-rules python3 scripts/oss/internal/test-private-rules.py
+  # The isolation gates are internal (not in the public tree).
+  [ -d scripts/oss/isolation ] && gate tools-isolation-shared python3 scripts/oss/isolation/check_shared_untouched.py --selftest
+  [ -d scripts/oss/isolation ] && gate tools-isolation-foreign python3 scripts/oss/isolation/check_foreign_paths.py --selftest
+  [ -d scripts/oss/isolation ] && gate tools-isolation-copied python3 scripts/oss/isolation/copied_check.py --selftest
+  [ -f scripts/oss/fetch-third-party.py ] && gate tools-fetch python3 scripts/oss/fetch-third-party.py self-test
+  gate tools-codelex python3 scripts/oss/codelex.py
+  gate tools-licenses python3 scripts/oss/cargo-licenses.py --self-test
+  gate tools-assets python3 scripts/oss/release-assets.py self-test
+  gate tools-artifacts python3 scripts/oss/scan-artifacts.py --self-test
+  gate tools-fetch-artifacts python3 scripts/build/fetch-artifacts-selftest.py
+  gate tools-check-binary python3 scripts/build/check-binary-selftest.py
+  gate tools-native-build python3 scripts/build/native-build-selftest.py
+  gate tools-build-fa4 python3 scripts/build/build-sh-fa4-selftest.py
+  gate tools-target-owner bash scripts/oss/ci-cpu-gates-target-selftest.sh
+fi
+
+if want buildenv; then
+  gate buildenv python3 scripts/build/check-build-env.py --all
+fi
+
+if want scan; then
+  gate scan python3 scripts/oss/scan-snapshot.py "$ROOT" --allowlist scripts/oss/scan-allowlist.toml \
+    --section-wide scripts/oss/section-public.toml --decision-ref
+fi
+
+# The Rust dependency table describes the public snapshot: the internal tree has more
+# workspaces and workspace members, which the export removes. Check it on an export of HEAD.
+licenses_internal() {
+  local dirty tmp rc=0
+  dirty="$(git status --porcelain -- '*Cargo.toml' '*Cargo.lock' LICENSES/CARGO-DEPENDENCIES.md \
+           scripts/oss/snapshot-manifest.toml 2>/dev/null)"
+  [ -z "$dirty" ] || echo "NOTE: uncommitted changes are not part of this check (it exports HEAD):"$'\n'"$dirty"
+  # Not under any target/ directory: the export skips every path below one when it looks for
+  # workspaces, and would then leave the lock files unpruned.
+  tmp="$(mktemp -d "$ROOT/.ci-licenses.XXXXXX")" || return 1
+  bash scripts/oss/export-snapshot.sh --ref HEAD --out "$tmp" --no-scan --verify-cargo \
+    > "$tmp.log" 2>&1 || rc=$?
+  grep -E "CARGO_LICENSES|STALE|REVIEW|DENY|WORKSPACE_ERROR|FAIL|^  FAIL" "$tmp.log" || true
+  if [ "$rc" != 0 ]; then
+    tail -5 "$tmp.log"
+    echo "NOTE: the export above is removed; to regenerate the table, export HEAD with"
+    echo "      scripts/oss/export-snapshot.sh --no-scan --verify-cargo --out DIR, run"
+    echo "      python3 DIR/scripts/oss/cargo-licenses.py --root DIR --write LICENSES/CARGO-DEPENDENCIES.md"
+  fi
+  case "$tmp" in
+    "$ROOT"/.ci-licenses.?*) rm -rf -- "$tmp"; rm -f -- "$tmp.log" "$tmp.export.json" "$tmp.scan.json" ;;
+  esac
+  return "$rc"
+}
+
+if want licenses; then
+  if [ -f scripts/oss/snapshot.py ]; then
+    gate licenses licenses_internal
+  else
+    gate licenses python3 scripts/oss/cargo-licenses.py --check LICENSES/CARGO-DEPENDENCIES.md
+  fi
+  mapfile -t KT < <(ls models/*/b200x8/*/kernels.toml 2>/dev/null)
+  if [ "${#KT[@]}" -gt 0 ]; then
+    gate release-asset-names python3 scripts/oss/release-assets.py check "${KT[@]}"
+  fi
+fi
+
+if want english; then
+  if [ -f scripts/check-code-english.sh ] && [ ! -f scripts/oss/snapshot.py ]; then
+    # A public tree (a snapshot, or the public repository) is English in every file,
+    # with the exceptions of scripts/oss/english-exceptions.toml; --all reads the files
+    # themselves, so the tree need not be a git checkout.
+    gate english bash scripts/check-code-english.sh --all --root "$ROOT"
+  elif [ -f scripts/check-code-english.sh ] && ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    # check-code-english.sh judges `git ls-files`; outside a repository it would
+    # see no files and pass vacuously.
+    echo "GATE english FAIL (not a git repository; export with --init-repo or git init first)"; fail=1
+  elif [ -f scripts/check-code-english.sh ]; then gate english bash scripts/check-code-english.sh --strict
+  else missing english scripts/check-code-english.sh; fi
+fi
+
+if want isolation; then
+  if [ -f scripts/model-isolation-check.sh ]; then gate isolation bash scripts/model-isolation-check.sh --strict
+  elif [ ! -f scripts/oss/snapshot.py ]; then
+    # A public tree carries no isolation check: the export ran it on this snapshot (release gate G2).
+    echo "GATE isolation SKIP (public tree: checked by the export)"
+  else missing isolation scripts/model-isolation-check.sh; fi
+fi
+
+# Known failures skipped in CI: one "--skip <test>" per entry, each with an
+# owner and a deadline. All are must-fix; release gate: both lists are empty.
+skips_of() {
+  case "$1" in
+    *) echo "" ;;
+  esac
+}
+
+# Clippy lints allowed per sub-workspace until fixed (same rule as skips_of).
+clippy_allows_of() {
+  case "$1" in
+    *) echo "" ;;
+  esac
+}
+
+subws_of() {
+  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; esac
+}
+
+# A model feature counts as wired once it pulls in its serve crate.
+feature_wired() {
+  grep -qE "^model-$1 *= *\[[^]]*dep:" crates/inferground/Cargo.toml 2>/dev/null
+}
+
+if want root; then
+  # No --workspace: the root manifest's default-members leave out crates/inferground,
+  # which is a compile_error without exactly one model and one hw feature;
+  # the mock and per-model legs build it with those features.
+  gate root-check cargo check --all-targets
+  gate root-clippy cargo clippy --all-targets
+  # shellcheck disable=SC2046
+  gate root-test cargo test --no-fail-fast $(test_args)
+fi
+
+if want mock; then
+  # crates/inferground is not a default member of the root workspace: always -p.
+  if [ -f crates/inferground/Cargo.toml ]; then
+    gate mock-check cargo check -p inferground --features "model-mock,$HW" --all-targets
+    gate mock-clippy cargo clippy -p inferground --features "model-mock,$HW" --all-targets
+    # shellcheck disable=SC2046
+    gate mock-test cargo test --no-fail-fast -p inferground-backend -p inferground-server -p inferground \
+      --features "inferground/model-mock,inferground/$HW" $(test_args)
+    if [ -x build.sh ]; then
+      gate mock-buildsh ./build.sh --model mock --hw "${HW#hw-}" --profile dev --no-fetch -j "$CI_JOBS"
+    else
+      missing mock-buildsh build.sh
+    fi
+    # Negative cases of the build selection: no model, two models
+    # and no hardware must each fail to compile.
+    second=""
+    for m in "${MODELS[@]}"; do feature_wired "$m" && { second="model-$m"; break; }; done
+    for bad in "$HW" "model-mock${second:+,$second},$HW" "model-mock"; do
+      if [ "$bad" = "model-mock,$HW" ]; then
+        echo "GATE feature-negative[two models] SKIP (no second wired model yet)"; continue
+      fi
+      echo "== feature-negative: --features $bad (must fail)"
+      if cargo check -q -p inferground --features "$bad" >/dev/null 2>&1; then
+        echo "GATE feature-negative[$bad] FAIL (compiled)"; fail=1
+      else
+        echo "GATE feature-negative[$bad] OK"
+      fi
+    done
+  else
+    missing mock crates/inferground
+  fi
+fi
+
+for m in "${MODELS[@]}"; do
+  want "$m" || continue
+  feats="model-$m,$HW"
+  if feature_wired "$m"; then
+    gate "check-$m" cargo check -p inferground --no-default-features --features "$feats" --all-targets
+    gate "clippy-$m" cargo clippy -p inferground --no-default-features --features "$feats" --all-targets
+    # shellcheck disable=SC2046
+    gate "test-$m" cargo test --no-fail-fast -p inferground --no-default-features --features "$feats" $(test_args)
+    # The user entry point, without artifact downloads (CPU-only host). DeepSeek-V4.1-Flash's
+    # build stops without an FA4 choice; off downloads and generates nothing.
+    fa4=(); [ "$m" = dsv41f ] && fa4=(--fa4 off)
+    gate "buildsh-$m" ./build.sh --model "$m" --hw "${HW#hw-}" --profile dev --no-fetch -j "$CI_JOBS" "${fa4[@]}"
+  else
+    missing "inferground-$m" "a wired model-$m feature in crates/inferground"
+  fi
+  ws="$(subws_of "$m")"
+  if [ ! -f "$ws/Cargo.toml" ]; then missing "$ws" "$ws"; continue; fi
+  gate "check-$ws" bash -c "cd '$ws' && cargo check --workspace --all-targets"
+  gate "clippy-$ws" bash -c "cd '$ws' && cargo clippy --workspace --all-targets -- $(clippy_allows_of "$m")"
+  if [ "$NO_RUN" = 1 ]; then
+    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace --no-run"
+  else
+    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace --no-fail-fast -- --test-threads=$CI_TEST_THREADS $(skips_of "$m")"
+  fi
+done
+
+if [ "$fail" = 0 ]; then echo "CPU_GATES_OK"; else echo "CPU_GATES_FAIL"; fi
+exit "$fail"

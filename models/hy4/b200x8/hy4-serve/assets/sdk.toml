@@ -1,0 +1,14 @@
+# Hy4 kernel group sdk as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (3 files).
+[[asset]]
+name = "sdk"
+version = "4bd74ba17c6f"
+license = "Apache-2.0 AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["libframe.so", "libadapter.so", "manifest.json"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/flashinfer.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "scripts/hy4/derive-sdk.py"
+dest = "hy4/sdk"
+kind = "kernel"
+toolchain = {"flashinfer" = "0.7.4"}

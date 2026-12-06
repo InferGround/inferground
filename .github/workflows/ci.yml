@@ -1,0 +1,77 @@
+# CPU-only CI for the public repository: cargo check, clippy and test of the root
+# workspace, the mock binary and every model (IG_NO_CUDA=1), and each model's dev
+# build without artifact downloads. The release gates (scans, English, isolation,
+# licenses) run on the maintainers' side before each release. GPU tests run on
+# self-hosted 8xB200 machines and are documented in docs/en/performance.md and
+# testkit/.
+#
+# Every job is guarded by the repository name so that a copy of this file in
+# a fork or a private mirror stays inert unless the owner opts in.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  IG_NO_CUDA: "1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  cargo:
+    name: cargo (${{ matrix.leg }})
+    if: github.repository == 'InferGround/inferground'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [root, mock, glm53, dsv4pro, dsv41f, hy4]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: |
+          df -h / /mnt || true
+          # Preinstalled toolchains this job does not use (no setup-* action runs here). The
+          # hy4 leg's target grows by about 13 GiB on top of a restored cache, more than a
+          # standard runner has free on /, and a full / stops the runner itself (the job then
+          # ends without a log).
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache /usr/local/graalvm /usr/local/share/powershell /usr/local/share/chromium \
+            /usr/local/lib/node_modules /usr/lib/jvm /usr/share/swift /usr/local/julia* /opt/az /opt/microsoft \
+            /opt/google /opt/pipx /usr/share/miniconda
+          sudo apt-get clean || true
+          df -h / /mnt || true
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            models/*/b200x8/target
+          key: cargo-${{ matrix.leg }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.leg }}-${{ env.RUST_TOOLCHAIN }}-
+      - name: Check, clippy, test (IG_NO_CUDA=1)
+        env:
+          CI_JOBS: "4"
+          CI_TEST_THREADS: "4"
+          CI_NICE: "0"
+        run: bash scripts/oss/ci-cpu-gates.sh --only ${{ matrix.leg }}

@@ -1,0 +1,59 @@
+# What the official DeepSeek-V4-Pro binary compiled in and links, as built by
+# `./build.sh --model dsv4pro --hw b200x8 --profile release`. Compiled into the binary:
+# `inferground info --check` exits non-zero on a [caps] difference and a release `serve`
+# refuses to start; scripts/build/check-binary.py --check this file checks [binary].
+# Reference: the official binary of the integration head (8,558 / 8,601 tok/s).
+
+[caps]
+# ig_engine::build_caps(). cuda: compiled CUDA (a IG_NO_CUDA build is a protocol test
+# binary, not an official one). fp8_gemm: the DeepGEMM C ABI (TP8 head, packed MegaMoE);
+# dense_lt: the cuBLASLt FP8 dense GEMM; both are dsv4pro-serve's ig-engine features.
+cuda = "true"
+fp8_gemm = "true"
+dense_lt = "true"
+# hw-b200x8: sm_100a only.
+cuda_archs = "100a"
+# The verify-graph assets are two-lane.
+verify_lanes = "2"
+# Experiment paths the official configuration does not use.
+trtllm_fp4 = "false"
+ep_deepe_cabi = "false"
+ep_ll = "false"
+dense_fp8 = "false"
+
+[binary]
+needed = ["libdeep_gemm_cabi.so", "libcublasLt.so.13"]
+rpath = [
+    "$ORIGIN/inferground-kernels/dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/lib",
+    "$ORIGIN/inferground-kernels/runtime/cublas/nvidia/cu13/lib",
+]
+resolve_under = "inferground-kernels"
+forbid_strings = ["/home/", "/data/", "/tmp/", "/root/"]
+# Whole strings exempt from forbid_strings. "/tmp/jitify2_cache" is the default cache
+# directory of jitify2, compiled into NVIDIA TensorRT-LLM's prebuilt libTrtLlmGen.a
+# (the fmha-kernels release asset, redistributed unmodified).
+allow_strings = ["/tmp/jitify2_cache"]
+# Generated kernel libraries that keep a DT_RUNPATH this release: the $ORIGIN rewrite of
+# an internal release tool (the asset collector). Two carry /usr/local/cuda-13.0/lib64 (full-prefill
+# libnative-c128-full-prefill.so, c4-writer/libnative-c4-full-cache.so), and the three tilelang
+# stubs carry an empty one. Their dependencies follow LD_LIBRARY_PATH before that RUNPATH.
+# Rewriting them as DT_RPATH (patchelf --force-rpath) is a post-release follow-up: it changes the
+# asset sha256 and so the measured release numbers.
+[[binary.runpath_ok]]
+glob = "dsv4pro/b32-graph/*"
+reason = "the backend starts the workers with the runtime directories first in LD_LIBRARY_PATH; checked under LD_LIBRARY_PATH=/usr/local/cuda/lib64, 99/99 resolve under inferground-kernels"
+[[binary.runpath_ok]]
+glob = "dsv4pro/full-prefill/*"
+reason = "as for b32-graph"
+[[binary.runpath_ok]]
+glob = "dsv4pro/megamoe/*"
+reason = "as for b32-graph"
+[[binary.runpath_ok]]
+glob = "dsv4pro/packed-attention/*"
+reason = "as for b32-graph"
+[[binary.runpath_ok]]
+glob = "dsv4pro/vendor/*"
+reason = "as for b32-graph"
+[[binary.runpath_ok]]
+glob = "dsv4pro/verify-graph/*"
+reason = "as for b32-graph"

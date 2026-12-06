@@ -1,0 +1,43 @@
+[package]
+name = "ig-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "hy-v3 forward graph and decode loop over the ds CUDA kernels (ported from ds)."
+repository.workspace = true
+
+[features]
+# which builds without it). On by default so internal builds are unchanged.
+# R2 D-3e: mimalloc as the global allocator of ig-pro-serve and ig-pro-runtime.
+mimalloc = ["dep:mimalloc"]
+# Device sampling: the Pro TP8 head's device sampling (inferground-sampling-cuda, built by
+# nvcc from the pinned FlashInfer / SGLang headers; IG_NO_CUDA=1 builds declarations
+# only). Without it a sampled step is refused. dsv4pro-serve turns it on.
+device-sampling = ["dep:inferground-sampling-cuda"]
+# Build switches mirrored from ig-kernels (its cfgs reach only ig-kernels, so the engine
+# turns on both crates' cfg; the old IG_FP8_GEMM=1 / IG_DENSE_LT=1 still work). The
+# official Pro binary has both (dsv4pro-serve).
+fp8-gemm = ["ig-kernels/fp8-gemm"]
+dense-lt = ["ig-kernels/dense-lt"]
+# B200: sm_100a only (ig-kernels' architecture default).
+hw-b200x8 = ["ig-kernels/hw-b200x8"]
+
+[dependencies]
+inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda", optional = true }
+ig-kernels = { path = "../ig-kernels" }
+# The worker-side prefix-cache tree (pure host).
+inferground-cache = { path = "../../../../crates/inferground-cache" }
+# The worker host tier's device<->host page copies (SGLang
+# HiCache kernels; IG_NO_CUDA=1 builds the declarations only).
+inferground-kvio-cuda = { path = "../../../../crates/inferground-kvio-cuda" }
+# F4.1 safetensors header/index JSON parsing (pure host; the same serde/
+# serde_json versions inferground-tokenizer already resolves).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ring = "0.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# R2 D-3e (feature `mimalloc`): the ig-pro-serve / ig-pro-runtime allocator.
+mimalloc = { version = "0.1", default-features = false, optional = true }
+

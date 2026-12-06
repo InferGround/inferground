@@ -1,0 +1,61 @@
+TileLang header pin for ds41f-shim CUDA operator builds
+========================================================
+
+Component : TileLang (tile-ai/tilelang)
+Version   : tilelang==0.1.15
+Source    : PyPI wheel, downloaded 2026-10-20
+            tilelang-0.1.15-cp39-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+            49554040 bytes
+            sha256 ca021a3450ad84b8fe7deb1b659c8d3d2e4b0855fdb59e2992a5349acf019881
+License   : MIT (upstream LICENSE copied verbatim to ./LICENSE, 1283 bytes)
+
+What is vendored
+----------------
+Only the C++ header tree that TileLang emits into generated CUDA:
+
+  include/tl_templates/**            57 files, 1029672 bytes
+    include/tl_templates/cuda/**     the only subtree the exported kernels include
+    include/tl_templates/{ascend,cpu,cpp,hip,metal}/**  other backends, kept because
+                                     they share headers and cost little space
+
+Per-file checksums: ./SHA256SUMS (57 lines, generated from the wheel members).
+
+What is NOT vendored
+--------------------
+* No Python: the wheel's `tilelang/**/*.py`, its shared libraries and the rest of
+  the package are not copied. `find . -name '*.py'` is empty. This directory is
+  build-time C++ only.
+* No CUTLASS: TileLang's wheel bundles CUTLASS 4.1.0 under
+  `tilelang/3rdparty/cutlass/include` (25945799 bytes). It is deliberately not
+  vendored. The repo pin f3fde583 (CUTLASS 4.2.1) at $DS41F_CUTLASS_DIR replaces
+  it; the pilot kernel compiles to the same 29560-byte object with either tree.
+
+Provenance of the copy
+----------------------
+The wheel was fetched from PyPI and the members under `tilelang/src/tl_templates/`
+were extracted with HTTP range requests (zip members, no full-wheel download).
+The extracted tree is byte-identical to the one installed in the CPU-only export
+venv used to generate the kernels (57 files / 1029672 bytes on both sides).
+
+Modifications
+-------------
+None. File contents are upstream bytes; only the file timestamps differ.
+
+Refresh procedure (when the TileLang pin moves)
+-----------------------------------------------
+1. Download the new pinned wheel and verify its sha256 against PyPI metadata.
+2. Extract `tilelang/src/tl_templates/**` over `include/tl_templates/`.
+3. Replace ./LICENSE with the wheel's `*.dist-info/licenses/LICENSE`.
+4. Regenerate ./SHA256SUMS and update this PIN.
+5. Re-run the CUDA operator build (ds41f-shim/build.rs).
+   The exported `.cu` files are generated artifacts and must be re-exported with
+   the same TileLang version; their header includes are not version-agnostic.
+
+Local patch (dsv41f, documented):
+  include/tl_templates/cuda/debug.h
+    Four header-defined __device__ functions (debug_print_msg,
+    debug_print_buffer_value and its uint16_t specialisation, debug_print_var)
+    were not inline, so every translation unit that includes a generated
+    kernel.cu emitted a strong symbol and two launcher TUs failed to link with
+    duplicate symbols. They are marked inline here. No other change; SHA256SUMS
+    carries the patched digest.

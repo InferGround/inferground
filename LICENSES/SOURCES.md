@@ -1,0 +1,133 @@
+# Third-party license texts
+
+Verbatim license and notice files of the projects whose code is included in
+or derived into this repository. See THIRD_PARTY_NOTICES for what each
+project contributes and where it lives.
+
+| File | Project | Copied from version | Upstream | SHA-256 of the text |
+|---|---|---|---|---|
+| `TensorRT-LLM.LICENSE` | NVIDIA TensorRT-LLM | bc80cae520287b4d40871f30f0496639bc13b73f | https://github.com/NVIDIA/TensorRT-LLM | `a56e691155bb532ea212f701d3ecacb2db549fa64757f9bad3e06bc9177f46ea` |
+| `llama.cpp.LICENSE` | ggml-org/llama.cpp | fd27b2034905f8dadd8bd6d2cc44595f4929d391 | https://github.com/ggml-org/llama.cpp | `94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d` |
+| `sglang.LICENSE` | sgl-project/sglang | 00c3b143c081b9edf5b8c30b23641f91ce9dfe8b | https://github.com/sgl-project/sglang | `1495e1e757ef4d0925a2350563cf5754bb23c51701a8ec4fb3c5cdcbedae6747` |
+| `vllm.LICENSE` | vllm-project/vllm | 5629b26146a39705c814ddae6a0f98321e14d2a6 | https://github.com/vllm-project/vllm | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `llm-multimodal.LICENSE` | smg-project/smg (llm-multimodal crate) | 2787f7cde21e0a2511f481994d731c98109020af | https://github.com/smg-project/smg | `be6e05da66141329ef9b092cf9561889baea1aa630576907dda3ec214f8da4eb` |
+| `cutlass.LICENSE` | NVIDIA CUTLASS | 57e3cfb47a2d9e0d46eb6335c3dc411498efa198 | https://github.com/NVIDIA/cutlass | `80a7a18b73d41f64dd9ca881af35938f8de88b18c728703251f4c94d1299884d` |
+| `flashinfer.LICENSE` | flashinfer-ai/flashinfer | flashinfer-python 0.7.1 wheel | https://github.com/flashinfer-ai/flashinfer | `cb67c224f503e0a063908950b12f89a7280c6e527dcffac972aa114e4bf3c5de` |
+| `tvm-ffi.LICENSE` | apache/tvm-ffi | apache-tvm-ffi 0.1.11 wheel | https://github.com/apache/tvm-ffi | `bb354d8b94589ad8817f2dff029d39a1133d217407f73679d0b0311c980e511f` |
+| `tvm-ffi.NOTICE` | apache/tvm-ffi | apache-tvm-ffi 0.1.11 wheel | https://github.com/apache/tvm-ffi | `5181189219b74687e08884d813b8f98c874d0e4ba84eb7afc4bb350d22502c24` |
+| `DeepInfer.LICENSE` | deepseek-ai/DeepInfer | 774ce244b87cc0eb8d4b94ab9f5de2ab22049f01 | https://github.com/deepseek-ai/DeepInfer | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `TileKernels.LICENSE` | deepseek-ai/TileKernels | tile-kernels 2.1.0 wheel | https://github.com/deepseek-ai/TileKernels | `ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be` |
+| `libjpeg-turbo.LICENSE` | libjpeg-turbo | 3.1.1 (release tarball, signature verified) | https://github.com/libjpeg-turbo/libjpeg-turbo | `96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430` |
+| `libjpeg-turbo.IJG-README` | libjpeg-turbo (IJG terms) | 3.1.1 | https://github.com/libjpeg-turbo/libjpeg-turbo | `75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6` |
+| `libwebp.COPYING` | webmproject/libwebp | 1.5.0 (release tarball, signature verified) | https://chromium.googlesource.com/webm/libwebp | `5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf` |
+| `libwebp.PATENTS` | webmproject/libwebp (patent grant) | 1.5.0 | https://chromium.googlesource.com/webm/libwebp | `cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c` |
+| `oniguruma.COPYING` | Oniguruma (C sources bundled in the onig_sys crate) | onig_sys 69.9.3 | https://github.com/kkos/oniguruma | `70ba5469ea0bab6e18a32d7009068f996503168d27be57747e08da34337ff26f` |
+| `simple-evals.LICENSE` | openai/simple-evals | main @ 652c89d0ca9df547706735883097e9537d40dc47 | https://github.com/openai/simple-evals | `d831db55645e47ca8e491c5a0e37f1ee744d7b10bf5aa8d50146c795ac0176c0` |
+| `NVIDIA-CUDA-13.0-EULA.txt` | NVIDIA CUDA Toolkit 13.0 EULA (covers the redistributable CUDA runtime) | CUDA 13.0.3 | https://docs.nvidia.com/cuda/eula/ | `f176e5fd245a4ff1d7aee743e345e14b29c4b724f150e4858c4c6a313966d1fb` |
+| `xgrammar.LICENSE` | mlc-ai/xgrammar | xgrammar 0.2.7 wheel (file sha256 checked against its RECORD) | https://github.com/mlc-ai/xgrammar | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `xgrammar.NOTICE` | mlc-ai/xgrammar | xgrammar 0.2.7 wheel (file sha256 checked against its RECORD) | https://github.com/mlc-ai/xgrammar | `769c6907073c65801bfcfe3ce1c0e80bf0ae4e124e2769d4f026c038ad583c0f` |
+| `nlohmann-json.LICENSE` | nlohmann/json | LICENSE.MIT as shipped with cudnn-frontend | https://github.com/nlohmann/json | `86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14` |
+| `DeepGEMM.LICENSE` | deepseek-ai/DeepGEMM (SGLang fork sgl-project/DeepGEMM) | ec226bcf400c11d62755137b916fae9ee359c684 (source snapshot, archive sha256 checked) | https://github.com/sgl-project/DeepGEMM | `6c73a30c14a2938abaa6afe98ebb19e6d81dac5bd4ace0cb05c61c20afa37b85` |
+| `sgl-deep-gemm.LICENSE` | sgl-project/DeepGEMM (sgl-deep-gemm package) | sgl-deep-gemm 0.2.2 wheel (file sha256 checked against its RECORD) | https://github.com/sgl-project/DeepGEMM | `92964cac0c35f6d63fe51074ae3f1460d42d8eafa79c7060aa02599989b832aa` |
+| `DeepEP.LICENSE` | deepseek-ai/DeepEP | 099d5f2bad488b9c534ea785062b12f2e91d1d41 (source snapshot, file sha256 list checked) | https://github.com/deepseek-ai/DeepEP | `6c73a30c14a2938abaa6afe98ebb19e6d81dac5bd4ace0cb05c61c20afa37b85` |
+| `DeepJIT.LICENSE` | deepseek-ai/DeepJIT | as vendored in models/dsv41f/b200x8/vendor/DeepJIT (DeepGEMM pin 2efdab42) and models/dsv41f/b200x8/vendor/DeepJIT-deepep (DeepEP pin cba802df, headers only) | https://github.com/deepseek-ai/DeepJIT | `ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be` |
+| `triton.LICENSE` | triton-lang/triton | triton 3.8.0 wheel (file sha256 checked against its RECORD) | https://github.com/triton-lang/triton | `92640fb97222fd0a698ff28ce0c3782c172623f8d6c609b557636a80f28fb946` |
+| `pytorch.LICENSE` | pytorch/pytorch | torch 2.14.1 wheel (wheel sha256 matches the GLM-5.3 kernels.toml pin) | https://github.com/pytorch/pytorch | `bd018feef8825e88181c84eb7e3aa4eafb8f08a20d9fd6ef948569610c4a3e43` |
+| `NVIDIA-CUDA-13.2-EULA.txt` | NVIDIA CUDA Toolkit EULA as shipped in the CUDA 13.2.86 compiler wheels (the same text in all four; see the compiler wheel table below) | nvidia-cuda-nvcc 13.2.86 wheel | https://docs.nvidia.com/cuda/eula/ | `ad6f5853fba0ca0d159d0f58d49ae49830c2f8c93f7a92648b9ce90adb4c6ccd` |
+| `tilelang.LICENSE` | tile-ai/tilelang | tilelang 0.1.12 wheel (file sha256 checked against its RECORD; the same text as the LICENSE of 0.1.15 in models/dsv41f/b200x8/vendor/TileLang) | https://github.com/tile-ai/tilelang | `f70e5cdc24c3797af741930440086f9a0ad36930b05a3dfc25b420936dc2cfa1` |
+| `sgl-flash-mla.LICENSE` | sgl-project/FlashMLA (sgl-flash-mla package; same text as DeepGEMM.LICENSE) | sgl-flash-mla 1.0.0 wheel (file sha256 checked against its RECORD) | https://github.com/sgl-project/FlashMLA | `6c73a30c14a2938abaa6afe98ebb19e6d81dac5bd4ace0cb05c61c20afa37b85` |
+| `tvm.LICENSE` | Apache TVM (TileLang fork TileLang/tvm, bundled in TileLang as libtvm_runtime.so) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 (0.25.dev0; source archive sha256 checked) | https://github.com/TileLang/tvm | `bc894d48edd3a82ee4160cfb2d1bb9f79bda5ac66226930956eec779e954b315` |
+| `tvm.NOTICE` | Apache TVM (TileLang fork TileLang/tvm) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 | https://github.com/TileLang/tvm | `967cd2fb97712c43271e2b1c4f636c4d8823898869f0f76f65bf8a3232584f0f` |
+| `tvm.licenses.blockingconcurrentqueue.txt` | Apache TVM third-party component (blockingconcurrentqueue) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `1f42da84f75e9d75c9383c91ea0ec07546dd8297f6784ef8e12bf2cc5a93cb6d` |
+| `tvm.licenses.builtin_fp16.txt` | Apache TVM third-party component (builtin_fp16) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d` |
+| `tvm.licenses.concurrentqueue.txt` | Apache TVM third-party component (concurrentqueue) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `136e34768622e5969e6eaee1f1b254944e67e07a27b1cc24d45f7ce305e4fd9d` |
+| `tvm.licenses.cutlass.txt` | Apache TVM third-party component (cutlass) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `5c0ae811de8913e3285da38f4652d8bf0b1ce89f1eb28efdc0f0e94e3f564d07` |
+| `tvm.licenses.cutlass_fpA_intB_gemm.txt` | Apache TVM third-party component (cutlass_fpA_intB_gemm) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `tvm.licenses.l2_cache_flush.txt` | Apache TVM third-party component (l2_cache_flush) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `9e45e856bedccee9f67254082ca11851d954de2fed7448c4bed19ad9aab99a91` |
+| `tvm.licenses.libflash_attn.txt` | Apache TVM third-party component (libflash_attn) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `8c9ccb96c065e706135b6cbad279b721da6156e51f3a5f27c6b3329af9416d73` |
+| `tvm.licenses.rang.txt` | Apache TVM third-party component (rang) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd` |
+| `tvm.licenses.tensorrt_llm.txt` | Apache TVM third-party component (tensorrt_llm) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `tvm.licenses.vllm.txt` | Apache TVM third-party component (vllm) | 3a10c4d8551b6c23d7b0b843b1fc9ef78af320c0 licenses/ | https://github.com/TileLang/tvm | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `ring.LICENSE` | briansmith/ring (overview of its licenses) | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a` |
+| `ring.LICENSE-BoringSSL` | BoringSSL code in ring (Apache-2.0, OpenSSL/SSLeay and Chromium terms) | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d` |
+| `ring.LICENSE-other-bits` | briansmith/ring (ISC, Copyright 2015-2025 Brian Smith) | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f` |
+| `ring.once_cell.LICENSE-MIT` | once_cell code in ring (MIT) | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc` |
+| `ring.fiat.LICENSE` | fiat-crypto code in ring | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f` |
+| `pybind11.LICENSE` | pybind/pybind11 | as bundled in the torch 2.14.1 wheel | https://github.com/pybind/pybind11 | `83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb` |
+
+Vendored trees that ship their license next to the code:
+
+| Project | License file |
+|---|---|
+| deepseek-ai/FlashMLA | `models/dsv41f/b200x8/vendor/FlashMLA/LICENSE` |
+| deepseek-ai/DeepGEMM | `models/dsv41f/b200x8/vendor/DeepGEMM/LICENSE` |
+| deepseek-ai/DeepEP | `models/dsv41f/b200x8/vendor/DeepEP/LICENSE` |
+| deepseek-ai/DeepSelect | `models/dsv41f/b200x8/vendor/DeepSelect/LICENSE` |
+| deepseek-ai/DeepJIT | `models/dsv41f/b200x8/vendor/DeepJIT/LICENSE` |
+| deepseek-ai/DeepJIT (DeepEP pin, headers only) | `models/dsv41f/b200x8/vendor/DeepJIT-deepep/LICENSE` |
+| tile-ai/tilelang | `models/dsv41f/b200x8/vendor/TileLang/LICENSE` |
+| sgl-project/sglang (glm53 r4_cutlass) | `models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/sglang-LICENSE` |
+| vllm-project/vllm (glm53 r4_cutlass) | `models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/vllm-LICENSE` |
+| NVIDIA CUTLASS (glm53, vLLM path) | `models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/cutlass-vllm-LICENSE` |
+| DeepInfer RoPE port | `models/dsv41f/b200x8/LICENSES/DeepInfer-RoPE-Apache-2.0.txt` |
+
+Ported code (no upstream text copied), recorded with the upstream files it
+follows:
+
+| Project | Version | Upstream files (sha256) | License | Ported into |
+|---|---|---|---|---|
+| mlc-ai/xgrammar | 0.2.7 | `python/xgrammar/builtin_structural_tag.py` (`61866aa28336accf52e97decd7b5b5e409980d4cd901e95a2e97ff9fa2030453`), `python/xgrammar/structural_tag.py` (`3a372c873bc520ae6ee15a66cae51692e47968fc004cab113aaa53c9402c9379`) | Apache-2.0, with NOTICE | `crates/inferground-grammar/src/tool_tags.rs` |
+
+License texts carried by each GLM-5.3 release asset (release tag `assets`, unpacked
+under `inferground-kernels/glm53/<group>/`). `LICENSE` and `NOTICE` are
+InferGround's own; the other files are in this directory.
+
+| Asset group | Contents | License files in the asset | Notes |
+|---|---|---|---|
+| rope | RoPE constant tables generated by InferGround | LICENSE, NOTICE |  |
+| norm | `libnorm.so`, `libnormkernels.so` (CuTe DSL generated) | LICENSE, NOTICE, cutlass.LICENSE | `libnormkernels.so` is compiled with nvidia-cutlass-dsl 4.8.0 (NVIDIA Software License Agreement) from FlashInfer's CuTe DSL norm. `libcute_dsl_runtime.so` is not in the asset: it comes from the `nvidia-cutlass-dsl-libs-cu13` 4.8.0 wheel (byte-identical) |
+| sdk | `libframe.so`, `libadapter.so` (`libfmha.so` is not in the asset: the build compiles it on the user's machine from the flashinfer-python 0.7.1 wheel) | LICENSE, NOTICE, flashinfer.LICENSE, cutlass.LICENSE, NVIDIA-CUDA-13.0-EULA.txt | The 47 trtllm-gen FMHA cubins are not in the asset: they are byte-identical to files of the `flashinfer-cubin` 0.7.1 wheel, which the build fetches from upstream |
+| deepgemm-runtime | sgl-deep-gemm 0.2.2 package directory (`deep_gemm/`) | sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, DeepJIT.LICENSE, cutlass.LICENSE, pybind11.LICENSE |  |
+| deepgemm | frozen DeepGEMM JIT cache | DeepGEMM.LICENSE, sgl-deep-gemm.LICENSE, cutlass.LICENSE |  |
+| moe, prefill, router | Triton AOT cubins and InferGround libraries | LICENSE, NOTICE, sglang.LICENSE, triton.LICENSE, DeepEP.LICENSE, NVIDIA-CUDA-13.0-EULA.txt |  |
+| dense, fp8, leaves, projection, head | InferGround native libraries | LICENSE, NOTICE, pytorch.LICENSE, sglang.LICENSE, flashinfer.LICENSE, NVIDIA-CUDA-13.0-EULA.txt |  |
+| deepep, deepep-runtime | DeepEP JIT cache (rebuilt cubins) and DeepEP headers | DeepEP.LICENSE |  |
+
+License texts carried by each DeepSeek-V4-Pro release asset (release tag `assets`, unpacked
+under `inferground-kernels/dsv4pro/<group>/`). `InferGround.LICENSE` and `NOTICE` are
+InferGround's own; the other files are in this directory.
+
+| Asset group | Contents | License files in the asset | Notes |
+|---|---|---|---|
+| b32-graph, full-prefill, verify-graph | Decode and prefill graph payloads: Triton, TileLang and DeepGEMM generated cubins, InferGround libraries | InferGround.LICENSE, NOTICE, sglang.LICENSE, tilelang.LICENSE, triton.LICENSE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, pytorch.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE |  |
+| cute-norm | The two CuTe DSL generated RMSNorm cubins (`q_lora_rmsnorm.cubin`, `terminal_rmsnorm.cubin`), generated from FlashInfer 0.7.2's CuTe DSL norm with nvidia-cutlass-dsl 4.8.0 | NOTICE, flashinfer.LICENSE | Compiled with nvidia-cutlass-dsl 4.8.0 (NVIDIA Software License Agreement). The build can instead generate the same bytes on the user's machine (`tools/cute-norm-switch.py generate`, which runs `tools/cute-norm-generate.py`). The cubins are launched through the CUDA driver API: no CuTe DSL runtime is needed |
+| varlen-mhc | Varlen prefill mHC per row bucket: DeepGEMM and TileLang kernels from the SGLang prewarm cache, InferGround row-count mHC bridge | InferGround.LICENSE, NOTICE, sglang.LICENSE, tilelang.LICENSE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE |  |
+| varlen-c4 | Varlen prefill C4 index combine: SGLang Triton cubins of `_combine_topk_swa_indices_kernel`, one per SEARCH_STEPS 1-6 | sglang.LICENSE, triton.LICENSE |  |
+| packed-attention | Packed attention payload: generated kernels and InferGround libraries | InferGround.LICENSE, NOTICE, sgl-flash-mla.LICENSE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, triton.LICENSE, pytorch.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE | `sgl-flash-mla.LICENSE` and `DeepGEMM.LICENSE` are the same DeepSeek MIT text |
+| megamoe | MegaMoE bridge library and its DeepGEMM kernels | InferGround.LICENSE, NOTICE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, pytorch.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE |  |
+| jit-cache | Frozen SGLang, TileLang and DeepGEMM JIT caches | sglang.LICENSE, tilelang.LICENSE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE |  |
+| deepgemm-runtime | DeepGEMM runtime (`libdeep_gemm_cabi.so`) and its JIT cache | sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, DeepJIT.LICENSE |  |
+| fmha-kernels | NVIDIA TensorRT-LLM d1166c72 trtllm-gen FMHA kernels: 87 cubins, `libTrtLlmGen.a`, `libTrtLlmGenFmhaLib.a` and the trimmed `kernelMetaInfo.h`, unmodified (entry 1a of THIRD_PARTY_NOTICES) | InferGround.LICENSE, TensorRT-LLM.LICENSE | Also carries its own `fmha-kernels.NOTICE`, which says which text covers which file |
+| vendor | Upstream package files: `deep_gemm/_C.so` and the 906 headers of `deep_gemm/include/` (cute, cutlass, deep_gemm, deep_jit) from the sgl-deep-gemm 0.2.3.post2 wheel, unmodified; FlashMLA and TileLang runtime libraries (TileLang's `libtvm_runtime.so` is Apache TVM) | tilelang.LICENSE, sgl-flash-mla.LICENSE, sgl-deep-gemm.LICENSE, DeepGEMM.LICENSE, cutlass.LICENSE, DeepJIT.LICENSE, pytorch.LICENSE, tvm-ffi.LICENSE, tvm-ffi.NOTICE, tvm.LICENSE, tvm.NOTICE, tvm.licenses.blockingconcurrentqueue.txt, tvm.licenses.builtin_fp16.txt, tvm.licenses.concurrentqueue.txt, tvm.licenses.cutlass.txt, tvm.licenses.cutlass_fpA_intB_gemm.txt, tvm.licenses.l2_cache_flush.txt, tvm.licenses.libflash_attn.txt, tvm.licenses.rang.txt, tvm.licenses.tensorrt_llm.txt, tvm.licenses.vllm.txt | `sgl-flash-mla.LICENSE` and `DeepGEMM.LICENSE` are the same DeepSeek MIT text |
+
+License texts carried by DeepSeek-V4.1-Flash release assets (release tag `assets`).
+
+| Asset | Contents | License files in the asset | Notes |
+|---|---|---|---|
+| dsv41f-tilelang-cubins-774ce244 | TileLang 0.1.15 cubins (60 kernels) generated from DeepInfer 774ce244 and TileKernels sources | DeepInfer.LICENSE, TileKernels.LICENSE, tilelang.LICENSE, cutlass.LICENSE |  |
+| dsv41f-deepgemm-cubins-1fc9c669 | DeepGEMM 1fc9c669 cubins (5 kernels), compiled with nvcc 13.2 | DeepGEMM.LICENSE, cutlass.LICENSE |  |
+| dsv41f-engram-fetch-triton-08ac6abf46f8 | Triton 3.8.0 AOT cubins of InferGround's Engram fetch kernel (2 kernels) | LICENSE, NOTICE, triton.LICENSE |  |
+| dsv41f-cutlass-include-f3fde583 | NVIDIA CUTLASS f3fde583 (v4.2.1) `include/`, unmodified (802 headers) | cutlass.LICENSE | Source asset: headers DeepGEMM compiles against at prepare time; staged from the upstream archive by `scripts/oss/stage-cutlass-include.sh` (archive sha256 2e5890306557bd87136e1d6914e4ee42536050b9116433848175520fd15991f2) |
+
+CUDA 13.2.86 compiler wheels that the DeepSeek-V4.1-Flash build downloads from PyPI
+(pinned by SHA-256); preparing the runtime artifacts assembles them into a toolkit
+directory under the cache directory. InferGround does not
+redistribute them; each carries `NVIDIA-CUDA-13.2-EULA.txt` as its license file, and
+the redistribution column follows that EULA's Attachment A.
+
+| Wheel | SHA-256 | Contents | Redistribution under the EULA |
+|---|---|---|---|
+| `nvidia_cuda_nvcc-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | `7d3f56c8d705bad35bbba69eb0470d90856fd5d4dc48c6a6173aaf1e9f887cf5` | `nvcc`, `ptxas`, `nvlink`, `fatbinary`, `cudafe++`, `bin2c` | Not listed as distributable in Attachment A |
+| `nvidia_nvvm-13.2.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl` | `a9244f3209922d655612c11ebb4117ea1f80983cb2b215c9cccded127282cebc` | `cicc`, `libnvvm.so.4`, `libdevice.10.bc`, `nvvm.h` | `libnvvm.so` and `libdevice.10.bc` are listed in Attachment A; `cicc` is not |
+| `nvidia_cuda_crt-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | `e3ab08801bf9b1e6dc979275d25e816bb5000521b648e19c324d5eef0c79f1da` | `include/crt/` compiler runtime headers | Not listed as distributable in Attachment A |
+| `nvidia_cuda_cccl-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | `35da671cf0cecd3539da214a11bb8e7634366c9e950da9c5feecf6c490a65b20` | CCCL headers (CUB, Thrust, libcu++) in `include/cccl` | Wheel metadata: LicenseRef-NVIDIA-Proprietary; the same headers are Apache-2.0 WITH LLVM-exception in the upstream NVIDIA/cccl repository |

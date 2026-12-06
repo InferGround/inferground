@@ -1,0 +1,264 @@
+{
+ "entry": "engram_gate_fwd",
+ "variant": "mask1_inplace",
+ "module": "tile_kernels.engram.engram_gate_fwd_cuda",
+ "factory": "get_engram_gate_fwd_kernel_cuda",
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [],
+ "injected_device_props": [
+  {
+   "symbol": "get_device_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_vec_cores",
+   "injected_value": 296,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_max_smem_per_sm",
+   "injected_value": 232448,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  }
+ ],
+ "export_isolation": "one fresh process per entry; TILELANG_DISABLE_CACHE=1",
+ "expected_geometry_note": "independent reverse-engineering claimed grid=(hc=4, num_persistent_blocks), block=32, dyn_smem=hidden*2 + blk_d*4 = 14336 for blk_d=1024; the values in this manifest are measured from host.c, not copied.",
+ "factory_args": {
+  "hidden_size": 5120,
+  "eps": 1e-20,
+  "scalar": 0.013975424859373685,
+  "num_sms": 148,
+  "clamp_value": 1e-06,
+  "hc_mult": 4,
+  "save_for_backward": false,
+  "has_image_token_mask": true,
+  "inplace": true,
+  "use_pdl": false
+ },
+ "compile_path": "factory_returns_jitkernel",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "engram_gate_fwd_kernel_cuda_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "engram_gate_fwd_kernel_cuda_kernel",
+   "launch_bounds": "32, 1",
+   "params_cu_order": [
+    {
+     "decl": "const signed char* __restrict__ image_token_mask",
+     "name": "image_token_mask",
+     "dtype": "signed char",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* __restrict__ kv",
+     "name": "kv",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* __restrict__ output_target",
+     "name": "output_target",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const float* __restrict__ weight_fused",
+     "name": "weight_fused",
+     "dtype": "float",
+     "is_pointer": true
+    },
+    {
+     "decl": "int num_tokens",
+     "name": "num_tokens",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "grid": [
+    "4",
+    "592",
+    "1"
+   ],
+   "block": [
+    "32",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "14336",
+   "grid_confidence": "back_solved",
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "pdl": false,
+   "host_c_authoritative": {
+    "num_args": 11,
+    "n_params": 5,
+    "n_grid_dims": 2,
+    "raw_launch_stack": [
+     "image_token_mask",
+     "kv",
+     "output_target",
+     "weight_fused",
+     "num_tokens",
+     "4",
+     "592",
+     "32",
+     "1",
+     "1",
+     "14336",
+     "0"
+    ],
+    "raw_tail_5": [
+     "32",
+     "1",
+     "1",
+     "14336",
+     "0"
+    ],
+    "grid": [
+     "4",
+     "592",
+     "1"
+    ],
+    "block": [
+     "32",
+     "1",
+     "1"
+    ],
+    "smem": "14336",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem = LAST slot; if an extra trailing slot exists block.x != __launch_bounds__ and smem = raw[-2] (confidence=back_solved).",
+    "confidence": "back_solved"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w6engram/engram_gate_fwd/mask1_inplace/k.cubin <export-root>/w6engram/engram_gate_fwd/mask1_inplace/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 32416,
+  "sha256_cubin": "ab833914e532a613952ea858fc473e7cb9a262a36dcc52d983a92d7fa00f7815",
+  "obj_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "export_w5v06.py",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "host_c_authoritative present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == back-solve (raw last slot)",
+    "expected": "consistency",
+    "actual": {
+     "dyn_smem": "14336",
+     "raw_tail5": [
+      "32",
+      "1",
+      "1",
+      "14336",
+      "0"
+     ],
+     "conf": "back_solved"
+    },
+    "ok": true
+   },
+   {
+    "name": "threads == __launch_bounds__",
+    "expected": "consistency",
+    "actual": {
+     "lb": "32, 1",
+     "block": [
+      "32",
+      "1",
+      "1"
+     ]
+    },
+    "ok": true
+   },
+   {
+    "name": "pdl == use_pdl(False)",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "hidden_size 5120 literal present",
+    "expected": 5120,
+    "actual": [
+     1024,
+     1940,
+     4096,
+     5120,
+     10240
+    ],
+    "ok": true
+   },
+   {
+    "name": "hc_mult 4 grid.x present",
+    "expected": "4",
+    "actual": "4",
+    "ok": true
+   },
+   {
+    "name": "grid.y == 4*num_sms (persistent blocks)",
+    "expected": "592",
+    "actual": "592",
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == hidden*2 + blk_d*4 (blk_d=1024)",
+    "expected": "14336",
+    "actual": "14336",
+    "ok": true
+   },
+   {
+    "name": "threads == 32",
+    "expected": "32",
+    "actual": "32",
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "00774bd65a61e517fb6a430253829e806f447228ccbc7e619dd519a1c7342ba1",
+ "sha256_host": "9f342baf7caf8c25a25998f7f473cd9e2a0997c09427d5980ce969786cd96e97",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 13955,
+  "cu_lines": 209,
+  "sha256_cu": "00774bd65a61e517fb6a430253829e806f447228ccbc7e619dd519a1c7342ba1",
+  "sha256_host": "9f342baf7caf8c25a25998f7f473cd9e2a0997c09427d5980ce969786cd96e97"
+ },
+ "artifact_dir": "mask1_inplace"
+}

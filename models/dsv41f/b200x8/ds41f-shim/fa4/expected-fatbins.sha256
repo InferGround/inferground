@@ -1,0 +1,5 @@
+# The tested FA4 copy: SHA-256 of the fatbin each exported object embeds (symbol kernels_binary), cu13 flavour,
+# flash-attn-4 4.0.0b36 + nvidia-cutlass-dsl 4.8.0, the copy the GPU check ran.
+f37d376c2fe3cecf94fc36c773013165624b0bbfc1cd616842a8a2e6a8f98c4c	key0
+7d254087b59e0ca496531bdcecb2f490c84346480917413d81c3d281aea46f46	key1
+b561eb10b620fa0a3aa14e6b9623033cedcba4a4bcd1f8b965806c36fd2aeb5f	key2

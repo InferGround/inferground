@@ -1,0 +1,835 @@
+{
+ "batch": "dsv41f-W5V-03",
+ "entries": [
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_bf16_resid",
+   "factory_args": {
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "has_residual": true,
+    "eps": 1e-06,
+    "out_scale": 1.0,
+    "num_per_channels": 128,
+    "shared_sf_block_m": 0,
+    "d": 5120,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "do_fp8_cast": false,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "xdim": 3,
+    "sf_stride_s": 0
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "batch * seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "7af4179785dac1ff1c8e3edeeecadc282c1ba7eaa68a7d45af6296453124a9bc",
+   "sha256_host": "c8a45b1eebb90bd3609417959ac23c61a6771a5bfb52f63a72e9ca3fa05fd540",
+   "cu_bytes": 7786,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_fp8_ue8m0_sf",
+   "factory_args": {
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "has_residual": true,
+    "eps": 1e-06,
+    "out_scale": 1.0,
+    "num_per_channels": 128,
+    "shared_sf_block_m": 0,
+    "d": 5120,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "return_dtype": "float8_e4m3fn",
+    "do_fp8_cast": true,
+    "use_tma_aligned_col_major_sf": true,
+    "round_sf": true,
+    "use_packed_ue8m0": true,
+    "return_origin_out": true,
+    "xdim": 2,
+    "sf_stride_s": 40
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "b66065c624ddd296848e6bb88a404f9d6013882843e22d8cf71680d3d1aedec8",
+   "sha256_host": "203632b206481afe1cbf3444173f1f00829679c644629ed0b349d7d77f71dc21",
+   "cu_bytes": 11603,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_bf16_plain_x2",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "do_fp8_cast": false,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "num_per_channels": 128,
+    "sf_stride_s": 0,
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "has_residual": false,
+    "xdim": 2
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "067cae6cb2e4177fc2ebd4bdc6fce7f99b0212a407880f6fc49b70ada2ee7379",
+   "sha256_host": "1f1b3852e9c36431cf7670768955f1c948913efeff15f65f2d2923da901aca8c",
+   "cu_bytes": 5139,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_bf16_plain_x3",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "do_fp8_cast": false,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "num_per_channels": 128,
+    "sf_stride_s": 0,
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "has_residual": false,
+    "xdim": 3
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "batch * seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "337d3775e2a3fc6a8f8dc8e580fa57c60f8e6350f9727e8523056a4a690dafb5",
+   "sha256_host": "cc2cd7f22f40d05ae4dcaeb2552c0746cee024a62254066c69579366b65829cd",
+   "cu_bytes": 5439,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_fp8_ue8m0_npc128_nr",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "do_fp8_cast": true,
+    "use_tma_aligned_col_major_sf": true,
+    "round_sf": true,
+    "use_packed_ue8m0": true,
+    "return_origin_out": false,
+    "return_dtype": "float8_e4m3fn",
+    "has_residual": false,
+    "num_per_channels": 128,
+    "xdim": 2,
+    "sf_stride_s": 40
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "7c7944fc6e83b153a502dd104152edaddb98a47ecb7fba676661b109861717dd",
+   "sha256_host": "0470c079af9b6ad16e54e0a891aad06e72a8881602d8778ded32f6d83ca9e960",
+   "cu_bytes": 8218,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_bf16_resid_x3_eps1e20",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "do_fp8_cast": false,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "num_per_channels": 128,
+    "sf_stride_s": 0,
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "has_residual": true,
+    "xdim": 3
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "batch * seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "a16a9f6a8820958d32cea9f0dcb5ee77af910ad0875981bc777f5924ec2c35f9",
+   "sha256_host": "c8a45b1eebb90bd3609417959ac23c61a6771a5bfb52f63a72e9ca3fa05fd540",
+   "cu_bytes": 7786,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_fp8_ue8m0_npc32",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "do_fp8_cast": true,
+    "use_tma_aligned_col_major_sf": true,
+    "round_sf": true,
+    "use_packed_ue8m0": true,
+    "return_origin_out": false,
+    "return_dtype": "float8_e4m3fn",
+    "has_residual": false,
+    "num_per_channels": 32,
+    "xdim": 2,
+    "sf_stride_s": 160
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "c6f8c610c296b80d094c2b05d80b1c73a92fe06b78f373384054c7a251ddcf6b",
+   "sha256_host": "c24a863f7eb30a62c75f3691a0e866823caa8b3ffb81e0d32ba888aad5febac1",
+   "cu_bytes": 8216,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d1280_bf16_plain_x2",
+   "factory_args": {
+    "d": 1280,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "has_residual": false,
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "do_fp8_cast": false,
+    "num_per_channels": 128,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "xdim": 2,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 1280,
+    "y_stride_s": 1280,
+    "residual_stride_s": 1280,
+    "residual_out_stride_s": 1280,
+    "y_origin_stride_s": 1280,
+    "sf_stride_s": 0
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "32",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "9e11926c527172519a9d4e163e738d3424b357ff492adf0de4ca267793912fdf",
+   "sha256_host": "1c5af4e71c4d9ec5f9373fe7b6c7e7bb0360f94d3f2ea7d3ccb090ca1c7d07bb",
+   "cu_bytes": 5059,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d1024_bf16_resid",
+   "factory_args": {
+    "d": 1024,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-06,
+    "out_scale": 1.0,
+    "do_fp8_cast": false,
+    "num_per_channels": 128,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 1024,
+    "y_stride_s": 1024,
+    "residual_stride_s": 1024,
+    "residual_out_stride_s": 1024,
+    "y_origin_stride_s": 1024,
+    "sf_stride_s": 0,
+    "has_residual": true,
+    "xdim": 3
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "batch * ((seqlen + 3) >> 2)",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "71ea22be8ab890492a315a4d861f1c75cce0bd0dee9ed7252524d4af303acea2",
+   "sha256_host": "b5fc7427d1db3a1b767833d0b3691bde6a82efb976ea3fe14a4aecc98672f8a4",
+   "cu_bytes": 9568,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d1024_bf16_plain",
+   "factory_args": {
+    "d": 1024,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "return_dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "reduce_dtype": "float",
+    "eps": 1e-06,
+    "out_scale": 1.0,
+    "do_fp8_cast": false,
+    "num_per_channels": 128,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": false,
+    "use_packed_ue8m0": false,
+    "return_origin_out": false,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 1024,
+    "y_stride_s": 1024,
+    "residual_stride_s": 1024,
+    "residual_out_stride_s": 1024,
+    "y_origin_stride_s": 1024,
+    "sf_stride_s": 0,
+    "has_residual": false,
+    "xdim": 2
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen + 3) >> 2",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "cb41e7f382dcfcd9ceafca035eea83b3cc6c02c488230f31dbfc518d61ea1cd8",
+   "sha256_host": "dd8d7d82d775958ffcca770372e3ef06aa15339eae020bdefbab5457d367c506",
+   "cu_bytes": 6081,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d5120_fp8_ue8m0_npc32_rm_origin",
+   "factory_args": {
+    "d": 5120,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "return_dtype": "float8_e4m3fn",
+    "reduce_dtype": "float",
+    "has_residual": false,
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "do_fp8_cast": true,
+    "num_per_channels": 32,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": true,
+    "use_packed_ue8m0": true,
+    "return_origin_out": true,
+    "xdim": 2,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 5120,
+    "y_stride_s": 5120,
+    "residual_stride_s": 5120,
+    "residual_out_stride_s": 5120,
+    "y_origin_stride_s": 5120,
+    "sf_stride_s": 160
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "512"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "1e3cc8cdbb81cf4a8724d5c7ab9a2a4aedc5d1868819c894fb4587795e4d9ce4",
+   "sha256_host": "9e24f4312f71b37bf5e437950cf467fcabb3ede7dbffb5ba20a834b263914471",
+   "cu_bytes": 9091,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "selfcheck_note": "Kernel bytes are the exporter's (nvcc rc=0, sha256_cu recorded); only this self-check block was recomputed."
+  },
+  {
+   "entry": "norm_tl",
+   "module": "tlop.cuda.norm.py",
+   "variant": "d1280_fp8_ue8m0_npc32_rm_origin",
+   "factory_args": {
+    "d": 1280,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    },
+    "return_dtype": "float8_e4m3fn",
+    "reduce_dtype": "float",
+    "has_residual": false,
+    "eps": 1e-20,
+    "out_scale": 1.0,
+    "do_fp8_cast": true,
+    "num_per_channels": 32,
+    "use_tma_aligned_col_major_sf": false,
+    "round_sf": true,
+    "use_packed_ue8m0": true,
+    "return_origin_out": true,
+    "xdim": 2,
+    "shared_sf_block_m": 0,
+    "x_stride_s": 1280,
+    "y_stride_s": 1280,
+    "residual_stride_s": 1280,
+    "residual_out_stride_s": 1280,
+    "y_origin_stride_s": 1280,
+    "sf_stride_s": 40
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_norm_kernel"
+   ],
+   "grid": [
+    [
+     "seqlen",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "32",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "72ba52fa8a68febef39316686d55696852260f53659175bbdf11e9984b85c942",
+   "sha256_host": "bcf9e918d1eb8e835eb076fd1eba266b6b2da69ca9fd70301e0639359299f731",
+   "cu_bytes": 9007,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "selfcheck_note": "Kernel bytes are the exporter's (nvcc rc=0, sha256_cu recorded); only this self-check block was recomputed."
+  }
+ ],
+ "totals": {
+  "variants": 12,
+  "pass": 12,
+  "failed": 0
+ },
+ "notes": [
+  "d=512 (kv norm) does NOT use norm_tl: it uses the separate d41f_kv_norm_rope entry (already bound, PASS). No w6norm variant is exported for d=512, by coordinator confirmation.",
+  "eps: models/dsv41f/b200x8/ds41f-model/tests/fixtures/config.json text_config/rms_norm_eps = 1e-20 (read at ds41f-cli/src/layer0.rs:640 with default 1e-20). So the text-layer norm variants must be eps=1e-20; the pre-existing eps=1e-6 rows stay for other callers.",
+  "d1280_bf16_plain_x2 is NOT interchangeable with the d5120 plain row: norm.py size heuristic picks threads=32 and dyn_smem=0 for d=1280 (vs 128/512 at d=5120). The ABI row must carry 32 / 0."
+ ]
+}

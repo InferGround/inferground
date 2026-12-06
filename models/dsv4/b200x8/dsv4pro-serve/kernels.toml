@@ -1,0 +1,432 @@
+# DeepSeek-V4-Pro build inputs and kernel artifacts (fetched by
+# scripts/build/fetch-artifacts.py through build.sh). The kernel stamp is
+# sha256(this file)[:16]; any edit here changes it.
+#
+# The sampling kernels and their pinned FlashInfer / SGLang headers come from
+# crates/inferground-sampling-cuda, whose own kernels.toml build.sh follows
+# through the dependency tree.
+#
+# `# lib:` lines: the runtime directories crates/inferground/build.rs writes into the
+# binary's DT_RPATH ($ORIGIN/inferground-kernels/runtime/<dir>), and `# asset-lib:` the
+# directory of a release asset under inferground-kernels/ ($ORIGIN/inferground-kernels/<dir>:
+# the DeepGEMM C ABI the binary links), so `inferground serve` resolves its libraries on a
+# host without a CUDA toolkit or an LD_LIBRARY_PATH; the workers get
+# the same runtime directories as their library path (dsv4pro-serve kernels.rs).
+# asset-lib: dsv4pro/deepgemm-runtime/dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/lib
+#
+# Still to be added once each artifact generator moves into `inferground prepare`:
+# Pro kernel release assets (b32 graph, full prefill, verify graph, packed
+# startup JIT, C4 paged index per context).
+
+# --- Runtime set (kind = "runtime", fetched by the user from PyPI, never
+# redistributed by InferGround; NVSHMEM's EULA does not list it as
+# distributable). Same versions and hashes as GLM-5.3's kernels.toml: they are
+# the ones in the Pro official worker's SGLang 297e54fd venv (torch 2.14.1 cu13,
+# NCCL 2.30.7, NVSHMEM 3.4.5, the CUDA 13 libraries torch's NEEDED list names,
+# tvm-ffi 0.1.11 for the SGLang JIT modules). No Pro artifact needs the CuTe DSL
+# runtime: the engine launches the two CuTe DSL cubins (cute-norm, below) itself.
+# The d4a torch ops and the MegaMoE bridge
+# link libtorch_cuda.so, which loads libtorch_nvshmem.so -> libnvshmem_host.so.3;
+# no Pro artifact links NVSHMEM statically. The worker loads NCCL 2.30.7 by
+# absolute path before any torch artifact, so the process holds one copy.
+
+# Build environment of the official Pro binary. The build switches are cargo features
+# (dsv4pro-serve turns on ig-engine's fp8-gemm and dense-lt, hw-b200x8 picks sm_100a);
+# build.sh unsets every `off` variable, so a value left in the shell cannot change what is
+# compiled. DEEPGEMM_CABI_OUT comes from the deepgemm-runtime artifact below.
+[build]
+off = ["IG_FP8_GEMM", "IG_DENSE_LT", "IG_CUDA_ARCH", "IG_TRTLLM_FP4", "IG_EP_DEEPE_CABI",
+       "DEEPEP_A1_OUT", "IG_EP_LL", "IG_DENSE_FP8", "DENSE_GEMV_CABI_OUT", "IG_PRO_VERIFY_LANES"]
+
+[[artifact]]
+name = "torch"
+kind = "runtime"
+version = "2.14.1"
+url = "https://files.pythonhosted.org/packages/cp312/t/torch/torch-2.14.1-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "23011fe29a99b591eabb3a31a25080c62e2c2f0690a3c798744e5489dae50451" # lock
+dest = "torch"
+unpack = "wheel"
+# lib: torch/torch/lib
+
+[[artifact]]
+name = "tvm-ffi"
+kind = "runtime"
+version = "0.1.11"
+url = "https://files.pythonhosted.org/packages/cp312/a/apache-tvm-ffi/apache_tvm_ffi-0.1.11-cp312-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "2843f084cdc94dedacd8b257a395a2b71b8a3dc7fc99711b148bf1d161983128" # local
+dest = "tvm-ffi"
+unpack = "wheel"
+# lib: tvm-ffi/tvm_ffi/lib
+
+[[artifact]]
+name = "nccl"
+kind = "runtime"
+version = "2.30.7"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nccl-cu13/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl"
+sha256 = "cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50" # local and lock
+dest = "nccl"
+unpack = "wheel"
+# lib: nccl/nvidia/nccl/lib
+
+
+[[artifact]]
+name = "nvshmem"
+kind = "runtime"
+version = "3.4.5"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nvshmem-cu13/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "290f0a2ee94c9f3687a02502f3b9299a9f9fe826e6d0287ee18482e78d495b80" # lock
+dest = "nvshmem"
+unpack = "wheel"
+# lib: nvshmem/nvidia/nvshmem/lib
+
+
+[[artifact]]
+name = "cuda-runtime"
+kind = "runtime"
+version = "13.0.96"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-runtime/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "7f82250d7782aa23b6cfe765ecc7db554bd3c2870c43f3d1821f1d18aebf0548" # local
+dest = "cuda"
+unpack = "wheel"
+# lib: cuda/nvidia/cu13/lib
+
+[[artifact]]
+name = "cublas"
+kind = "runtime"
+version = "13.1.1.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cublas/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "37936a16db8fe4ac1f065c2139360608a543a09275cb1a1af612e08cfa065436" # local
+dest = "cublas"
+unpack = "wheel"
+# lib: cublas/nvidia/cu13/lib
+
+[[artifact]]
+name = "cudnn"
+kind = "runtime"
+version = "9.24.0.43"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cudnn-cu13/nvidia_cudnn_cu13-9.24.0.43-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "71f181cd810e90f9b6023b01186fe82d13d65f0ec098581ee201d39fad769e4b" # lock
+dest = "cudnn"
+unpack = "wheel"
+# lib: cudnn/nvidia/cudnn/lib
+
+[[artifact]]
+name = "cufft"
+kind = "runtime"
+version = "12.0.0.61"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cufft/nvidia_cufft-12.0.0.61-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "6c44f692dce8fd5ffd3e3df134b6cdb9c2f72d99cf40b62c32dde45eea9ddad3" # lock
+dest = "cufft"
+unpack = "wheel"
+# lib: cufft/nvidia/cu13/lib
+
+[[artifact]]
+name = "cufile"
+kind = "runtime"
+version = "1.15.1.6"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cufile/nvidia_cufile-1.15.1.6-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "08a3ecefae5a01c7f5117351c64f17c7c62efa5fffdbe24fc7d298da19cd0b44" # lock
+dest = "cufile"
+unpack = "wheel"
+# lib: cufile/nvidia/cu13/lib
+
+[[artifact]]
+name = "curand"
+kind = "runtime"
+version = "10.4.0.35"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-curand/nvidia_curand-10.4.0.35-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "1aee33a5da6e1db083fe2b90082def8915f30f3248d5896bcec36a579d941bfc" # lock
+dest = "curand"
+unpack = "wheel"
+# lib: curand/nvidia/cu13/lib
+
+[[artifact]]
+name = "cusparse"
+kind = "runtime"
+version = "12.6.3.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cusparse/nvidia_cusparse-12.6.3.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "2b3c89c88d01ee0e477cb7f82ef60a11a4bcd57b6b87c33f789350b59759360b" # lock
+dest = "cusparse"
+unpack = "wheel"
+# lib: cusparse/nvidia/cu13/lib
+
+[[artifact]]
+name = "cusparselt"
+kind = "runtime"
+version = "0.8.1"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cusparselt-cu13/nvidia_cusparselt_cu13-0.8.1-py3-none-manylinux2014_x86_64.whl"
+sha256 = "786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0" # lock
+dest = "cusparselt"
+unpack = "wheel"
+# lib: cusparselt/nvidia/cusparselt/lib
+
+[[artifact]]
+name = "nvrtc"
+kind = "runtime"
+version = "13.0.88"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-nvrtc/nvidia_cuda_nvrtc-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "ad9b6d2ead2435f11cbb6868809d2adeeee302e9bb94bcf0539c7a40d80e8575" # lock
+dest = "nvrtc"
+unpack = "wheel"
+# lib: nvrtc/nvidia/cu13/lib
+
+[[artifact]]
+name = "cupti"
+kind = "runtime"
+version = "13.0.85"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-cupti/nvidia_cuda_cupti-13.0.85-py3-none-manylinux_2_25_x86_64.whl"
+sha256 = "4eb01c08e859bf924d222250d2e8f8b8ff6d3db4721288cf35d14252a4d933c8" # lock
+dest = "cupti"
+unpack = "wheel"
+# lib: cupti/nvidia/cu13/lib
+
+[[artifact]]
+name = "nvjitlink"
+kind = "runtime"
+version = "13.0.88"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nvjitlink/nvidia_nvjitlink-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "13a74f429e23b921c1109976abefacc69835f2f433ebd323d3946e11d804e47b" # lock
+dest = "nvjitlink"
+unpack = "wheel"
+# lib: nvjitlink/nvidia/cu13/lib
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "b32-graph"
+kind = "kernel"
+version = "77d08bb4420a21be"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-b32-graph-77d08bb4420a21be.tar.gz"
+sha256 = "1f4380f3a4ca4a236aca41a29d88ced26b6c0d3369cf2cc71c78ffc4e6dba090"
+dest = "dsv4pro/b32-graph"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "deepgemm-runtime"
+kind = "kernel"
+version = "71db0d47f85c54c2"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-deepgemm-runtime-71db0d47f85c54c2.tar.gz"
+sha256 = "4103e888c4454d29bd8799479f85fa709fe9893c2cc73c80ab428c0bdc760b86"
+dest = "dsv4pro/deepgemm-runtime"
+unpack = "tar"
+strip_components = 1
+# The directory with libdeep_gemm_cabi.so the binary links (fp8-gemm).
+env = "DEEPGEMM_CABI_OUT"
+env_subdir = "dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/lib"
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "full-prefill"
+kind = "kernel"
+version = "1c3ff1940b0cf3b4"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-full-prefill-1c3ff1940b0cf3b4.tar.gz"
+sha256 = "0ff7b121e88185ebcb1a2942d9eb27243b608849e135a763b355d28f97c8c041"
+dest = "dsv4pro/full-prefill"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "jit-cache"
+kind = "kernel"
+version = "3b30220bce040c2d"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-jit-cache-3b30220bce040c2d.tar.gz"
+sha256 = "6ffc0282d00d7540a86eb01b3a230d8a26bb528723e46a3c3e87b99f2be7a22a"
+dest = "dsv4pro/jit-cache"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "megamoe"
+kind = "kernel"
+version = "4e80ffab9450154a"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-megamoe-4e80ffab9450154a.tar.gz"
+sha256 = "37d3d6a2d2002de026f22379b2e0f119338e9e7f0f2c2e83ddcdada3054f83bf"
+dest = "dsv4pro/megamoe"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "packed-attention"
+kind = "kernel"
+version = "ac56b50f5b529588"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-packed-attention-ac56b50f5b529588.tar.gz"
+sha256 = "2c54eed029aba990e79c76613ba28ad17a2471544be07bd865b925a3ff8e5f38"
+dest = "dsv4pro/packed-attention"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "vendor"
+kind = "kernel"
+version = "8ee67f764dc8861a"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-vendor-8ee67f764dc8861a.tar.gz"
+sha256 = "a9a8174f117d5e034f41e2bcb71f1fe45c31cc81b6f8e3a06863a590027986df"
+dest = "dsv4pro/vendor"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "verify-graph"
+kind = "kernel"
+version = "4019598753efb056"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-verify-graph-4019598753efb056.tar.gz"
+sha256 = "392e0f81d8aa5ba36317691d3de709c4d1e8ebf31944f0ad7abce9282624ae3c"
+dest = "dsv4pro/verify-graph"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
+name = "fmha-kernels"
+kind = "source"
+version = "04daa2f4d24f8251"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-fmha-kernels-04daa2f4d24f8251.tar.gz"
+sha256 = "ab9034fd5e99312b4fa84140f95bf630bcca2ac2b952cc78b88fe75c51d8b988"
+dest = "dsv4pro/fmha-kernels"
+unpack = "tar"
+strip_components = 1
+env = "IG_PRO_FMHA_KERNELS_DIR"
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "varlen-mhc"
+kind = "kernel"
+version = "3199a1c066a3c55e"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-varlen-mhc-3199a1c066a3c55e.tar.gz"
+sha256 = "b2c74651fdbab6e53740c8122d5d7d5b34fcadceed92e11db1d11d3b675c29f8"
+dest = "dsv4pro/varlen-mhc"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT; InferGround release asset, see MANIFEST.json inside
+name = "varlen-c4"
+kind = "kernel"
+version = "58eb62ab0ab44971"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-varlen-c4-58eb62ab0ab44971.tar.gz"
+sha256 = "6c5a8cec18154c18279063d2f00c7425ecbb734e19c531a11f63b30b9fcf9493"
+dest = "dsv4pro/varlen-c4"
+unpack = "tar"
+strip_components = 1
+
+# --- The CuTe DSL cubins (cute-norm): FlashInfer's CuTe RMSNorm compiled by NVIDIA's CuTe DSL
+# (q_lora_rmsnorm.cubin H 1536, terminal_rmsnorm.cubin H 7168; sm_100a, pinned by sha256 in the
+# engine and launch/r3u.json). One of two forms, switched by tools/cute-norm-switch.py:
+#   prebuilt  the release asset below;
+#   generate  the build generates them (tools/cute-norm-generate.py, no GPU) from the user's
+#             own copies of the compiler and FlashInfer's sources: `kind = "source"` wheels
+#             (never shipped) and [build] env IG_PRO_CUTE_NORM = "generate", which build.sh
+#             reads to run the generator into inferground-kernels/dsv4pro/cute-norm before cargo.
+# Both give the same bytes (the generator refuses any other output).
+# >>> cute-norm prebuilt
+[[artifact]]
+# license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
+name = "cute-norm"
+kind = "kernel"
+version = "aeeb270839378785"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-cute-norm-aeeb270839378785.tar.gz"
+sha256 = "e43efcd5983bc58a6874bb007152d11cdf8e47add2b97d2dd6a88bd4b226fc41"
+dest = "dsv4pro/cute-norm"
+unpack = "tar"
+strip_components = 1
+# <<< cute-norm prebuilt
+
+# >>> cute-norm generate
+#~ # Build inputs of tools/cute-norm-generate.py, fetched by the user from PyPI and never shipped.
+#~ [[artifact]]
+#~ name = "cute-dsl-nvidia-cutlass-dsl"
+#~ kind = "source"
+#~ version = "4.8.0"
+#~ url = "https://files.pythonhosted.org/packages/e4/f4/e96f452f7975dd2fd4d2a4af88c63205431dad7efbe63aff6e3a4b1ada17/nvidia_cutlass_dsl-4.8.0-py3-none-any.whl"
+#~ sha256 = "24f996e0e5fa88c8b417f4893e615af135bdfdfdbdbed7e239faf36a88df711b"
+#~ dest = "dsv4pro-cute-dsl/nvidia_cutlass_dsl"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-nvidia-cutlass-dsl-libs-base"
+#~ kind = "source"
+#~ version = "4.8.0"
+#~ url = "https://files.pythonhosted.org/packages/12/1c/2f7a13626af1edfefb5ad69234d47e3b212064a42ad2e6db59351b5ae002/nvidia_cutlass_dsl_libs_base-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+#~ sha256 = "5bdc80989b0fbbac3d58960057e74e2ce8676fafa76b852d9422b9c4b9b74bdd"
+#~ dest = "dsv4pro-cute-dsl/nvidia_cutlass_dsl_libs_base"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-nvidia-cutlass-dsl-libs-core"
+#~ kind = "source"
+#~ version = "4.8.0"
+#~ url = "https://files.pythonhosted.org/packages/85/66/d05f0ae372b80fc757e59d5211d93483c6ff721f574cb68cad84ceb87157/nvidia_cutlass_dsl_libs_core-4.8.0-py3-none-any.whl"
+#~ sha256 = "b32716d2ed10c185cdbbb6b5c6fca26a3113a60e6e2fe4e2f0cb15966422b621"
+#~ dest = "dsv4pro-cute-dsl/nvidia_cutlass_dsl_libs_core"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-nvidia-cutlass-dsl-libs-cu13"
+#~ kind = "source"
+#~ version = "4.8.0"
+#~ url = "https://files.pythonhosted.org/packages/df/75/6c52c58fc0fdab223feb9162886736390a6f902183d24df1508ac620a69d/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+#~ sha256 = "463cd7f0c452ffeeecb530a15aeb1b10cbbd2c8da6c5aa2fecf65f836258a732"
+#~ dest = "dsv4pro-cute-dsl/nvidia_cutlass_dsl_libs_cu13"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-apache-tvm-ffi"
+#~ kind = "source"
+#~ version = "0.1.11"
+#~ url = "https://files.pythonhosted.org/packages/4d/18/95569107ee83619d61a3bb0d28743a0599f85c5161981e3e098c82c2b185/apache_tvm_ffi-0.1.11-cp312-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+#~ sha256 = "2843f084cdc94dedacd8b257a395a2b71b8a3dc7fc99711b148bf1d161983128"
+#~ dest = "dsv4pro-cute-dsl/apache_tvm_ffi"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-cuda-bindings"
+#~ kind = "source"
+#~ version = "13.4.4"
+#~ url = "https://files.pythonhosted.org/packages/c2/f8/332443cf969734551891cdbd93657eaeaf747ac2b7dd73feb3422701b02b/cuda_bindings-13.4.4-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+#~ sha256 = "433efa31e33c2868621b5f6036bd3bf5de9c45c5546cb1361a5f6ff3415b8bb5"
+#~ dest = "dsv4pro-cute-dsl/cuda_bindings"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-cuda-pathfinder"
+#~ kind = "source"
+#~ version = "1.8.4"
+#~ url = "https://files.pythonhosted.org/packages/8e/93/f0904fa7d954ecc4c0db17c8d63d185d442dd59fc6757f1d1f448c59c256/cuda_pathfinder-1.8.4-py3-none-any.whl"
+#~ sha256 = "85a4e708c725d603f576042ef32781a3d1737c51e84c35fe361d2680191af65a"
+#~ dest = "dsv4pro-cute-dsl/cuda_pathfinder"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-protobuf"
+#~ kind = "source"
+#~ version = "6.33.6"
+#~ url = "https://files.pythonhosted.org/packages/16/92/d1e32e3e0d894fe00b15ce28ad4944ab692713f2e7f0a99787405e43533a/protobuf-6.33.6-cp39-abi3-manylinux2014_x86_64.whl"
+#~ sha256 = "e9db7e292e0ab79dd108d7f1a94fe31601ce1ee3f7b79e0692043423020b0593"
+#~ dest = "dsv4pro-cute-dsl/protobuf"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-typing-extensions"
+#~ kind = "source"
+#~ version = "4.16.0"
+#~ url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+#~ sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+#~ dest = "dsv4pro-cute-dsl/typing_extensions"
+#~ unpack = "none"
+
+#~ [[artifact]]
+#~ name = "cute-dsl-flashinfer-python"
+#~ kind = "source"
+#~ version = "0.7.2"
+#~ url = "https://files.pythonhosted.org/packages/04/7c/6d46e4f529186472929c4b05d006a39ef14649dcf7c8d5c98eed59a27f1d/flashinfer_python-0.7.2-py3-none-any.whl"
+#~ sha256 = "770550a0aa92b2f10e6c9a1f048dd43713f0f3bb6a12710186fcf8e4e9c99bd8"
+#~ dest = "dsv4pro-cute-dsl/flashinfer_python"
+#~ unpack = "none"
+
+# <<< cute-norm generate

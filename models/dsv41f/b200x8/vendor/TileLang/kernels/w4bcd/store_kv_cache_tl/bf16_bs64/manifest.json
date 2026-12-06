@@ -1,0 +1,186 @@
+{
+ "entry": "store_kv_cache_tl",
+ "module": "store_kv_cache.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.store_kv_cache",
+ "variant": "bf16_bs64",
+ "factory_args": {
+  "layout": {
+   "__kvfmt_custom__": {
+    "quantized_dtype": null,
+    "quantized_elements": 0,
+    "elements_per_sf": 0,
+    "bf16_elements": 128,
+    "do_cast": false,
+    "sf_format": null,
+    "note": "plain bf16 kv (wrapper: quantized_dtype is None)",
+    "token_interleaved": true
+   }
+  },
+  "block_size": 64
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [
+  {
+   "symbol": "deepinfer (package root)",
+   "injected_value": "SimpleNamespace(is_npu=False)",
+   "source": "pkg/deepinfer/__init__.py (export-only stand-in)",
+   "reason": "upstream deepinfer/__init__.py imports the whole engine; only cache_common.py reads deepinfer.PLATFORM, and only PLATFORM.is_npu (once, to build SUPPORTED_KV_CACHE_FORMATS).",
+   "codegen_impact": "none on device code; selecting is_npu=False only keeps FP8_FLOAT32_SF_INDEX_KV_FORMAT in the supported list, which is a Python-side list the factories never read."
+  },
+  {
+   "symbol": "tile_kernels (wheel)",
+   "injected_value": "get_num_sms()->148; quant/torch.cast stubs",
+   "source": "pkg/tile_kernels/{__init__,quant,torch}.py",
+   "reason": "the upstream tile_kernels wheel is not installed in the export venv; cache_common.py imports it at module scope for ref helpers only.",
+   "codegen_impact": "none: none of the stubbed symbols is called while building a prim_func (get_num_sms is W4a's candidate_block_max_tl only)."
+  },
+  {
+   "symbol": "package layout",
+   "injected_value": "upstream cuda/*.py copied verbatim under deepinfer/model_executor/layers/tilelang_ops/{common,cache_common}.py",
+   "source": "DeepInfer@774ce244 deepinfer/model_executor/layers/tilelang_ops/",
+   "reason": "the modules use package-relative imports (from ..common, from .quant, from ..cache_common); mirroring the real package path lets them be imported unmodified instead of rewriting imports.",
+   "codegen_impact": "zero source edits: files are byte-identical to upstream."
+  }
+ ],
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "tilelang": "0.1.15",
+ "compile_path": "tilelang.compile(get_tir(...)) fallback",
+ "compile_path_error": "transform_api.RunPass(self, mod)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"python/tvm_ffi/cython/function.pxi\", line 968, in tvm_ffi.core.Function.__call__\n  File \"<unknown>\", line 0, in tvm::transform::Pass::operator()(tvm::IRModule) const\n  File \"<unknown>\", line 0, in tvm::transform::Pass::operator()(tvm::IRModule, tvm::transform::PassContext const&) const\n  File \"<unknown>\", line 0, in tvm::tirx::transform::PrimFuncPassNode::operator()(tvm::IRModule, tvm::transform::PassContext const&) const\n  File \"/project/src/cuda/transform/lower_pdl.cc\", line 44, in static tvm::tirx::PrimFunc tvm::tl::MarkCudaSyncCalls::Substitute(tvm::tirx::PrimFunc, bool)\ntvm.error.InternalError: Check failed: (!mutator.has_trigger_launch_ && !mutator.has_grid_sync_) is false: PDL is not supported\n",
+ "pass_configs": {
+  "tl.disable_tma_lower": true,
+  "tl.disable_data_race_check": true
+ },
+ "out_idx": "None",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_store_kv_cache_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_store_kv_cache_kernel",
+   "launch_bounds": "256, 1",
+   "params_cu_order": [
+    {
+     "name": "kv",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "const bfloat16_t* kv"
+    },
+    {
+     "name": "kv_cache_value",
+     "dtype": "bfloat16_t",
+     "is_pointer": true,
+     "decl": "bfloat16_t* kv_cache_value"
+    },
+    {
+     "name": "slot_mapping",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* slot_mapping"
+    },
+    {
+     "name": "n",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n"
+    },
+    {
+     "name": "stride_kv",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int stride_kv"
+    },
+    {
+     "name": "stride_kvcache_value",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int stride_kvcache_value"
+    },
+    {
+     "name": "stride_kvcache_value_block",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int stride_kvcache_value_block"
+    }
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid": [
+    "(n + 31) >> 5",
+    "1",
+    "1"
+   ],
+   "grid_source": "host.c TVM launch stack, blockIdx-pinned",
+   "grid_confidence": "low",
+   "grid_confidence_rule": "no launch-bounds anchor in the host stack; grid truncated to the blockIdx axes used in device code (n=1). Binding must read host.c.",
+   "n_grid_dims": 1,
+   "host_c_authoritative": {
+    "raw_launch_stack": [
+     "kv",
+     "kv_cache_value",
+     "slot_mapping",
+     "n",
+     "stride_kv",
+     "stride_kvcache_value",
+     "stride_kvcache_value_block",
+     "(n + 31) >> 5",
+     "256",
+     "1",
+     "1",
+     "0"
+    ],
+    "num_args": 11,
+    "pre_block_slice": [
+     "(n + 31) >> 5"
+    ],
+    "grid": [
+     "(n + 31) >> 5"
+    ],
+    "block": [
+     "256",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "note": "reverse-solved from host.c; use this if grid_confidence != high"
+   },
+   "dyn_smem": "0",
+   "pdl": true,
+   "pdl_trigger": false,
+   "block_idx_used": [
+    "x"
+   ],
+   "host_launch_raw": [
+    "kv",
+    "kv_cache_value",
+    "slot_mapping",
+    "n",
+    "stride_kv",
+    "stride_kvcache_value",
+    "stride_kvcache_value_block",
+    "(n + 31) >> 5",
+    "256",
+    "1",
+    "1",
+    "0"
+   ]
+  }
+ ],
+ "dynamic_symbols": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 1858,
+  "cu_lines": 33,
+  "sha256_cu": "e20e37014881648246137dcebc8d527b026ff2ca9acd0435bb98ebfc375e127a",
+  "sha256_host": "dd82faf5348306f2f0bad7329d609f535940a0f75ffac7230e59757c50a8deec"
+ }
+}

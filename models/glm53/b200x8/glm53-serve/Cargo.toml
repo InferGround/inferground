@@ -1,0 +1,28 @@
+[package]
+name = "glm53-serve"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "GLM-5.3 ModelBackend implementation: the eight-rank capacity service behind the inferground serving seam."
+repository.workspace = true
+
+[features]
+# The only hardware profile of this release: eight B200, DP8 attention + EP8 MoE.
+# Default so that a plain `cargo test` of the glm53 sub-workspace builds; the one-hardware
+# rule of the `inferground` binary is checked there.
+default = ["hw-b200x8"]
+hw-b200x8 = []
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+# The shared resident mask-worker pool for constrained decoding.
+inferground-grammar = { path = "../../../../crates/inferground-grammar" }
+glm53-engine = { path = "../glm53-engine" }
+anyhow = "1"
+serde_json = "1"
+smallvec = "1"
+
+[build-dependencies]
+# Compiles the workers' compiler-refusal guard (native/guard/no_compile.c) with the host C
+# compiler: building from source needs one, running does not.
+cc = "1"

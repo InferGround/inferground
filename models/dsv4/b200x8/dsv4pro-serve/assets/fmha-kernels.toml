@@ -1,0 +1,22 @@
+# The FMHA kernels ig-kernels builds and links (cuda/fmha-kernels/cubin/ and lib/ of the
+# internal tree; the public tree does not carry them). Pack with
+#   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage> ...
+# where <stage> holds cubin/ and lib/ exactly as committed. kernels.toml points
+# IG_PRO_FMHA_KERNELS_DIR at the unpacked directory (models/dsv4/b200x8/ig-kernels/build.rs).
+#
+# cubin/cubins/: 87 NVIDIA TensorRT-LLM prebuilt SM100 FMHA cubins, unpacked from the
+#   upstream cubin/<SYM>.cubin.tar.zst files and checked against the sha256 of their
+#   kernelMetaInfo.h rows; redistributed unmodified.
+# cubin/kernelMetaInfo.h: the upstream table, trimmed to those 87 rows.
+# cubin/cubinAggregator.cpp: one .incbin per cubin, written by cubin/gen_dsv4_cubins.py.
+# lib/libTrtLlmGen.a, lib/libTrtLlmGenFmhaLib.a: the upstream prebuilt archives, unmodified.
+[[asset]]
+name = "fmha-kernels"
+version = "04daa2f4d24f8251"
+license = "Apache-2.0"
+files = ["cubin/**/*", "lib/*.a"]
+licenses = ["LICENSES/TensorRT-LLM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/fmha-kernels.NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE"]
+regenerate = "models/dsv4/b200x8/ig-kernels/cuda/fmha-kernels/cubin/gen_dsv4_cubins.py"
+dest = "dsv4pro/fmha-kernels"
+kind = "source"
+toolchain = { tensorrt-llm = "d1166c722ad3b81d7809c9ea98c05e0f1f860248", tllm-gen = "6457118c-dirty" }

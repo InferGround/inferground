@@ -1,0 +1,89 @@
+{
+ "entries": [
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.614143595049067,
+   "metric": "hit_ratio@c1",
+   "n": 77,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --enable-cache-report --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2",
+    "date": "2026-11-22",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-112642-1349"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "244255b9265fe5f72b65932bb2f941848d7531e72c127ac2368b3beea50efecc"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null
+  },
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.7510585097516252,
+   "metric": "hit_ratio@c16",
+   "n": 325,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --enable-cache-report --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2",
+    "date": "2026-11-22",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-112642-1349"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "244255b9265fe5f72b65932bb2f941848d7531e72c127ac2368b3beea50efecc"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null
+  },
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.7675178506595668,
+   "metric": "hit_ratio@c64",
+   "n": 622,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --enable-cache-report --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2",
+    "date": "2026-11-22",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-112642-1349"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "244255b9265fe5f72b65932bb2f941848d7531e72c127ac2368b3beea50efecc"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "dsv4pro",
+ "schema": 1,
+ "suite": "cache"
+}

@@ -1,0 +1,32 @@
+[package]
+name = "dsv4pro-serve"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+description = "DeepSeek-V4-Pro serving backend for the inferground binary."
+
+# A member of the models/dsv4/b200x8 workspace (since the Pro freeze). ig-engine (P1.2)
+# provides the live batcher and the worker loop; it is built without the internal
+# DSV4-Flash engine.
+
+[features]
+default = []
+# Hardware axis: forwarded only to the selected model crate.
+hw-b200x8 = ["ig-engine/hw-b200x8"]
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+inferground-cache = { path = "../../../../crates/inferground-cache" }
+inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+ring = "0.17"
+# The official build switches (fp8-gemm: the DeepGEMM C ABI of the TP8 head and the packed
+# MegaMoE; dense-lt: the cuBLASLt FP8 dense GEMM). build-check.toml lists them for the guard.
+ig-engine = { path = "../ig-engine", default-features = false, features = ["device-sampling", "fp8-gemm", "dense-lt"] }

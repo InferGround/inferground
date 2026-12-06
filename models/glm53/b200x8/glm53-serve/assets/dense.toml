@@ -1,0 +1,18 @@
+# GLM-5.3 kernel group dense as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): InferGround native libraries.
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+[[asset]]
+name = "dense"
+version = "13726d6f0007"
+license = "Apache-2.0 AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/glm53/capacity-build-wide-nn.py"
+dest = "glm53/dense"
+kind = "kernel"
+toolchain = {}

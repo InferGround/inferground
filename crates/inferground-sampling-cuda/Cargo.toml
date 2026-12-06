@@ -1,0 +1,15 @@
+[package]
+name = "inferground-sampling-cuda"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.80"
+description = "Device-side sampling for InferGround backends: SGLang penalties, logit bias, token bitmasks, FlashInfer softmax / top-k / top-p / min-p sampling and SGLang target-only speculative sampling. Model-agnostic; raw device pointers on a caller stream."
+repository = "https://github.com/InferGround/inferground"
+
+[dependencies]
+
+# Own workspace: the kernels will be built by nvcc from build.rs (IG_NO_CUDA=1 for a
+# declarations-only build), so this crate stays out of the root workspace's members, like
+# the model sub-workspaces.
+[workspace]

@@ -1,0 +1,51 @@
+[package]
+name = "inferground"
+version = "2026.12.7"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.87"
+description = "The inferground binary: one model and one hardware profile selected at compile time, OpenAI/Anthropic compatible serving."
+build = "build.rs"
+repository.workspace = true
+
+[[bin]]
+name = "inferground"
+path = "src/main.rs"
+
+[features]
+# Model axis: exactly one per build (checked in src/select.rs).
+#   model-glm53   GLM-5.3
+#   model-dsv4pro DeepSeek-V4-Pro
+#   model-dsv41f  DeepSeek-V4.1-Flash
+#   model-hy4     Tencent Hy4
+#   model-mock    CPU mock backend for protocol tests (not a product build)
+model-glm53 = ["dep:glm53-serve"]
+model-dsv4pro = ["dep:dsv4pro-serve"]
+model-dsv41f = ["dep:dsv41f-serve", "inferground-image/jpeg", "inferground-image/webp"]
+model-hy4 = ["dep:hy4-serve"]
+model-mock = []
+# Hardware axis: exactly one per build. Forwarded only to the selected model
+# crate with the weak-dependency syntax ("<model>-serve?/hw-b200x8").
+hw-b200x8 = ["glm53-serve?/hw-b200x8", "dsv4pro-serve?/hw-b200x8", "dsv41f-serve?/hw-b200x8", "hy4-serve?/hw-b200x8"]
+
+[dependencies]
+inferground-backend = { path = "../inferground-backend", version = "0.1.0" }
+inferground-server = { path = "../inferground-server", version = "0.1.0" }
+inferground-image = { path = "../inferground-image", version = "0.1.0" }
+# DEFAULT_MASK_THREADS, the default of the reserved `grammar_mask_threads` key.
+inferground-grammar = { path = "../inferground-grammar", version = "0.1.0" }
+# host_size: the automatic host-memory KV tier size.
+inferground-cache = { path = "../inferground-cache", version = "0.1.0" }
+anyhow = "1"
+clap = { version = "4.5", features = ["derive", "env"] }
+serde_json = "1"
+toml = "0.8"
+
+# Model serve crates (one per model, each implements ModelBackend + Prepare).
+glm53-serve = { path = "../../models/glm53/b200x8/glm53-serve", optional = true }
+dsv4pro-serve = { path = "../../models/dsv4/b200x8/dsv4pro-serve", optional = true }
+dsv41f-serve = { path = "../../models/dsv41f/b200x8/dsv41f-serve", optional = true }
+hy4-serve = { path = "../../models/hy4/b200x8/hy4-serve", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

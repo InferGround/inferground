@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inferground-testkit"
+version = "2026.12.7"
+description = "Black-box correctness, stability and performance test system for OpenAI/Anthropic-compatible inference servers"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+# Pinned: results must be reproducible across machines and rounds.
+dependencies = [
+  "httpx==0.28.1",
+  "openai==2.6.1",
+  "anthropic==1.5.0",
+  "numpy==2.3.5",
+  "scipy==1.18.1",
+  "tomli==2.2.1; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+# Only needed on a machine with network access, to fetch eval sets into the data cache.
+fetch = ["datasets==5.0.1", "pandas==3.0.5", "pyarrow==25.0.1"]
+# Only needed to generate an official C256 corpus locally (testkit.bench.official_corpus).
+corpus = ["transformers==5.19.0", "huggingface_hub==1.33.0"]
+dev = ["pytest==8.4.2"]
+
+[project.scripts]
+testkit = "testkit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["testkit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

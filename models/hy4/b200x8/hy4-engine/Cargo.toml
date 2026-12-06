@@ -1,0 +1,44 @@
+[package]
+name = "hy4-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Hy4 (hy_v4) forward engine over the hy4 CUDA kernels."
+build = "build.rs"
+repository.workspace = true
+
+[features]
+# Test-only (the sticky-error gate): lets a forward action start the DSA physical-mapping
+# status word set. Never enabled in the production ig-hy4-worker build.
+fault-injection = []
+# Debug-only (determinism hunt): per-layer digests of intermediate buffers, read from
+# the native leaf libdigest.so. Never enabled in the production ig-hy4-worker build.
+digest = []
+# Debug-only stale-state experiment: fills every SM's shared memory with 0x7f before the
+# second (check) launch of the sparse decode and counts non-finite outputs.
+digest-poison = ["digest"]
+
+[dependencies]
+hy4-kernels = { path = "../hy4-kernels" }
+# Safetensors header/index JSON parsing (pure host). The kernel crate stays a
+# leaf with no dependencies; JSON belongs to the loader side, not the kernel side.
+#
+# serde_json only -- deliberately *without* serde's derive feature. Deriving would
+# pull serde_derive -> syn/proc-macro2/quote/unicode-ident, and the B200 node has
+# no crates.io access (measured: an FP8 lane run aborted at its first gate with
+# "failed to get `syn` as a dependency of serde_derive"). Everything in this
+# dependency set is already in the node's cargo cache, so the lane builds offline.
+# The two structures that would have been derived are written by hand below.
+serde_json = "1"
+# The prefix cache: the radix tree and tiers, one per rank in the worker process.
+inferground-cache = { path = "../../../../crates/inferground-cache" }
+inferground-kvio-cuda = { path = "../../../../crates/inferground-kvio-cuda" }
+# Device sampling (FlashInfer / SGLang kernels), shared by the models.
+inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda" }
+# Grammar masks in the worker line protocol (base64 of little-endian u32 words).
+base64 = "0.22"
+# P6 image requests: the worker-side normalization and patching (hy4-image) and the vision tower
+# (hy4-vit, which opens libhy4_vit.so at run time and links no CUDA library).
+hy4-image = { path = "../hy4-image" }
+hy4-vit = { path = "../hy4-vit" }
+

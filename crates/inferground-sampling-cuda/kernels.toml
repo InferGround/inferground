@@ -1,0 +1,36 @@
+# inferground-sampling-cuda: pinned build inputs (kind = "source", never shipped). build.sh
+# fetches them with scripts/build/fetch-artifacts.py and exports the two include paths
+# build.rs reads. Regenerate: tools/make-sampling-headers.py, then release-assets.py pack
+# (see release-assets.toml).
+
+# The architecture follows the default (100a) in every official build: a value left in the
+# caller's shell must not change it (build.sh unsets it).
+[build]
+off = ["IG_SAMPLING_CUDA_ARCH"]
+
+[[artifact]]
+# license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
+name = "sampling-flashinfer-include"
+kind = "source"
+version = "0b46115d238d29ea2e92c6b9b2cb077d40fbc352"
+url = "https://github.com/InferGround/inferground/releases/download/assets/common-sampling-flashinfer-include-0b46115d238d29ea2e92c6b9b2cb077d40fbc352.tar.gz"
+sha256 = "3029b666489d58241bb0279f1441189484d8df35f1ad3c7260746e8b8d21ea85"
+dest = "sampling/flashinfer"
+unpack = "tar"
+strip_components = 1
+env = "INFERGROUND_SAMPLING_FLASHINFER_INCLUDE"
+env_subdir = "flashinfer/include"
+
+[[artifact]]
+# license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
+name = "sampling-sglang-include"
+kind = "source"
+version = "baa9befa381511cd4d56f83980951e5a45fffc6d"
+url = "https://github.com/InferGround/inferground/releases/download/assets/common-sampling-sglang-include-baa9befa381511cd4d56f83980951e5a45fffc6d.tar.gz"
+sha256 = "92f1732206204378399d2cb6798ef15122db8519c19b88e8c87bf0e3ef4d209b"
+dest = "sampling/sglang"
+unpack = "tar"
+strip_components = 1
+env = "INFERGROUND_SAMPLING_SGLANG_INCLUDE"
+env_subdir = "sglang/include"
+

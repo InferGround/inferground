@@ -1,0 +1,70 @@
+# section-public.toml -- the public documents whose numbered sections a snapshot may cite.
+#
+# Read by scan-snapshot.py --section-wide (rule section-wide; export-snapshot.sh passes it).
+# section-wide reports every "section N", "sections N", "sec. N" and section sign with a number,
+# in any case and also wrapped over a line break. A hit passes only when it cites one of the
+# documents below: [[cited]] by name on its line or a neighbouring line of the same comment block.
+# Entries name the cited document, not the file that cites it:
+#
+#   [[cited]]         a public document named next to the citation (on the line, the line before
+#                     or the line after): pattern is a regular expression for its name
+#   [[own_sections]]  a public document that cites its own numbered sections without naming
+#                     itself ("Sections 1 through 9 of this document", "see section 13"):
+#                     path is a glob (snapshot-manifest dialect) for that document; a path
+#                     with a wildcard lets a file through only when it is a license text the
+#                     inventory knows: listed in a LICENSES/SOURCES.md table (the root one or a
+#                     model line's), or byte for byte a copy of a text listed there
+#   [[recorded_output]] files that record model output (generated text, not written by anyone
+#                     here), where "Section 3: ..." is part of an answer: path is a glob
+#
+# Every entry needs a reason. Upstream text in vendored trees is not listed here: like the other
+# rules it goes into scan-allowlist.toml by exact path.
+
+[[cited]]
+name = "Apache License 2.0"
+pattern = '\bApache[- ](?:License|2\.0)\b'
+reason = "the Apache License's own sections, cited by notices and source headers"
+
+[[cited]]
+name = "Tencent Hy License 1.0"
+pattern = '\bHy License\b'
+reason = "the weights license of Hy4, whose section 10 holds the model-as-a-service terms"
+
+[[cited]]
+name = "NVIDIA PTX ISA"
+pattern = '\bPTX\b'
+reason = "NVIDIA's public PTX instruction set specification"
+
+[[cited]]
+name = "CUDA C++ Programming Guide"
+pattern = '\bCUDA C\+\+ (?:Programming|Best Practices) Guide\b'
+reason = "NVIDIA's public CUDA guides"
+
+[[cited]]
+name = "IETF RFCs"
+pattern = '\bRFC ?[0-9]{3,5}\b'
+reason = "public Internet standards"
+
+[[own_sections]]
+path = "**/LICENSE"
+reason = "a license text citing its own sections"
+
+[[own_sections]]
+path = "**/*LICENSE*"
+reason = "a license text citing its own sections"
+
+[[own_sections]]
+path = "LICENSES/**"
+reason = "the third-party license texts, citing their own sections"
+
+[[own_sections]]
+path = "**/LICENSES/**"
+reason = "a model line's copy of third-party license texts"
+
+[[own_sections]]
+path = "THIRD_PARTY_NOTICES"
+reason = "the notices file's references between its own numbered sections"
+
+[[recorded_output]]
+path = "testkit/baselines/**/artifacts/**"
+reason = "the reference engines' recorded outputs; generated answers number their own sections"

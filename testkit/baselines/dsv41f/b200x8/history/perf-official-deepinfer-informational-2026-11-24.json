@@ -1,0 +1,84 @@
+{
+ "conditions": "max_model_len 32768, alternating with InferGround on the same machine, 200 ms sampler CLEAN, front-process CPU not sampled; the model view's tokenizer.json has the same bytes as the original",
+ "entries": [
+  {
+   "case": "perf.official",
+   "mean": 22270.1,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 2,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank; completions take the token-id prompt as is; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground; testkit perf.repeats=2",
+    "date": "2026-11-24",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-132757-5936"
+    ],
+    "options": {
+     "perf.repeats": 2
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "f6582c151f9c63580db4e844d415c76f2f2a61750ecacd7f2fbb0ac7e79519f4"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null
+  },
+  {
+   "case": "perf.official",
+   "mean": 22374.6,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 2,
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank; completions take the token-id prompt as is; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground; testkit perf.repeats=2",
+    "date": "2026-11-24",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261124-134253-1844"
+    ],
+    "options": {
+     "perf.repeats": 2
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "f6582c151f9c63580db4e844d415c76f2f2a61750ecacd7f2fbb0ac7e79519f4"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "label": "informational: DeepInfer 774ce244 perf.official measured through its HTTP front with testkit, same machine and window as InferGround (decided 2026-11-24); not a gate reference, which stays the external 23,412",
+ "model": "dsv41f",
+ "suite": "perf",
+ "summary": {
+  "readme_uses": "second_repeat_mean (docs: performance.md)",
+  "repeat_median_mean": 22322.3,
+  "repeat_median_per_run": [
+   22270.1,
+   22374.6
+  ],
+  "second_repeat_mean": 22731.6,
+  "second_repeat_per_run": [
+   22646.2,
+   22816.9
+  ]
+ }
+}

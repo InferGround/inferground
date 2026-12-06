@@ -1,0 +1,18 @@
+# GLM-5.3 kernel group prefill as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): prefill Triton AOT cubins and InferGround libraries.
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+[[asset]]
+name = "prefill"
+version = "c1591e18dc8c"
+license = "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE", "LICENSES/DeepEP.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/pytorch.LICENSE"]
+regenerate = "scripts/glm53/capacity-build-prefill.py"
+dest = "glm53/prefill"
+kind = "kernel"
+toolchain = { triton = "3.8.0", sglang = "0.5.22" }

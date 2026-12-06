@@ -1,0 +1,53 @@
+# Self-test profile for the CPU fake server (testkit/fake_server.py). Not a product.
+
+[model]
+id = "fake"
+served_name = "fake-model"
+weights_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+max_model_len = 32768
+chat_format = "fake"
+tool_call_format = "openai"
+reasoning = { parser = "fake", toggle = "chat_template_kwargs.enable_thinking", default_on = true }
+vision = false
+spec_decode = "none"
+bitwise_deterministic = true
+
+[features]
+tools = true
+parallel_tools = true
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+cache_tiers = ["device", "host", "disk"]
+
+[sampling]
+temperature = 1.0
+top_p = 1.0
+
+[accuracy]
+thinking = false
+max_tokens = 256
+repeats = 1
+longbench_max_chars = 30000
+
+[cache]
+kv_bytes_per_token = 1024
+page_tokens = 16
+
+[perf]
+official_corpus = "selftest-corpus"
+official_concurrency = 16
+official_output_len = 64
+# perf.mix on the CPU fake: the batches' rate varies some 10 % between runs (timing noise, and the
+# self-tests run several fake servers at once), so the self-test tolerances are wide
+mix_tok_s_tolerance = 0.5
+mix_ttft_tolerance = 0.5
+
+[gates]
+greedy_agreement_min = 0.96
+perf_regression_max = 0.5         # self-test only: CPU fake throughput is timing noise, not a product gate
+
+[stability]
+# The CPU fake tokenizes byte by byte at a 32,768-token context: long soak requests stay well inside it.
+long_chars = 16000

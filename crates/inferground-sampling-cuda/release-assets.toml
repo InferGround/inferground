@@ -1,0 +1,25 @@
+# Release assets of inferground-sampling-cuda (scripts/oss/release-assets.py pack, scope
+# common): the upstream headers cuda/sampling.cu includes, staged by
+# tools/make-sampling-headers.py. kernels.toml pins the packed archives.
+
+[[asset]]
+name = "sampling-flashinfer-include"
+version = "0b46115d238d29ea2e92c6b9b2cb077d40fbc352"
+license = "Apache-2.0"
+files = ["flashinfer/**/*.h", "flashinfer/**/*.cuh"]
+licenses = ["crates/inferground-sampling-cuda/LICENSES/flashinfer-0.7.1.LICENSE"]
+regenerate = "crates/inferground-sampling-cuda/tools/make-sampling-headers.py"
+dest = "sampling/flashinfer"
+kind = "source"
+toolchain = { flashinfer = "0.7.1", nvcc = "13.0.88" }
+
+[[asset]]
+name = "sampling-sglang-include"
+version = "baa9befa381511cd4d56f83980951e5a45fffc6d"
+license = "Apache-2.0"
+files = ["sglang/**/*.cuh"]
+licenses = ["crates/inferground-sampling-cuda/LICENSES/sglang-0.5.22.LICENSE"]
+regenerate = "crates/inferground-sampling-cuda/tools/make-sampling-headers.py"
+dest = "sampling/sglang"
+kind = "source"
+toolchain = { sglang = "0.5.22", nvcc = "13.0.88" }

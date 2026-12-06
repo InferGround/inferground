@@ -1,0 +1,178 @@
+# DeepSeek-V4-Pro on 8x B200: the official configuration (frozen r3u,
+# scripts/dsv4/frozen/pro-r3u.env, the 11-21 freeze tree), compiled into the binary as
+# the backend's default configuration. `--config`, INFERGROUND_* variables and
+# the command line override it key by key. Every worker switch of the
+# official run follows from these keys (src/official.rs); no environment
+# variable is needed.
+# The checkpoint's full context, as on the other models. Requests within the short context of 9472
+# positions (max_context below) run the official geometry; each GPU also sets aside a long region
+# for longer ones (long_pool_pages). A --max-model-len of 9472 or less sets aside none.
+max-model-len = 1048576
+max-queued-requests = 512
+
+[scheduler]
+max_context = 9472
+full_prefill_rows = 8192
+packed_prefill_rows = 1024
+slots_per_owner = 32
+expert_mode = "w4a8"
+nextn_mtp = true
+verify_graph = true
+# Sampled requests (min-p, logit bias too) and requests with penalties verify
+# NextN drafts (P2.1c); false sends them one token per step.
+sampled_drafts = true
+penalty_drafts = true
+decode_overlap = true
+verify_continue = true
+# Requests with stop ids (every chat request: EOS) take part in the verify
+# continuation; false keeps them ending it (the frozen behaviour).
+verify_continue_stop_ids = true
+# Paged compressor state: the eager compressors read and write the decode graph's paged state
+# (SGLang's prefill reducers); no per-slot eager compressor state, and the graph
+# handoffs copy nothing. On by default: +6-12% output on every mixed-load phase,
+# GSM8K-1000 and codeline4k unchanged (paired), official throughput unchanged
+# (measured on 8x B200); false restores the per-slot eager compressor state.
+paged_compressor_state = true
+# Plain sampled requests (no grammar, penalties, logit bias or logprobs; the verify
+# graph draws them on the device) take part in the verify continuation.
+verify_continue_sampled = true
+# A vacant slot with waiting requests does not end the verify continuation while the
+# prefill delayer holds new prefill back (the continuation counts as a delay).
+verify_continue_held = true
+# A request near its length limit verifies its draft while the context allows (the
+# commit stops at the limit) and keeps the verify continuation.
+verify_continue_near_max = true
+# Grammar requests (json_schema, forced tool calls) decode on two-row spans whose placeholder
+# draft the workers always reject (still one token a step) and take part in the verify
+# continuation, each continued step's token masks riding its receipt; needs verify_continue.
+# On by default: schema10 +17.0% and soak +9.7% output in the mixed-load comparison (the other
+# phases not worse), every structured-output and tool-call API case passing, the numerics
+# unchanged (one masked token a step, as before; 8x B200).
+verify_continue_grammar = true
+# A rank's variable prefill spans run the dense attention operators once over their
+# packed aggregate (256 / 512 / 1024 buckets, FFN too).
+variable_packed_prepare = true
+# Variable chunks also take 256 / 512 rows (a short tail pads to 256 / 512 instead of
+# 1024); needs variable_packed_prepare.
+variable_span_buckets = true
+# Inside a live MTP verify episode a finishing request no longer breaks the verify
+# continuation (its slot is vacated in the continuation and its retirement rides the next
+# receipt or merged step instead of flushing the deferred commit). Needs episode_retire and
+# the verify continuation switches. On by default: +3.6% to +12.5% output on the mixed-load
+# phases the continuation reaches, no regression in the paired GSM8K-1000 and codeline4k
+# comparisons, official throughput unchanged (measured on 8x B200).
+episode_free_decode = true
+# Varlen prefill: a rank's prefill spans of one step run as one packed row block
+# (padded once, at the end, to 8 .. 8192 rows) with the per-row metadata uploaded
+# once per step; needs paged_compressor_state. On by default: +19.5% to +31.1% output on
+# every mixed-load phase, time to first token level with SGLang, no regression in the
+# paired GSM8K-1000 and codeline4k comparisons, official throughput unchanged (8x B200).
+varlen_prefill = true
+# A packed (varlen) block's compressor projections and MoE gate run SGLang's
+# linear_bf16_fp32 once over the block's rows (the full prefill path's dispatch) instead of
+# 16-row cuBLASLt tiles; needs the joined compressor library's rows entry. On by default
+# with varlen_prefill.
+packed_rows_linear = true
+# A varlen step's layer metadata (cache writer rows, gather ids, C128 / SWA-only sparse
+# indices, fused C4 K plan) stays resident on the device, each part uploading only its used
+# bytes and only when it changes, so the layer loop needs no drain for it; needs varlen_prefill.
+# On by default together with c4_device_plan.
+varlen_resident_meta = true
+# A varlen step's C4 layers select and plan on the device (paged score + TopK into a device
+# buffer, SGLang's sparse prefill index combine), with no host read-back; needs
+# varlen_resident_meta and the varlen-c4 kernel group. On by default: a 1024-row prefill step
+# about 23 ms shorter, +7.7% output on the soak phase and TTFT lower on every mixed-load
+# phase, prefill unchanged bit for bit, no difference in the paired GSM8K-1000 and codeline4k
+# comparisons, official throughput unchanged (8x B200).
+c4_device_plan = true
+# Varlen prefill's query head norm + RoPE through SGLang's fused kernel (the one the decode graphs
+# and the full prefill already run) instead of the checkpoint-BF16 query norm and the BF16 RoPE; it
+# changes the varlen prefill numerics; needs varlen_prefill. On by default: +1.2% to +3.7% output on
+# every mixed-load phase (soak +3.7%), time to first token down, no regression in the paired
+# GSM8K-1000 and codeline4k comparisons (8x B200).
+varlen_fused_query = true
+# H7: at an admission step the oldest waiting requests over every owner fill the admitting owners'
+# vacant slots, longest prompt first to the owner with the fewest unprefilled rows; prefix_cache =
+# true turns it off by itself (--print-config shows it under "derived"). On by default:
+# with H6, +7.8% to +9.5% output on the interactive mixed-load phases and +14.8% on the soak, time to
+# first token down, every API case passing (8x B200).
+late_binding = true
+# H6: the workers' device block cache rounds blocks up to eight size classes per power of two, and
+# every eager slot step runs inside one cache scope (no cudaMalloc / cudaFree per step). On by
+# default (with H7, the same mixed-load comparison).
+pool_size_classes = true
+slot_step_pool = true
+episode_retire = true
+spin_wait = true
+idle_delay_ms = 2
+journal_resident = true
+prefill_async = true
+prefill_chain = true
+main_cpus = "auto"
+serve_cpu = "auto"
+# No cross-request prefix cache yet: the front end's prefix affinity never applies
+# and each request goes to the least-loaded DP rank.
+router_cache_threshold = 1.0
+# The workers' cross-request prefix cache (form B), off until its GPU gates pass. A
+# host-memory tier (L2) behind it comes with a non-zero --kv-host-cache-size (off by
+# default; a size or `auto`), split over the eight workers.
+prefix_cache = false
+# Whole variable spans: under varlen prefill a variable chunk takes the prompt's remaining
+# rows unpadded, up to the owner's rows, instead of D5a's cuts (the varlen block pads once, at
+# its end); needs varlen_prefill. False here: with the prefix cache off
+# whole_spans_without_prefix_cache (below) turns it on at start; --print-config shows the
+# cuts in effect under "derived".
+variable_whole_spans = false
+# The variable prefill switches below and the verify continuation switches above are on
+# by default (added after the official configuration was frozen): under mixed load the
+# frozen settings run prefill and decode together in eager steps of about 1.2 s, at about
+# 1/30 of the output rate of these settings; with them, x11 to x41 output on every
+# mixed-load phase, no regression in the paired GSM8K-1000 and codeline4k comparisons,
+# official throughput unchanged (measured on 8x B200).
+# Pad a variable-length prompt's last prefill chunk up to its row bucket instead of
+# splitting it down; short prompts then prefill in one step.
+variable_tail_padding = true
+# Unpadded tails: a variable prompt is cut where the padded tails cut it (1024, 512, then the
+# tail), but the tail carries no padding rows (the varlen block pads once, at its end); a
+# prefix hit on a cut then computes exactly as the cold prompt does. Needs varlen_prefill and
+# variable_tail_padding, not variable_whole_spans (set this false to change either).
+variable_unpadded_tails = true
+# With the prefix cache off, plan whole variable spans (as variable_whole_spans = true,
+# variable_unpadded_tails = false) while those two keys keep the defaults above: without the
+# cache no prefix hit needs D5a's cut positions, and every cut costs a prefill step (soak
+# about +4%, measured on 8x B200). With prefix_cache = true D5a's cuts stay. Set this false
+# to keep D5a's cuts with the cache off; setting either cut key yourself always wins.
+whole_spans_without_prefix_cache = true
+# With the prefix cache off, whole variable spans of up to 2048 rows a step instead of 1024
+# (variable_prefill_rows = 2048 with whole spans and no span buckets; about half the prefill
+# steps of a mixed load); with prefix_cache = true D5a's cuts and 1024 rows stay. On by default
+# (soak_mix output +6% at concurrency 256 on 8x B200); --print-config shows the rows in effect
+# under "derived".
+variable_rows_2048_without_prefix_cache = true
+# Never mix prefill and decode owners in one step: a prefill step idles the owners
+# without prefill work and alternates with graph decode steps.
+no_mixed_steps = true
+# Under no_mixed_steps, the second and later prefill chunks of a long prompt wait for the next
+# wave of new prompts instead of taking a prefill step of their own between decode steps (every
+# prefill step stops the decode of all owners), at most defer_cap_passes decode passes (15, about
+# 0.5 s); the verify continuation runs past them. Needs no_mixed_steps. Off by default: at
+# concurrency 256 a new wave comes within a few passes, so the prefill steps do not drop (soak_mix
+# output 0.99x of off on 8x B200); off, the planner plans as without the switch.
+defer_continued_chunks = false
+defer_cap_passes = 15
+# Prefill rows per owner and step for prompts that are not exactly 8192 tokens: 128, or
+# 1024 (several prompts share an owner's 1024 rows), or 2048 with whole spans and neither span
+# buckets nor unpadded tails (variable_rows_2048_without_prefix_cache sets that with the cache off).
+variable_prefill_rows = 1024
+# Long context: the workers' long region in book pages per owner. "auto" is the fewest pages that
+# admit a request of --max-model-len positions (0 within the short context of 9472); a smaller number
+# with a longer --max-model-len stops serve. --print-config shows the pages in effect under "derived".
+long_pool_pages = "auto"
+# Decode passes between two long prefill chunks while decode work waits (0: no limit); only with a
+# long region.
+long_prefill_interval = 16
+# With the long prefill limit on and the long prefill blocks (a long prompt past 9472 positions
+# prefills 8192 rows a step; with the prefix cache off): the decode passes after each long chunk,
+# in place of long_prefill_interval's count (at least 1). A smaller count gives the long prompt its
+# first token sooner and slows the other requests more meanwhile.
+long_block_wait = 4

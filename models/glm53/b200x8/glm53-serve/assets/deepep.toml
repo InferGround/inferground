@@ -1,0 +1,18 @@
+# GLM-5.3 kernel group deepep as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): DeepEP JIT cache (rebuilt cubins).
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+[[asset]]
+name = "deepep"
+version = "0aa73ed17fdf"
+license = "MIT"
+files = ["**/*"]
+licenses = ["LICENSES/DeepEP.LICENSE"]
+regenerate = "scripts/glm53/capacity-build-deepep-frozen.py"
+dest = "glm53/deepep"
+kind = "kernel"
+toolchain = { deepep = "099d5f2" }

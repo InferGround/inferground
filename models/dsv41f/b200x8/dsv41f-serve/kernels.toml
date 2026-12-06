@@ -1,0 +1,357 @@
+# Pinned build artifacts of the DeepSeek-V4.1-Flash backend, fetched by
+# scripts/build/fetch-artifacts.py (build.sh) next to the inferground binary.
+# The kernel stamp of this build is sha256(this file)[:16].
+#
+# Classes (K: kernels shipped next to the binary; R: artifacts `prepare` builds into
+# --cache-dir; W: weight transforms, none in layout 1):
+# - The 67 pinned device kernels ship as three release assets made by
+#   scripts/oss/release-assets.py pack (LICENSES/ and MANIFEST.json inside):
+#   tilelang-cubins (60 TileLang exports of DeepInfer 774ce244, built without
+#   line info or host paths; 3 each only for the 32K, 128K and 1M context
+#   tiers, 1 only for structured output),
+#   deepgemm-cubins (5 DeepGEMM 1fc9c669 template
+#   instances) and engram-fetch-triton (the 2 Triton fetch kernels the Engram
+#   ABI library loads), each laid out as <ENV>/kernel.cubin under
+#   dsv41f-cubins/{tilelang,deepgemm,engram-fetch}, where <ENV> is the
+#   engine's DS41F_*_DIR variable. Regenerate with tools/regen-cubins/regen.sh
+#   and tools/dsv41f/engram-fetch/regenerate.py. None of them links NVSHMEM or
+#   any other CUDA static library.
+# - NVIDIA runtime libraries are never redistributed: they come from PyPI (and
+#   libtorch from download.pytorch.org) at build time. The set below is the
+#   load-time closure of libtorch 2.13.0+cu132 as installed for the official benchmark runs
+#   (readelf NEEDED, recursively): cusolver, nvjitlink, nvtx and triton are
+#   not loaded by the Rust engine and are left out. torch's own NCCL 2.29.7
+#   is replaced by NCCL 2.32.3 (the Engram ABI needs it; the official benchmark
+#   runs preload it the same way).
+# - Each wheel unpacks into runtime/<dest>/ (the fetcher keeps one directory
+#   per artifact), so libtorch's $ORIGIN/../../nvidia/* RPATH does not find
+#   its siblings. The binary carries a DT_RPATH (--disable-new-dtags) listing
+#   every lib directory in the `lib:` comment of each entry, in file order;
+#   DT_RPATH, unlike DT_RUNPATH, is also searched for libtorch's own NEEDED.
+# - DeepEP is not an artifact: the overlay headers are identical to the
+#   in-repo models/dsv41f/b200x8/vendor/DeepEP at 93eb6eb2.
+#
+# Hosts without network access build with --mirror DIR.
+
+# What the official build compiles in, with no environment of the caller's: build.sh adds
+# `features` to cargo, exports `repo_env` as an absolute path and unsets `off` (a value left in
+# the caller's shell is an error for a release profile). The paths the build scripts need come
+# from the `env` of the torch and cutlass-include entries below; DS41F_CUDA_HOME is the CUDA
+# 13.2.86 toolkit build.sh resolves.
+[build]
+# The engine with every ds41f-shim build switch on (cuda-ops, vendor, flashmla, indexer-device,
+# native-paged-index): a model feature cannot imply it while the CPU gate and the mock engine
+# build model-dsv41f without CUDA.
+features = ["dsv41f-serve/engine"]
+# The vendored DeepGEMM, DeepJIT, DeepSelect and FlashMLA sources the shim compiles.
+repo_env = { DS41F_VENDOR_DIR = "models/dsv41f/b200x8/vendor" }
+# The old switch variables (now the shim's features), the indexer and FlashMLA alternatives the
+# official build does not use, nvcc line info, the TileLang header override (the shim's default
+# is the vendored tree) and IG_CUDA_ARCH (ds41f-ops only lists it; sm_100a is fixed).
+off = [
+    "DS41F_WITH_CUDA_OPS", "DS41F_WITH_VENDOR", "DS41F_WITH_FLASHMLA", "DS41F_INDEXER_DEVICE",
+    "DS41F_WITH_NATIVE_PAGED_INDEX", "DS41F_ORIGINAL_FLASHMLA_SO", "DS41F_NVCC_LINEINFO",
+    "DS41F_TILELANG_INCLUDE", "IG_CUDA_ARCH",
+]
+
+[[artifact]]
+name = "nccl"
+kind = "runtime"
+version = "2.32.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nccl-cu13/nvidia_nccl_cu13-2.32.3-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "1459723080ac889d73a26edfa3e04383a7928ab31ac8f0ec43b3ea9548b04ff3"
+dest = "nccl"
+unpack = "wheel"
+# lib: nccl/nvidia/nccl/lib  (BSD-3-Clause; first in the DT_RPATH, so libnccl.so.2 is 2.32.3)
+# NCCL with GIN for the Engram ABI library; it replaces torch's own 2.29.7 as
+# the official benchmark runs did with LD_PRELOAD. libnccl.so.2 inside is
+# byte-identical to their overlay (sha256 651cf05a...).
+
+[[artifact]]
+name = "torch"
+kind = "runtime"
+version = "2.13.0+cu132"
+url = "https://download-r2.pytorch.org/whl/cu132/torch-2.13.0%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "4c1800e216b46bae03483bc94dd73a23ea43c265ab51f865e28070ca045d10a8"
+dest = "torch"
+unpack = "wheel"
+# The shim's vendor build compiles against torch's headers and links its libraries.
+env = "DS41F_TORCH_DIR"
+env_subdir = "torch"
+# lib: torch/torch/lib  (BSD-3-Clause)
+
+[[artifact]]
+name = "nvidia-cudnn-cu13"
+kind = "runtime"
+version = "9.20.0.48"
+url = "https://files.pythonhosted.org/packages/6e/5e/edb9c0ae051602c3ccaffe424256463636d639e27d7f302dde9975ef9e7a/nvidia_cudnn_cu13-9.20.0.48-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "0c45dd8eeb50b603f07995b1b300c62ffe6a1980482b82b3bcf94a4ca9d49304"
+dest = "nvidia-cudnn-cu13"
+unpack = "wheel"
+# lib: nvidia-cudnn-cu13/nvidia/cudnn/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-cusparselt-cu13"
+kind = "runtime"
+version = "0.8.1"
+url = "https://files.pythonhosted.org/packages/34/7d/2661f2fb3ac4302f3a246f5fc030213ac60c1fe0bce84f9783dbd831dbb7/nvidia_cusparselt_cu13-0.8.1-py3-none-manylinux2014_x86_64.whl"
+sha256 = "786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0"
+dest = "nvidia-cusparselt-cu13"
+unpack = "wheel"
+# lib: nvidia-cusparselt-cu13/nvidia/cusparselt/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-nvshmem-cu13"
+kind = "runtime"
+version = "3.4.5"
+url = "https://files.pythonhosted.org/packages/3c/35/a9bf80a609e74e3b000fef598933235c908fcefcef9026042b8e6dfde2a9/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "290f0a2ee94c9f3687a02502f3b9299a9f9fe826e6d0287ee18482e78d495b80"
+dest = "nvidia-nvshmem-cu13"
+unpack = "wheel"
+# lib: nvidia-nvshmem-cu13/nvidia/nvshmem/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-cublas"
+kind = "runtime"
+version = "13.4.0.1"
+url = "https://files.pythonhosted.org/packages/3d/ec/c9b2998aebe3149dee2769e501257e048c8701de51263925f4dff76ddedc/nvidia_cublas-13.4.0.1-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "53bf22e2ccbf644db74b6cc21cea7f5efb1a52aa64515438b430abbd05af4106"
+dest = "nvidia-cublas"
+unpack = "wheel"
+# lib: nvidia-cublas/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cuda-runtime"
+kind = "runtime"
+version = "13.2.75"
+url = "https://files.pythonhosted.org/packages/dc/74/f1493b0774c6eaf0234512bb650e1ab90ce8f61fecf0b4aaf1fb416f571e/nvidia_cuda_runtime-13.2.75-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "72bf454902da594e0b833cadeddc8b7100ce1c7cf7ed9023943931be1aa913b7"
+dest = "nvidia-cuda-runtime"
+unpack = "wheel"
+# lib: nvidia-cuda-runtime/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cuda-nvrtc"
+kind = "runtime"
+version = "13.2.78"
+url = "https://files.pythonhosted.org/packages/5f/96/237b40b171e06eb65905375c4ad5c96f78c2f861ac6e8ae7f650d95e1dfd/nvidia_cuda_nvrtc-13.2.78-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "a9049031da08cbedd0c20e3470e5a978dc330af0e0326b3b05774718c665dc3e"
+dest = "nvidia-cuda-nvrtc"
+unpack = "wheel"
+# lib: nvidia-cuda-nvrtc/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cufft"
+kind = "runtime"
+version = "12.2.0.46"
+url = "https://files.pythonhosted.org/packages/36/3e/8d717a6e1f6e27b85b64650b1104dbcf6108c9dc7e27e9e26a0d8e936cc5/nvidia_cufft-12.2.0.46-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "a9667ae4d81b9e54ddbbad24a9e72334f89d4fc184566d05ef028e2760c820eb"
+dest = "nvidia-cufft"
+unpack = "wheel"
+# lib: nvidia-cufft/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cufile"
+kind = "runtime"
+version = "1.17.1.22"
+url = "https://files.pythonhosted.org/packages/23/c5/661a73a9042fc5f81cdd5fe6e89f4170b3b33f7962e709987e2b5e5f1381/nvidia_cufile-1.17.1.22-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "87feaf8c3ad20d3d03a01933181801ff6892bace5c8f0b1e4b48f319d3e62d36"
+dest = "nvidia-cufile"
+unpack = "wheel"
+# lib: nvidia-cufile/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cuda-cupti"
+kind = "runtime"
+version = "13.2.75"
+url = "https://files.pythonhosted.org/packages/b7/2d/cbf8f6288259c502165282fdaa2b733daae98434e3f2aee2b7952ba87c6f/nvidia_cuda_cupti-13.2.75-py3-none-manylinux_2_25_x86_64.whl"
+sha256 = "f75aca6bef89c625a4076a820302bb06764daa1d21595286f6bee5e237d3a187"
+dest = "nvidia-cuda-cupti"
+unpack = "wheel"
+# lib: nvidia-cuda-cupti/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-curand"
+kind = "runtime"
+version = "10.4.2.55"
+url = "https://files.pythonhosted.org/packages/f4/bc/f02a1d180d288e49b1a4548698b59755e9c485ee39c041fdeaf4d2cc2117/nvidia_curand-10.4.2.55-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "b4080cab49d4939f8e46b2c195c76c698d2289835c36ede558836daa40000e70"
+dest = "nvidia-curand"
+unpack = "wheel"
+# lib: nvidia-curand/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvidia-cusparse"
+kind = "runtime"
+version = "12.7.10.1"
+url = "https://files.pythonhosted.org/packages/b7/bd/bad43b37bcf13167637bef26399693d517b95092d742e8749eda5f4a85f3/nvidia_cusparse-12.7.10.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "f0d110640aa63e7182fa787cc245afa07c5fb84ac30f1c4029e4fa3012353172"
+dest = "nvidia-cusparse"
+unpack = "wheel"
+# lib: nvidia-cusparse/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+# cusolverDn.h / cusolver_common.h for the Engram C ABI build (torch's CUDAContextLight.h
+# includes cusolverDn.h): a build input only, never installed next to the binary. The version
+# cuda-toolkit 13.2.1 pins (torch 2.13.0+cu132), not 12.2.0.11. NVIDIA CUDA EULA: obtained
+# from PyPI at build time, not redistributed.
+name = "nvidia-cusolver"
+kind = "source"
+version = "12.2.0.1"
+url = "https://files.pythonhosted.org/packages/6b/97/a3c41eac54c89f6aac788d2b3ccd6642b32aa6b79650af3dedb8ee7c2bfa/nvidia_cusolver-12.2.0.1-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "4693ea3c2a5d20369da7b5a4970a41df9b40f1b6f2ef9909c95f7c8c8c5ffb4d"
+dest = "nvidia-cusolver"
+unpack = "wheel"
+env = "DS41F_CUSOLVER_INCLUDE"
+env_subdir = "nvidia/cu13/include"
+
+# The CUDA 13.2.86 toolkit the DeepGEMM JIT compiles with (prepare pre-compiles
+# the instance list into --cache-dir; DeepJIT also reads `nvcc --version` at start-up for
+# its cache keys). Obtained from PyPI at build time only, never redistributed
+# (NVIDIA CUDA EULA). nvcc --version and every include/ file of the assembled
+# toolkit are identical to the 13.2.86 toolkit of the official benchmark runs; prepare
+# assembles nvcc + nvvm + crt + cccl + the runtime headers into one CUDA home.
+
+[[artifact]]
+name = "nvidia-cuda-nvcc"
+kind = "runtime"
+version = "13.2.86"
+url = "https://files.pythonhosted.org/packages/38/7b/ad9b5f84e8820af24afa8db66b5b2785b9bdc3b8724dffcd5e6ef2d40e53/nvidia_cuda_nvcc-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "7d3f56c8d705bad35bbba69eb0470d90856fd5d4dc48c6a6173aaf1e9f887cf5"
+dest = "nvidia-cuda-nvcc"
+unpack = "wheel"
+# toolkit: nvidia-cuda-nvcc/nvidia/cu13  (NVIDIA CUDA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-nvvm"
+kind = "runtime"
+version = "13.2.86"
+url = "https://files.pythonhosted.org/packages/c7/1d/b50325516e259d4de9fca78b069840d39b6a172c5ba012b88d9985e01fa3/nvidia_nvvm-13.2.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "a9244f3209922d655612c11ebb4117ea1f80983cb2b215c9cccded127282cebc"
+dest = "nvidia-nvvm"
+unpack = "wheel"
+# toolkit: nvidia-nvvm/nvidia/cu13  (NVIDIA CUDA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-cuda-crt"
+kind = "runtime"
+version = "13.2.86"
+url = "https://files.pythonhosted.org/packages/65/9f/404307a23ffd26ef2e3661bf79ffed0e3ea245a42cb6b74c5e4d1bb93ab2/nvidia_cuda_crt-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "e3ab08801bf9b1e6dc979275d25e816bb5000521b648e19c324d5eef0c79f1da"
+dest = "nvidia-cuda-crt"
+unpack = "wheel"
+# toolkit: nvidia-cuda-crt/nvidia/cu13  (NVIDIA CUDA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvidia-cuda-cccl"
+kind = "runtime"
+version = "13.2.86"
+url = "https://files.pythonhosted.org/packages/ae/a4/d4eb1467bc07dd9d3d4291abf7cfd7c353eb522ca1ef7951b0aacb4f932c/nvidia_cuda_cccl-13.2.86-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "35da671cf0cecd3539da214a11bb8e7634366c9e950da9c5feecf6c490a65b20"
+dest = "nvidia-cuda-cccl"
+unpack = "wheel"
+# toolkit: nvidia-cuda-cccl/nvidia/cu13  (NVIDIA CUDA EULA: obtained from PyPI at build time only, never redistributed)
+
+# Image decoders for crates/inferground-image: the exact versions Pillow 11.3.0
+# bundles (the preprocessing reference), built from source by its build.rs
+# (no SIMD, no cmake). Official release tarballs; signatures verified by
+# oss-release (libjpeg-turbo key 0338C8D8..., WebP key 6B0E6B70...).
+
+[[artifact]]
+name = "libjpeg-turbo"
+kind = "source"
+version = "3.1.1"
+url = "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.1/libjpeg-turbo-3.1.1.tar.gz"
+sha256 = "aadc97ea91f6ef078b0ae3a62bba69e008d9a7db19b34e4ac973b19b71b4217c"
+dest = "libjpeg-turbo"
+unpack = "tar"
+strip_components = 1
+env = "INFERGROUND_LIBJPEG_TURBO_SRC"
+
+[[artifact]]
+name = "libwebp"
+kind = "source"
+version = "1.5.0"
+url = "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz"
+sha256 = "7d6fab70cf844bf6769077bd5d7a74893f8ffd4dfb42861745750c63c2a5c92c"
+dest = "libwebp"
+unpack = "tar"
+strip_components = 1
+env = "INFERGROUND_LIBWEBP_SRC"
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause (DeepInfer, TileKernels, TileLang, CUTLASS);
+# InferGround release asset, see MANIFEST.json inside
+name = "tilelang-cubins"
+kind = "kernel"
+version = "774ce244"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-tilelang-cubins-774ce244.tar.gz"
+sha256 = "8bbb6c783cfa9e80d4ae43e78ea320bbd0c09743909512231bd0749aeeef0b71"
+dest = "dsv41f-cubins/tilelang"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: MIT AND BSD-3-Clause (DeepGEMM, CUTLASS); InferGround release asset, see MANIFEST.json inside
+name = "deepgemm-cubins"
+kind = "kernel"
+version = "1fc9c669"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-deepgemm-cubins-1fc9c669.tar.gz"
+sha256 = "9c5869f08f05990a525018ec35581a88cbb6992e939f64fc62cfe8c5fc901e6f"
+dest = "dsv41f-cubins/deepgemm"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT (InferGround with its NOTICE, Triton); InferGround release asset, see
+# MANIFEST.json inside
+name = "engram-fetch-triton"
+kind = "kernel"
+version = "08ac6abf46f8"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-engram-fetch-triton-08ac6abf46f8.tar.gz"
+sha256 = "b8e4f766464afd547c7083262a358fb7b182fe080098b1ec80b5785c75b8b264"
+dest = "dsv41f-cubins/engram-fetch"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: BSD-3-Clause; InferGround release asset (CUTLASS f3fde583 = v4.2.1
+# include/, unmodified), see MANIFEST.json inside. Not a build input: the
+# DeepGEMM JIT compiles against it at prepare time,
+# so it ships next to the binary; DS41F_CUTLASS_DIR = <dest>/include.
+name = "cutlass-include"
+kind = "kernel"
+version = "f3fde583"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-cutlass-include-f3fde583.tar.gz"
+sha256 = "881efd8fa4319488d85fcca3a0d49f302798769a8ad4268b8d3bb1a18528ce59"
+dest = "dsv41f-deps/cutlass"
+unpack = "tar"
+strip_components = 1
+# CuTe / CUTLASS headers for the shim's TileLang and vendor objects.
+env = "DS41F_CUTLASS_DIR"
+env_subdir = "include"
+
+[[artifact]]
+# license: MIT (DeepGEMM 1fc9c669, vendored; LICENSE in models/dsv41f/b200x8/vendor/DeepGEMM).
+# Copied from this repository (sha256 = fetch-artifacts.py --tree-digest).
+# Not a build input: the DeepGEMM JIT hashes these headers into its cache keys
+# and compiles against them at prepare time; DS41F_DEEPGEMM_ROOT = <dest>.
+name = "deep-gemm-tree"
+kind = "kernel"
+version = "1fc9c669"
+url = "repo:models/dsv41f/b200x8/vendor/DeepGEMM/deep_gemm"
+sha256 = "10554623e0d90b51cdfd484763c19ab7d558029d4d1c7edca9a4c4a768a62149"
+dest = "dsv41f-deps/deep_gemm"
+unpack = "none"
+
+[[artifact]]
+# license: MIT (DeepEP 93eb6eb2, vendored; LICENSE in models/dsv41f/b200x8/vendor/DeepEP).
+# The deep_ep package directory only: the Engram ABI's EP JIT and prepare read
+# <dest>/include (DS41F_R10_NATIVE_ENGRAM_DEEP_EP = <dest>).
+name = "deep-ep-tree"
+kind = "kernel"
+version = "93eb6eb2"
+url = "repo:models/dsv41f/b200x8/vendor/DeepEP/deep_ep"
+sha256 = "04bb770070f3b23ecfc2fc4506fc89603fa8efc19e15b20ddf775c769d792ee9"
+dest = "dsv41f-deps/deep_ep"
+unpack = "none"

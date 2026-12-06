@@ -1,0 +1,94 @@
+{
+  "files": [
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/dense.cu",
+      "sha256": "33902a67c5202312e35b133504442c8212cfd4f858e4478f9122e5253e529977"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/grouped.cu",
+      "sha256": "930f549829b190856a21ddea6814b76af7660a878e9666c579baf65e740d58a1"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/r4_api.h",
+      "sha256": "cf6059fbae37494d67ec26aede38f7568b7a6577a99cda363fed074722fc8470"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/r4_common.cuh",
+      "sha256": "30307cd384bb8040b18f76507b6c30d0f6acd70847f94b8769a9496a3a5cc6b8"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/sglang-LICENSE",
+      "sha256": "1495e1e757ef4d0925a2350563cf5754bb23c51701a8ec4fb3c5cdcbedae6747"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/vllm-LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  ],
+  "original_dense_sha256": "fca23cc8eb579363ec0f27f92e356d0797f1e2f46ab5606f40c5d073c71958d7",
+  "original_grouped_sha256": "b812c2972bff64e1571d22d7313efbe330c3322d06cfd25e50b098f418a3fdfb",
+  "scope": "measurement-only C ABI; excluded from default flat cuda TU discovery",
+  "deviations": [
+    "torch host wrapper replaced by explicit pointer-based plans",
+    "workspace and immutable group metadata prepared outside timing",
+    "device and SM count queried instead of hardcoded device0/148",
+    "dense initially supports only the selected upstream M<=64 swap-AB path",
+    "SM100-only identity alias replaces the SM120 enable wrapper; upstream kernel template remains unchanged",
+    "two upstream trailing-space lines normalized; token sequence unchanged"
+  ],
+  "dependencies": [
+    {
+      "engine": "sglang",
+      "revision": "57e3cfb47a2d9e0d46eb6335c3dc411498efa198",
+      "url": "https://codeload.github.com/NVIDIA/cutlass/tar.gz/57e3cfb47a2d9e0d46eb6335c3dc411498efa198",
+      "archive": "r4u-cutlass-sglang.tar.gz",
+      "sha256": "09237099a70f80bff1dc8bb80c843a674bb4fdcb46e43cc6993e711c5ca89bb5",
+      "bytes": 33357099,
+      "sha_pinned_by_upstream": true,
+      "local_include": "<local>/glm53-r4-cutlass/sglang/include",
+      "license_sha256": "80a7a18b73d41f64dd9ca881af35938f8de88b18c728703251f4c94d1299884d"
+    },
+    {
+      "engine": "vllm",
+      "revision": "v4.7.1",
+      "url": "https://codeload.github.com/NVIDIA/cutlass/tar.gz/v4.7.1",
+      "archive": "r4u-cutlass-vllm.tar.gz",
+      "sha256": "8290eb914cd5aaf4c665ee4108ba5bd65383cfee1296286a42a7ef711554d365",
+      "bytes": 42478302,
+      "sha_pinned_by_upstream": false,
+      "local_include": "<local>/glm53-r4-cutlass/vllm/include",
+      "license_sha256": "ad1513ca983da737a6843364ad19e8424a56d860736c2da773b8c5be527e1475"
+    }
+  ],
+  "probe_scope": "measurement-only, not linked into default production forward",
+  "all_sources": [
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/dense.cu",
+      "sha256": "2f1d081e1ab058d384e47a552b979d025f25ce6627cefb47f52928a5bf1ccd30"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/grouped.cu",
+      "sha256": "930f549829b190856a21ddea6814b76af7660a878e9666c579baf65e740d58a1"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/native-loop.cu",
+      "sha256": "af28501ce8159885ee6c3aea78d7e8c7c9dce60a91ddef517a6d0a98055e880a"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/r4_api.h",
+      "sha256": "cf6059fbae37494d67ec26aede38f7568b7a6577a99cda363fed074722fc8470"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/r4_common.cuh",
+      "sha256": "30307cd384bb8040b18f76507b6c30d0f6acd70847f94b8769a9496a3a5cc6b8"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/sglang-LICENSE",
+      "sha256": "1495e1e757ef4d0925a2350563cf5754bb23c51701a8ec4fb3c5cdcbedae6747"
+    },
+    {
+      "path": "models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/vllm-LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  ]
+}

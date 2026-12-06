@@ -1,0 +1,2699 @@
+{
+ "entries": [
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.114,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.disconnect.ttft_p90_s",
+   "n": 691,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 3.192,
+      "n": 347,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3.036,
+      "n": 344,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.07800000000000006,
+   "ttft_s": {
+    "n": 347,
+    "p50": 0.992,
+    "p90": 3.192,
+    "p99": 5.244
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.014,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.sharegpt.ttft_p90_s",
+   "n": 12616,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 2.766,
+      "n": 6312,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3.262,
+      "n": 6304,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.24799999999999997,
+   "ttft_s": {
+    "n": 6312,
+    "p50": 1.016,
+    "p90": 2.766,
+    "p99": 5.151
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    9335.22,
+    9775.105,
+    10057.734,
+    9844.2,
+    9962.912,
+    10072.792,
+    9560.888,
+    9873.029,
+    9961.333,
+    9841.786,
+    9513.396,
+    9501.442,
+    9652.461,
+    9830.399,
+    9915.426,
+    9798.419,
+    9927.606,
+    9832.653,
+    9663.213,
+    9586.716,
+    9494.702,
+    9748.84,
+    9791.492,
+    9727.794
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 9761.25,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.output_tok_per_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 9775.0,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 69.6326524125496
+     },
+     {
+      "mean": 9747.5,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 37.4948258901438
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 38.77993700131277,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.99547,
+    1.01519,
+    1.02894,
+    1.00777,
+    1.078,
+    1.08514,
+    0.98198,
+    0.98665,
+    1.02198,
+    1.02051,
+    0.99903,
+    0.94667,
+    1.04353,
+    1.06924,
+    1.00441,
+    1.00701,
+    1.01024,
+    0.92671,
+    0.99562,
+    1.05279,
+    1.01169,
+    1.01411,
+    1.06661,
+    0.97015
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.014,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p50_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 1.0152,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.011146561126054473
+     },
+     {
+      "mean": 1.0128,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.011753481761704796
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.00792131285476058,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    5.10668,
+    3.85033,
+    2.75103,
+    2.18646,
+    2.06923,
+    2.20795,
+    3.15509,
+    3.01172,
+    2.24736,
+    2.24316,
+    3.89221,
+    4.19942,
+    3.3469,
+    2.36438,
+    2.75988,
+    3.036,
+    3.15975,
+    3.84823,
+    4.69054,
+    3.88805,
+    3.58282,
+    3.14907,
+    2.85583,
+    4.33343
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.0244,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p90_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 2.7901,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.2847932618132712
+     },
+     {
+      "mean": 3.2587,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.19539874315037822
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.1725997348444009,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.805,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.kind.sharegpt.ttft_p90_s",
+   "n": 10650,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 4.273,
+      "n": 5310,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3.337,
+      "n": 5340,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.46799999999999975,
+   "ttft_s": {
+    "n": 5310,
+    "p50": 0.959,
+    "p90": 4.273,
+    "p99": 8.161
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    10022.92,
+    10077.318,
+    10054.433,
+    9667.866,
+    9816.185,
+    9711.609,
+    9879.503,
+    9884.112,
+    9910.464,
+    9794.979,
+    9764.294,
+    9792.321,
+    9779.479,
+    9779.492,
+    9844.473,
+    10078.067,
+    10293.67,
+    10046.258,
+    9949.593,
+    9638.121,
+    9865.338,
+    9961.478,
+    9888.612,
+    9817.441
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 9888.25,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.output_tok_per_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 9864.7,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 38.3014522406452
+     },
+     {
+      "mean": 9911.8,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 49.35124274552546
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 30.941890986703317,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.05571,
+    1.0431,
+    1.02737,
+    0.93817,
+    0.97724,
+    0.93661,
+    0.9094,
+    0.93409,
+    0.84033,
+    0.97015,
+    0.92224,
+    0.92709,
+    0.985,
+    1.02874,
+    1.05707,
+    0.99061,
+    1.0203,
+    1.04743,
+    1.10241,
+    1.01832,
+    1.01189,
+    0.98955,
+    1.05545,
+    1.02326
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.9905,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p50_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 0.9591,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.017830552169143987
+     },
+     {
+      "mean": 1.0219,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.009797543223670763
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.01238261040294018,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    3.02091,
+    2.78257,
+    4.18082,
+    5.45822,
+    6.34158,
+    6.48457,
+    6.80656,
+    4.61066,
+    6.4641,
+    6.2909,
+    7.19478,
+    7.15293,
+    4.14242,
+    3.4541,
+    3.23862,
+    3.22247,
+    2.22827,
+    2.94168,
+    3.38139,
+    4.21331,
+    4.32416,
+    3.83869,
+    3.30077,
+    3.2453
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.8054,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p90_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 4.2734,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.4485295707817452
+     },
+     {
+      "mean": 3.3374,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.17171703873574026
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.32142280965124465,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2.834,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.sharegpt.ttft_p90_s",
+   "n": 10854,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 2.615,
+      "n": 5414,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3.053,
+      "n": 5440,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.21899999999999983,
+   "ttft_s": {
+    "n": 5414,
+    "p50": 0.959,
+    "p90": 2.615,
+    "p99": 8.085
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 617,
+    "p50": 1.333,
+    "p90": 2.527,
+    "p99": 8.529
+   },
+   "mean": 2.917,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.structured.latency_p90_s",
+   "n": 1234,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 2.527,
+      "n": 617,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3.307,
+      "n": 617,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.38999999999999985,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    10172.892,
+    10244.55,
+    10131.376,
+    10250.788,
+    10051.006,
+    10009.853,
+    9926.623,
+    9947.994,
+    9675.067,
+    9607.591,
+    9351.454,
+    9390.335,
+    10192.106,
+    10089.495,
+    9812.666,
+    10012.954,
+    9980.294,
+    9596.833,
+    9791.983,
+    9998.578,
+    10072.866,
+    10034.613,
+    9868.83,
+    10137.595
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 9931.15,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.output_tok_per_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 9896.6,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 91.46439258253345
+     },
+     {
+      "mean": 9965.7,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 48.845524814934016
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 51.21474676786049,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.98158,
+    1.01339,
+    0.97867,
+    0.94982,
+    0.98653,
+    1.0761,
+    0.9244,
+    0.9231,
+    0.98644,
+    0.97183,
+    0.91378,
+    0.8452,
+    1.00744,
+    0.99293,
+    1.0319,
+    1.00506,
+    1.01887,
+    0.85151,
+    0.99238,
+    0.98567,
+    1.00215,
+    0.96649,
+    0.9811,
+    0.99662
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.9742,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p50_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 0.9593,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.01666412923108505
+     },
+     {
+      "mean": 0.989,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.013190003733314427
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.010676141845729898,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.12561,
+    1.90839,
+    2.10334,
+    2.11993,
+    2.79183,
+    3.08857,
+    3.21832,
+    3.81155,
+    5.21112,
+    4.45992,
+    7.54379,
+    6.9782,
+    2.27915,
+    2.29127,
+    2.79021,
+    2.20729,
+    3.32085,
+    4.32787,
+    3.42678,
+    2.97945,
+    2.34042,
+    3.05002,
+    3.59167,
+    3.38513
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2.834,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p90_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 2.6152,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.5537953119926512
+     },
+     {
+      "mean": 3.0528,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.1882738371863607
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.29739373033632954,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.286,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.disconnect.ttft_p90_s",
+   "n": 336,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 336,
+    "p50": 1.075,
+    "p90": 3.286,
+    "p99": 6.399
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 797,
+    "p50": 2.405,
+    "p90": 4.541,
+    "p99": 7.057
+   },
+   "mean": 4.541,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.long.latency_p90_s",
+   "n": 797,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.352,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
+   "n": 4309,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 4309,
+    "p50": 1.068,
+    "p90": 3.352,
+    "p99": 5.856
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 672,
+    "p50": 1.434,
+    "p90": 3.546,
+    "p99": 6.416
+   },
+   "mean": 3.546,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.structured.latency_p90_s",
+   "n": 672,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 625,
+    "p50": 2.461,
+    "p90": 4.272,
+    "p99": 6.4
+   },
+   "mean": 4.272,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.tools.latency_p90_s",
+   "n": 625,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    9103.429,
+    9367.73,
+    9103.942,
+    8926.738,
+    9123.48,
+    9180.61,
+    9162.517,
+    9004.359,
+    9062.946,
+    9074.579,
+    8859.242,
+    8717.572
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 9057.3,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 48.159111743356405,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.10991,
+    1.02634,
+    1.04944,
+    1.04456,
+    1.18691,
+    1.0966,
+    0.99849,
+    1.06532,
+    1.08738,
+    1.10659,
+    1.08869,
+    1.02304
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.0685,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.014595409015536631,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.998,
+    3.40907,
+    3.011,
+    3.35796,
+    2.64102,
+    2.83296,
+    3.90851,
+    4.8178,
+    4.15101,
+    3.32332,
+    3.57514,
+    5.70578
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 3.352,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-12-01",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261201-175347-4689",
+      "kernels": [],
+      "new_files": 0,
+      "new_files_by_cache": {},
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261201-182029-1855"
+    ],
+    "options": {
+     "perf.mix_phases": "soak_mix",
+     "perf.mix_soak_concurrency": 256
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "0099b42b068b9be1aa59f6e0dee3750392161e076e85498b5c97491e6054ec3a"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.2564636387634028,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 5.387,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.kind.sharegpt.ttft_p90_s",
+   "n": 10811,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 4.965,
+      "n": 5411,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 5.809,
+      "n": 5400,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.4220000000000001,
+   "ttft_s": {
+    "n": 5411,
+    "p50": 0.918,
+    "p90": 4.965,
+    "p99": 15.743
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    9714.339,
+    9506.813,
+    9693.536,
+    9490.963,
+    9639.829,
+    9543.624,
+    9269.514,
+    9007.155,
+    8670.622,
+    8461.568,
+    7952.726,
+    8607.404,
+    9400.316,
+    9225.342,
+    9513.988,
+    9038.6,
+    9235.382,
+    8708.196,
+    9256.712,
+    9202.233,
+    9179.123,
+    8714.564,
+    8742.607,
+    8639.995
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 9100.6,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.output_tok_per_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 9129.8,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 167.73406351024371
+     },
+     {
+      "mean": 9071.4,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 85.82311735124956
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 92.33798769918624,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.97684,
+    1.04111,
+    1.01016,
+    0.9719,
+    0.98832,
+    0.96552,
+    0.91435,
+    0.81857,
+    0.79852,
+    0.79994,
+    0.68162,
+    0.7335,
+    1.01648,
+    0.95327,
+    0.98454,
+    0.90342,
+    0.97698,
+    0.85727,
+    0.88735,
+    0.95717,
+    0.87237,
+    0.7861,
+    0.85092,
+    0.8016
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.9157,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p50_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 0.9183,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 0.034481667471332286
+     },
+     {
+      "mean": 0.913,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.02138826602185687
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.019883372048718942,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    3.38402,
+    4.44814,
+    4.45695,
+    5.31995,
+    5.50644,
+    5.00432,
+    7.55496,
+    1.38788,
+    13.13548,
+    14.66855,
+    15.41748,
+    12.42371,
+    5.02051,
+    5.37981,
+    3.99362,
+    8.4834,
+    8.46668,
+    9.50512,
+    8.59686,
+    7.6677,
+    7.7688,
+    10.39414,
+    12.58684,
+    11.56979
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 5.3873,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p90_s",
+   "n": 24,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 4.9655,
+      "n": 12,
+      "run": "run-1",
+      "stderr": 1.3961438946142646
+     },
+     {
+      "mean": 5.8091,
+      "n": 12,
+      "run": "run-2",
+      "stderr": 0.7465219210784735
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 0.7764004446177563,
+   "window_s": 180.0
+  },
+  {
+   "case": "perf.official",
+   "mean": 7474.0,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 2,
+   "provenance": {
+    "combined": "two rounds on the same machine in one quiet window, alternating with InferGround, 200 ms sampler CLEAN, prefix cache off (decided 2026-11-24)",
+    "commit": "297e54fd105e",
+    "config": "SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8320 python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4-pro --context-length 9472 --disable-radix-cache --tp 8 --attn-dp-size 8 --moe-a2a-backend megamoe --mem-fraction-static 0.835 --cuda-graph-max-bs-decode 544 --swa-full-tokens-ratio 0.075 --chunked-prefill-size 65536 --tokenizer-worker-num 8 --enable-prefill-delayer --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --tool-call-parser deepseekv4 --reasoning-parser deepseek-v4",
+    "date": "2026-11-24",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "jit": "JIT on demand into the private warm cache, after prewarm-perf-mix on this machine",
+    "jit_prewarm": [
+     {
+      "deepgemm_kernels": 0,
+      "job": "20261123-033958-2753",
+      "kernels": [],
+      "new_files": 284,
+      "new_files_by_cache": {
+       "deep-gemm": 28,
+       "flashinfer": 8,
+       "sglang-jit": 8,
+       "triton": 240
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     },
+     {
+      "context": 9472,
+      "deepgemm_kernels": 0,
+      "job": "20261123-051402-3159",
+      "kernels": [],
+      "new_files": 16,
+      "new_files_by_cache": {
+       "triton": 16
+      },
+      "nvcc_commands": 0,
+      "official_runtime_untouched": null,
+      "prewarm_ok": true,
+      "stage": "prewarm-perf-mix",
+      "testkit_rc": 0
+     }
+    ],
+    "job_ids": [
+     "20261124-115010-6842",
+     "20261124-122331-4906"
+    ],
+    "per_run": [
+     {
+      "mean": 7482.4,
+      "n": 1,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 7465.6,
+      "n": 1,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "4b3420eef7f27aeb4d4cb8568c10ad3202a3a9fdbbabf319b14691640b2fe6cd"
+    },
+    "runs": 2,
+    "version": "0.5.23",
+    "weights_sha256": "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"
+   },
+   "stderr": 8.399999999999636
+  }
+ ],
+ "hw": "b200x8",
+ "model": "dsv4pro",
+ "schema": 1,
+ "suite": "perf"
+}

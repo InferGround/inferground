@@ -1,0 +1,488 @@
+# testkit data manifest (TOML). Raw eval sets are not committed: import them with
+#   TESTKIT_DATA_SOURCES=<dir>[:<dir>...] python -m testkit data import
+# (local copies are matched by sha256), or with --allow-network from `url`.
+# Derived sets are rebuilt deterministically from their `from` sources and must
+# hash to `sha256`; a mismatch is an ERROR, never a silent rebuild.
+
+# ---------------------------------------------------------------- raw sources
+
+[[dataset]]
+id = "gsm8k-test"
+kind = "raw"
+file = "raw/gsm8k/test.jsonl"
+sha256 = "3730d312f6e3440559ace48831e51066acaca737f6eabec99bccb9e4b3c39d14"
+url = "https://raw.githubusercontent.com/openai/grade-school-math/master/grade_school_math/data/test.jsonl"
+license = "MIT (openai/grade-school-math)"
+rows = 1319
+
+[[dataset]]
+id = "gpqa-diamond"
+kind = "raw"
+file = "raw/gpqa/gpqa_diamond.csv"
+sha256 = "41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305"
+url = "https://openaipublic.blob.core.windows.net/simple-evals/gpqa_diamond.csv"
+license = "CC-BY-4.0 (idavidrein/gpqa); do not redistribute in plain text"
+rows = 198
+
+[[dataset]]
+id = "mmlu-pro-test"
+kind = "raw"
+file = "raw/mmlu_pro/test-00000-of-00001.parquet"
+sha256 = "0e24a191921c2f453518a537a8b2117bd137e7714d4ef1565e9ba06c1ecb9ad8"
+url = "https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro/resolve/main/data/test-00000-of-00001.parquet"
+license = "MIT (TIGER-Lab/MMLU-Pro)"
+rows = 12032
+
+[[dataset]]
+id = "longbench-v2"
+kind = "raw"
+file = "raw/longbench_v2/data.json"
+sha256 = "15d61c22d92c96900b3c4948b6aeea218d3214b676a65df48e7b8555604c7fe2"
+url = "https://huggingface.co/datasets/THUDM/LongBench-v2/resolve/main/data.json"
+license = "Apache-2.0 (THUDM/LongBench-v2)"
+rows = 503
+
+[[dataset]]
+id = "sharegpt-v3"
+kind = "raw"
+file = "raw/sharegpt/ShareGPT_V3_unfiltered_cleaned_split.json"
+sha256 = "35f0e213ce091ed9b9af2a1f0755e9d39f9ccec34ab281cd4ca60d70f6479ba4"
+url = "https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered/resolve/main/ShareGPT_V3_unfiltered_cleaned_split.json"
+license = "Apache-2.0 (dataset card)"
+
+# Official C256 corpora: ShareGPT text tokenized to exactly 8192 input tokens by
+# the SGLang bench_serving recipe (seed 42, 512 prompts). Token ids are tokenizer
+# specific, so each tokenizer family has its own corpus.
+# The token ids are not redistributed: each corpus is generated locally from ShareGPT and the
+# tokenizer of the pinned Hugging Face revision (testkit.bench.official_corpus, the same procedure
+# as that client) and must hash to sha256 like any import.
+[[dataset]]
+id = "official-c256-sharegpt-glm53"
+kind = "raw"
+file = "raw/official/glm53/prompts.json"
+source_name = "prompts.json"
+sha256 = "34ac28687315e7d585712aa9ea7e64f5d1a92c58dedcc38cb268d1f5134d3813"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# outputs on these prompts echo third-party secrets or personal paths from the source text
+# (oss-release scan 2026-11-22).
+exclude = ["4b520b761dd04496", "7150ebad3a27c546", "8d181d52c7820a08", "d3753486974562ad", "d4d1e5a6892ed6e8", "dc947f567b62721e"]
+recipe = "sglang bench_serving get_dataset random over ShareGPT; input 8192, output 1024, n 512, seed 42, range_ratio 1.0; GLM-5.3 tokenizer"
+format = "list of token-id lists"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "zai-org/GLM-5.3"
+revision = "aca966e4e02791568aa6a4ced368624b3d897f42"
+input_len = 8192
+num_prompts = 512
+seed = 42
+
+[[dataset]]
+id = "official-c256-sharegpt-dsv4"
+kind = "raw"
+file = "raw/official/dsv4/official-8192-1024-s42.json"
+source_name = "official-8192-1024-s42.json"
+sha256 = "d1771200e37458da0cf2e86df7d643474eec6a682efc770abfb4c5bac41c83a2"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# outputs on these prompts echo third-party secrets or personal paths from the source text
+# (oss-release scan 2026-11-22).
+exclude = ["2d77913683624575", "3ecc712ca24d9865", "829d935febcf9ada", "b356c009b01c705a", "bec2fbc1990764b8", "fb31c95c55deff1e"]
+recipe = "sglang bench_serving get_dataset random over ShareGPT; input 8192, output 1024, n 512, seed 42, range_ratio 1.0; DeepSeek-V4 tokenizer"
+format = "object with prompts: list of token-id lists"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "deepseek-ai/DeepSeek-V4-Pro"
+revision = "b5968e9190ef611bbf34a7229255be88a0e937c1"
+input_len = 8192
+num_prompts = 512
+seed = 42
+sha256 = "0f9077696fc8bb1053aff66c0d6ac83fe1de2521059ac78ecd06cbbdec3488f0"   # the generated file: the same prompts as a plain list (the recorded file wraps them)
+
+[[dataset]]
+id = "official-c256-sharegpt-dsv41f"
+kind = "raw"
+file = "raw/official/dsv41f/official-c256-dsv41f.json"
+source_name = "official-c256-dsv41f.json"
+sha256 = "0f9077696fc8bb1053aff66c0d6ac83fe1de2521059ac78ecd06cbbdec3488f0"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# outputs on these prompts echo third-party secrets or personal paths from the source text
+# (oss-release scan 2026-11-22).
+exclude = ["2d77913683624575", "3ecc712ca24d9865", "829d935febcf9ada", "b356c009b01c705a", "bec2fbc1990764b8", "fb31c95c55deff1e"]
+recipe = "testkit.bench.freeze_corpus (SGLang 0.5.22 bench_serving get_dataset); input 8192, output 1024, n 512, seed 42; tokenizer HF deepseek-ai/DeepSeek-V4.1-Flash rev dba1be0a40aa"
+format = "list of token-id lists"
+note = "identical prompts to official-c256-sharegpt-dsv4 (its recorded prompts_sha256 is the same)"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "deepseek-ai/DeepSeek-V4.1-Flash"
+revision = "dba1be0a40aa45a94ad051997016db3960a90277"
+input_len = 8192
+num_prompts = 512
+seed = 42
+
+[[dataset]]
+id = "official-c256-sharegpt-hy4"
+kind = "raw"
+file = "raw/official/hy4/official-c256-hy4.json"
+source_name = "official-c256-hy4.json"
+sha256 = "daa72d0255065d7034071610b3230ec5e3c8be6b92251af819eb38e05e693446"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# prompts whose decoded text holds a key id or a named home path (the same scan selects the six
+# keys of each official corpus in data/MANIFEST), and da629d7aa5fbf36a, a prompt whose reference output
+# named a home path (the publish check refused that baseline; the prompt text itself holds none).
+exclude = ["2dfa3432e3c8fd10", "462658c785540231", "4ca6389f16941f8d", "64b899c99d3c8f95", "aedcc1e73acb924d", "d511d440b4f47d50", "da629d7aa5fbf36a"]
+recipe = "testkit.bench.freeze_corpus (SGLang 0.5.22 bench_serving get_dataset); input 8192, output 1024, n 512, seed 42; tokenizer tencent/Hy4-FP8 rev d063b585"
+format = "list of token-id lists"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "tencent/Hy4-FP8"
+revision = "d063b5853ecf56e0776266dab28305fc17a137cc"
+input_len = 8192
+num_prompts = 512
+seed = 42
+
+# MMMU validation (vision models only): one raw entry per subject, HF revision pinned.
+# Not redistributed: imported locally or from the pinned URL at test time; public baselines
+# carry scores and sample ids only (no question text, no images).
+
+[[dataset]]
+id = "mmmu-val-accounting"
+kind = "raw"
+file = "raw/mmmu/Accounting/validation-00000-of-00001.parquet"
+sha256 = "f1bedfc8ad70d24f8c1daa50a309d9b3b88ea14caea60299b648c69049fa870f"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Accounting/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-agriculture"
+kind = "raw"
+file = "raw/mmmu/Agriculture/validation-00000-of-00001.parquet"
+sha256 = "f95765c549ebaeedd89c14bfe39d1deefcb9ec6b8b082f5945ffc547f2c4e20c"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Agriculture/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-architecture-and-engineering"
+kind = "raw"
+file = "raw/mmmu/Architecture_and_Engineering/validation-00000-of-00001.parquet"
+sha256 = "09792c72c949565ba9378366562818d9687eba5b4f6fc3e84482a8862cf4dd9c"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Architecture_and_Engineering/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-art"
+kind = "raw"
+file = "raw/mmmu/Art/validation-00000-of-00001.parquet"
+sha256 = "d86be1080d7a33a76e9b98f0df0d7ebacbd37b1c29927bbf592489cc4b996c57"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Art/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-art-theory"
+kind = "raw"
+file = "raw/mmmu/Art_Theory/validation-00000-of-00001.parquet"
+sha256 = "ba4e709ace78695df3b2ed8859e7cfb36e3cd9c60abd5a0fade9800653b695d6"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Art_Theory/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-basic-medical-science"
+kind = "raw"
+file = "raw/mmmu/Basic_Medical_Science/validation-00000-of-00001.parquet"
+sha256 = "577102f6f742471a947a82579df0ffa8b7bfd1b10dc2eadbf90f9ea5ff0cddd4"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Basic_Medical_Science/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-biology"
+kind = "raw"
+file = "raw/mmmu/Biology/validation-00000-of-00001.parquet"
+sha256 = "644e5b10eb90689a0e41a7c738526113551f59ab5e66c44a870e6bca52d39e08"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Biology/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-chemistry"
+kind = "raw"
+file = "raw/mmmu/Chemistry/validation-00000-of-00001.parquet"
+sha256 = "ff62af1b99c6f60d2b2228bf438152d9e44c06e42455d5eb5e229954aa95b00b"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Chemistry/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-clinical-medicine"
+kind = "raw"
+file = "raw/mmmu/Clinical_Medicine/validation-00000-of-00001.parquet"
+sha256 = "2c3d29a6c838e279974731ea92fa459e15107f9213970a9a4f9312c1f102bd58"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Clinical_Medicine/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-computer-science"
+kind = "raw"
+file = "raw/mmmu/Computer_Science/validation-00000-of-00001.parquet"
+sha256 = "73c8ef8ba23a050b85c524363614801cdc73db36ad7a7348643006766da037f5"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Computer_Science/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-design"
+kind = "raw"
+file = "raw/mmmu/Design/validation-00000-of-00001.parquet"
+sha256 = "c69b48ecde9ad80bb8b530dec4da99ae051b17f90abefd2b98230313580c5b7f"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Design/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-diagnostics-and-laboratory-medicine"
+kind = "raw"
+file = "raw/mmmu/Diagnostics_and_Laboratory_Medicine/validation-00000-of-00001.parquet"
+sha256 = "cefb7363510a05284dd8a0b12cb7cc7f20843c65d6b7101eefe3929d4061a592"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Diagnostics_and_Laboratory_Medicine/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-economics"
+kind = "raw"
+file = "raw/mmmu/Economics/validation-00000-of-00001.parquet"
+sha256 = "1a6b0ef6edf3eb76f2fae37cbff28d6723eec4bd94d4b3d6e676aa4ea924d95b"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Economics/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-electronics"
+kind = "raw"
+file = "raw/mmmu/Electronics/validation-00000-of-00001.parquet"
+sha256 = "558d6970c95c9961c63da8b1ebd7a885524059a83838fa67e6be8c6522a536ba"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Electronics/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-energy-and-power"
+kind = "raw"
+file = "raw/mmmu/Energy_and_Power/validation-00000-of-00001.parquet"
+sha256 = "46f8d320be746b990145c4e2bf6b88fc493f0e8e322759ee2a9e2fcc8ee404b5"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Energy_and_Power/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-finance"
+kind = "raw"
+file = "raw/mmmu/Finance/validation-00000-of-00001.parquet"
+sha256 = "75c773f16c39b60ff7ff2ad8dd9fc82986418cc4bee9864c10ec4098adefc555"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Finance/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-geography"
+kind = "raw"
+file = "raw/mmmu/Geography/validation-00000-of-00001.parquet"
+sha256 = "536505f8dc6199713effcd7cf9b8ae2da2325e51ec17d0fcfabc75956965701c"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Geography/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-history"
+kind = "raw"
+file = "raw/mmmu/History/validation-00000-of-00001.parquet"
+sha256 = "fe6ba5fa13133d43afbd63abfe75b49ac45c5de566ac896fbc370cb1492c8f82"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/History/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-literature"
+kind = "raw"
+file = "raw/mmmu/Literature/validation-00000-of-00001.parquet"
+sha256 = "3ad02815b3af320c574b254c7a2134f31288a360c0168035ee051c8946cb8b1b"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Literature/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-manage"
+kind = "raw"
+file = "raw/mmmu/Manage/validation-00000-of-00001.parquet"
+sha256 = "838ecee5c3c9708b3fb70e414b83bfee35725814290908a853b24d06bbd832fe"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Manage/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-marketing"
+kind = "raw"
+file = "raw/mmmu/Marketing/validation-00000-of-00001.parquet"
+sha256 = "0b4854d8a509e8e0f401255d5788fd83e489e4d5d5207826856dcffa1157feb2"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Marketing/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-materials"
+kind = "raw"
+file = "raw/mmmu/Materials/validation-00000-of-00001.parquet"
+sha256 = "6881364f70c6911f0610005ad5aaf10f4394a7f578ead566e528b574da534e54"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Materials/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-math"
+kind = "raw"
+file = "raw/mmmu/Math/validation-00000-of-00001.parquet"
+sha256 = "ebe73665a3b1db2bfd33ae67a00efcf86b6d817463a12d995e30716d69aae8e7"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Math/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-mechanical-engineering"
+kind = "raw"
+file = "raw/mmmu/Mechanical_Engineering/validation-00000-of-00001.parquet"
+sha256 = "8381e04c04dc8e0b3a21404e251a1fc2deb52d3f5b2485e5e8bc99e4907d21d7"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Mechanical_Engineering/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-music"
+kind = "raw"
+file = "raw/mmmu/Music/validation-00000-of-00001.parquet"
+sha256 = "132f8e3965276788f1b5388c39565d5475b8eb61af3142522be446e9a131af8f"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Music/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-pharmacy"
+kind = "raw"
+file = "raw/mmmu/Pharmacy/validation-00000-of-00001.parquet"
+sha256 = "93bc3de041d8f69b9e7cd29886ad68f26ac5b11bdf221cabb5f84b8b8d8ca6a9"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Pharmacy/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-physics"
+kind = "raw"
+file = "raw/mmmu/Physics/validation-00000-of-00001.parquet"
+sha256 = "649a7c85ae9f1aa0762059eca0c082e3862f669f07a1283c36ada31def2c391d"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Physics/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-psychology"
+kind = "raw"
+file = "raw/mmmu/Psychology/validation-00000-of-00001.parquet"
+sha256 = "16101fe448e07ce654d95b5ef5793988fb6e7f5fe42b94575c33c9ffbd4ad919"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Psychology/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-public-health"
+kind = "raw"
+file = "raw/mmmu/Public_Health/validation-00000-of-00001.parquet"
+sha256 = "c8525f7af4a47ffd3c2959816147911203782c8e1116267f4e6e54026ef0f923"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Public_Health/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+[[dataset]]
+id = "mmmu-val-sociology"
+kind = "raw"
+file = "raw/mmmu/Sociology/validation-00000-of-00001.parquet"
+sha256 = "a38e31036b6cfb6df82c069f2715b8df0158969405e86a08c1732c334638ac32"
+url = "https://huggingface.co/datasets/MMMU/MMMU/resolve/876ce5cb130f7f7e290ce4d9984357737d4db5cf/Sociology/validation-00000-of-00001.parquet"
+license = "Apache-2.0 (MMMU/MMMU dataset card, revision 876ce5cb130f7f7e290ce4d9984357737d4db5cf); images collected from third-party sites, which keep their own rights; not redistributed"
+rows = 30
+
+# ---------------------------------------------------------------- derived sets
+
+[[dataset]]
+id = "prompts-512"
+kind = "derived"
+build = "sharegpt_prompts"
+from = ["sharegpt-v3"]
+file = "derived/prompts-512.jsonl"
+seed = 20261119
+count = 512
+min_chars = 32
+max_chars = 2000
+sha256 = "03be3d3bde89d53794954b5e7c1f2b34fdafc216f7e4fdd8792e6a1ea26f6555"
+# Left out of the cases that record outputs (item ids): outputs on these prompts echo
+# third-party secrets or personal paths from the source text (oss-release scan 2026-11-22).
+exclude = ["AuXQ8rs_0", "QrYtvnU_0"]
+
+[[dataset]]
+id = "conversations-256"
+kind = "derived"
+build = "sharegpt_conversations"
+from = ["sharegpt-v3"]
+file = "derived/conversations-256.jsonl"
+seed = 20261119
+count = 256
+min_turns = 3
+max_turns = 8
+max_chars = 4000
+sha256 = "7b38341c51ced8840918ec37a514fce192d611fd26285e821c5af4d8c9be3247"
+
+[[dataset]]
+id = "mmlu-pro-1400"
+kind = "derived"
+build = "mmlu_pro_subset"
+from = ["mmlu-pro-test"]
+file = "derived/mmlu-pro-1400.jsonl"
+seed = 20261119
+per_category = 100
+sha256 = "6c794bf53f9043c045fedafae2592141c6701032b1252c39a2f3768b6ebcbac8"
+
+[[dataset]]
+id = "longbench-v2-short"
+kind = "derived"
+build = "longbench_subset"
+from = ["longbench-v2"]
+file = "derived/longbench-v2-short.jsonl"
+lengths = ["short"]
+sha256 = "14b327751716f81dcd1481753d88bfe5172a64bb8ac87a6a690bb8c90a1f1a02"
+
+[[dataset]]
+id = "selftest-corpus"
+kind = "derived"
+build = "random_ids"
+from = []
+file = "derived/selftest-corpus.json"
+seed = 7
+count = 64
+input_len = 256
+id_range = [32, 126]
+sha256 = "278e7afb0cf4df44a3e52d923ce5ef03f03e5c9ddabe758084778d9de820b55e"
+
+[[dataset]]
+id = "mmmu-validation"
+kind = "derived"
+build = "mmmu_validation"
+from = ["mmmu-val-accounting", "mmmu-val-agriculture", "mmmu-val-architecture-and-engineering", "mmmu-val-art", "mmmu-val-art-theory", "mmmu-val-basic-medical-science", "mmmu-val-biology", "mmmu-val-chemistry", "mmmu-val-clinical-medicine", "mmmu-val-computer-science", "mmmu-val-design", "mmmu-val-diagnostics-and-laboratory-medicine", "mmmu-val-economics", "mmmu-val-electronics", "mmmu-val-energy-and-power", "mmmu-val-finance", "mmmu-val-geography", "mmmu-val-history", "mmmu-val-literature", "mmmu-val-manage", "mmmu-val-marketing", "mmmu-val-materials", "mmmu-val-math", "mmmu-val-mechanical-engineering", "mmmu-val-music", "mmmu-val-pharmacy", "mmmu-val-physics", "mmmu-val-psychology", "mmmu-val-public-health", "mmmu-val-sociology"]
+file = "derived/mmmu-validation.jsonl"
+sha256 = "2a12906d1aa5992697813925805cc6aec4c5df7fdc3e2fb69ba7da51aeefb387"
+rows = 900

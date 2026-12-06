@@ -1,0 +1,213 @@
+{
+ "entry": "mhc_sinkhorn",
+ "variant": "v41",
+ "module": "tile_kernels.mhc.sinkhorn_cuda",
+ "factory": "mhc_sinkhorn_fwd_cuda",
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "factory_args": {
+  "n": 128,
+  "hidden": 5120,
+  "hc_mult": 4,
+  "mhc_mult3": 24,
+  "n_splits": 16,
+  "rms_group_size": 20480,
+  "token_block_size": 8,
+  "use_pdl": false,
+  "pos_0": 20,
+  "pos_1": 1e-06
+ },
+ "tensors": [
+  {
+   "name": "comb_res_mix",
+   "shape": [
+    128,
+    4,
+    4
+   ],
+   "dtype": "f32"
+  },
+  {
+   "name": "comb_res_mix_out",
+   "shape": [
+    128,
+    4,
+    4
+   ],
+   "dtype": "f32"
+  }
+ ],
+ "baked_constants_note": "repeat / rms_group_size / eps / h_blk / n_thr / vec / token_block_size are trace-time Python constants: they are folded into loop bounds and literals, so they do NOT appear as runtime kernel arguments. Only the dynamic dim is passed.",
+ "assumed_args": {
+  "mhc_pre_eps": 1e-06,
+  "mhc_post_mult_value": 0.01,
+  "note": "floats baked into the kernel as literals; taken from cfg defaults / contract, not from a dump. Re-export if the checkpoint config differs."
+ },
+ "injected": [
+  {
+   "symbol": "tile_kernels.config.get_pdl",
+   "injected_value": false,
+   "reason": "get_pdl() only selects whether T.pdl_sync/trigger are emitted; default False in config.py.",
+   "codegen_impact": "PDL prologue/epilogue only."
+  }
+ ],
+ "export_isolation": "one fresh process per entry; TILELANG_DISABLE_CACHE=1",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "mhc_sinkhorn_fwd_cuda_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "mhc_sinkhorn_fwd_cuda_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "decl": "const float* __restrict__ comb_res_mix",
+     "name": "comb_res_mix",
+     "dtype": "float",
+     "is_pointer": true
+    },
+    {
+     "decl": "float* __restrict__ comb_res_mix_out",
+     "name": "comb_res_mix_out",
+     "dtype": "float",
+     "is_pointer": true
+    },
+    {
+     "decl": "int num_tokens",
+     "name": "num_tokens",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "grid": [
+    "num_tokens + 7) >> 3",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": false,
+   "pdl_trigger": false,
+   "host_c_authoritative": {
+    "num_args": 7,
+    "n_params": 3,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "comb_res_mix_1",
+     "comb_res_mix_out_1",
+     "num_tokens",
+     "num_tokens + 7) >> 3",
+     "128",
+     "1",
+     "1",
+     "0"
+    ],
+    "raw_tail_5": [
+     "num_tokens + 7) >> 3",
+     "128",
+     "1",
+     "1",
+     "0"
+    ],
+    "grid": [
+     "num_tokens + 7) >> 3",
+     "1",
+     "1"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem = LAST slot. If an extra trailing slot exists (dynamic smem present) block.x != __launch_bounds__, then block=raw[-4:-1], smem=raw[-2] (confidence=back_solved).",
+    "confidence": "high"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w5g1/mhc_sinkhorn/v41/k.cubin <export-root>/w5g1/mhc_sinkhorn/v41/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 13192,
+  "sha256_cubin": "c958c44a5b2f3349320f126186000ca5c13616ed3ff300c74b2ec40344e4bd12",
+  "obj_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "export_w5g1.py literal+structure rules",
+  "status": "PASS",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "literal 4 present",
+    "expected": 4,
+    "actual": [
+     4,
+     6,
+     8
+    ],
+    "ok": true
+   },
+   {
+    "name": "literal 8 present",
+    "expected": 8,
+    "actual": [
+     8,
+     16,
+     19
+    ],
+    "ok": true
+   },
+   {
+    "name": "only 1 runtime scalar (the dynamic dim); rest baked",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "pdl matches use_pdl=False",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "host_c_authoritative present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   }
+  ],
+  "failures": []
+ },
+ "sha256_cu": "4f803c69f3c8a50ff0d76ac0974537ece52da85c78e9979f8d1f9e38d20b65a9",
+ "sha256_host": "ba380c645eea142e0275cb633af6d4aa1bb37d4624c09b05cc7f616444c2e350",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2761,
+  "cu_lines": 57,
+  "sha256_cu": "4f803c69f3c8a50ff0d76ac0974537ece52da85c78e9979f8d1f9e38d20b65a9",
+  "sha256_host": "ba380c645eea142e0275cb633af6d4aa1bb37d4624c09b05cc7f616444c2e350"
+ }
+}

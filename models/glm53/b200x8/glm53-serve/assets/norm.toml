@@ -1,0 +1,18 @@
+# GLM-5.3 kernel group norm as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53): CuTe DSL generated norm kernels (compiled with nvidia-cutlass-dsl 4.8.0, NVIDIA Software License Agreement); the build can generate them instead (off by default). libcute_dsl_runtime.so is not packed: the engine loads it from the cutlass-dsl-cu13 wheel (byte-identical).
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+[[asset]]
+name = "norm"
+version = "16e8bf8db1f9"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["libnorm.so", "libnormkernels.so", "manifest.json"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/glm53/capacity-build-norm-aot.py"
+dest = "glm53/norm"
+kind = "kernel"
+toolchain = { "nvidia-cutlass-dsl" = "4.8.0", flashinfer = "0.7.1" }

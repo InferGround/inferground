@@ -1,0 +1,105 @@
+{
+ "batch": "dsv41f-W5V-03",
+ "entries": [
+  {
+   "entry": "replace_input_embeds_tl",
+   "module": "image_embed_ops.py",
+   "variant": "h5120",
+   "factory_args": {
+    "hidden": 5120
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_replace_input_embeds_kernel"
+   ],
+   "grid": [
+    [
+     "num_tokens",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "c157d5cd41bed70775978ffe9fc255dd5519741a03853c90c1974ca8bee80a93",
+   "sha256_host": "170ddcd9bf8a2bc5240df3e312e1ffb02a9dc0f5c59223d1908412dc494f1e21",
+   "cu_bytes": 3180,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "batch_downsample_tl",
+   "module": "image_embed_ops.py",
+   "variant": "r3_d1024_ds0_bf16",
+   "factory_args": {
+    "downsample_ratio": 3,
+    "dim": 1024,
+    "do_downsample": false,
+    "dtype": {
+     "__torch_dtype__": "bfloat16"
+    }
+   },
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "_batch_downsample_kernel"
+   ],
+   "grid": [
+    [
+     "num_downsampled_patch",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "256",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    true
+   ],
+   "sha256_cu": "a999ec41b5f21d8321e859529834be3de3c126b0ba7c9a18b2051091974a6994",
+   "sha256_host": "9c3cec5c460fa10f5d03c3e595f5252c2137b12e4fdb55577a990e9cd44f7b01",
+   "cu_bytes": 4154,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  }
+ ],
+ "totals": {
+  "variants": 2,
+  "pass": 2,
+  "failed": 0
+ }
+}

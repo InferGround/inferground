@@ -1,0 +1,215 @@
+{
+ "entry": "compute_seqlens_q_by_confidence_rates_tl",
+ "module": "schedule_mtp_varlen.py",
+ "variant": "nextn3",
+ "factory_args": {
+  "nextn": 3
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n_prev_seq",
+  "num_seqs"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 2,
+ "symbols": [
+  "_compute_seqlens_q_by_confidence_rates_kernel",
+  "_compute_seqlens_q_by_confidence_rates_kernel_1"
+ ],
+ "kernels": [
+  {
+   "symbol": "_compute_seqlens_q_by_confidence_rates_kernel",
+   "params_cu_order": [
+    {
+     "name": "cum_rates",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "float* cum_rates",
+     "written_in_body": true
+    },
+    {
+     "name": "prev_confidence_rates",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "const float* prev_confidence_rates",
+     "written_in_body": false
+    },
+    {
+     "name": "remap",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* remap",
+     "written_in_body": false
+    },
+    {
+     "name": "n_prev_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_prev_seq",
+     "written_in_body": false
+    },
+    {
+     "name": "num_seqs",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int num_seqs",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "num_seqs",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "cum_rates",
+    "prev_confidence_rates",
+    "remap",
+    "n_prev_seq",
+    "num_seqs",
+    "num_seqs",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "num_seqs",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": true,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  },
+  {
+   "symbol": "_compute_seqlens_q_by_confidence_rates_kernel_1",
+   "params_cu_order": [
+    {
+     "name": "cum_rates",
+     "dtype": "float",
+     "is_pointer": true,
+     "decl": "const float* cum_rates",
+     "written_in_body": false
+    },
+    {
+     "name": "seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* seqlens_q",
+     "written_in_body": true
+    },
+    {
+     "name": "num_seqs",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int num_seqs",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "num_seqs",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "512",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "cum_rates",
+    "seqlens_q",
+    "num_seqs",
+    "total_q",
+    "num_seqs",
+    "128",
+    "1",
+    "1",
+    "512",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "num_seqs",
+    "128",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "low: host stack has an extra trailing slot; see host_launch_raw",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": true,
+   "grid_source": "host.c stack trimmed to blockIdx axes used in kernel.cu",
+   "dyn_smem_confidence": "medium (extra trailing slot)"
+  }
+ ],
+ "static_shared_decls": [
+  "__shared__ __align__(1024) int workspace[];"
+ ],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 3952,
+  "cu_lines": 103,
+  "sha256_cu": "c9541504b492c4b8392a277ac9e866e42689519cc910529fa2739bf96da6332a",
+  "sha256_host": "bc5070e8a930db930d314ad9911e3cdcce9675be9d3204bfaa7a18a733fa8a21"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/compute_seqlens_q_by_confidence_rates_tl/nextn3/kernel.cubin <export-root>/w4a/compute_seqlens_q_by_confidence_rates_tl/nextn3/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 18856,
+  "sha256_cubin": "64a85f245dc48527ce323282bcf2182fd53bf44a945d561db8aae00783b94745",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/compute_seqlens_q_by_confidence_rates_tl/nextn3/kernel.o <export-root>/w4a/compute_seqlens_q_by_confidence_rates_tl/nextn3/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 34088,
+  "sha256_obj": "75f76d4108f1cb60692a32171323806d9b29d18b5d69f46cdcdba81137a8ba0b",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

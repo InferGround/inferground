@@ -1,0 +1,289 @@
+{
+ "entry": "norm_tl",
+ "module": "tlop.cuda.norm.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.tlop.cuda.norm",
+ "variant": "d5120_fp8_ue8m0_npc32_rm_origin",
+ "factory_args": {
+  "d": 5120,
+  "dtype": {
+   "__torch_dtype__": "bfloat16"
+  },
+  "return_dtype": "float8_e4m3fn",
+  "reduce_dtype": "float",
+  "has_residual": false,
+  "eps": 1e-20,
+  "out_scale": 1.0,
+  "do_fp8_cast": true,
+  "num_per_channels": 32,
+  "use_tma_aligned_col_major_sf": false,
+  "round_sf": true,
+  "use_packed_ue8m0": true,
+  "return_origin_out": true,
+  "xdim": 2,
+  "shared_sf_block_m": 0,
+  "x_stride_s": 5120,
+  "y_stride_s": 5120,
+  "residual_stride_s": 5120,
+  "residual_out_stride_s": 5120,
+  "y_origin_stride_s": 5120,
+  "sf_stride_s": 160
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "injected": [],
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "out_idx": "None",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_norm_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_norm_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "decl": "uchar* sf",
+     "name": "sf",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* w",
+     "name": "w",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* x",
+     "name": "x",
+     "is_pointer": true
+    },
+    {
+     "decl": "fp8_e4_t* y",
+     "name": "y",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* y_origin",
+     "name": "y_origin",
+     "is_pointer": true
+    },
+    {
+     "decl": "int batch",
+     "name": "batch",
+     "is_pointer": false
+    },
+    {
+     "decl": "int seqlen",
+     "name": "seqlen",
+     "is_pointer": false
+    },
+    {
+     "decl": "int sf_stride_b",
+     "name": "sf_stride_b",
+     "is_pointer": false
+    },
+    {
+     "decl": "int x_stride_b",
+     "name": "x_stride_b",
+     "is_pointer": false
+    },
+    {
+     "decl": "int y_origin_stride_b",
+     "name": "y_origin_stride_b",
+     "is_pointer": false
+    },
+    {
+     "decl": "int y_stride_b",
+     "name": "y_stride_b",
+     "is_pointer": false
+    }
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "grid": [
+    "seqlen",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "512",
+   "grid_confidence": "back_solved",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": true,
+   "pdl_trigger": true,
+   "host_c_authoritative": {
+    "num_args": 16,
+    "n_params": 11,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "sf",
+     "w",
+     "x",
+     "y",
+     "y_origin",
+     "batch",
+     "seqlen",
+     "sf_stride_b",
+     "x_stride_b",
+     "y_origin_stride_b",
+     "y_stride_b",
+     "seqlen",
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "raw_tail_5": [
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "grid": [
+     "seqlen",
+     "1",
+     "1"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "512",
+    "confidence": "back_solved"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w7norm/norm_tl/d5120_fp8_ue8m0_npc32_rm_origin/kernel.cubin <export-root>/w7norm/norm_tl/d5120_fp8_ue8m0_npc32_rm_origin/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 21480,
+  "sha256_cubin": "201596e20e667fae5f39d7bfaab33019fe3d295462f5cc668022e51d91509bf4",
+  "obj_rc": 0,
+  "obj_bytes": 35160,
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "w7norm checks (re-evaluated locally: the exporter crashed on a checker typo - kernels[i][\"params\"] instead of [\"params_cu_order\"] - so the self-check block never examined the artifact)",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": "1",
+    "actual": "1",
+    "ok": true
+   },
+   {
+    "name": "d == 5120 in .cu",
+    "expected": "5120",
+    "actual": "[1024, 1940, 5120]",
+    "ok": true
+   },
+   {
+    "name": "other width absent",
+    "expected": "False",
+    "actual": "[]",
+    "ok": true
+   },
+   {
+    "name": "y_origin is a param",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "y_origin store present",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "no residual operand",
+    "expected": "False",
+    "actual": "False",
+    "ok": true
+   },
+   {
+    "name": "row-major sf store (no col-major align(seqlen,4) plane)",
+    "expected": "False",
+    "actual": "False",
+    "ok": true
+   },
+   {
+    "name": "sf row stride 160 literal",
+    "expected": "160",
+    "actual": "[8, 10, 20, 23, 32, 40, 64, 127, 128, 160, 1024]",
+    "ok": true
+   },
+   {
+    "name": "sf batch stride is a runtime param (sf_stride_b)",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "fp8_e4_t present",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "ue8m0 byte path present",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "pdl",
+    "expected": "True",
+    "actual": "True",
+    "ok": true
+   },
+   {
+    "name": "threads == launch_bounds",
+    "expected": "consistency",
+    "actual": "{'lb': ['128, 1'], 'block': ['128', '1', '1']}",
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == back-solve",
+    "expected": "consistency",
+    "actual": "{'smem': '512', 'tail': ['128', '1', '1', '512', '0']}",
+    "ok": true
+   },
+   {
+    "name": "grid is seqlen",
+    "expected": "True",
+    "actual": "['seqlen', '1', '1']",
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": [],
+  "note": "Kernel bytes are the exporter's (nvcc rc=0, sha256_cu recorded); only this self-check block was recomputed."
+ },
+ "sha256_cu": "1e3cc8cdbb81cf4a8724d5c7ab9a2a4aedc5d1868819c894fb4587795e4d9ce4",
+ "sha256_host": "9e24f4312f71b37bf5e437950cf467fcabb3ede7dbffb5ba20a834b263914471",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 9091,
+  "cu_lines": 191,
+  "sha256_cu": "1e3cc8cdbb81cf4a8724d5c7ab9a2a4aedc5d1868819c894fb4587795e4d9ce4",
+  "sha256_host": "9e24f4312f71b37bf5e437950cf467fcabb3ede7dbffb5ba20a834b263914471",
+  "sha256_cubin": "201596e20e667fae5f39d7bfaab33019fe3d295462f5cc668022e51d91509bf4"
+ }
+}

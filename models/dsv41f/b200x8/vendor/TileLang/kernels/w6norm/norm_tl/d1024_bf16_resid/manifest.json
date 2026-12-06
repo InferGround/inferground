@@ -1,0 +1,327 @@
+{
+ "entry": "norm_tl",
+ "module": "tlop.cuda.norm.py",
+ "module_dotted": "deepinfer.model_executor.layers.tilelang_ops.cuda.tlop.cuda.norm",
+ "variant": "d1024_bf16_resid",
+ "factory_args": {
+  "d": 1024,
+  "dtype": {
+   "__torch_dtype__": "bfloat16"
+  },
+  "return_dtype": {
+   "__torch_dtype__": "bfloat16"
+  },
+  "reduce_dtype": "float",
+  "eps": 1e-06,
+  "out_scale": 1.0,
+  "do_fp8_cast": false,
+  "num_per_channels": 128,
+  "use_tma_aligned_col_major_sf": false,
+  "round_sf": false,
+  "use_packed_ue8m0": false,
+  "return_origin_out": false,
+  "shared_sf_block_m": 0,
+  "x_stride_s": 1024,
+  "y_stride_s": 1024,
+  "residual_stride_s": 1024,
+  "residual_out_stride_s": 1024,
+  "y_origin_stride_s": 1024,
+  "sf_stride_s": 0,
+  "has_residual": true,
+  "xdim": 3
+ },
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "injected": [],
+ "injection_note": "image_embed_ops.py imports only tilelang/torch at module scope (lines 1-3); no tile_kernels/deepinfer-package injection needed.",
+ "export_isolation": "one fresh process per variant; TILELANG_DISABLE_CACHE=1, TILELANG_CLEAR_CACHE=1, private TILELANG_CACHE_DIR",
+ "out_idx": "None",
+ "dynamic_symbols": [
+  "batch",
+  "residual_out_stride_b",
+  "residual_stride_b",
+  "seqlen",
+  "sf_stride_b",
+  "shared_sf_rows",
+  "x_stride_b",
+  "y_origin_stride_b",
+  "y_stride_b"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_norm_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_norm_kernel",
+   "launch_bounds": "128, 1",
+   "params_cu_order": [
+    {
+     "decl": "const bfloat16_t* residual",
+     "name": "residual",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* residual_out",
+     "name": "residual_out",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* w",
+     "name": "w",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "const bfloat16_t* x",
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* y",
+     "name": "y",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int batch",
+     "name": "batch",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int residual_out_stride_b",
+     "name": "residual_out_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int residual_stride_b",
+     "name": "residual_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int seqlen",
+     "name": "seqlen",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int x_stride_b",
+     "name": "x_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    },
+    {
+     "decl": "int y_stride_b",
+     "name": "y_stride_b",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "grid": [
+    "batch * ((seqlen + 3) >> 2)",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "512",
+   "grid_confidence": "back_solved",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": true,
+   "pdl_trigger": true,
+   "host_c_authoritative": {
+    "num_args": 16,
+    "n_params": 11,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "residual",
+     "residual_out",
+     "w",
+     "x",
+     "y",
+     "batch",
+     "residual_out_stride_b",
+     "residual_stride_b",
+     "seqlen",
+     "x_stride_b",
+     "y_stride_b",
+     "batch * ((seqlen + 3) >> 2)",
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "raw_tail_5": [
+     "128",
+     "1",
+     "1",
+     "512",
+     "0"
+    ],
+    "grid": [
+     "batch * ((seqlen + 3) >> 2)",
+     "1",
+     "1"
+    ],
+    "block": [
+     "128",
+     "1",
+     "1"
+    ],
+    "smem": "512",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem is the LAST slot. When an extra trailing slot exists (dynamic smem present), block.x != __launch_bounds__, so block=raw[-4:-1] and smem=raw[-2] (grid_confidence=back_solved).",
+    "confidence": "back_solved"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w6norm/norm_tl/d1024_bf16_resid/kernel.cubin <export-root>/w6norm/norm_tl/d1024_bf16_resid/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 14496,
+  "sha256_cubin": "a4209da28c6c3584bc65e025360e7c4cd9396c132716fa9698cb66201bb24088",
+  "obj_rc": 0,
+  "obj_bytes": 28072,
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "check_w5v.py rules (check)",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "d == 1024 in .cu",
+    "expected": 1024,
+    "actual": [
+     1024,
+     1940,
+     2048,
+     4096
+    ],
+    "ok": true
+   },
+   {
+    "name": "other layer widths (1280, 5120) must NOT appear",
+    "expected": {
+     "1280": false,
+     "5120": false
+    },
+    "actual": {
+     "1280": false,
+     "5120": false
+    },
+    "ok": true
+   },
+   {
+    "name": "any 4096 literal is a tile multiple of d (4*d)",
+    "expected": "4096 % 1024 == 0",
+    "actual": {
+     "4096_present": true,
+     "4096/1024": 4
+    },
+    "ok": true
+   },
+   {
+    "name": "xdim recorded",
+    "expected": 3,
+    "actual": 3,
+    "ok": true
+   },
+   {
+    "name": "host asserts d == 1024",
+    "expected": 1024,
+    "actual": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     7,
+     8,
+     70,
+     1024
+    ],
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == back-solve (raw last slot)",
+    "expected": "consistency",
+    "actual": {
+     "dyn_smem": "512",
+     "raw_tail5": [
+      "128",
+      "1",
+      "1",
+      "512",
+      "0"
+     ],
+     "conf": "back_solved"
+    },
+    "ok": true
+   },
+   {
+    "name": "threads == __launch_bounds__",
+    "expected": "consistency",
+    "actual": {
+     "lb": [
+      128
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ]
+    },
+    "ok": true
+   },
+   {
+    "name": "pointer params == 3(+2 residual)",
+    "expected": 5,
+    "actual": 5,
+    "ok": true
+   },
+   {
+    "name": "pdl",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "71ea22be8ab890492a315a4d861f1c75cce0bd0dee9ed7252524d4af303acea2",
+ "sha256_host": "b5fc7427d1db3a1b767833d0b3691bde6a82efb976ea3fe14a4aecc98672f8a4",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 9568,
+  "cu_lines": 158,
+  "sha256_cu": "71ea22be8ab890492a315a4d861f1c75cce0bd0dee9ed7252524d4af303acea2",
+  "sha256_host": "b5fc7427d1db3a1b767833d0b3691bde6a82efb976ea3fe14a4aecc98672f8a4",
+  "sha256_cubin": "a4209da28c6c3584bc65e025360e7c4cd9396c132716fa9698cb66201bb24088"
+ }
+}

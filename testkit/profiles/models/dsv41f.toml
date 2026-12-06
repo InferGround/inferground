@@ -1,0 +1,163 @@
+# Model profile: DeepSeek-V4.1-Flash. Format: see README (profiles).
+# Every [gates] value is a DRAFT until the first reference baseline lands.
+
+[model]
+id = "dsv41f"
+served_name = "deepseek-v4.1-flash"
+# weights-id of the test view: official-1017 tensors + HF tokenizer dba1be0a40aa (never the 0731 tokenizer)
+# + encoding/, LICENSE, PROVENANCE.txt (added 2026-11-18 14:28; was 64e74998... before). The id covers
+# relative paths, sizes and json contents, so the second machine's copy (real files, sha256 68/68) gives the same id.
+# weights-id with encoding/ from the release repository deepseek-ai/DeepSeek-V4.1-Flash-1017
+# (rev 08c8657f, encoding.py 13231c59; decided 2026-11-22), both machines. References
+# recorded before that carry 9d698f4c... (encoding 502bdaec from dba1be0a): the two encoders
+# differ only with thinking on and tool history, or parallel tool results with images, which no
+# recorded V4.1-Flash reference case uses.
+weights_sha256 = "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+max_model_len = 1048576           # draft: confirm against the weight directory
+chat_format = "dsv41"                # chat template family the expectations follow
+tool_call_format = "deepseekv41"
+reasoning = { parser = "deepseek-v41", toggle = "chat_template_kwargs.thinking", default_on = false }
+vision = true
+spec_decode = "dspark"
+# Not bitwise deterministic (decided 2026-11-19: the V4.1-Flash service defaults to the
+# non-deterministic backend). Equivalence cases (cache hit / miss, chunking, speculation on / off)
+# are judged against the lower bound of the run-to-run agreement, not bitwise.
+bitwise_deterministic = false
+
+[features]
+tools = true
+parallel_tools = true
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+# Three tiers: the device tier with [scheduler] prefix_cache_mb > 0 (on by default), the host tier
+# (--kv-host-cache-size, off by default: the cases that use it relaunch a server testkit launched with
+# --kv-host-cache-size <hw.kv_host_cache>) and the disk tier (--kv-disk-cache-dir, absolute, shared by the
+# eight ranks; needs the host tier). /metrics: cached_tokens_total{source=device|host|storage}.
+cache_tiers = ["device", "host", "disk"]
+
+[api]
+# api.prompt_lengths: two references of three cold runs each, DeepInfer 774ce244 (logprobs in two
+# passes, the sampler's top-k cut off) and SGLang 297e54fd, the same prompt and first token at every
+# length. Judged against the one with the lower own run-to-run MAE (DeepInfer 0.0, three bitwise-equal
+# runs; SGLang 0.075), a rule fixed before the engine under test was measured on them. MAE threshold
+# max(logprob_mae_max, MAE between the two references' means 0.0809) = 0.0809: the gap is spread over
+# flat positions (sharp positions differ by < 0.003), not a constant offset.
+prompt_lengths_reference = "deepinfer"
+
+[sampling]
+temperature = 1.0
+top_p = 1.0
+
+[accuracy]
+thinking = false
+max_tokens = 4096
+repeats = 1
+longbench_max_chars = 220000      # 64K for both sides; 171 of 180 short items, longest 60,982 tokens (+4096 out <= 65536); longer contexts are covered by the V4.1F long-context release gates
+
+[correctness]
+max_tokens = 256
+# correctness.cache_equiv.generated runs. 160 generated tokens: the engine keeps a page of the generated
+# part only when decoding crosses a page boundary, and the last 144 prompt tokens are recomputed
+# (cache.uncached_tail_tokens), so fewer than 129 would leave the expected pages inside the prompt's tail.
+cache_generated = true
+cache_generated_tokens = 160
+# The end of sequence (id 1, config.json eos_token_id) gets logit_bias -100 in the three requests: this
+# engine's ignore_eos keeps generating past an end of sequence but does not mask it, so on chat text a
+# first reply would end at once, and a near tie with it splits the hit and cold follow-ups.
+cache_generated_ban_tokens = [1]
+concurrency = 64
+# Appended to `serve` to start with speculative decoding off.
+spec_off_args = ["--disable-speculative-decoding"]
+
+[stability]
+long_chars = 60000
+# VRAM in stability.soak is judged per GPU against an absolute bound, not by the summed slope (user
+# decision 2026-11-27, "per-GPU absolute bound"): the allocator grows to its pool in steps (warm-up and
+# high-water marks) and then stays flat, which a slope over hours reads as a leak. Each GPU's growth from
+# the end of the warm-up (vram_warmup_s, or 60 s after the fill below when later) to the end of the soak
+# (median of the last three samples) must stay within vram_per_gpu_margin_mib. The summed slope stays in
+# the result, reported only. No per-GPU samples or no margin is an ERROR.
+vram_gate = "per_gpu_bound"
+vram_warmup_s = 900
+# The warm-up starts with large prefills that fill the allocation pool's free list,
+# so the pool (40960 MiB on the release default) is not part of the bound. 15K-60K
+# characters (60000 is long_chars, accepted in every soak so far), one output token, 32 in flight per DP
+# rank.
+soak_fill = { chars = [15000, 30000, 45000, 60000], requests = 1024, concurrency = 256 }
+# The margin is what the pool does not cap: resident items plus the transient prefill peak,
+# per GPU on the release default (prefix cache off, vision on, expandable_segments on since batch
+# 106; the cache on, another pool size or expandable segments off need a new measurement). The model
+# line's measurement on the 32K tier of 2026-11-27 (margin-release-default.md): libtorch's cache
+# outside the pool <= 2,275, the vision weights after the first image 1,184, live blocks in the pool
+# 1,261, the 7 + 7 graph buckets 70, the transient prefill peak 21,656 (a sample under full load lands
+# mid-step); 26,446 MiB in all. It holds on the 1M default for this soak's prompts: the KV arena's
+# physical memory is created at start-up, every soak prompt is under the short geometry's 32,784
+# tokens (the 32K tier's prefill rows and peak), and the long graphs are captured only on a long step;
+# a longer prompt in the soak needs a new measurement. Confirmed by 4 h soaks with this warm-up (the
+# jobs are named in the commit): the 32K release build of 2026-11-28, growth after the warm-up -990 to
+# +2,804 per GPU, peak +3,446; the 1M default of 2026-12-05, -1,854 to +1,094, peak +1,338; the
+# summed slope negative in both.
+vram_per_gpu_margin_mib = 26446
+
+[cache]
+# The prefix cache is wired and accepted (release feature): the transition switch
+# prefix_cache = "not_implemented" of 2026-11-22 is off, so the cache suite
+# and correctness.cache_equiv.* judge this engine.
+# Per rank per token: 4,284 B of pages (548,352 B per 128-token page) plus one 1,415,040 B state
+# snapshot slot per 16 pages (691 B per token).
+kv_bytes_per_token = 4975
+# The last 144 prompt tokens (the final layers' window) are recomputed on every request: a hit covers
+# at most the whole pages of the prompt less 144 tokens.
+uncached_tail_tokens = 144
+# Requests with images read and write only the text before their first image (whole pages); nothing
+# after it is cached, and the same image in two prompts does not match.
+image_requests = "text_prefix"
+# Eight DP ranks, each with its own prefix cache, behind a router without prefix affinity
+# (router_cache_threshold 1.0 by default): a prefix is cached only on the rank that served it.
+dp_ranks = 8
+page_tokens = 128
+
+# The prefix cache is off by default (prefix_cache_mb = 0; so are the host and disk tiers): every run but
+# a perf-only or stability one launches the server with this merged into its --config (perf.official and
+# the soak measure the default launch; --set stability.cache=on runs stability on it too). 1024 MiB per
+# GPU is the size the GPU gates and the image/text mix ran with.
+[cache.on]
+config = { scheduler = { prefix_cache_mb = 1024 } }
+
+[perf]
+official_corpus = "official-c256-sharegpt-dsv41f"   # HF tokenizer rev dba1be0a40aa
+official_concurrency = 256
+# Measurement aligned with SGLang bench_serving on 2026-11-19 (coordinator): this many warmup requests,
+# then /flush_cache, 1 s, synchronised client start; earlier readings are marked method spawn-join.
+official_warmup = 64
+official_output_len = 1024
+
+[gates]
+sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8: max of the references + 0.1, cap 0.25
+                                      # (decided 2026-11-22); references DeepInfer 0/64
+# Raw greedy path (correctness.greedy_raw), backfilled from the reference's own run-to-run agreement
+# (decided 2026-11-22, the G-tol scheme as for the other models): DeepInfer 774ce244 on the
+# non-deterministic backend agrees with itself 451/510 (F1) and 444/510 (F4), F4 vs F1 443/510.
+greedy_agreement_min = 0.83       # Wilson lower bound of F4 vs F1 443/510 (0.837)
+self_agreement_floor = 0.85       # Wilson lower bound of F1 + F4 run-to-run 895/1020 (0.856)
+accuracy_tolerance_sigma = 2.0
+perf_regression_max = 0.02
+
+# perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
+# to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
+# This model's switch is the prefix cache size (the build has no boolean prefix_cache key).
+[perf.mix_cache_off]
+config = { scheduler = { prefix_cache_mb = 0 } }
+check = { "scheduler.prefix_cache_mb" = 0 }
+
+[vision]
+dispatch_budget_s = 20            # per-dispatch vision budget of the server (cache.image_prefix waits 3x + 60 s)
+
+[long_context]
+# api.long_context: single requests from 16K to 1M - 32, cut at the served context
+run = true
+# The first release promises 1M. A run at the 128K tier sets --set long_context.required_max=0
+# (recorded in result.json and marked by round-summary; never in the release evidence round).
+required_max = 1048576

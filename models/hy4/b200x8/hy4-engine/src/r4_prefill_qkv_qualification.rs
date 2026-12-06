@@ -1,0 +1,335 @@
+//! Broker-only real-weight matrix QKV comparison against the original M1 call path.
+use super::r4_dense3_device_qualification::Probe;
+use super::r4_prefill_qkv::{FirstQkv, DEVICE_BYTES};
+use super::*;
+use crate::Model;
+use std::path::{Path, PathBuf};
+
+pub(super) fn reference_dump(
+    stream: &Stream,
+    position: u32,
+    buffers: &[(&str, &DeviceBuf)],
+) -> Result<()> {
+    let Some(root) = std::env::var_os("HY4_R4_QKV_REFERENCE_OUTPUT") else {
+        return Ok(());
+    };
+    let root = PathBuf::from(root);
+    if !root.is_absolute()
+        || !root.is_dir()
+        || position >= 3
+        || std::env::var_os("HY4_RUN_ID").is_none()
+    {
+        return Err(Error::new(
+            "prefill QKV measurement requires a broker-bound absolute output and prefix position",
+        ));
+    }
+    sync_kernel_writes(stream, "prefill original M1 QKV observation")?;
+    for &(name, buffer) in buffers {
+        let width = match name {
+            "hidden" | "h1" => 6144,
+            "qa" | "q-resid" => 2048,
+            "kva" => 576,
+            "kpass" => 512,
+            "q" => 16384,
+            _ => return Err(Error::new("prefill unknown QKV reference role")),
+        };
+        let mut raw = vec![0; width * 4];
+        buffer.read(0, &mut raw).map_err(host_error)?;
+        std::fs::write(root.join(format!("position-{position}-{name}.f32")), raw)
+            .map_err(|e| Error::new(e.to_string()))?;
+    }
+    Ok(())
+}
+struct Checkpoint<'a>(&'a Model);
+impl HostBytes for Checkpoint<'_> {
+    fn bytes_for(&self, name: &str, len: usize) -> Result<Vec<u8>> {
+        let raw = self.0.read_entry(name)?;
+        if raw.len() != len {
+            return Err(Error::new("QKV checkpoint extent mismatch"));
+        }
+        Ok(raw)
+    }
+    fn bytes_at(&self, name: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
+        self.0.read_entry_range(name, offset, len as u64)
+    }
+}
+fn read(buffer: &DeviceBuf) -> Vec<u8> {
+    let mut raw = vec![0; buffer.bytes()];
+    buffer.read(0, &mut raw).unwrap();
+    raw
+}
+fn reference(root: &Path, name: &str) -> Vec<u8> {
+    (0..3)
+        .flat_map(|position| {
+            std::fs::read(root.join(format!("position-{position}-{name}.f32"))).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn r4_real_three_row_qkv_device_qualification() {
+    if hy4_kernels::is_stub_build() || std::env::var("HY4_R4_QKV_QUALIFY").as_deref() != Ok("1")
+    {
+        return;
+    }
+    let job = std::env::var("HY4_RUN_ID").expect("HY4_RUN_ID: the qualification run id");
+    assert!(!job.is_empty());
+    assert_eq!(
+        std::env::var("CUDA_VISIBLE_DEVICES").unwrap(),
+        "0,1,2,3,4,5,6,7"
+    );
+    let rank: i32 = std::env::var("HY4_R4_QUALIFY_RANK")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((0..8).contains(&rank));
+    let root = PathBuf::from(std::env::var_os("HY4_R4_QUALIFY_OUTPUT").unwrap());
+    assert!(root.is_absolute());
+    std::fs::create_dir_all(&root).unwrap();
+    hy4_kernels::set_device(rank).unwrap();
+    let model = Model::try_load(&std::env::var("IG_HY4_CHECKPOINT").expect("IG_HY4_CHECKPOINT: the GLM-5.3 checkpoint directory")).unwrap();
+    assert_eq!(model.config().num_hidden_layers, 78);
+    assert!(model.plan().is_complete());
+    let mut selected = model.plan().clone();
+    selected
+        .entries
+        .retain(|entry| matches!(entry.role.layer(), None | Some(0)));
+    assert!(selected
+        .entries
+        .iter()
+        .all(|entry| !entry.role.is_streamed()));
+    let selected_names: Vec<_> = selected
+        .entries
+        .iter()
+        .map(|entry| entry.name.clone())
+        .collect();
+    let plan = ResidencyPlan::build(&selected).unwrap();
+    let shapes = ShapeIndex::from_load_plan(&selected).unwrap();
+    let model_cfg = model.config().forward_config().unwrap();
+    let mut cfg = ForwardDeviceConfig::for_plan(&plan);
+    cfg.layers = 1;
+    cfg.mtp_head = false;
+    cfg.prompt_ids = vec![3, 5, 7];
+    cfg.eps = model_cfg.rms_norm_eps;
+    cfg.index_topk = model.config().index_topk;
+    cfg.top_k = model_cfg.top_k;
+    cfg.norm_topk_prob = model_cfg.norm_topk_prob;
+    cfg.routed_scaling = model_cfg.routed_scaling;
+    let mut forward = EagerForwardDevice::new(plan, shapes, cfg).unwrap();
+    forward
+        .set_all_selected_order(indexer::AllSelectedOrder::Ascending)
+        .unwrap();
+    forward
+        .install_kv_arena(
+            &KvConfig {
+                layers: 1,
+                full_layers: vec![0],
+                block_tokens: 128,
+                max_tokens: 128,
+                dtype: KvDtype::Bf16,
+            },
+            0,
+        )
+        .unwrap();
+    let mut source = Checkpoint(&model);
+    forward.cold_start(&mut source).unwrap();
+    assert!(forward.configure_r4_dense().unwrap());
+    let probe = Probe::new();
+    {
+        let _range = probe.range("R4_QKV_COLD_PREPARE".to_owned());
+        assert!(forward.configure_r4_dense3().unwrap());
+    }
+    forward.capture_layer_rows(true);
+    let mut cases = Vec::new();
+    let mut first: Option<std::collections::BTreeMap<String, Vec<u8>>> = None;
+    for (variant, tokens) in [
+        ("A", [3u32, 5, 7]),
+        ("B", [3, 5, 9]),
+        ("A-after", [3, 5, 7]),
+    ] {
+        let old = root.join(format!("reference-{variant}"));
+        std::fs::create_dir(&old).unwrap();
+        std::env::set_var("HY4_R4_QKV_REFERENCE_OUTPUT", &old);
+        for (position, token) in tokens.into_iter().enumerate() {
+            forward
+                .stage_prompt_position(token, position as u32)
+                .unwrap();
+            let report = forward.run(&mut source, None).unwrap();
+            assert_eq!(report.layers.len(), 1);
+            let captured = forward.take_captured_rows();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].0, 0);
+            assert_eq!(captured[0].1.len(), 6144);
+            let raw: Vec<u8> = captured[0]
+                .1
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect();
+            std::fs::write(
+                old.join(format!("position-{position}-final-hidden.f32")),
+                raw,
+            )
+            .unwrap();
+        }
+        std::env::remove_var("HY4_R4_QKV_REFERENCE_OUTPUT");
+        let folder = root.join(format!("matrix-{variant}"));
+        std::fs::create_dir(&folder).unwrap();
+        let mut matrix = FirstQkv::new(&mut forward, tokens).unwrap();
+        let begin = unsafe { (probe.begin)(matrix.stream().as_raw(), 1) };
+        assert_eq!(begin, 0);
+        let refusal = {
+            let _range = probe.range(format!("R4_QKV_REFUSED:{variant}"));
+            matrix.enqueue()
+        };
+        let mut graph = std::ptr::null_mut();
+        let end = unsafe { (probe.end)(matrix.stream().as_raw(), &mut graph) };
+        let mut nodes = 0usize;
+        let node_status = if end == 0 && !graph.is_null() {
+            unsafe { (probe.nodes)(graph, std::ptr::null_mut(), &mut nodes) }
+        } else {
+            0
+        };
+        let destroy = if graph.is_null() {
+            0
+        } else {
+            unsafe { (probe.destroy)(graph) }
+        };
+        let inactive = matches!(matrix.stream().is_capturing(), Ok(false));
+        if end != 0 || node_status != 0 || destroy != 0 || !inactive {
+            eprintln!("QKV capture cleanup failed: end={end} nodes_status={node_status} destroy={destroy} inactive={inactive}");
+            std::process::abort();
+        }
+        assert_eq!(nodes, 0);
+        assert!(refusal
+            .unwrap_err()
+            .to_string()
+            .contains("explicit eager caller stream"));
+        let marker = Event::new_disable_timing().unwrap();
+        assert_eq!(
+            unsafe { (probe.delay)(matrix.stream().as_raw(), 750000000) },
+            0
+        );
+        marker.record(matrix.stream()).unwrap();
+        let pending_before_enqueue = !marker.query().unwrap();
+        let enqueue_started = std::time::Instant::now();
+        {
+            let _range = probe.range(format!("R4_QKV_HOT:{variant}"));
+            matrix.enqueue().unwrap();
+        }
+        let enqueue_ns = enqueue_started.elapsed().as_nanos();
+        let pending_before_finish = !marker.query().unwrap();
+        matrix.finish().unwrap();
+        let complete_after_finish = marker.query().unwrap();
+        // Persist accepted work only after the unchanged complete owner drain.
+        // The original pending assertion still fails below; no retry or warmup.
+        let mut captured = std::collections::BTreeMap::new();
+        for (name, buffer) in matrix.buffers() {
+            let raw = read(buffer);
+            let suffix = if name == "embedding-bf16" {
+                "u16"
+            } else {
+                "f32"
+            };
+            std::fs::write(folder.join(format!("{name}.{suffix}")), &raw).unwrap();
+            captured.insert(name, raw);
+        }
+        std::fs::write(
+            folder.join("cold-observation.json"),
+            serde_json::to_vec_pretty(
+                &serde_json::json!({"job_id":job,"rank":rank,"variant":variant,
+                "pending_before_enqueue":pending_before_enqueue,
+                "pending_before_finish":pending_before_finish,
+                "complete_after_finish":complete_after_finish,"enqueue_ns":enqueue_ns,
+                "all_nine_outputs_saved_after_drain":true,"gate_relaxed":false,
+                "warmup_added":false,"delay_cycles":750000000u64}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(complete_after_finish);
+        let mut observed = std::collections::BTreeMap::new();
+        let mut rows = Vec::new();
+        for (name, _) in matrix.buffers() {
+            let raw = captured.remove(name).unwrap();
+            let expected = if name == "embedding-bf16" {
+                tokens
+                    .into_iter()
+                    .flat_map(|token| {
+                        model
+                            .read_entry_range(
+                                "model.embed_tokens.weight",
+                                token as u64 * 6144 * 2,
+                                6144 * 2,
+                            )
+                            .unwrap()
+                    })
+                    .collect()
+            } else if name == "kva-prefix" {
+                let kva = reference(&old, "kva");
+                (0..3)
+                    .flat_map(|row| kva[row * 576 * 4..(row * 576 + 512) * 4].to_vec())
+                    .collect()
+            } else {
+                reference(&old, name)
+            };
+            assert_eq!(
+                raw, expected,
+                "real original M1 reference mismatch: {variant} {name}"
+            );
+            let suffix = if name == "embedding-bf16" {
+                "u16"
+            } else {
+                "f32"
+            };
+            let file = format!("{name}.{suffix}");
+            std::fs::write(folder.join(&file), &raw).unwrap();
+            if let Some(first) = &first {
+                if variant == "A-after" {
+                    assert_eq!(raw, first[name]);
+                } else {
+                    let prefix = raw.len() / 3 * 2;
+                    assert_eq!(&raw[..prefix], &first[name][..prefix]);
+                    assert_ne!(&raw[prefix..], &first[name][prefix..]);
+                }
+            }
+            rows.push(serde_json::json!({"role":name,"file":file,"bytes":raw.len(),"original_m1_byte_exact":true}));
+            observed.insert(name.to_owned(), raw);
+        }
+        if first.is_none() {
+            first = Some(observed);
+        }
+        {
+            let _range = probe.range(format!("R4_QKV_REPEAT:{variant}"));
+            assert!(matrix.enqueue().is_err());
+        }
+        assert!(
+            pending_before_enqueue,
+            "QKV predecessor must be pending before enqueue"
+        );
+        assert!(
+            pending_before_finish,
+            "QKV predecessor must remain pending before the explicit owner drain"
+        );
+        drop(matrix);
+        cases.push(serde_json::json!({"variant":variant,"tokens":tokens,"matrix_dir":folder.file_name().unwrap().to_str().unwrap(),"reference_dir":old.file_name().unwrap().to_str().unwrap(),"outputs":rows,
+            "capture_begin":begin,"capture_end":end,"capture_nodes_status":node_status,"capture_destroy":destroy,"capture_nodes":nodes,"capture_inactive":inactive,"capture_refused":true,"repeat_refused":true,"predecessor_pending_before_finish":pending_before_finish,"predecessor_complete_after_finish":true}));
+    }
+    let witness = forward.r4_dense3_line().unwrap().unwrap();
+    assert!(
+        witness.contains("calls=9 ")
+            && witness.contains("pack_launches=9 gemm_launches=9 total_launches=18")
+    );
+    let m1_witness = forward.r4_dense_line().unwrap().unwrap();
+    assert!(m1_witness.contains("calls=81 "));
+    let lane = forward.w8a8_lane.get();
+    assert_eq!(lane.arm(), w8a8::ArmState::Unrecorded);
+    let report = serde_json::json!({"job_id":job,"rank":rank,"cases":cases,"witness":witness,"m1_witness":m1_witness,"lane_witness":lane.line(w8a8::switches().unwrap()),
+        "component_device_bytes":DEVICE_BYTES,"selected_original_weights":selected_names,"executed_reference_layers":[0],"matrix_rows":3,
+        "scope":"real layer-zero matrix embedding and QKV before RoPE; not complete attention, KV, MoE or model output","quality":"UNJUDGED","performance_eligible":false});
+    std::fs::write(
+        root.join("report.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    println!("R4_REAL_MATRIX_QKV {}", report);
+}

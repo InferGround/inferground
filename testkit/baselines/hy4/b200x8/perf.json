@@ -1,0 +1,1282 @@
+{
+ "entries": [
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 17.073,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.disconnect.ttft_p90_s",
+   "n": 78,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 78,
+    "p50": 12.418,
+    "p90": 17.073,
+    "p99": 19.18
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 17.713,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.sharegpt.ttft_p90_s",
+   "n": 1379,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 1379,
+    "p50": 12.981,
+    "p90": 17.713,
+    "p99": 18.904
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2535.266,
+    2316.692,
+    3640.655,
+    303.684,
+    3927.662,
+    3190.283,
+    1095.763,
+    3671.102,
+    880.574,
+    2990.571,
+    3992.582,
+    311.427
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2404.7,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 406.2919523416975,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    14.75695,
+    10.3885,
+    15.10463,
+    12.71764,
+    9.45544,
+    14.54105,
+    11.35868,
+    13.55762,
+    14.28847,
+    10.40068,
+    16.08538,
+    12.07132
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 12.9121,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.6217221198429571,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    18.49046,
+    12.84266,
+    17.88128,
+    17.67199,
+    18.43226,
+    18.04577,
+    14.14269,
+    18.741,
+    17.92044,
+    13.33221,
+    18.73616,
+    15.76919
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 17.6866,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.6370577207568769,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 14.943,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.kind.sharegpt.ttft_p90_s",
+   "n": 1427,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 1427,
+    "p50": 11.807,
+    "p90": 14.943,
+    "p99": 16.282
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2443.942,
+    3348.585,
+    2258.872,
+    2315.468,
+    3681.409,
+    2176.988,
+    3169.22,
+    3901.929,
+    674.374,
+    4502.27,
+    1810.971,
+    3017.834
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2775.2,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 300.3172836088686,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    12.01158,
+    11.51779,
+    12.80572,
+    11.04226,
+    12.66307,
+    12.4829,
+    10.4312,
+    13.53163,
+    10.73438,
+    11.62802,
+    13.04853,
+    10.16569
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 11.8068,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.3158744768998519,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    13.92455,
+    13.79048,
+    15.04629,
+    13.12853,
+    15.29238,
+    15.6395,
+    14.99948,
+    15.74925,
+    15.14989,
+    15.41129,
+    15.28172,
+    12.01688
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 14.9426,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.33268499337764973,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 12.459,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.sharegpt.ttft_p90_s",
+   "n": 1299,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 1299,
+    "p50": 8.863,
+    "p90": 12.459,
+    "p99": 14.155
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 169,
+    "p50": 17.368,
+    "p90": 20.606,
+    "p99": 22.074
+   },
+   "mean": 20.606,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.structured.latency_p90_s",
+   "n": 169,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    3528.14,
+    3269.601,
+    2317.503,
+    1638.193,
+    2885.968,
+    3375.407,
+    3125.228,
+    2506.58,
+    1337.06,
+    2907.237,
+    3602.821,
+    3479.654
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2831.1,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 215.14952429489168,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    7.58649,
+    10.29681,
+    10.57954,
+    8.55274,
+    7.73044,
+    7.80862,
+    9.27886,
+    9.73928,
+    8.68493,
+    7.70814,
+    7.67517,
+    10.79719
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 8.8629,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.35441109555245937,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    9.99902,
+    13.73225,
+    13.77464,
+    12.41955,
+    10.72193,
+    12.80344,
+    11.493,
+    11.74489,
+    12.23802,
+    9.48302,
+    12.25023,
+    13.71997
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 12.4586,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.4113154444571586,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 28.073,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.disconnect.ttft_p90_s",
+   "n": 50,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 50,
+    "p50": 23.221,
+    "p90": 28.073,
+    "p99": 29.389
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 152,
+    "p50": 35.372,
+    "p90": 50.315,
+    "p99": 54.237
+   },
+   "mean": 50.315,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.long.latency_p90_s",
+   "n": 152,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 27.415,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
+   "n": 691,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 691,
+    "p50": 23.22,
+    "p90": 27.415,
+    "p99": 29.582
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 111,
+    "p50": 29.286,
+    "p90": 33.789,
+    "p99": 35.72
+   },
+   "mean": 33.789,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.structured.latency_p90_s",
+   "n": 111,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 129,
+    "p50": 36.691,
+    "p90": 55.443,
+    "p99": 58.834
+   },
+   "mean": 55.443,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.tools.latency_p90_s",
+   "n": 129,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1556.293,
+    975.931,
+    1216.785,
+    2288.636,
+    1494.329,
+    1224.43,
+    2197.543,
+    2346.322,
+    1475.822,
+    1980.574,
+    1009.33,
+    2677.971
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 1703.7,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 165.62402731125852,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    null,
+    24.73608,
+    24.03629,
+    29.30137,
+    26.49051,
+    23.5252,
+    24.62278,
+    20.16645,
+    18.87713,
+    15.25076,
+    17.03476,
+    18.63626
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 23.2199,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p50_s",
+   "n": 11,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 1.3104668979555303,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    null,
+    26.00296,
+    25.21421,
+    29.69696,
+    28.59236,
+    24.37456,
+    25.52299,
+    22.7701,
+    20.01032,
+    19.27878,
+    18.75043,
+    20.69443
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 27.6694,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p90_s",
+   "n": 11,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 1.1234156203599628,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 17.538,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.kind.sharegpt.ttft_p90_s",
+   "n": 1432,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 1432,
+    "p50": 11.996,
+    "p90": 17.538,
+    "p99": 19.919
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    4234.249,
+    434.809,
+    4188.402,
+    3906.303,
+    498.075,
+    3454.347,
+    4008.357,
+    527.156,
+    3808.078,
+    3664.037,
+    674.565,
+    3811.115
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 2767.5,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 480.2590919209118,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    16.37512,
+    13.73091,
+    9.49655,
+    14.4417,
+    11.68336,
+    9.06838,
+    14.28077,
+    10.46258,
+    8.95575,
+    13.97971,
+    10.49239,
+    9.17503
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 11.996,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.7476202864403555,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    19.52939,
+    17.94926,
+    19.99052,
+    17.33793,
+    15.1795,
+    17.30799,
+    17.78524,
+    14.84684,
+    17.67134,
+    17.66574,
+    14.62151,
+    18.0703
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 17.5375,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm --disable-radix-cache ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": 0.48781272392924796,
+   "window_s": 180.0
+  },
+  {
+   "case": "perf.official",
+   "mean": 3676.0,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 6,
+   "provenance": {
+    "combined": "two server starts of the release form (speculative decoding on), perf.repeats=3 each; mean, n and stderr are over the six passes in readings (512/512 every pass; median 3674.2); per_run.mean is each start's reported value, the median of its three passes",
+    "commit": "971859b8eb21897dd8e487003c9c131f85d14647",
+    "config": "inferground serve with no --config (the release form: the shipped defaults, batch_invariant and prefix_cache on); hy4 C256 ABBA, RC RC2, arm B, n=3",
+    "date": "2026-12-01",
+    "engine": "inferground",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261201-220951-2132",
+     "20261201-222836-5528"
+    ],
+    "options": {
+     "perf.repeats": 3
+    },
+    "per_run": [
+     {
+      "mean": 3691.8,
+      "n": 3,
+      "run": "run-1",
+      "stderr": null
+     },
+     {
+      "mean": 3665.2,
+      "n": 3,
+      "run": "run-2",
+      "stderr": null
+     }
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "ff3de35ce9c14f687c24e3cce60b281691cd8dae3e9789898907f94c699e3c30"
+    },
+    "runs": 2,
+    "version": "inferground 971859b8e",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "readings": [
+    3691.8,
+    3666.4,
+    3702.0,
+    3665.2,
+    3682.0,
+    3648.6
+   ],
+   "stderr": 8.0
+  },
+  {
+   "case": "perf.official",
+   "mean": 2235.2,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 1,
+   "provenance": {
+    "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
+    "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
+    "date": "2026-11-28",
+    "engine": "sglang",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-160032-2873"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "74c6c8ee",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  },
+  {
+   "case": "perf.official",
+   "generation_note": "recorded with speculative decoding on (vLLM DFly, 5 tokens: the model line's final vLLM configuration); the SGLang reference and the engine under test (first release) run without it, so a number cited from this entry is from another decode path",
+   "mean": 1957.0,
+   "method": "bench_serving-aligned-2026-11-19",
+   "metric": "output_tok_per_s",
+   "n": 1,
+   "provenance": {
+    "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
+    "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
+    "date": "2026-11-28",
+    "engine": "vllm",
+    "engine_commit_source": "git",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261128-163637-7748"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "427593d8495a3533ef6bd5cfe2d26587f31bbafe9e67c62e93ee4b9f4cacf242"
+    },
+    "runs": 1,
+    "version": "5790aa81",
+    "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "hy4",
+ "schema": 1,
+ "suite": "perf"
+}

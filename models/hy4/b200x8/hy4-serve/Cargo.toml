@@ -1,0 +1,34 @@
+[package]
+name = "hy4-serve"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Tencent Hy4 ModelBackend: the eight-rank capacity service of hy4-engine behind the inferground serving seam."
+repository.workspace = true
+
+[features]
+# The only hardware profile of this release: eight B200, DP8 attention + EP8 MoE.
+# Default so that a plain `cargo test` of the hy4 sub-workspace builds; the one-hardware
+# rule of the `inferground` binary is checked there.
+default = ["hw-b200x8"]
+hw-b200x8 = []
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+# The shared resident mask-worker pool for constrained decoding.
+inferground-grammar = { path = "../../../../crates/inferground-grammar" }
+hy4-engine = { path = "../hy4-engine" }
+# Image path: the backend's image hook (hy4-image; its inferground-image dependency carries the JPEG and
+# WebP decoders into the build) and the vision kernel group check at startup (hy4-vit).
+hy4-image = { path = "../hy4-image" }
+hy4-vit = { path = "../hy4-vit" }
+# The FP8 block size the checkpoint geometry check expects (src/profile.rs, P1).
+hy4-kernels = { path = "../hy4-kernels" }
+anyhow = "1"
+serde_json = "1"
+smallvec = "1"
+
+[build-dependencies]
+# Compiles the workers' compiler-refusal guard (native/guard/no_compile.c) with the host C
+# compiler: building from source needs one, running does not.
+cc = "1"

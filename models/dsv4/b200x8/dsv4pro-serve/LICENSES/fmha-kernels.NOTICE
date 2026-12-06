@@ -1,0 +1,22 @@
+InferGround release asset dsv4pro-fmha-kernels
+
+The FMHA kernels the DeepSeek-V4-Pro build of InferGround compiles and links
+(models/dsv4/b200x8/ig-kernels, IG_PRO_FMHA_KERNELS_DIR).
+
+cubin/cubins/*.cubin (87 files), lib/libTrtLlmGen.a, lib/libTrtLlmGenFmhaLib.a
+  NVIDIA TensorRT-LLM, commit d1166c722ad3b81d7809c9ea98c05e0f1f860248
+  (cpp/tensorrt_llm/kernels/trtllmGenKernels/fmha/). Prebuilt by NVIDIA and
+  redistributed unmodified: the cubins are unpacked from the upstream
+  cubin/<name>.cubin.tar.zst files and match the sha256 of their rows in the
+  upstream kernelMetaInfo.h. Copyright (c) NVIDIA CORPORATION & AFFILIATES.
+  Licensed under the Apache License, Version 2.0; see TensorRT-LLM.LICENSE.
+
+cubin/kernelMetaInfo.h
+  The upstream TensorRT-LLM table of the same commit (TLLM_GEN_VERSION
+  "6457118c-dirty"), trimmed to the rows of the 87 cubins above; the rows and
+  declarations are unchanged. Apache License, Version 2.0; see
+  TensorRT-LLM.LICENSE.
+
+cubin/gen_dsv4_cubins.py, cubin/cubinAggregator.cpp
+  InferGround. The generator and the file it writes (one .incbin per cubin).
+  Apache License, Version 2.0; see InferGround.LICENSE.

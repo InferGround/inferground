@@ -1,0 +1,246 @@
+# fa4-wheels.toml: the FA4 generator's wheels as build inputs of build.sh --fa4 on.
+# fetch-artifacts reads it with --extra-manifest: each wheel is checked against its sha256 and copied, unchanged, to
+# <out>/inferground-sources/fa4-wheels/<name>/ (kind "source": a build input, never shipped); --mirror and --offline work
+# as for every artifact. The kernel stamp is the model manifest's alone, so this file does not change it.
+# build-fa4.sh installs these wheels with pip --no-index --no-deps --require-hashes against requirements-fa4.txt (same
+# versions and hashes; it checks the two agree). Each package is downloaded by the user under its own licence.
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-flash-attn-4"
+kind = "source"
+version = "4.0.0b36"
+url = "https://files.pythonhosted.org/packages/82/6d/0550c426ceba8c68f75b80ed8a5075502ab349f1c3458b51bc37a6bac504/flash_attn_4-4.0.0b36-py3-none-any.whl"
+sha256 = "b6f0e2a264334cb1b59289ddd309c7c76d3a8d184268316b43403e51ba8795d2"
+dest = "fa4-wheels/flash-attn-4"
+unpack = "none"
+
+[[artifact]]
+# license: NVIDIA Software License Agreement
+name = "fa4-wheel-nvidia-cutlass-dsl"
+kind = "source"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/e4/f4/e96f452f7975dd2fd4d2a4af88c63205431dad7efbe63aff6e3a4b1ada17/nvidia_cutlass_dsl-4.8.0-py3-none-any.whl"
+sha256 = "24f996e0e5fa88c8b417f4893e615af135bdfdfdbdbed7e239faf36a88df711b"
+dest = "fa4-wheels/nvidia-cutlass-dsl"
+unpack = "none"
+
+[[artifact]]
+# license: NVIDIA Software License Agreement
+name = "fa4-wheel-nvidia-cutlass-dsl-libs-base"
+kind = "source"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/12/1c/2f7a13626af1edfefb5ad69234d47e3b212064a42ad2e6db59351b5ae002/nvidia_cutlass_dsl_libs_base-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "5bdc80989b0fbbac3d58960057e74e2ce8676fafa76b852d9422b9c4b9b74bdd"
+dest = "fa4-wheels/nvidia-cutlass-dsl-libs-base"
+unpack = "none"
+
+[[artifact]]
+# license: NVIDIA Software License Agreement
+name = "fa4-wheel-nvidia-cutlass-dsl-libs-core"
+kind = "source"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/85/66/d05f0ae372b80fc757e59d5211d93483c6ff721f574cb68cad84ceb87157/nvidia_cutlass_dsl_libs_core-4.8.0-py3-none-any.whl"
+sha256 = "b32716d2ed10c185cdbbb6b5c6fca26a3113a60e6e2fe4e2f0cb15966422b621"
+dest = "fa4-wheels/nvidia-cutlass-dsl-libs-core"
+unpack = "none"
+
+[[artifact]]
+# license: NVIDIA Software License Agreement
+name = "fa4-wheel-nvidia-cutlass-dsl-libs-cu13"
+kind = "source"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/df/75/6c52c58fc0fdab223feb9162886736390a6f902183d24df1508ac620a69d/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "463cd7f0c452ffeeecb530a15aeb1b10cbbd2c8da6c5aa2fecf65f836258a732"
+dest = "fa4-wheels/nvidia-cutlass-dsl-libs-cu13"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-torch"
+kind = "source"
+version = "2.14.1+cpu"
+url = "https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "5a6363570c753812540a05eb82380e329469cbe668643e88111414c12627711f"
+dest = "fa4-wheels/torch"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-apache-tvm-ffi"
+kind = "source"
+version = "0.1.11"
+url = "https://files.pythonhosted.org/packages/36/99/2848df4e8ed5bf51df1d286d1718510584fa61e88adbc9c5b23d71b38f7c/apache_tvm_ffi-0.1.11-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "78aa1857b04a2ea718317041ab3f01288b3d496e6036eb1b99ebdc9da0fdaef5"
+dest = "fa4-wheels/apache-tvm-ffi"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-cuda-bindings"
+kind = "source"
+version = "13.4.1"
+url = "https://files.pythonhosted.org/packages/43/56/d7b219516980f3333e232c13d727e8f4dc59afc5381cbbcfbc1215014c81/cuda_bindings-13.4.1-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "f444d7e488cbc47e79b7be0d1cfe97201f3e1f186a18ee10f2e4da3265975b16"
+dest = "fa4-wheels/cuda-bindings"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-cuda-core"
+kind = "source"
+version = "1.2.0"
+url = "https://files.pythonhosted.org/packages/12/93/9d93e929e26707ad976a607cb3a3bf87106261418ed81720890ec3be7e71/cuda_core-1.2.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "cd36063535f75a88c4eb44ba9a678441491a5f67a72f62c2e3b797e8a052d438"
+dest = "fa4-wheels/cuda-core"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-cuda-pathfinder"
+kind = "source"
+version = "1.8.1"
+url = "https://files.pythonhosted.org/packages/9d/e6/22df83f82f9bc26cb1c42265cf14d34d4908dba2a0f261bd7b28244acb00/cuda_pathfinder-1.8.1-py3-none-any.whl"
+sha256 = "ae0137ff9e56ea97499bcbf54f5f2778ec25f3266715ac86da192a795af982a8"
+dest = "fa4-wheels/cuda-pathfinder"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-quack-kernels"
+kind = "source"
+version = "0.6.5"
+url = "https://files.pythonhosted.org/packages/73/d8/f5e56c38b286308d115a171e3c5c44f24e9d03980c3cfd22588df40261fa/quack_kernels-0.6.5-py3-none-any.whl"
+sha256 = "df1ddd31366c82eb9692fe087c671209189dcbde53c909c81a865d4ee66b158d"
+dest = "fa4-wheels/quack-kernels"
+unpack = "none"
+
+[[artifact]]
+# license: MIT
+name = "fa4-wheel-triton"
+kind = "source"
+version = "3.8.0"
+url = "https://files.pythonhosted.org/packages/c1/09/b7012e5bfae67640f268aa584caa80fe1674f6b0da949046b679972c33e3/triton-3.8.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "e91ffa46d095b252248297292dd22bcbacd53a125a0c2eefbbbf74925a320bc3"
+dest = "fa4-wheels/triton"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause (bundled components under their own licences, listed in the wheel)
+name = "fa4-wheel-numpy"
+kind = "source"
+version = "2.3.5"
+url = "https://files.pythonhosted.org/packages/b6/23/2a1b231b8ff672b4c450dac27164a8b2ca7d9b7144f9c02d2396518352eb/numpy-2.3.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "0d8163f43acde9a73c2a33605353a4f1bc4798745a8b1d73183b28e5b435ae28"
+dest = "fa4-wheels/numpy"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-sympy"
+kind = "source"
+version = "1.14.0"
+url = "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl"
+sha256 = "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+dest = "fa4-wheels/sympy"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-mpmath"
+kind = "source"
+version = "1.3.0"
+url = "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl"
+sha256 = "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+dest = "fa4-wheels/mpmath"
+unpack = "none"
+
+[[artifact]]
+# license: Apache-2.0
+name = "fa4-wheel-ml-dtypes"
+kind = "source"
+version = "0.6.0"
+url = "https://files.pythonhosted.org/packages/c7/f9/7d76c1eae866f5d4636401b31b6d6dd90e4b4ced1fa7cfdfcca9c60e4bd3/ml_dtypes-0.6.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "3b4a480aa8fd54a1805b8ac10f3f91763926a74f73c0c364c10f9231854f4170"
+dest = "fa4-wheels/ml-dtypes"
+unpack = "none"
+
+[[artifact]]
+# license: MIT
+name = "fa4-wheel-einops"
+kind = "source"
+version = "0.8.2"
+url = "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl"
+sha256 = "54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193"
+dest = "fa4-wheels/einops"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-dill"
+kind = "source"
+version = "0.4.1"
+url = "https://files.pythonhosted.org/packages/1e/77/dc8c558f7593132cf8fefec57c4f60c83b16941c574ac5f619abb3ae7933/dill-0.4.1-py3-none-any.whl"
+sha256 = "1e1ce33e978ae97fcfcff5638477032b801c46c7c65cf717f95fbc2248f79a9d"
+dest = "fa4-wheels/dill"
+unpack = "none"
+
+[[artifact]]
+# license: PSF-2.0
+name = "fa4-wheel-typing-extensions"
+kind = "source"
+version = "4.16.0"
+url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+dest = "fa4-wheels/typing-extensions"
+unpack = "none"
+
+[[artifact]]
+# license: MIT
+name = "fa4-wheel-setuptools"
+kind = "source"
+version = "81.0.0"
+url = "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl"
+sha256 = "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6"
+dest = "fa4-wheels/setuptools"
+unpack = "none"
+
+[[artifact]]
+# license: MIT
+name = "fa4-wheel-tabulate"
+kind = "source"
+version = "0.10.0"
+url = "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl"
+sha256 = "f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3"
+dest = "fa4-wheels/tabulate"
+unpack = "none"
+
+[[artifact]]
+# license: MPL-2.0 AND MIT
+name = "fa4-wheel-tqdm"
+kind = "source"
+version = "4.70.1"
+url = "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl"
+sha256 = "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"
+dest = "fa4-wheels/tqdm"
+unpack = "none"
+
+[[artifact]]
+# license: MIT
+name = "fa4-wheel-wcwidth"
+kind = "source"
+version = "0.8.3"
+url = "https://files.pythonhosted.org/packages/c4/0e/57f6bb3024a597b2e8ec4aee710ffe62ddc95af2e2bb1ee7a7abdc22c68c/wcwidth-0.8.3-py3-none-any.whl"
+sha256 = "d5b73dba6158a595ec9370350e7f2637bcac8d6c5e4fde34f30fcffb6103a5e4"
+dest = "fa4-wheels/wcwidth"
+unpack = "none"
+
+[[artifact]]
+# license: BSD-3-Clause
+name = "fa4-wheel-nvidia-ml-py"
+kind = "source"
+version = "13.610.43"
+url = "https://files.pythonhosted.org/packages/23/45/caa600acfab94560807a20a64b5830d2cd3c3202b7f1328644d70b7d6bd8/nvidia_ml_py-13.610.43-py3-none-any.whl"
+sha256 = "f13c72698edef492f985cc225f14faafe68ae065a2e407f45bdf6f4b9b43fde8"
+dest = "fa4-wheels/nvidia-ml-py"
+unpack = "none"

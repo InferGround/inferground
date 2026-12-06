@@ -1,0 +1,251 @@
+{
+ "batch": "dsv41f-W5-G-1",
+ "entries": [
+  {
+   "entry": "expand_to_mhc",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "expand_to_mhc_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "n + 31) >> 5",
+     "40",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "03d8657cc69dcfb267dd469e2e867d0f93f798ac5894bc118eb8ac4841e37054",
+   "cu_bytes": 2464,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "mhc_pre_apply_mix",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "mhc_pre_apply_mix_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "n * 5",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "64",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "8192"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "c0f52d1e81e25d34472e9e959543719e16b782eea5cc3c7fbf8ca4c35fc5663f",
+   "cu_bytes": 3858,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "mhc_pre_split_mixes",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "mhc_pre_split_mixes_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "num_tokens + 31) >> 5",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "416842eb1621c0bad782bf0c5b57402dc8d5acfbc5936c103144cd4dc91d8b81",
+   "cu_bytes": 8420,
+   "correction": "pos_0 corrected 0.01 -> 2.0 (hc_dynamic_scale was mistaken for hc_post_mult_value); see the variant manifest",
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "mhc_post",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "mhc_post_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "n",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "20480"
+   ],
+   "grid_confidence": [
+    "back_solved"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "444849460422967e8cfbda2e6d542b6eb765a78e6b90b7b9258601093a5992d5",
+   "cu_bytes": 5890,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "mhc_sinkhorn",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "mhc_sinkhorn_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "num_tokens + 7) >> 3",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "128",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "4f803c69f3c8a50ff0d76ac0974537ece52da85c78e9979f8d1f9e38d20b65a9",
+   "cu_bytes": 2761,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  },
+  {
+   "entry": "mhc_reduce_partials_and_rmsnorm",
+   "variant": "v41",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "mhc_reduce_partials_and_rmsnorm_fwd_cuda_kernel"
+   ],
+   "grid": [
+    [
+     "num_tokens",
+     "1",
+     "1"
+    ]
+   ],
+   "block": [
+    [
+     "32",
+     "1",
+     "1"
+    ]
+   ],
+   "dyn_smem": [
+    "0"
+   ],
+   "grid_confidence": [
+    "high"
+   ],
+   "pdl": [
+    false
+   ],
+   "sha256_cu": "b78fdc374678aa67e389459927dd7932778acdd164ddc1ca561a6509fbaee155",
+   "cu_bytes": 2182,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ]
+  }
+ ],
+ "totals": {
+  "variants": 6,
+  "pass": 6,
+  "failed": 0
+ }
+}

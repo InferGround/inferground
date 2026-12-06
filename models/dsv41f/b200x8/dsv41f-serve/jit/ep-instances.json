@@ -1,0 +1,28 @@
+{
+ "signature": "",
+ "prefixes": [
+  "deep_ep/"
+ ],
+ "instances": [
+  {
+   "tag": "barrier",
+   "flags": "--gpu-architecture=sm_100f -O3 --compiler-options=-O3 --ptxas-options=--register-usage-level=10 -std=c++20 --compiler-options=-fPIC --compiler-options=-fconcepts --expt-relaxed-constexpr --expt-extended-lambda --diag-suppress=39,161,174,177,186,940,3012 --compiler-options=-Wno-deprecated-declarations,-Wno-abi -I{NCCL_INCLUDE} -DEP_NUM_TOPK_IDX_BITS=64 -DNCCL_GIN_GDAKI_ENABLE=1 -DNCCL_GIN_PROXY_ENABLE=0 -DNCCL_GIN_GPI_ENABLE=0 -DNCCL_GIN_EFA_GDA_ENABLE=0",
+   "source": "\n#include <deep_ep/impls/comm/barrier.cuh>\n\nstatic void __instantiate_kernel() {\n    auto ptr = reinterpret_cast<void*>(&deep_ep::comm::barrier_impl<true, 1, 512, 1, 8, 196500000000, true, true>);\n}\n"
+  },
+  {
+   "tag": "engram_fetch",
+   "flags": "--gpu-architecture=sm_100f -O3 --compiler-options=-O3 --ptxas-options=--register-usage-level=10 -std=c++20 --compiler-options=-fPIC --compiler-options=-fconcepts --expt-relaxed-constexpr --expt-extended-lambda --diag-suppress=39,161,174,177,186,940,3012 --compiler-options=-Wno-deprecated-declarations,-Wno-abi -I{NCCL_INCLUDE} -DEP_NUM_TOPK_IDX_BITS=64 -DNCCL_GIN_GDAKI_ENABLE=1 -DNCCL_GIN_PROXY_ENABLE=0 -DNCCL_GIN_GPI_ENABLE=0 -DNCCL_GIN_EFA_GDA_ENABLE=0",
+   "source": "\n#include <deep_ep/impls/engram/engram_fetch.cuh>\n\nstatic void __instantiate_kernel() {\n    auto ptr = reinterpret_cast<void*>(&deep_ep::engram::engram_fetch_impl<148, 4, 4, 28, deep_ep::layout::EngramLayout<8, 8, 256, 24, 48000800, 48002112>, 2, 1024, 8, 1, 1792, 196500000000>);\n}\n"
+  },
+  {
+   "tag": "engram_fetch",
+   "flags": "--gpu-architecture=sm_100f -O3 --compiler-options=-O3 --ptxas-options=--register-usage-level=10 -std=c++20 --compiler-options=-fPIC --compiler-options=-fconcepts --expt-relaxed-constexpr --expt-extended-lambda --diag-suppress=39,161,174,177,186,940,3012 --compiler-options=-Wno-deprecated-declarations,-Wno-abi -I{NCCL_INCLUDE} -DEP_NUM_TOPK_IDX_BITS=64 -DNCCL_GIN_GDAKI_ENABLE=1 -DNCCL_GIN_PROXY_ENABLE=0 -DNCCL_GIN_GPI_ENABLE=0 -DNCCL_GIN_EFA_GDA_ENABLE=0",
+   "source": "\n#include <deep_ep/impls/engram/engram_fetch.cuh>\n\nstatic void __instantiate_kernel() {\n    auto ptr = reinterpret_cast<void*>(&deep_ep::engram::engram_fetch_impl<148, 4, 4, 28, deep_ep::layout::EngramLayout<8, 8, 256, 24, 48000800, 48002112>, 2, 16, 8, 1, 768, 196500000000>);\n}\n"
+  },
+  {
+   "tag": "engram_fetch_wait",
+   "flags": "--gpu-architecture=sm_100f -O3 --compiler-options=-O3 --ptxas-options=--register-usage-level=10 -std=c++20 --compiler-options=-fPIC --compiler-options=-fconcepts --expt-relaxed-constexpr --expt-extended-lambda --diag-suppress=39,161,174,177,186,940,3012 --compiler-options=-Wno-deprecated-declarations,-Wno-abi -I{NCCL_INCLUDE} -DEP_NUM_TOPK_IDX_BITS=64 -DNCCL_GIN_GDAKI_ENABLE=1 -DNCCL_GIN_PROXY_ENABLE=0 -DNCCL_GIN_GPI_ENABLE=0 -DNCCL_GIN_EFA_GDA_ENABLE=0",
+   "source": "\n#include <deep_ep/impls/engram/engram_fetch_wait.cuh>\n\nstatic void __instantiate_kernel() {\n    auto ptr = reinterpret_cast<void*>(&deep_ep::engram::engram_fetch_wait_impl<8, 1024>);\n}\n"
+  }
+ ]
+}

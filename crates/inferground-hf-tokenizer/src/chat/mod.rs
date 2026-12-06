@@ -1,0 +1,204 @@
+//! Chat requests to prompt token ids, as SGLang's `serving_chat.py` renders
+//! them: the checkpoint's Jinja template, or DeepSeek's own encoders for the
+//! checkpoints that ship none.
+//!
+//! The request is the OpenAI Chat Completions body as JSON (`messages`, `tools`,
+//! `tool_choice`, `chat_template_kwargs`, `reasoning_effort`,
+//! `continue_final_message`, `response_format`, ...), so this layer stays free
+//! of the HTTP layer's types.
+
+mod deepseek;
+mod jinja_request;
+mod pydantic;
+mod request_reasoning;
+mod schema_normalize;
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::jinja::JinjaTemplate;
+use crate::parse::reasoning::{self, ReasoningDefault, TagConfig};
+use crate::tokenizer::{HfError, HfResult, HfTokenizer};
+
+pub use deepseek::EffortProfile;
+pub use request_reasoning::{requested_effort, requested_thinking};
+
+/// The prompt-rendering family of a checkpoint (SGLang's chat encoding spec).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatFormat {
+    /// The checkpoint's HF Jinja chat template.
+    Jinja,
+    /// Hy4's Jinja chat template with SGLang 74c6c8e's request handling
+    /// (`jinja_request::Flavor::Hy4`) and its `hunyuan` reasoning effort.
+    Hy4,
+    /// DeepSeek-V4's encoder (SGLang spec `dsv4`, tool parser `deepseekv4`).
+    DeepSeekV4,
+    /// DeepSeek-V4.1's encoder (SGLang spec `dsv41`, tool parser `deepseekv41`).
+    DeepSeekV41,
+}
+
+impl ChatFormat {
+    /// SGLang's `resolve_chat_encoding_spec` from `config.json`.
+    pub fn from_model_config(config: &Value) -> Self {
+        let arch = config["architectures"][0].as_str().unwrap_or_default();
+        let model_type = config["model_type"].as_str().unwrap_or_default();
+        if arch.starts_with("HYV4") {
+            ChatFormat::Hy4
+        } else if model_type == "deepseek_v41" || arch.contains("DeepseekV41") {
+            ChatFormat::DeepSeekV41
+        } else if arch.contains("DeepseekV4") {
+            ChatFormat::DeepSeekV4
+        } else {
+            ChatFormat::Jinja
+        }
+    }
+}
+
+/// A rendered chat prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedPrompt {
+    /// The prompt text (special tokens spelled out), including the
+    /// continuation prefix.
+    pub text: String,
+    /// The prompt token ids.
+    pub token_ids: Vec<u32>,
+    /// Whether the model starts its answer inside a reasoning block, which the
+    /// reasoning parser takes as `force_reasoning`.
+    pub force_reasoning: bool,
+    /// Image URLs in the order their image tokens appear (V4.1 and Hy4).
+    pub images: Vec<String>,
+}
+
+/// Renders chat requests for one checkpoint.
+pub struct ChatFormatter {
+    format: ChatFormat,
+    template: Option<JinjaTemplate>,
+    always_reasons: bool,
+    reasoning: Option<TagConfig>,
+    effort_profile: EffortProfile,
+    image_token: Option<String>,
+}
+
+impl std::fmt::Debug for ChatFormatter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatFormatter").field("format", &self.format).finish()
+    }
+}
+
+impl ChatFormatter {
+    /// `reasoning_parser` is the SGLang `--reasoning-parser` name the server
+    /// runs with, if any; it decides `force_reasoning` for templates without a
+    /// reasoning toggle SGLang recognizes.
+    pub fn new(format: ChatFormat, tokenizer: &HfTokenizer, reasoning_parser: Option<&str>) -> HfResult<Self> {
+        let (template, always_reasons) = match format {
+            ChatFormat::Jinja | ChatFormat::Hy4 => {
+                let source = tokenizer
+                    .chat_template()
+                    .ok_or("the checkpoint has no chat template")?;
+                let template = JinjaTemplate::new(source)
+                    .map_err(|e| HfError(format!("invalid chat template: {e:#}")))?;
+                (Some(template), jinja_request::is_effort_header_template(source))
+            }
+            ChatFormat::DeepSeekV4 | ChatFormat::DeepSeekV41 => (None, false),
+        };
+        Ok(Self {
+            format,
+            template,
+            always_reasons,
+            reasoning: reasoning_parser.and_then(reasoning::reasoning_config),
+            effort_profile: EffortProfile::Preview,
+            image_token: None,
+        })
+    }
+
+    /// DeepSeek-V4's effort prompt set; [`EffortProfile::detect`] reads it from
+    /// the checkpoint directory as SGLang does. Defaults to `Preview`.
+    pub fn set_effort_profile(&mut self, profile: EffortProfile) {
+        self.effort_profile = profile;
+    }
+
+    /// The model's image token, for checkpoints that take images (V4.1):
+    /// image parts render as this token. Without it they are rejected.
+    pub fn set_image_token(&mut self, token: Option<String>) {
+        self.image_token = token;
+    }
+
+    pub fn format(&self) -> ChatFormat {
+        self.format
+    }
+
+    /// Render and tokenize a request. `defaults` are the server's default chat
+    /// template kwargs, which apply after the request's own.
+    pub fn render(
+        &self,
+        tokenizer: &HfTokenizer,
+        request: &Value,
+        defaults: &HashMap<String, Value>,
+    ) -> HfResult<RenderedPrompt> {
+        match self.format {
+            ChatFormat::Jinja | ChatFormat::Hy4 => {
+                let template = self.template.as_ref().expect("Jinja format has a template");
+                let flavor = if self.format == ChatFormat::Hy4 {
+                    jinja_request::Flavor::Hy4
+                } else {
+                    jinja_request::Flavor::Sglang
+                };
+                let (prompt, prefix, images) =
+                    jinja_request::render(template, tokenizer.config(), request, defaults, flavor)?;
+                let mut token_ids = tokenizer.encode(&prompt, false)?;
+                if !prefix.is_empty() {
+                    // `_append_assistant_prefix_to_prompt_ids`.
+                    let suffix = tokenizer.encode(&prefix, true)?;
+                    let skip = usize::from(!suffix.is_empty() && suffix.first().copied() == tokenizer.bos_token_id());
+                    token_ids.extend_from_slice(&suffix[skip..]);
+                }
+                let force_reasoning = match flavor {
+                    // `_get_reasoning_from_request` for `hunyuan_effort`.
+                    jinja_request::Flavor::Hy4 => jinja_request::hunyuan_effort(request, defaults)? != "no_think",
+                    jinja_request::Flavor::Sglang => self.force_reasoning(request, defaults)?,
+                };
+                Ok(RenderedPrompt {
+                    text: prompt + &prefix,
+                    token_ids,
+                    force_reasoning,
+                    images,
+                })
+            }
+            ChatFormat::DeepSeekV4 | ChatFormat::DeepSeekV41 => {
+                let variant = deepseek::Variant {
+                    v41: self.format == ChatFormat::DeepSeekV41,
+                    profile: self.effort_profile,
+                };
+                let rendered = deepseek::render(variant, request, defaults, self.image_token.as_deref())?;
+                let mut token_ids = tokenizer.encode(&rendered.prompt, true)?;
+                if !rendered.prefix.is_empty() {
+                    let suffix = tokenizer.encode(&rendered.prefix, true)?;
+                    let skip = usize::from(!suffix.is_empty() && suffix.first().copied() == tokenizer.bos_token_id());
+                    token_ids.extend_from_slice(&suffix[skip..]);
+                }
+                Ok(RenderedPrompt {
+                    text: rendered.prompt + &rendered.prefix,
+                    token_ids,
+                    force_reasoning: rendered.thinking,
+                    images: rendered.images,
+                })
+            }
+        }
+    }
+
+    /// `_get_reasoning_from_request` for the Jinja path: always for templates
+    /// SGLang detects as always reasoning, else the parser's default toggle.
+    fn force_reasoning(&self, request: &Value, defaults: &HashMap<String, Value>) -> HfResult<bool> {
+        let Some(config) = self.reasoning else {
+            return Ok(false);
+        };
+        if self.always_reasons {
+            return Ok(true);
+        }
+        let args = jinja_request::template_args(request, defaults)?;
+        let kwargs: serde_json::Map<String, Value> = args.into_iter().collect();
+        let default: ReasoningDefault = config.reasoning_default;
+        Ok(default.resolve(Some(&kwargs)))
+    }
+}

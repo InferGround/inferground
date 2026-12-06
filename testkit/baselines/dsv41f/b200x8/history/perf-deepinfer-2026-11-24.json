@@ -1,0 +1,1231 @@
+{
+ "entries": [
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.045,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.disconnect.ttft_p90_s",
+   "n": 1008,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 1008,
+    "p50": 0.633,
+    "p90": 1.045,
+    "p99": 1.313
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.048,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.sharegpt.ttft_p90_s",
+   "n": 18149,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 18149,
+    "p50": 0.637,
+    "p90": 1.048,
+    "p99": 1.307
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    26037.592,
+    28343.977,
+    28115.148,
+    27896.835,
+    27618.483,
+    28345.082,
+    26551.166,
+    26949.818,
+    27842.765,
+    27853.081,
+    27184.692,
+    27481.214
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 27518.3,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 206.99702742937592,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.67806,
+    0.61457,
+    0.61871,
+    0.63659,
+    0.64584,
+    0.63326,
+    0.66413,
+    0.65687,
+    0.62077,
+    0.61866,
+    0.6343,
+    0.62945
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.6373,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.005777724132302433,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.10653,
+    1.0306,
+    1.01136,
+    1.05561,
+    1.05269,
+    1.03044,
+    1.09938,
+    1.08916,
+    1.03617,
+    1.01977,
+    1.05225,
+    1.05468
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.0476,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.008904335086536964,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.058,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.kind.sharegpt.ttft_p90_s",
+   "n": 15448,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 15448,
+    "p50": 0.667,
+    "p90": 1.058,
+    "p99": 1.314
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    26619.916,
+    27806.463,
+    28079.193,
+    27072.149,
+    26976.387,
+    28018.362,
+    26780.117,
+    26843.558,
+    27047.6,
+    27694.228,
+    27036.452,
+    26762.173
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 27228.1,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 150.58418528270175,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.6718,
+    0.64902,
+    0.65865,
+    0.68087,
+    0.68198,
+    0.64825,
+    0.67524,
+    0.69751,
+    0.66109,
+    0.64075,
+    0.66599,
+    0.66892
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.6665,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.004695702762294281,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.08114,
+    1.01985,
+    1.04099,
+    1.08282,
+    1.08432,
+    1.0359,
+    1.07966,
+    1.096,
+    1.05254,
+    1.02498,
+    1.05796,
+    1.06242
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.0581,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.007327689581031637,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.051,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.sharegpt.ttft_p90_s",
+   "n": 15317,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 15317,
+    "p50": 0.697,
+    "p90": 1.051,
+    "p99": 1.341
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "latency_s": {
+    "n": 1745,
+    "p50": 0.855,
+    "p90": 1.231,
+    "p99": 1.48
+   },
+   "mean": 1.231,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.structured.latency_p90_s",
+   "n": 1745,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    26653.878,
+    26753.628,
+    27076.359,
+    27114.441,
+    26614.172,
+    26811.454,
+    26107.174,
+    26624.188,
+    25925.847,
+    24825.308,
+    25284.684,
+    26757.469
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 26379.1,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 205.59390481177942,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.68747,
+    0.68826,
+    0.67622,
+    0.6866,
+    0.69986,
+    0.69878,
+    0.70203,
+    0.68667,
+    0.6924,
+    0.73439,
+    0.72339,
+    0.69778
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.6974,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.004734353889925264,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.05992,
+    1.04006,
+    1.01058,
+    1.03115,
+    1.03334,
+    1.03446,
+    1.04724,
+    1.0271,
+    1.03288,
+    1.10686,
+    1.11548,
+    1.06257
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.0511,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.009182125614915146,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 2.461,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.disconnect.ttft_p90_s",
+   "n": 949,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 949,
+    "p50": 1.95,
+    "p90": 2.461,
+    "p99": 3.098
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 2229,
+    "p50": 2.475,
+    "p90": 3.001,
+    "p99": 3.57
+   },
+   "mean": 3.001,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.long.latency_p90_s",
+   "n": 2229,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 2.41,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
+   "n": 12197,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 12197,
+    "p50": 1.942,
+    "p90": 2.41,
+    "p99": 3.05
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 1906,
+    "p50": 2.134,
+    "p90": 2.636,
+    "p99": 3.268
+   },
+   "mean": 2.636,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.structured.latency_p90_s",
+   "n": 1906,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 384,
+   "latency_s": {
+    "n": 1757,
+    "p50": 2.384,
+    "p90": 2.92,
+    "p99": 3.556
+   },
+   "mean": 2.92,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.tools.latency_p90_s",
+   "n": 1757,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    24702.165,
+    24011.062,
+    24896.043,
+    24848.341,
+    24597.961,
+    25758.664,
+    24623.772,
+    23608.439,
+    24047.378,
+    25493.429,
+    25367.423,
+    23189.572
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 24595.4,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 222.15299387657402,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.93139,
+    1.98867,
+    1.95555,
+    1.93715,
+    1.94389,
+    1.83883,
+    1.90805,
+    2.03348,
+    1.98878,
+    1.86298,
+    1.86936,
+    2.07112
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 1.9429,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.020036811292095624,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.39959,
+    2.38399,
+    2.40331,
+    2.34082,
+    2.42659,
+    2.23319,
+    2.40956,
+    2.57467,
+    2.43524,
+    2.2405,
+    2.3009,
+    2.56163
+   ],
+   "case": "perf.mix",
+   "concurrency": 384,
+   "mean": 2.413,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-230836-2738"
+    ],
+    "options": {
+     "perf.mix_phases": "disconnect5,soak_mix"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.03075506214697251,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.044,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.kind.sharegpt.ttft_p90_s",
+   "n": 16311,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 16311,
+    "p50": 0.654,
+    "p90": 1.044,
+    "p99": 1.287
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    27505.965,
+    26433.597,
+    27175.072,
+    27697.819,
+    27977.264,
+    27132.394,
+    26442.612,
+    27175.09,
+    26694.237,
+    27289.989,
+    27083.559,
+    26650.142
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 27104.8,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 139.89896306654998,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.6359,
+    0.66194,
+    0.64131,
+    0.63592,
+    0.64588,
+    0.67159,
+    0.67135,
+    0.65374,
+    0.6739,
+    0.65023,
+    0.64606,
+    0.65847
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 0.6537,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.00393893965985002,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    1.02949,
+    1.06382,
+    1.05171,
+    1.00598,
+    1.03918,
+    1.06356,
+    1.08448,
+    1.02063,
+    1.07855,
+    1.02108,
+    1.00938,
+    1.04063
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "mean": 1.0436,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "DeepInfer 774ce244 has no cross-request prefix cache (no engine argument; KV blocks are reused only through the explicit fork API, which the harness does not call); verified from source",
+   "provenance": {
+    "commit": "774ce244",
+    "config": "DeepInfer LLMEngine behind an OpenAI-compatible front (8 frontends on one port, least-in-flight rank, abort on disconnect, json_schema as structured-output args, tools rendered not parsed; the front is not part of this repository); DP8 EP8, nextn 5, MTP varlen, zero-overhead scheduling, YOCO compact 140, Engram GPU storage, max_num_seqs 32, max_num_batched_tokens 65536, max_model_len 32768, the same Hugging Face tokenizer as inferground",
+    "date": "2026-11-22",
+    "engine": "deepinfer",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261122-221250-3768"
+    ],
+    "options": {
+     "perf.mix_phases": "greedy,t07,schema10"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "5a11a4fd94dccb3bc3c22f3e34043db5fe51fe48ff253caa6d1fa966ea5826f2"
+    },
+    "runs": 1,
+    "version": "774ce244",
+    "weights_sha256": "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"
+   },
+   "stderr": 0.007585952174342662,
+   "window_s": 180.0
+  }
+ ],
+ "hw": "b200x8",
+ "label": "historical: before the same-window re-measure at max_model_len 32768 (2026-11-22 runs, same configuration, other session); not read by any gate (decided 2026-11-24)",
+ "model": "dsv41f",
+ "suite": "perf"
+}

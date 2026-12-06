@@ -1,0 +1,121 @@
+{
+ "entry": "expand_swa_index_tl",
+ "module": "swa_index.py",
+ "variant": "width64",
+ "factory_args": {
+  "width": 64
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "n"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_expand_swa_index_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_expand_swa_index_kernel",
+   "params_cu_order": [
+    {
+     "name": "output",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* output",
+     "written_in_body": true
+    },
+    {
+     "name": "pivots",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* pivots",
+     "written_in_body": false
+    },
+    {
+     "name": "n",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n + 3) >> 2",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "output",
+    "pivots",
+    "n",
+    "n + 3) >> 2",
+    "1",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n + 3) >> 2",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 2354,
+  "cu_lines": 39,
+  "sha256_cu": "2c80532a0581b1c79c2ffed6cfdf4898dbfd091864f2b1eb7703b21fda2b1ed3",
+  "sha256_host": "edd8380b6ab79dec0d9abc1551646d31d619eb34fac68a60a0fad3f36914384f"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/expand_swa_index_tl/width64/kernel.cubin <export-root>/w4a/expand_swa_index_tl/width64/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 6640,
+  "sha256_cubin": "0e5bf384de5148c6d4e1f26edc9abccc9d090173176f224d657b76b67b2193a9",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/expand_swa_index_tl/width64/kernel.o <export-root>/w4a/expand_swa_index_tl/width64/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 19520,
+  "sha256_obj": "72dad67cdca29929a102ec812c9e82c1febaddc10de37744a8e1e0fdedf078b0",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

@@ -1,0 +1,302 @@
+{
+  "note": "E6 chat corpus (P4-D6). Each case is rendered by scripts/glm53/chat_goldens.py with the checkpoint's own chat_template.jinja; chat_goldens.json is the resulting ground truth. 'rust' says whether models/glm53/glm53-engine/src/chat.rs must reproduce the output ('render') or must refuse the request by name ('refuse', with 'refuse_feature' naming the substring the error must contain).",
+  "cases": [
+    {
+      "case_id": "plain_single_turn",
+      "rust": "render",
+      "note": "One user turn plus the generation prompt.",
+      "request": {
+        "messages": [{ "role": "user", "content": "Hello" }],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "multi_turn_with_system",
+      "rust": "render",
+      "note": "System turn, two user turns and an assistant turn with its own reasoning_content.",
+      "request": {
+        "messages": [
+          { "role": "system", "content": "You are a helpful assistant." },
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" },
+          { "role": "user", "content": "Q2" }
+        ],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_low",
+      "rust": "render",
+      "note": "reasoning_effort low -> 'Reasoning Effort: Low'.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "reasoning_effort": "low",
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_high",
+      "rust": "render",
+      "note": "reasoning_effort high -> 'Reasoning Effort: High'.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "reasoning_effort": "high",
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_max",
+      "rust": "render",
+      "note": "reasoning_effort max -> 'Reasoning Effort: Max'.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "reasoning_effort": "max",
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_bogus_falls_back_to_max",
+      "rust": "render",
+      "note": "An invalid reasoning_effort is not in ['low','high'] and falls back to Max.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "reasoning_effort": "urgent",
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_absent_renders_max",
+      "rust": "render",
+      "note": "No reasoning_effort at all: the fallback still emits the system turn as Max.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "effort_uppercase_low_falls_back_to_max",
+      "rust": "render",
+      "note": "The template compares against lowercase literals, so 'LOW' falls back to Max.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "reasoning_effort": "LOW",
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "clear_thinking_false_keeps_every_reasoning",
+      "rust": "render",
+      "note": "clear_thinking false (explicit): reasoning before and after the last user turn both survive.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" },
+          { "role": "user", "content": "Q2" },
+          { "role": "assistant", "content": "A2", "reasoning_content": "r2" }
+        ],
+        "clear_thinking": false,
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "clear_thinking_true_drops_reasoning_at_or_before_last_user",
+      "rust": "render",
+      "note": "clear_thinking true: assistant index 1 <= last user index 2 loses r1; index 3 > 2 keeps r2.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" },
+          { "role": "user", "content": "Q2" },
+          { "role": "assistant", "content": "A2", "reasoning_content": "r2" }
+        ],
+        "clear_thinking": true,
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "clear_thinking_true_without_a_user_turn_keeps_reasoning",
+      "rust": "render",
+      "note": "With no user turn last_user_index is -1, so every assistant index is greater and reasoning survives.",
+      "request": {
+        "messages": [
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" }
+        ],
+        "clear_thinking": true,
+        "add_generation_prompt": false
+      }
+    },
+    {
+      "case_id": "clear_thinking_null_behaves_as_false",
+      "rust": "render",
+      "note": "clear_thinking null is 'defined' but falsy, so it keeps every reasoning turn.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" },
+          { "role": "user", "content": "Q2" },
+          { "role": "assistant", "content": "A2", "reasoning_content": "r2" }
+        ],
+        "clear_thinking": null,
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "add_generation_prompt_off",
+      "rust": "render",
+      "note": "add_generation_prompt false: no trailing <|assistant|><think> prompt.",
+      "request": {
+        "messages": [{ "role": "user", "content": "Hello" }],
+        "add_generation_prompt": false
+      }
+    },
+    {
+      "case_id": "assistant_content_embeds_think",
+      "rust": "render",
+      "note": "No reasoning_content, but the content carries <think>..</think>: the template splits it.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q" },
+          { "role": "assistant", "content": "<think>deep thought</think>the answer" }
+        ],
+        "add_generation_prompt": false
+      }
+    },
+    {
+      "case_id": "assistant_embedded_think_dropped_by_clear_thinking",
+      "rust": "render",
+      "note": "Embedded-think split plus clear_thinking true: the first block is dropped, the second kept.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "<think>old</think>a1" },
+          { "role": "user", "content": "Q2" },
+          { "role": "assistant", "content": "<think>new</think>a2" }
+        ],
+        "clear_thinking": true,
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "assistant_reasoning_only_with_null_content",
+      "rust": "render",
+      "note": "An assistant turn with reasoning_content and null content renders the reasoning and no content.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q" },
+          { "role": "assistant", "content": null, "reasoning_content": "only reasoning" }
+        ],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "system_only",
+      "rust": "render",
+      "note": "A lone system turn, no generation prompt.",
+      "request": {
+        "messages": [{ "role": "system", "content": "policy text" }],
+        "add_generation_prompt": false
+      }
+    },
+    {
+      "case_id": "empty_tools_list_is_allowed",
+      "rust": "render",
+      "note": "An empty tools list is falsy in the template, so the no-tool path renders; E6 must accept it too.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "tools": [],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "chat_template_kwargs_nested_override",
+      "rust": "render",
+      "note": "Template kwargs arrive nested under chat_template_kwargs (the serving-layer shape) and win.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "Q1" },
+          { "role": "assistant", "content": "A1", "reasoning_content": "r1" }
+        ],
+        "chat_template_kwargs": { "reasoning_effort": "high", "clear_thinking": true },
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "tools_documented_not_implemented",
+      "rust": "refuse",
+      "refuse_feature": "tools",
+      "note": "Function/tool calling (template lines 5-50). The golden records the real shape; the Rust side refuses it by name.",
+      "request": {
+        "messages": [{ "role": "user", "content": "hi" }],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_weather",
+              "description": "Return the weather for a city.",
+              "parameters": {
+                "type": "object",
+                "properties": { "city": { "type": "string" } },
+                "required": ["city"]
+              }
+            }
+          }
+        ],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "tool_role_documented_not_implemented",
+      "rust": "refuse",
+      "refuse_feature": "role 'tool'",
+      "note": "A tool/observation turn (template lines 159-248). Refused by name; the golden records <|observation|>.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "hi" },
+          { "role": "tool", "content": "72F", "tool_call_id": "call_1" }
+        ],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "assistant_tool_calls_documented_not_implemented",
+      "rust": "refuse",
+      "refuse_feature": "tool_calls",
+      "note": "An assistant turn carrying tool_calls (template lines 151-158). Refused by name.",
+      "request": {
+        "messages": [
+          { "role": "user", "content": "hi" },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": { "name": "get_weather", "arguments": { "city": "SF" } }
+              }
+            ]
+          }
+        ],
+        "add_generation_prompt": true
+      }
+    },
+    {
+      "case_id": "multipart_content_documented_not_implemented",
+      "rust": "refuse",
+      "refuse_feature": "list of",
+      "note": "List-of-parts content (template lines 54-64): the template emits a media reminder; E6 refuses it.",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              { "type": "text", "text": "look at this" },
+              { "type": "image_url", "image_url": { "url": "https://example.invalid/i.png" } }
+            ]
+          }
+        ],
+        "add_generation_prompt": true
+      }
+    }
+  ]
+}

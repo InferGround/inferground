@@ -1,0 +1,4169 @@
+{
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": {
+  "symbol": "tile_kernels.get_num_sms",
+  "injected_value": 148,
+  "shim": "src/tile_kernels.py",
+  "reason": "upstream Python helper tile_kernels is not installed in the export venv (ModuleNotFoundError). Only candidate_block_max_tl imports it.",
+  "assumption": "B200/GB100 SM count = 148. Documented B200 SM counts vary by source (148 widely cited; 20480 FP32 cores / 128 = 160 in some HPC writeups); refresh from cudaDeviceProp.multiProcessorCount at integration time.",
+  "codegen_impact": "Affects ONLY num_ctas = ctas_per_sm * num_sms, which becomes the grid.x launch constant in host.c. The .cu is invariant: no SM count appears in device code. Verified by SM_COUNT_INVARINCE check."
+ },
+ "exports": [
+  {
+   "entry": "expand_swa_index_tl",
+   "module": "swa_index.py",
+   "variant": "width1024",
+   "factory_args": {
+    "width": 1024
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_expand_swa_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_expand_swa_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "output",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* output",
+       "written_in_body": true
+      },
+      {
+       "name": "pivots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* pivots",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(n + 3) >> 2",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2085,
+    "cu_lines": 39,
+    "sha256_cu": "ea963e841e49407ef51856f2b77a6ec192b67e9c950acc9c9652db64ff159db1",
+    "sha256_host": "a69481f6c8a0d5b27797ae25cc32941591cc48efd1c5f306a256b144ea67956f"
+   }
+  },
+  {
+   "entry": "expand_swa_index_tl",
+   "module": "swa_index.py",
+   "variant": "width64",
+   "factory_args": {
+    "width": 64
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_expand_swa_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_expand_swa_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "output",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* output",
+       "written_in_body": true
+      },
+      {
+       "name": "pivots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* pivots",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(n + 3) >> 2",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2354,
+    "cu_lines": 39,
+    "sha256_cu": "2c80532a0581b1c79c2ffed6cfdf4898dbfd091864f2b1eb7703b21fda2b1ed3",
+    "sha256_host": "edd8380b6ab79dec0d9abc1551646d31d619eb34fac68a60a0fad3f36914384f"
+   }
+  },
+  {
+   "entry": "expand_swa_index_tl",
+   "module": "swa_index.py",
+   "variant": "width4096",
+   "factory_args": {
+    "width": 4096
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_expand_swa_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_expand_swa_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "output",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* output",
+       "written_in_body": true
+      },
+      {
+       "name": "pivots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* pivots",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(n + 3) >> 2",
+      "4",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2327,
+    "cu_lines": 39,
+    "sha256_cu": "242388933a2b344aa163147a422393237dea069a2d73e12483a83fddbff884a8",
+    "sha256_host": "2f8a683db684fd89121fa774a4b3dbe71b75745f7fa7ec100baa9e3e8ba19632"
+   }
+  },
+  {
+   "entry": "kv_index_cat_tl",
+   "module": "kv_index_cat.py",
+   "variant": "w128_t128_s128",
+   "factory_args": {
+    "dtype": "int32",
+    "window_size": 128,
+    "topk_tokens": 128,
+    "out_stride": 128
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_kv_index_cat_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_kv_index_cat_kernel",
+     "params_cu_order": [
+      {
+       "name": "kv_ca_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_ca_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_ca_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_ca_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k_swa",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k_swa",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(total_q + 3) >> 2",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": true,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2263,
+    "cu_lines": 50,
+    "sha256_cu": "d671217656802d8594b3f633e2a916da00fdcd27d35f550dfc1bb5af53bc7226",
+    "sha256_host": "aa8a4f659cf0bf61a688bd8ca816555dff960dd1b196320f8f2cf3630df81ce1"
+   }
+  },
+  {
+   "entry": "kv_index_cat_tl",
+   "module": "kv_index_cat.py",
+   "variant": "w512_t512_s640",
+   "factory_args": {
+    "dtype": "int32",
+    "window_size": 512,
+    "topk_tokens": 512,
+    "out_stride": 640
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_kv_index_cat_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_kv_index_cat_kernel",
+     "params_cu_order": [
+      {
+       "name": "kv_ca_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_ca_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_ca_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_ca_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k_swa",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k_swa",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(total_q + 3) >> 2",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": true,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 4164,
+    "cu_lines": 66,
+    "sha256_cu": "f4a76a7a98ca635ece79cbafce7abd324d68602944015988ea78d18c91fbd73a",
+    "sha256_host": "a65614ce473be5696a9fc7d1998c2f6b54471d2f0108d39522164f06394d634f"
+   }
+  },
+  {
+   "entry": "kv_index_cat_tl",
+   "module": "kv_index_cat.py",
+   "variant": "w2048_t1024_s2176",
+   "factory_args": {
+    "dtype": "int32",
+    "window_size": 2048,
+    "topk_tokens": 1024,
+    "out_stride": 2176
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_kv_index_cat_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_kv_index_cat_kernel",
+     "params_cu_order": [
+      {
+       "name": "kv_ca_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_ca_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_ca_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_ca_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index_out",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k",
+       "written_in_body": false
+      },
+      {
+       "name": "total_k_swa",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_k_swa",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "512, 1",
+     "grid": [
+      "total_q",
+      "1",
+      "1"
+     ],
+     "block": [
+      "512",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": true,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1930,
+    "cu_lines": 43,
+    "sha256_cu": "a5cfaa0a929ed8d76d29562d4bf0b1462e9e2fb13e662464014b343217584d46",
+    "sha256_host": "0d5a5fba61126485622da055bc25c6677b77cffa65e89c54fcc1d852272b741b"
+   }
+  },
+  {
+   "entry": "compute_seqlens_k_zos_tl",
+   "module": "compute_seqlens_k_zos.py",
+   "variant": "nextn3",
+   "factory_args": {
+    "nextn": 3
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_prev_seq",
+    "n_seq"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_compute_seqlens_k_zos_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_compute_seqlens_k_zos_kernel",
+     "params_cu_order": [
+      {
+       "name": "prev_num_accepted_tokens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* prev_num_accepted_tokens",
+       "written_in_body": false
+      },
+      {
+       "name": "remap",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* remap",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* seqlens_k",
+       "written_in_body": true
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "n_prev_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_prev_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(n_seq + 127) >> 7",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1860,
+    "cu_lines": 35,
+    "sha256_cu": "a4cdf3ca17c8a4e4dcc9571ded8476ed3a010f2e564c31b4d49c6d454c0a917d",
+    "sha256_host": "2c99aa9659d485a363c101a1b128012da09c2d0512e8e12949829f7b8f2dbb97"
+   }
+  },
+  {
+   "entry": "compute_seqlens_k_zos_tl",
+   "module": "compute_seqlens_k_zos.py",
+   "variant": "nextn1",
+   "factory_args": {
+    "nextn": 1
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_prev_seq",
+    "n_seq"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_compute_seqlens_k_zos_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_compute_seqlens_k_zos_kernel",
+     "params_cu_order": [
+      {
+       "name": "prev_num_accepted_tokens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* prev_num_accepted_tokens",
+       "written_in_body": false
+      },
+      {
+       "name": "remap",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* remap",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* seqlens_k",
+       "written_in_body": true
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "n_prev_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_prev_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(n_seq + 127) >> 7",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1860,
+    "cu_lines": 35,
+    "sha256_cu": "f9451b16aa4f1a4b3de47ceda7bdbe8a6b7f2f2f81bfbe46f7ab9c590c24f28e",
+    "sha256_host": "2c99aa9659d485a363c101a1b128012da09c2d0512e8e12949829f7b8f2dbb97"
+   }
+  },
+  {
+   "entry": "compute_seqlens_q_by_confidence_rates_tl",
+   "module": "schedule_mtp_varlen.py",
+   "variant": "nextn3",
+   "factory_args": {
+    "nextn": 3
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_prev_seq",
+    "num_seqs"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_compute_seqlens_q_by_confidence_rates_kernel",
+    "_compute_seqlens_q_by_confidence_rates_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_compute_seqlens_q_by_confidence_rates_kernel",
+     "params_cu_order": [
+      {
+       "name": "cum_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* cum_rates",
+       "written_in_body": true
+      },
+      {
+       "name": "prev_confidence_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* prev_confidence_rates",
+       "written_in_body": false
+      },
+      {
+       "name": "remap",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* remap",
+       "written_in_body": false
+      },
+      {
+       "name": "n_prev_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_prev_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "num_seqs",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_seqs",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "num_seqs",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_compute_seqlens_q_by_confidence_rates_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cum_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* cum_rates",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* seqlens_q",
+       "written_in_body": true
+      },
+      {
+       "name": "num_seqs",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_seqs",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "num_seqs",
+      "128",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "512"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int workspace[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 3952,
+    "cu_lines": 103,
+    "sha256_cu": "c9541504b492c4b8392a277ac9e866e42689519cc910529fa2739bf96da6332a",
+    "sha256_host": "bc5070e8a930db930d314ad9911e3cdcce9675be9d3204bfaa7a18a733fa8a21"
+   }
+  },
+  {
+   "entry": "compute_seqlens_q_by_confidence_rates_tl",
+   "module": "schedule_mtp_varlen.py",
+   "variant": "nextn1",
+   "factory_args": {
+    "nextn": 1
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_prev_seq",
+    "num_seqs"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_compute_seqlens_q_by_confidence_rates_kernel",
+    "_compute_seqlens_q_by_confidence_rates_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_compute_seqlens_q_by_confidence_rates_kernel",
+     "params_cu_order": [
+      {
+       "name": "cum_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* cum_rates",
+       "written_in_body": true
+      },
+      {
+       "name": "prev_confidence_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* prev_confidence_rates",
+       "written_in_body": false
+      },
+      {
+       "name": "remap",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* remap",
+       "written_in_body": false
+      },
+      {
+       "name": "n_prev_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_prev_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "num_seqs",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_seqs",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "num_seqs",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_compute_seqlens_q_by_confidence_rates_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cum_rates",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* cum_rates",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* seqlens_q",
+       "written_in_body": true
+      },
+      {
+       "name": "num_seqs",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_seqs",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "num_seqs",
+      "128",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "512"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int workspace[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 3271,
+    "cu_lines": 85,
+    "sha256_cu": "3e64173542fb85abe886c2e5f3c83f4c958049ec110113a2fa451a9db1047341",
+    "sha256_host": "2f58c16546b8eea603e4f8f41ceb629417bb2cec84b2f41df83ed0a58840862f"
+   }
+  },
+  {
+   "entry": "store_mtp_info_tl",
+   "module": "store_mtp_info.py",
+   "variant": "v4096_i1_c1",
+   "factory_args": {
+    "nextn": 3,
+    "vocab_size": 4096,
+    "has_index": true,
+    "has_confidence": true
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "pool_rows",
+    "req_cnt"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_store_mtp_info_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_store_mtp_info_kernel",
+     "params_cu_order": [
+      {
+       "name": "confidence",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* confidence",
+       "written_in_body": false
+      },
+      {
+       "name": "confidence_pool",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* confidence_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "logprobs",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* logprobs",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* logprobs_index",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_index_pool",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* logprobs_index_pool",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_pool",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* logprobs_pool",
+       "written_in_body": false
+      },
+      {
+       "name": "token_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* token_ids",
+       "written_in_body": false
+      },
+      {
+       "name": "token_ids_pool",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* token_ids_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "write_slots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* write_slots",
+       "written_in_body": false
+      },
+      {
+       "name": "pool_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int pool_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "req_cnt",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int req_cnt",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "req_cnt * 3",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 5816,
+    "cu_lines": 117,
+    "sha256_cu": "29d34376614b283d04531652eca58cf9d03a4e0a21c5a9cda1275c3d0e19cf72",
+    "sha256_host": "0855e811d3f9b393b1a1fff97f60614029af386961763e04f7ea1b35092a0cb1"
+   }
+  },
+  {
+   "entry": "store_mtp_info_tl",
+   "module": "store_mtp_info.py",
+   "variant": "v1024_i0_c0",
+   "factory_args": {
+    "nextn": 3,
+    "vocab_size": 1024,
+    "has_index": false,
+    "has_confidence": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "pool_rows",
+    "req_cnt"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_store_mtp_info_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_store_mtp_info_kernel",
+     "params_cu_order": [
+      {
+       "name": "logprobs",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* logprobs",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_pool",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* logprobs_pool",
+       "written_in_body": false
+      },
+      {
+       "name": "token_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* token_ids",
+       "written_in_body": false
+      },
+      {
+       "name": "token_ids_pool",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* token_ids_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "write_slots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* write_slots",
+       "written_in_body": false
+      },
+      {
+       "name": "pool_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int pool_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "req_cnt",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int req_cnt",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "req_cnt * 3",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2914,
+    "cu_lines": 78,
+    "sha256_cu": "234e104a15ce5f813905e49e42ff48351542e2c4b398f0ae596458ce1e1d9f51",
+    "sha256_host": "840d0beca4d19d27056fc0a6a0ddbaeaef06c8ef75e2c2e5990ab10386173382"
+   }
+  },
+  {
+   "entry": "store_mtp_info_tl",
+   "module": "store_mtp_info.py",
+   "variant": "v4097_i1_c0",
+   "factory_args": {
+    "nextn": 3,
+    "vocab_size": 4097,
+    "has_index": true,
+    "has_confidence": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "pool_rows",
+    "req_cnt"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_store_mtp_info_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_store_mtp_info_kernel",
+     "params_cu_order": [
+      {
+       "name": "logprobs",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "const float* logprobs",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* logprobs_index",
+       "written_in_body": false
+      },
+      {
+       "name": "logprobs_index_pool",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* logprobs_index_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "logprobs_pool",
+       "dtype": "float",
+       "is_pointer": true,
+       "decl": "float* logprobs_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "token_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* token_ids",
+       "written_in_body": false
+      },
+      {
+       "name": "token_ids_pool",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* token_ids_pool",
+       "written_in_body": true
+      },
+      {
+       "name": "write_slots",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* write_slots",
+       "written_in_body": false
+      },
+      {
+       "name": "pool_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int pool_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "req_cnt",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int req_cnt",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "512, 1",
+     "grid": [
+      "req_cnt * 3",
+      "1",
+      "1"
+     ],
+     "block": [
+      "512",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 4162,
+    "cu_lines": 106,
+    "sha256_cu": "b32101edd4393d1b4fff8bfa3b8d0b81a88983378f9a0122b055a82bd3273815",
+    "sha256_host": "0823c70b84d7e9e17694a9d79d2bb761be2f616524b083a5e2808fa962b9ffd7"
+   }
+  },
+  {
+   "entry": "load_kv_index_tl",
+   "module": "get_kv_index.py",
+   "variant": "bt1_bs64_len1024",
+   "factory_args": {
+    "index_length": 1024,
+    "block_size": 64,
+    "has_block_tables": true
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n",
+    "num_blocks"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_load_kv_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_load_kv_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "flatten_block_tables",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* flatten_block_tables",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index_offset_len",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      },
+      {
+       "name": "num_blocks",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_blocks",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 6839,
+    "cu_lines": 173,
+    "sha256_cu": "ae982e0d0423e8f300519c37e8a9a9d98b93f5d5bd9d4fe56dc3313c93d3bb13",
+    "sha256_host": "51c0245650815f3a6aacbff8226205ac72004aae0e1602bf8889a7830daca944"
+   }
+  },
+  {
+   "entry": "load_kv_index_tl",
+   "module": "get_kv_index.py",
+   "variant": "contig_bs0_len1024",
+   "factory_args": {
+    "index_length": 1024,
+    "block_size": 0,
+    "has_block_tables": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n",
+    "num_blocks"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_load_kv_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_load_kv_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index_offset_len",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1806,
+    "cu_lines": 42,
+    "sha256_cu": "bf43630fdbbda4586120bcf7256c8f0efb91db669c6c7ffd0ec69badc3b4b1a6",
+    "sha256_host": "5d9a105caa1c1110c86ec39b26cda7275df32f77d0a2051ede8ae0e7be05a8ea"
+   }
+  },
+  {
+   "entry": "load_kv_index_tl",
+   "module": "get_kv_index.py",
+   "variant": "ring_bs64_len1500",
+   "factory_args": {
+    "index_length": 1500,
+    "block_size": 64,
+    "has_block_tables": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n",
+    "num_blocks"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_load_kv_index_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_load_kv_index_kernel",
+     "params_cu_order": [
+      {
+       "name": "kv_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* kv_index_offset_len",
+       "written_in_body": false
+      },
+      {
+       "name": "n",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 4323,
+    "cu_lines": 95,
+    "sha256_cu": "d435fd98f0d94aa4a3d30c708e028a35608cacac3f11b122042a209f3c28d7b6",
+    "sha256_host": "d0e897609a5294498b8d1bedcd35bec445ced6eb7342b0c84a2d665d3af3c0fe"
+   }
+  },
+  {
+   "entry": "get_fused_dflash_get_input_tl",
+   "module": "get_kv_index.py",
+   "variant": "swa64_pad512_m1_g1",
+   "factory_args": {
+    "swa_block_size": 64,
+    "padded_kv_len": 512,
+    "has_valid_token_mask": true,
+    "has_gate_force_random": true
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "dflash_block_size",
+    "kv_index_out_shape0",
+    "real_cnt",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_get_fused_dflash_get_input_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_get_fused_dflash_get_input_kernel",
+     "params_cu_order": [
+      {
+       "name": "ftp",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* ftp",
+       "written_in_body": false
+      },
+      {
+       "name": "gate_force_random_out",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* gate_force_random_out",
+       "written_in_body": true
+      },
+      {
+       "name": "input_ids_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* input_ids_out",
+       "written_in_body": true
+      },
+      {
+       "name": "kv_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index_out",
+       "written_in_body": true
+      },
+      {
+       "name": "last_valid_offset",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* last_valid_offset",
+       "written_in_body": false
+      },
+      {
+       "name": "newx_slot_mapping_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* newx_slot_mapping_out",
+       "written_in_body": true
+      },
+      {
+       "name": "positions",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* positions",
+       "written_in_body": false
+      },
+      {
+       "name": "positions_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* positions_out",
+       "written_in_body": true
+      },
+      {
+       "name": "slot_mapping_swa",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* slot_mapping_swa",
+       "written_in_body": false
+      },
+      {
+       "name": "valid_token_mask_out",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* valid_token_mask_out",
+       "written_in_body": true
+      },
+      {
+       "name": "dflash_block_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int dflash_block_size",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_out_shape0",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int kv_index_out_shape0",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int kv_len",
+       "written_in_body": false
+      },
+      {
+       "name": "real_cnt",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int real_cnt",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      },
+      {
+       "name": "window_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int window_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "32, 1",
+     "grid": [
+      "real_cnt",
+      "dflash_block_size",
+      "1"
+     ],
+     "block": [
+      "32",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 3881,
+    "cu_lines": 79,
+    "sha256_cu": "4a77f108e75a709d6fcd08bc1bf038cbdd7c24425196f4d5824012f0f4c61a0a",
+    "sha256_host": "ab9509d4c643cc389f981625349a0af1d7c32afa22db0c0b9b45cc155021d739"
+   }
+  },
+  {
+   "entry": "get_fused_dflash_get_input_tl",
+   "module": "get_kv_index.py",
+   "variant": "swa128_pad256_m0_g0",
+   "factory_args": {
+    "swa_block_size": 128,
+    "padded_kv_len": 256,
+    "has_valid_token_mask": false,
+    "has_gate_force_random": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "dflash_block_size",
+    "kv_index_out_shape0",
+    "real_cnt",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_get_fused_dflash_get_input_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_get_fused_dflash_get_input_kernel",
+     "params_cu_order": [
+      {
+       "name": "ftp",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* ftp",
+       "written_in_body": false
+      },
+      {
+       "name": "input_ids_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* input_ids_out",
+       "written_in_body": true
+      },
+      {
+       "name": "kv_index_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_index_out",
+       "written_in_body": true
+      },
+      {
+       "name": "last_valid_offset",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* last_valid_offset",
+       "written_in_body": false
+      },
+      {
+       "name": "newx_slot_mapping_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* newx_slot_mapping_out",
+       "written_in_body": true
+      },
+      {
+       "name": "positions",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* positions",
+       "written_in_body": false
+      },
+      {
+       "name": "positions_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* positions_out",
+       "written_in_body": true
+      },
+      {
+       "name": "slot_mapping_swa",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* slot_mapping_swa",
+       "written_in_body": false
+      },
+      {
+       "name": "dflash_block_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int dflash_block_size",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_index_out_shape0",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int kv_index_out_shape0",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int kv_len",
+       "written_in_body": false
+      },
+      {
+       "name": "real_cnt",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int real_cnt",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      },
+      {
+       "name": "window_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int window_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "32, 1",
+     "grid": [
+      "real_cnt",
+      "dflash_block_size",
+      "1"
+     ],
+     "block": [
+      "32",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 3458,
+    "cu_lines": 77,
+    "sha256_cu": "4b4a31886c12a963cd457669be7ff44c717948c144ab3caa70830703ddb16723",
+    "sha256_host": "09bd30abc108e48584c239b76cb13871590ac98e23881a1a21822a19aa721d29"
+   }
+  },
+  {
+   "entry": "candidate_block_max_tl",
+   "module": "candidate_blocks.py",
+   "variant": "bs64_mml32768",
+   "factory_args": {
+    "max_model_len": 32768,
+    "block_size": 64
+   },
+   "out_idx": "[4, 5]",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "logits_stride",
+    "num_rows",
+    "score_stride",
+    "valid_blocks_size"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_candidate_block_max_kernel",
+    "_candidate_block_max_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_candidate_block_max_kernel",
+     "params_cu_order": [
+      {
+       "name": "num_tasks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* num_tasks",
+       "written_in_body": true
+      },
+      {
+       "name": "task_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* task_ids",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* valid_blocks",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "valid_blocks_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int valid_blocks_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(num_rows + 255) >> 8",
+      "128",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "512"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_candidate_block_max_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "block_scores",
+       "dtype": "bfloat16_t",
+       "is_pointer": true,
+       "decl": "bfloat16_t* block_scores",
+       "written_in_body": true
+      },
+      {
+       "name": "logits",
+       "dtype": "bfloat16_t",
+       "is_pointer": true,
+       "decl": "const bfloat16_t* logits",
+       "written_in_body": false
+      },
+      {
+       "name": "num_tasks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* num_tasks",
+       "written_in_body": false
+      },
+      {
+       "name": "task_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* task_ids",
+       "written_in_body": false
+      },
+      {
+       "name": "valid_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "logits_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int logits_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "score_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int score_stride",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "1024, 1",
+     "grid": [
+      "148",
+      "1",
+      "1"
+     ],
+     "block": [
+      "1024",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) uchar buf_dyn_shmem[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 7612,
+    "cu_lines": 138,
+    "sha256_cu": "c191cc3e04ac54e420488df1cb309621c9e812dfd62c94c01a1ac785c1393918",
+    "sha256_host": "44af517069161813944d893599b6ec1d772a1fd2649d2fef892616443e287805"
+   }
+  },
+  {
+   "entry": "candidate_block_max_tl",
+   "module": "candidate_blocks.py",
+   "variant": "bs128_mml32768",
+   "factory_args": {
+    "max_model_len": 32768,
+    "block_size": 128
+   },
+   "out_idx": "[4, 5]",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "logits_stride",
+    "num_rows",
+    "score_stride",
+    "valid_blocks_size"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_candidate_block_max_kernel",
+    "_candidate_block_max_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_candidate_block_max_kernel",
+     "params_cu_order": [
+      {
+       "name": "num_tasks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* num_tasks",
+       "written_in_body": true
+      },
+      {
+       "name": "task_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* task_ids",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* valid_blocks",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "valid_blocks_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int valid_blocks_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "(num_rows + 255) >> 8",
+      "128",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "512"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_candidate_block_max_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "block_scores",
+       "dtype": "bfloat16_t",
+       "is_pointer": true,
+       "decl": "bfloat16_t* block_scores",
+       "written_in_body": true
+      },
+      {
+       "name": "logits",
+       "dtype": "bfloat16_t",
+       "is_pointer": true,
+       "decl": "const bfloat16_t* logits",
+       "written_in_body": false
+      },
+      {
+       "name": "num_tasks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* num_tasks",
+       "written_in_body": false
+      },
+      {
+       "name": "task_ids",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* task_ids",
+       "written_in_body": false
+      },
+      {
+       "name": "valid_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "logits_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int logits_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      },
+      {
+       "name": "score_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int score_stride",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "1024, 1",
+     "grid": [
+      "148",
+      "1",
+      "1"
+     ],
+     "block": [
+      "1024",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) uchar buf_dyn_shmem[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 7613,
+    "cu_lines": 138,
+    "sha256_cu": "67c200f46f43bdaeee8acf18bfa18bcfc07ab31e486bf216177b1aa1981c87b7",
+    "sha256_host": "f844709dc237cee660a20379a1ea9ac562f21c86dd2ecf9301b7cbb61f5d3a44"
+   }
+  },
+  {
+   "entry": "get_candidate_compact_lens_tl",
+   "module": "candidate_blocks.py",
+   "variant": "topk1024_bs64",
+   "factory_args": {
+    "topk_blocks": 1024,
+    "block_size": 64
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "candidate_stride",
+    "num_rows"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_get_candidate_compact_lens_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_get_candidate_compact_lens_kernel",
+     "params_cu_order": [
+      {
+       "name": "candidate_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* candidate_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "compact_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* compact_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "candidate_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int candidate_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "32, 1",
+     "grid": [
+      "num_rows",
+      "1",
+      "1"
+     ],
+     "block": [
+      "32",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1851,
+    "cu_lines": 44,
+    "sha256_cu": "647ba2864f521767d0d4624d1debd6bba2d38f81774c90a27b14cdf9d75c72b4",
+    "sha256_host": "2937a325a32a0f6da7e3d0ef026960feee555b2d0d7ed623b66fdb78902ec0ef"
+   }
+  },
+  {
+   "entry": "get_candidate_compact_lens_tl",
+   "module": "candidate_blocks.py",
+   "variant": "topk128_bs64",
+   "factory_args": {
+    "topk_blocks": 128,
+    "block_size": 64
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "candidate_stride",
+    "num_rows"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_get_candidate_compact_lens_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_get_candidate_compact_lens_kernel",
+     "params_cu_order": [
+      {
+       "name": "candidate_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* candidate_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "compact_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* compact_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* valid_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "candidate_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int candidate_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "32, 1",
+     "grid": [
+      "num_rows",
+      "1",
+      "1"
+     ],
+     "block": [
+      "32",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 1737,
+    "cu_lines": 42,
+    "sha256_cu": "e9e0cd55e8dfbf01f86824980d4390ecdb321547e4885548b881fa50321750b3",
+    "sha256_host": "4296fe893f21415fdbcde7bbe0cb1d3d05d1396ad8a6bbee04f9c027bbe41cc8"
+   }
+  },
+  {
+   "entry": "restore_candidate_indices_inplace_tl",
+   "module": "candidate_blocks.py",
+   "variant": "offset1",
+   "factory_args": {
+    "topk_tokens": 2048,
+    "topk_blocks": 1024,
+    "block_size": 64,
+    "has_offset": true
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "candidate_stride",
+    "index_stride",
+    "num_rows"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_restore_candidate_indices_inplace_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_restore_candidate_indices_inplace_kernel",
+     "params_cu_order": [
+      {
+       "name": "candidate_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* candidate_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "compact_indices",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* compact_indices",
+       "written_in_body": false
+      },
+      {
+       "name": "output_idx_offset",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* output_idx_offset",
+       "written_in_body": false
+      },
+      {
+       "name": "candidate_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int candidate_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "index_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int index_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "4",
+      "num_rows",
+      "128"
+     ],
+     "block": [
+      "1",
+      "1",
+      "4096"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 3,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int candidate_shared[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2657,
+    "cu_lines": 51,
+    "sha256_cu": "0b564f8aa203cd95a8e05df48252789dbc6afba082a9b36aa2f2034def26df5f",
+    "sha256_host": "0735d062fc3e14a3dc13cb5e4f6dd4688e6dfca4987abea75ac659aef267ca4c"
+   }
+  },
+  {
+   "entry": "restore_candidate_indices_inplace_tl",
+   "module": "candidate_blocks.py",
+   "variant": "offset0",
+   "factory_args": {
+    "topk_tokens": 2048,
+    "topk_blocks": 1024,
+    "block_size": 64,
+    "has_offset": false
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "candidate_stride",
+    "index_stride",
+    "num_rows"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_restore_candidate_indices_inplace_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_restore_candidate_indices_inplace_kernel",
+     "params_cu_order": [
+      {
+       "name": "candidate_blocks",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* candidate_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "compact_indices",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* compact_indices",
+       "written_in_body": false
+      },
+      {
+       "name": "candidate_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int candidate_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "index_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int index_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "num_rows",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int num_rows",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "4",
+      "num_rows",
+      "128"
+     ],
+     "block": [
+      "1",
+      "1",
+      "4096"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 3,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int candidate_shared[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2226,
+    "cu_lines": 41,
+    "sha256_cu": "08d19c3a77f72c999b15b96ea0646f8c19cfbf11c9b0ba9fbc3ab28e12d41f6e",
+    "sha256_host": "0e4de31403f39826940c858fa7f48c05dd84003fdeaf37d73720422f1792768c"
+   }
+  },
+  {
+   "entry": "prepare_v4_decode_metadata_tl",
+   "module": "prepare_decode_metadata.py",
+   "variant": "full",
+   "factory_args": {
+    "max_seqlen_q": 4,
+    "max_num_blocks": 64,
+    "window_size": 1024,
+    "swa_block_size": 64,
+    "block_size": 128,
+    "force_load_balance": false,
+    "ca_ratios": [
+     4,
+     8
+    ],
+    "dense_ratios": [
+     4
+    ],
+    "sparse_ratios": [
+     4,
+     128
+    ]
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "klen_stride",
+    "kv_ca_stride",
+    "n_seq",
+    "pos_ca_stride",
+    "slot_ca_stride",
+    "total_blocks",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_prepare_v4_decode_metadata_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_prepare_v4_decode_metadata_kernel",
+     "params_cu_order": [
+      {
+       "name": "block_tables_in",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_in",
+       "written_in_body": false
+      },
+      {
+       "name": "block_tables_offsets",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_offsets",
+       "written_in_body": false
+      },
+      {
+       "name": "context_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* context_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "fix_routing_mask",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* fix_routing_mask",
+       "written_in_body": true
+      },
+      {
+       "name": "gate_force_random",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* gate_force_random",
+       "written_in_body": true
+      },
+      {
+       "name": "is_placeholder",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "const signed char* is_placeholder",
+       "written_in_body": false
+      },
+      {
+       "name": "klen",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* klen",
+       "written_in_body": true
+      },
+      {
+       "name": "kv_ca_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_ca_index_offset_len",
+       "written_in_body": true
+      },
+      {
+       "name": "kv_swa_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_swa_index_offset_len",
+       "written_in_body": true
+      },
+      {
+       "name": "positions",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* positions",
+       "written_in_body": true
+      },
+      {
+       "name": "positions_c",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* positions_c",
+       "written_in_body": true
+      },
+      {
+       "name": "query_indices",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* query_indices",
+       "written_in_body": true
+      },
+      {
+       "name": "seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "slot_mapping_store_ca",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* slot_mapping_store_ca",
+       "written_in_body": true
+      },
+      {
+       "name": "slot_mapping_store_swa",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* slot_mapping_store_swa",
+       "written_in_body": true
+      },
+      {
+       "name": "state_block_idx_in",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* state_block_idx_in",
+       "written_in_body": false
+      },
+      {
+       "name": "state_block_idx_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* state_block_idx_out",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_token_mask",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* valid_token_mask",
+       "written_in_body": true
+      },
+      {
+       "name": "klen_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int klen_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "kv_ca_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int kv_ca_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "pos_ca_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int pos_ca_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "slot_ca_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int slot_ca_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "total_blocks",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n_seq",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 7931,
+    "cu_lines": 113,
+    "sha256_cu": "e64a1de9bf9117d77aca61519ce6ef5a15647f2a4cea9fffb34912f4aee98ed2",
+    "sha256_host": "083d135c48dfa1a4475f19b4ad15715f5355cb06f4ee4bf34aef9ad9b2f0d1f8"
+   }
+  },
+  {
+   "entry": "prepare_v4_decode_metadata_tl",
+   "module": "prepare_decode_metadata.py",
+   "variant": "noca",
+   "factory_args": {
+    "max_seqlen_q": 4,
+    "max_num_blocks": 64,
+    "window_size": 1024,
+    "swa_block_size": 64,
+    "block_size": 128,
+    "force_load_balance": true,
+    "ca_ratios": [],
+    "dense_ratios": [],
+    "sparse_ratios": [
+     4
+    ]
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "klen_stride",
+    "kv_ca_stride",
+    "n_seq",
+    "pos_ca_stride",
+    "slot_ca_stride",
+    "total_blocks",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_prepare_v4_decode_metadata_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_prepare_v4_decode_metadata_kernel",
+     "params_cu_order": [
+      {
+       "name": "context_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* context_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "fix_routing_mask",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* fix_routing_mask",
+       "written_in_body": true
+      },
+      {
+       "name": "gate_force_random",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* gate_force_random",
+       "written_in_body": true
+      },
+      {
+       "name": "is_placeholder",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "const signed char* is_placeholder",
+       "written_in_body": false
+      },
+      {
+       "name": "klen",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* klen",
+       "written_in_body": true
+      },
+      {
+       "name": "kv_swa_index_offset_len",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* kv_swa_index_offset_len",
+       "written_in_body": true
+      },
+      {
+       "name": "positions",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* positions",
+       "written_in_body": true
+      },
+      {
+       "name": "query_indices",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* query_indices",
+       "written_in_body": true
+      },
+      {
+       "name": "seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "slot_mapping_store_swa",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* slot_mapping_store_swa",
+       "written_in_body": true
+      },
+      {
+       "name": "state_block_idx_in",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* state_block_idx_in",
+       "written_in_body": false
+      },
+      {
+       "name": "state_block_idx_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* state_block_idx_out",
+       "written_in_body": true
+      },
+      {
+       "name": "valid_token_mask",
+       "dtype": "signed char",
+       "is_pointer": true,
+       "decl": "signed char* valid_token_mask",
+       "written_in_body": true
+      },
+      {
+       "name": "klen_stride",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int klen_stride",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n_seq",
+      "1",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 3972,
+    "cu_lines": 65,
+    "sha256_cu": "3dd18ab85900a5a227c84f3baeaae0e40ff00428b49d2ef6395a8e99ad23ca1c",
+    "sha256_host": "a84d912c546cf3c095f66df137e5a6f4b2520f9f059fbd898d6b8e31977527e6"
+   }
+  },
+  {
+   "entry": "copy_block_tables_tl",
+   "module": "prepare_decode_metadata.py",
+   "variant": "q4_b64",
+   "factory_args": {
+    "max_seqlen_q": 4,
+    "max_num_blocks": 64
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_seq",
+    "total_blocks",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_copy_block_tables_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_copy_block_tables_kernel",
+     "params_cu_order": [
+      {
+       "name": "block_tables_in",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_in",
+       "written_in_body": false
+      },
+      {
+       "name": "block_tables_offsets",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_offsets",
+       "written_in_body": false
+      },
+      {
+       "name": "block_tables_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* block_tables_out",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "total_blocks",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n_seq",
+      "4",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2350,
+    "cu_lines": 45,
+    "sha256_cu": "d656995bfec08b85aa9f953db2699b74d31ba45353d8f71878f30b277cfa6ec6",
+    "sha256_host": "ab585c96e32b8da9a1584b782d562a011380567b81567e783ee019f0290b32ae"
+   }
+  },
+  {
+   "entry": "copy_block_tables_tl",
+   "module": "prepare_decode_metadata.py",
+   "variant": "q8_b2048_blk1024",
+   "factory_args": {
+    "max_seqlen_q": 8,
+    "max_num_blocks": 2048,
+    "BLOCK_SIZE": 1024
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "n_seq",
+    "total_blocks",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 1,
+   "symbols": [
+    "_copy_block_tables_kernel"
+   ],
+   "kernels": [
+    {
+     "symbol": "_copy_block_tables_kernel",
+     "params_cu_order": [
+      {
+       "name": "block_tables_in",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_in",
+       "written_in_body": false
+      },
+      {
+       "name": "block_tables_offsets",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* block_tables_offsets",
+       "written_in_body": false
+      },
+      {
+       "name": "block_tables_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* block_tables_out",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "n_seq",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int n_seq",
+       "written_in_body": false
+      },
+      {
+       "name": "total_blocks",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_blocks",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "128, 1",
+     "grid": [
+      "n_seq",
+      "8",
+      "1"
+     ],
+     "block": [
+      "128",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 2602,
+    "cu_lines": 47,
+    "sha256_cu": "aa1298e6a5eb0e2f64190b9c4881d3df41f01b4cbd103dd5a15facbd5099c3dc",
+    "sha256_host": "55cef4aa36b15921a38b310bbe378008e4fa94da22c60472db414f3b325bf6fc"
+   }
+  },
+  {
+   "entry": "prepare_cp_mirror_tl",
+   "module": "prepare_cp_mirror.py",
+   "variant": "cp2_r4_128",
+   "factory_args": {
+    "cp_size": 2,
+    "compress_ratios": [
+     4,
+     128
+    ]
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "batch_size",
+    "output_len",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_prepare_cp_mirror_kernel",
+    "_prepare_cp_mirror_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_prepare_cp_mirror_kernel",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* cu_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "3",
+      "256",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "1024"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_prepare_cp_mirror_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "ke_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* ke_out",
+       "written_in_body": true
+      },
+      {
+       "name": "ks_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* ks_out",
+       "written_in_body": true
+      },
+      {
+       "name": "mirror_cp_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* mirror_cp_index",
+       "written_in_body": true
+      },
+      {
+       "name": "mirror_cp_reverse_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* mirror_cp_reverse_index",
+       "written_in_body": true
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      },
+      {
+       "name": "cp_rank",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int cp_rank",
+       "written_in_body": false
+      },
+      {
+       "name": "output_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int output_len",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "((total_q + 255) >> 8) + ((output_len + 255) >> 8)",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int vals[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 13485,
+    "cu_lines": 257,
+    "sha256_cu": "242fe9a4fe1618ef7e4651215a4b709eaaed89fe25f5b1a45afabe495e2db79d",
+    "sha256_host": "55656bdabb20be1c1e7f8a8201d075a27d275e136abd71da265a8b9f05c09cb7"
+   }
+  },
+  {
+   "entry": "prepare_cp_mirror_tl",
+   "module": "prepare_cp_mirror.py",
+   "variant": "cp4_r4_8_128",
+   "factory_args": {
+    "cp_size": 4,
+    "compress_ratios": [
+     4,
+     8,
+     128
+    ]
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "batch_size",
+    "output_len",
+    "total_q"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_prepare_cp_mirror_kernel",
+    "_prepare_cp_mirror_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_prepare_cp_mirror_kernel",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* cu_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "4",
+      "256",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "1024"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_prepare_cp_mirror_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_k",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_k",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "ke_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* ke_out",
+       "written_in_body": true
+      },
+      {
+       "name": "ks_out",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* ks_out",
+       "written_in_body": true
+      },
+      {
+       "name": "mirror_cp_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* mirror_cp_index",
+       "written_in_body": true
+      },
+      {
+       "name": "mirror_cp_reverse_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* mirror_cp_reverse_index",
+       "written_in_body": true
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      },
+      {
+       "name": "cp_rank",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int cp_rank",
+       "written_in_body": false
+      },
+      {
+       "name": "output_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int output_len",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "((total_q + 255) >> 8) + ((output_len + 255) >> 8)",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int vals[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 15717,
+    "cu_lines": 289,
+    "sha256_cu": "f064d4b6ed3e61cdca3bc62efa70cbecca2aa1d18b40a71cd79e301b2e2f2b05",
+    "sha256_host": "f6082323b18e1db98d34bde4b7a02e1158fe921ec2f73e4e7a0b4b9bc5df9d44"
+   }
+  },
+  {
+   "entry": "yoco_cp_boundary_fused_tl",
+   "module": "prepare_cp_mirror.py",
+   "variant": "cp2",
+   "factory_args": {
+    "cp_size": 2
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "batch_size",
+    "contrib_pad_len",
+    "total_q_c"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_yoco_cp_boundary_fused_kernel",
+    "_yoco_cp_boundary_fused_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_yoco_cp_boundary_fused_kernel",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* cu_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q_c",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q_c",
+       "written_in_body": false
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "3",
+      "256",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "1024"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_yoco_cp_boundary_fused_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q_c",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q_c",
+       "written_in_body": false
+      },
+      {
+       "name": "yoco_contrib_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* yoco_contrib_index",
+       "written_in_body": true
+      },
+      {
+       "name": "yoco_gathered_reverse_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* yoco_gathered_reverse_index",
+       "written_in_body": true
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      },
+      {
+       "name": "contrib_pad_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int contrib_pad_len",
+       "written_in_body": false
+      },
+      {
+       "name": "cp_rank",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int cp_rank",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q_c",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q_c",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "((total_q_c + 255) >> 8) + ((contrib_pad_len + 255) >> 8)",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int vals[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 15006,
+    "cu_lines": 259,
+    "sha256_cu": "aee9d6845f9c30d208e25bffaa921b36ad885969d40794e7044a836b47b16aa1",
+    "sha256_host": "b288c8db7453443a0ceeab18f3e30cf477cfbe11e74a30d28a4d01ea6c3ace7b"
+   }
+  },
+  {
+   "entry": "yoco_cp_boundary_fused_tl",
+   "module": "prepare_cp_mirror.py",
+   "variant": "cp4",
+   "factory_args": {
+    "cp_size": 4
+   },
+   "out_idx": "None",
+   "target": {
+    "kind": "cuda",
+    "arch": "sm_100a"
+   },
+   "tilelang": "0.1.15",
+   "dynamic_symbols": [
+    "batch_size",
+    "contrib_pad_len",
+    "total_q_c"
+   ],
+   "status": "EXPORTED",
+   "kernel_count": 2,
+   "symbols": [
+    "_yoco_cp_boundary_fused_kernel",
+    "_yoco_cp_boundary_fused_kernel_1"
+   ],
+   "kernels": [
+    {
+     "symbol": "_yoco_cp_boundary_fused_kernel",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* cu_lens",
+       "written_in_body": true
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q_c",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q_c",
+       "written_in_body": false
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "5",
+      "256",
+      "1"
+     ],
+     "block": [
+      "1",
+      "1",
+      "1024"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 2,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    },
+    {
+     "symbol": "_yoco_cp_boundary_fused_kernel_1",
+     "params_cu_order": [
+      {
+       "name": "cu_lens",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_lens",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q",
+       "written_in_body": false
+      },
+      {
+       "name": "cu_seqlens_q_c",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "const int* cu_seqlens_q_c",
+       "written_in_body": false
+      },
+      {
+       "name": "yoco_contrib_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* yoco_contrib_index",
+       "written_in_body": true
+      },
+      {
+       "name": "yoco_gathered_reverse_index",
+       "dtype": "int",
+       "is_pointer": true,
+       "decl": "int* yoco_gathered_reverse_index",
+       "written_in_body": true
+      },
+      {
+       "name": "batch_size",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int batch_size",
+       "written_in_body": false
+      },
+      {
+       "name": "contrib_pad_len",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int contrib_pad_len",
+       "written_in_body": false
+      },
+      {
+       "name": "cp_rank",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int cp_rank",
+       "written_in_body": false
+      },
+      {
+       "name": "total_q_c",
+       "dtype": "int",
+       "is_pointer": false,
+       "decl": "int total_q_c",
+       "written_in_body": false
+      }
+     ],
+     "launch_bounds": "256, 1",
+     "grid": [
+      "((total_q_c + 255) >> 8) + ((contrib_pad_len + 255) >> 8)",
+      "1",
+      "1"
+     ],
+     "block": [
+      "256",
+      "1",
+      "1"
+     ],
+     "dyn_smem": "0",
+     "n_grid_dims": 1,
+     "pdl": true,
+     "pdl_trigger": false,
+     "host_launch_raw": null,
+     "host_error": null
+    }
+   ],
+   "static_shared_decls": [
+    "__shared__ __align__(1024) int vals[];"
+   ],
+   "source": {
+    "cu": "kernel.cu",
+    "host": "host.c",
+    "cu_bytes": 15006,
+    "cu_lines": 259,
+    "sha256_cu": "a6809dd09037410cec30961b94ba5f499acdd9e5b22c7bd7c8e8fc000c611c1a",
+    "sha256_host": "5def09673f86afed5e66a62b79952a8685e947b9d5327e9a4a2442616c41c2fe"
+   }
+  }
+ ]
+}

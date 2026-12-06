@@ -1,0 +1,204 @@
+# Model profile: Tencent Hy4 (flagship, FP8). Format: see README (profiles).
+# Every [gates] value is a DRAFT until the first reference baselines land (vLLM and SGLang);
+# each backfilled value must name its evidence in the trailing comment. Values marked TBD
+# depend on InferGround design decisions that are still open (KV format, kernel groups).
+
+[model]
+id = "hy4"                        # matches the C1 feature model-hy4
+served_name = "hy4"               # the official recipes pass --served-model-name hy4
+# weights-id of tencent/Hy4-FP8 rev d063b5853ecf56e0776266dab28305fc17a137cc (no sha256 manifest
+# in the release: the relpath + size form with the full sha256 of every *.json / *.jinja file)
+weights_sha256 = "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
+kernel_groups = []                # TBD: the hy4 kernel groups are not defined yet
+max_model_len = 1048576           # config.json max_position_embeddings
+chat_format = "jinja"             # the checkpoint ships chat_template.jinja (structural tokens carry a :opensource suffix)
+tool_call_format = "hy_v4"        # vLLM --tool-call-parser hy_v4; SGLang auto resolves to the hunyuan detector
+# The template reads chat_template_kwargs.reasoning_effort: "no_think" or "high" (default "high"
+# when undefined); any other value, true / false included, raises. Thinking is on by default.
+reasoning = { parser = "hy_v4", toggle = "chat_template_kwargs.reasoning_effort", toggle_on = "high", toggle_off = "no_think", default_on = true }
+vision = true                     # image input; the official vLLM recipe allows 1 image per prompt
+video = false                     # not in the first release; images are
+# The checkpoint carries a DFly2 drafter (model.dfly_layers.*), but the first release runs without
+# speculation: correctness.spec_decode_equiv does not run. The vLLM reference keeps its recipe.
+spec_decode = "none"
+bitwise_deterministic = false     # DP attention + EP mixed steps change batch composition
+
+[features]
+# The server sends a request to the DP rank in its body's routed_dp_rank (as SGLang does): cases that
+# need one rank's cache or one forward pin their requests.
+routed_dp_rank = true
+tools = true
+parallel_tools = true             # the SGLang reference passes api.tools.parallel (2026-11-28; the job is named in the commit)
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+# The device tier is on by default; the host tier is off by default (the cases that use it relaunch a
+# server testkit launched with --kv-host-cache-size <hw.kv_host_cache>); disk tier on --kv-disk-cache-dir
+cache_tiers = ["device", "host", "disk"]
+
+[api]
+# api.long_context is judged against the SGLang reference (DFly2 under TP serves the full context);
+# the vLLM reference (official recipe, 131072) is recorded up to 131040 as a second, reported one.
+long_context_reference = "sglang"
+# Cases that need the answer text turn thinking off with the template's own switch.
+chat_template_kwargs = { reasoning_effort = "no_think" }
+content_max_tokens = 2048         # every api case of the SGLang reference fits it with reasoning off (2026-11-28)
+# The Anthropic cases check the protocol, not reasoning: they send thinking {type: "disabled"} (the
+# front end maps it to reasoning_effort no_think, as SGLang does), so the reply fits max_tokens.
+anthropic_thinking = "disabled"
+reference_compare = true
+# api.prompt_lengths is judged against the vLLM reference: three cold runs of each engine, prompts picked
+# per length by the reference rule. vLLM runs without speculation, as the engine under test and the
+# SGLang reference do (a reference runs the engine's decode path; with DFly its logprobs differed from
+# its own spec-off runs by MAE 0.063); its own run-to-run MAE 0.039 against SGLang's 0.073 (prefill
+# CUDA graph off), so it judges (the lower-noise reference, a rule fixed before the engine under test was
+# measured). P0 reproduces at neither 8191 nor (on vLLM) 145, so those use the next corpus prompt. MAE
+# threshold max(logprob_mae_max, MAE between the two references' means 0.0707 on the six lengths where
+# both chose the same prompt) = 0.0707.
+prompt_lengths_reference = "vllm"
+
+[sampling]
+# generation_config.json of the checkpoint: do_sample true, temperature 0.9, top_k -1, top_p 1.
+temperature = 0.9
+top_p = 1.0
+
+[accuracy]
+thinking = true                   # DRAFT: default_on; the same on reference and target
+decoding = "recommended"          # DRAFT: as for the other thinking models
+max_tokens = 16384                # DRAFT
+repeats = 1
+# DRAFT: the vLLM recipe holds about 0.64M KV tokens in total with BF16 KV (TP8, latent
+# replicated), so long items fit the reference; confirm on the first reference run.
+longbench_max_chars = 500000
+# GSM8K on the chat path as well, reasoning off: on the completion path the
+# model does not follow the 5-shot format (26-27% of the replies ran to 512 tokens); the completion
+# reading stays the same-method relative gate, accuracy.gsm8k_chat runs beside it.
+gsm8k_chat = true
+# Vision models add MMMU to the accuracy suite.
+
+[correctness]
+# Variant c of batch_invariance (two requests in one forward on one rank) needs DP pinning, which the
+# shared front end does not honour and is not changed for testing: the model line's
+# own script covers it through the engine's /generate with an internal digest check (recorded here
+# as COVERED_ELSEWHERE; for the first release, its own digest gates). a and b,
+# and the cache cases, run unpinned (cache-aware routing).
+batch_invariance_c = "model_line"
+cache_generated = true    # correctness.cache_equiv.generated runs (bitwise under gates.cache_logprob_exact)
+batch_invariance = true   # correctness.batch_invariance runs (bitwise gate in [gates]); DP pinning: --set correctness.cache_routed_dp=8
+raw_output_len = 1024
+max_tokens = 256
+concurrency = 64
+chat_divergence_null = "cross_reference"             # two references (vLLM, SGLang), both on the recipe
+# not_below_cross_engine at the Wilson 95 % lower bound of SGLang vs vLLM:
+# the point value (117/504 = 0.232) was above SGLang's own run-to-run 0.220, so an engine as good as the
+# references would fail about two times in three. On the cold re-records of 2026-11-28 the merged pairs
+# give 227/1006 = 0.226, lower bound 0.201 (before: 0.197).
+cross_engine_bound = "wilson95"
+# Both reference runs paired (SGLang a with vLLM a, b with b), counts summed before the bound: one pair moved the bound by 0.013 between reruns.
+cross_engine_runs = ["a", "b"]
+# spec_decode_equiv and cache_equiv.* keep their cap at the value before the raw-path backfill: min(own
+# Wilson lower bound, 0.96): only the three raw-path gates are loosened.
+equiv_agreement_cap = 0.96
+
+# The vLLM reference starts with speculation off by removing its speculative options (vLLM has no
+# switch to turn it off). Unused while spec_decode is "none"; kept for the references' records.
+[correctness.spec_off.vllm]
+drop = ["--speculative-config"]
+
+[stability]
+long_chars = 60000
+# The soak's warm-up starts with large prefills that fill the allocator's free list (as for dsv41f and dsv4pro), so the VRAM baseline is taken after
+# them. The gates stay the default trend gates (RSS, summed VRAM and fd slopes); each GPU's growth after
+# the warm-up is reported only, and a step-like, flattening retention curve would be reviewed
+# before any per-GPU bound. 60000 is long_chars: worst case 16,841 tokens with this tokenizer, far below
+# the served context; the concurrency is capped by the soak's own (the engine's capacity).
+vram_warmup_s = 900
+soak_fill = { chars = [15000, 30000, 45000, 60000], requests = 1024, concurrency = 256 }
+
+[cache]
+# Every system under test runs an FP8 KV cache (the references
+# and InferGround alike), so the profile takes the fp8_ds_mla figure (the vLLM reference's format):
+#   fp8_ds_mla  78 x 656  + indexer FP8 21 x 132  = 53,940 B per token   (vLLM --kv-cache-dtype fp8_ds_mla)
+# For the record, not used here:
+#   BF16 latent 78 x 1152 + 21 x 132              = 92,628 B per token   (the official vLLM default)
+#   raw FP8 576 78 x 576  + 21 x 132              = 47,700 B per token   (InferGround's planned format, SGLang fp8_e4m3)
+# DFly2 aliases the KV of target layers 61/65/69/73/77, so there is no separate draft KV pool.
+kv_bytes_per_token = 53940
+# Requests with an image go through the prefix cache, keyed by the image content as well as the
+# tokens: the same image can hit; another image, or the same text without it, never does.
+image_requests = "cached"
+# The image content keys the whole request (as SGLang's extra key): another image, or the same text
+# without the image, hits none of an image request's cache, not even the text before the image.
+image_isolation = "request"
+# The server's own per-tier hit counters (summed over their per-rank labels); its disk tier counts
+# the tokens it reads back from disk, as for GLM-5.3. It counts no device-tier hits of its own:
+# cache_equiv.device derives them from the front end's prompt_tokens_cached_total less these two.
+tier_hit_metrics = { host = "hy4_prefix_host_hit_tokens_total", storage = "hy4_prefix_disk_prefetched_tokens_total" }
+# The engine under test's prefix-cache page (128 tokens): the floors of
+# cache hits (cache_equiv.generated, image_prefix), the one-page isolation bound and the cache_equiv
+# prompt lengths (base + 37 j mod page) follow it. The references' own page sizes (vLLM's FlashMLA
+# sparse 64) only shape the cached_tokens they report. The SGLang cache_equiv.device_logprobs reference
+# is re-recorded on the 128-page prompt lengths (2026-11-28); the vLLM one is still on the 64-page lengths
+# (reported as ref_same_prompts false). Under gates.cache_logprob_exact both are reported only.
+page_tokens = 128
+dp_ranks = 8                      # DP8: batch_invariance's unpinned fillers form one group per rank
+
+# The prefix cache is off by default (so are the host and disk tiers): every run but a perf-only or
+# stability one launches the server with this merged into its --config (perf.official and the soak
+# measure the default launch; --set stability.cache=on runs stability on it too).
+[cache.on]
+config = { scheduler = { prefix_cache = true } }
+
+[perf]
+official_corpus = "official-c256-sharegpt-hy4"     # Hy4 tokenizer (rev d063b585); data/MANIFEST
+official_concurrency = 256
+official_warmup = 64
+official_output_len = 1024
+# Also reported (not gated): C1, C16, C64 TTFT / TPOT / ITL p50 / p90 / p99, and the speculative
+# acceptance rate in two forms (real corpus; fixed acceptance length).
+
+[gates]
+sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8: max of the references + 0.1, cap 0.25; SGLang and vLLM both 0.0 (2026-11-28)
+# Raw-path identity gates (reference SGLang): whole-output identity is
+# low for this model on every reference (0.21-0.24 within one server, across starts, machines and
+# engines; near-tied candidate tokens early in the prompts), so these are floors only; the distribution
+# gates (first-divergence Mann-Whitney, logprobs MAE) are what separates engines. Before 2026-11-28 the
+# run-to-run pairs were two passes with no cache_salt and no flush between them, so with the reference's
+# prefix cache on the second pass most likely hit the first (2.5-2.9 s faster per request).
+# Since then both passes are cold (a fresh cache_salt
+# and a prefix-cache flush before each; raw_cache_state records it). The references re-recorded that way
+# (the jobs are named in the commit), 503 prompts each: SGLang run-to-run 115/503 (0.229, Wilson lower
+# bound 0.194), vLLM 110/503 (0.219, 0.185); SGLang vs vLLM, runs a and b paired, 227/1006 (0.226,
+# lower bound 0.201, the cross-engine bound below). Both floors stay at 0.18, under the lowest
+# single-pair lower bound (vLLM, 0.185). With the forward's content fixed (one forward, fresh salts,
+# nothing cached) SGLang's two passes are bitwise identical.
+greedy_agreement_min = 0.18           # engine vs reference at the reference's own level: cold re-records SGLang a-b 0.229, vs vLLM 0.221 / 0.231 (runs a / b)
+self_agreement_floor = 0.18           # run-to-run, cold re-records: SGLang 115/503 (lower bound 0.194), vLLM 110/503 (0.185)
+accuracy_tolerance_sigma = 2.0        # as for the other models
+perf_regression_max = 0.02            # as for the other models; needs the engine's own perf.official baseline
+# correctness.cache_equiv.device_logprobs bitwise: a prefix-cache hit must
+# reproduce the miss exactly (mae_hit 0, every argmax kept). The model turns any rounding change into a
+# different first token (both references: mae_hit 2.2-2.3, argmax 20-21/32); the deviation enters only
+# through the attention KV split, and without it hit and miss are bit-identical. References reported only.
+cache_logprob_exact = true
+# correctness.batch_invariance bitwise: the same greedy request alone, among
+# decoding fillers and in one forward with another prompt gives identical top-20 logprobs at all 32
+# positions. References run it and are reported only. With the gate on, variant c (one forward with
+# another prompt) must run: a SKIP (no DP pinning, --set correctness.cache_routed_dp=8) fails the c pair.
+# Variant c sends two requests pinned to one rank behind a blocker (no prompt
+# list). Pinning on this engine uses [features] routed_dp_rank (the server honours the field).
+batch_invariance_exact = true
+
+# perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
+# to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
+[perf.mix_cache_off]
+config = { scheduler = { prefix_cache = false } }
+check = { "scheduler.prefix_cache" = false }
+
+[long_context]
+# api.long_context: single requests from 16K to 1M - 32, cut at the served context
+run = true
+# The served context the first release promises (/v1/models max_model_len; the KV pool holds one such
+# request per GPU); the last length sent is 917110 - 32.
+required_max = 917110

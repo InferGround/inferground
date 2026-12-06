@@ -1,0 +1,498 @@
+"""Suite runner: builds the context, runs cases, writes result.json."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import importlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from testkit import core
+from testkit.baselines import Baselines
+from testkit.client import Client
+from testkit.guard import Guard
+from testkit.launch import ManagedServer
+from testkit.profiles import Profile, parse_duration
+
+SUITE_MODULES = {s: f"testkit.suites.{s}" for s in core.SUITES}
+
+
+def load_suites(names) -> None:
+    for n in names:
+        importlib.import_module(SUITE_MODULES[n])
+
+
+def _md5_file(p: Path) -> str:
+    h = hashlib.md5()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class Ctx:
+    """Everything a case may touch. Cases read the profiles, never model names."""
+
+    def __init__(self, *, model: Profile, hw: Profile, client: Client, server: ManagedServer | None,
+                 out_dir: Path, baselines: Baselines, mode: str = "run", quick: bool = False,
+                 dialect: str = "inferground", options: dict | None = None, data=None):
+        self.model, self.hw, self.client, self.server = model, hw, client, server
+        self.out_dir = out_dir
+        self.art_dir = out_dir / "artifacts"
+        self.art_dir.mkdir(parents=True, exist_ok=True)
+        self.baselines = baselines
+        self.mode = mode
+        self.quick = quick
+        self.dialect = dialect
+        self.options = options or {}
+        self.data = data
+        self.rec: core.CaseRecorder | None = None
+        self.medians: dict[str, Any] = {}
+        self.baseline_out: list[dict] = []
+        self.baseline_artifacts: dict[str, bytes] = {}
+        self.shared: dict[str, Any] = {}  # cross-case memo within one suite run
+        self.deadline: float | None = None
+        self.guard: Guard | None = None
+        self.server_crash: dict | None = None  # set by the crash watchdog
+        self.expect_server_down = False        # destructive cases / restarts stop the server on purpose
+        self.quiet_generation: int | None = None  # server generation a destructive case took down
+
+    # -- facts ---------------------------------------------------------
+    @property
+    def managed(self) -> bool:
+        return self.server is not None
+
+    @property
+    def served_name(self) -> str:
+        return self.model.get("model.served_name")
+
+    def has(self, req: str) -> bool:
+        """Feature test. 'tools' -> features.tools; 'structured:regex' -> list membership;
+        'model.vision' -> dotted lookup; '!x' negates."""
+        neg = req.startswith("!")
+        req = req[1:] if neg else req
+        if ":" in req:
+            key, item = req.split(":", 1)
+            val = self.model.get(f"features.{key}") or []
+            ok = item in val
+        elif "." in req:
+            ok = bool(self.model.get(req))
+        else:
+            ok = bool(self.model.get(f"features.{req}"))
+        return ok != neg
+
+    def n(self, full: int, quick: int) -> int:
+        """Sample size: the contract size, or a small size in --quick (selftest) mode."""
+        return quick if self.quick else full
+
+    def check_budget(self) -> None:
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise core.Budget("suite wall-clock budget exhausted")
+
+    def budget_left(self) -> float:
+        return float("inf") if self.deadline is None else self.deadline - time.monotonic()
+
+    def new_client(self, **kw) -> Client:
+        c = self.client
+        return Client(c.base_url, api_key=kw.get("api_key", c.api_key), timeout=kw.get("timeout", c.timeout),
+                      dialect=c.dialect, served_name=c.served_name)
+
+    def restart(self, extra_args: list[str] | None = None, drop_args: list[str] | None = None) -> float:
+        if not self.server:
+            raise core.Skip("restart needs a managed server")
+        self.expect_server_down = True
+        self.server.stop()
+        self.server.cleanup()
+        self.client.close()
+        t = self.server.start(extra_args, drop_args)
+        self.expect_server_down = False
+        self.client = Client(self.server.base_url, api_key=self.client.api_key, timeout=self.client.timeout,
+                             dialect=self.client.dialect, served_name=self.client.served_name)
+        return t
+
+    # -- outputs -------------------------------------------------------
+    def artifact(self, name: str, obj, *, compress: bool | None = None) -> str:
+        """Write an artifact; record md5 and line count in the case (large files stay out of result.json)."""
+        path = self.art_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(obj, (bytes, bytearray)):
+            data = bytes(obj)
+        elif isinstance(obj, str):
+            data = obj.encode()
+        elif isinstance(obj, list):
+            data = "".join(json.dumps(x, sort_keys=True) + "\n" for x in obj).encode()
+        else:
+            data = json.dumps(obj, sort_keys=True, indent=1).encode()
+        if compress or (compress is None and len(data) > 64 * 1024):
+            path = path.with_name(path.name + ".gz")
+            payload = gzip.compress(data, mtime=0)
+        else:
+            payload = data
+        path.write_bytes(payload)
+        rel = str(path.relative_to(self.out_dir))
+        entry = {"path": rel, "md5": _md5_file(path), "lines": data.count(b"\n"), "bytes": len(payload)}
+        if self.rec is not None:
+            self.rec.artifacts.append(entry)
+        return str(path)
+
+    def median(self, name: str, value) -> None:
+        self.medians[name] = value
+
+    def emit_baseline(self, metric: str, mean: float, *, stderr: float | None = None, n: int,
+                      artifact_obj=None, keep_on_fail: bool = False, extra: dict | None = None) -> None:
+        """Record a baseline-able measurement. Only persisted by `testkit baseline`, and only for a
+        passing case unless ``keep_on_fail`` (a rate the system under test is compared with, which
+        is then marked with the reference's own verdict)."""
+        assert self.rec is not None
+        entry = {"case": self.rec.case_id, "metric": metric, "mean": mean, "stderr": stderr, "n": n}
+        if keep_on_fail:
+            entry["keep_on_fail"] = True
+        if extra:
+            entry.update(extra)
+        if artifact_obj is not None:
+            rel = f"artifacts/{self.rec.case_id}.{metric}.json.gz"
+            self.baseline_artifacts[rel] = gzip.compress(json.dumps(artifact_obj, sort_keys=True).encode(), mtime=0)
+            entry["artifact"] = {"path": rel, "sha256": ""}
+        self.baseline_out.append(entry)
+
+
+def nvidia_env() -> dict:
+    if not shutil.which("nvidia-smi"):
+        return {"driver": None, "cuda": None}
+    try:
+        out = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {"driver": None, "cuda": None}
+    drv = cuda = None
+    for tok in out.split("|"):
+        if "Driver Version:" in tok:
+            parts = tok.replace(":", " ").split()
+            for i, p in enumerate(parts):
+                if p == "Version" and parts[i - 1] == "Driver":
+                    drv = parts[i + 1]
+                if p == "Version" and parts[i - 1] == "CUDA":
+                    cuda = parts[i + 1]
+    return {"driver": drv, "cuda": cuda}
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _is_elf(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+# A launcher script in front of the binary names the binary it runs when called with this variable set
+# to 1 (prints the path, starts nothing). testkit only calls a script whose text contains the name.
+LAUNCH_TARGET_HOOK = "TESTKIT_PRINT_TARGET"
+
+
+def launch_target(launch: str) -> tuple[str | None, str | None]:
+    """(the binary a --launch path runs, None) or (None, why it is unknown): an ELF file is itself; a
+    script declares its target through LAUNCH_TARGET_HOOK; anything else is unknown, never the script."""
+    if _is_elf(launch):
+        return launch, None
+    try:
+        with open(launch, "rb") as fh:
+            text = fh.read(1 << 16).decode("utf-8", "replace")
+    except OSError as exc:
+        return None, f"launcher not readable: {exc}"
+    if LAUNCH_TARGET_HOOK not in text:
+        return None, f"launcher {launch} does not declare its binary ({LAUNCH_TARGET_HOOK} hook)"
+    try:
+        out = subprocess.run([launch], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, **{LAUNCH_TARGET_HOOK: "1", "CUDA_VISIBLE_DEVICES": ""}))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"launcher target query failed: {exc}"
+    lines = [ln.strip() for ln in out.stdout.splitlines() if ln.strip()]
+    target = lines[-1] if lines else ""
+    if out.returncode != 0 or not target or not os.path.isfile(target):
+        return None, f"launcher target query gave {target!r} (exit {out.returncode})"
+    if not _is_elf(target):
+        return None, f"launcher target {target} is not an ELF binary"
+    return os.path.realpath(target) if os.path.islink(target) else target, None
+
+
+def kernels_identity(binary: str) -> dict | None:
+    """The kernel library next to the binary (<dir>/inferground-kernels): its STAMP (the build's
+    identity of the library) and the model groups it holds."""
+    d = os.path.join(os.path.dirname(binary), "inferground-kernels")
+    if os.path.isdir(d):
+        stamp = None
+        try:
+            with open(os.path.join(d, "STAMP")) as fh:
+                stamp = fh.read().strip() or None
+        except OSError:
+            pass
+        groups = sorted(e for e in os.listdir(d) if os.path.isdir(os.path.join(d, e)))
+        return {"dir": d, "stamp": stamp, "groups": groups}
+    return None
+
+
+def binary_info(binary: str | None) -> dict:
+    """Identity of the binary under test (result env): binary_sha256 / binary_path of the binary that
+    actually runs, binary_info its `info --json`, kernels its kernel library; when --launch is a
+    launcher script, launcher / launcher_sha256 as well, and binary_sha256 None with
+    binary_sha256_unknown when the script does not declare its binary (before 2026-11-29 a
+    launcher's own sha was recorded as binary_sha256). The names do not carry the binary's name."""
+    if not binary or not os.path.exists(binary):
+        return {"binary_sha256": None, "binary_info": None}
+    target, why = launch_target(binary)
+    out: dict[str, Any] = {"binary_sha256": _sha256_file(target) if target else None, "binary_path": target}
+    if target != binary:
+        out["launcher"] = binary
+        out["launcher_sha256"] = _sha256_file(binary)
+        if why:
+            out["binary_sha256_unknown"] = why
+    run = target or binary
+    info: Any = None
+    try:
+        cpu = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+        res = subprocess.run(["nice", "-n", "19", run, "info", "--json"], capture_output=True, text=True,
+                             timeout=60, env=cpu)
+        if res.returncode != 0:
+            res = subprocess.run(["nice", "-n", "19", run, "info"], capture_output=True, text=True,
+                                 timeout=60, env=cpu)
+        try:
+            info = json.loads(res.stdout)
+        except ValueError:
+            info = res.stdout.strip()[:4000] or None
+    except (OSError, subprocess.SubprocessError) as exc:
+        info = f"info failed: {exc}"
+    out["binary_info"] = info
+    out["kernels"] = kernels_identity(target) if target else None
+    return out
+
+
+def serve_config(binary: str | None, model_path: str | None, serve_args: str = "") -> dict | str | None:
+    """`<binary> serve ... --print-config` (parses the configuration and exits; CPU, no GPU)."""
+    import shlex
+
+    if not binary or not model_path or not os.path.exists(binary):
+        return None
+    cmd = ["nice", "-n", "19", binary, "serve", "--model-path", model_path, *shlex.split(serve_args or ""),
+           "--print-config"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, CUDA_VISIBLE_DEVICES=""))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"print-config failed: {exc}"
+    text = out.stdout.strip()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text[:8000] or f"print-config exit {out.returncode}: {out.stderr.strip()[-400:]}"
+
+
+def git_sha() -> str | None:
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10,
+                              cwd=Path(__file__).resolve().parent).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class CrashWatch:
+    """Watches a managed server while a suite runs. If it dies (process gone, or a crash signature
+    appears in its log) outside a destructive case or restart, it records the crash and creates the
+    abort file the load generator honours, so the rest of the suite fails fast."""
+
+    def __init__(self, ctx: Ctx, abort_file: Path, interval: float = 2.0):
+        import re
+        import threading
+
+        from testkit.launch import RUNTIME_FAIL_PATTERN
+
+        self.ctx, self.abort_file, self.interval = ctx, abort_file, interval
+        self.pat = re.compile(RUNTIME_FAIL_PATTERN)
+        self.gen = ctx.server.generation
+        self.offset = ctx.server.log_size()
+        self.case: str | None = None
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._t.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._t.join(timeout=self.interval * 3)
+
+    def _loop(self):
+        while not self._stop.wait(self.interval):
+            self.check()
+
+    def check(self) -> None:
+        """One probe; also called synchronously after every case (cases can be shorter than the interval)."""
+        srv = self.ctx.server
+        if self.ctx.expect_server_down or self.ctx.server_crash:
+            return
+        if srv.generation == self.ctx.quiet_generation:
+            return   # the server a destructive case killed: its exit (and its log) is the case's to judge
+        if srv.generation != self.gen:  # restarted on purpose: watch the new log from its start
+            self.gen, self.offset = srv.generation, 0
+        reason = None
+        if not srv.alive():
+            reason = f"server process exited (code {srv.proc.returncode if srv.proc else None})"
+        else:
+            m = self.pat.search(srv.log_since(self.offset))
+            if m:
+                reason = f"crash signature in server log: {m.group(0)[:160]!r}"
+        if reason:
+            self.ctx.server_crash = {"reason": reason, "during_case": self.case,
+                                     "log": f"server/server.{srv.generation}.log",
+                                     "excerpt": srv.failure_excerpt(runtime=True)}
+            self.abort_file.parent.mkdir(parents=True, exist_ok=True)
+            self.abort_file.write_text(reason + "\n")
+            print(f"testkit: SERVER_CRASH {reason} (case {self.case})", flush=True)
+
+
+def run_suite(suite: str, ctx: Ctx, *, job_id: str, env_info: dict, only: list[str] | None = None,
+              guard_gpu: str = "auto") -> dict:
+    load_suites([suite])
+    abort_file = ctx.out_dir / "ABORT"
+    if abort_file.exists():
+        abort_file.unlink()
+    os.environ["TESTKIT_ABORT_FILE"] = str(abort_file)
+    watch = CrashWatch(ctx, abort_file).start() if ctx.server is not None and ctx.server.alive() else None
+    budget = parse_duration(ctx.hw.get(f"budgets.{suite}", "1h"))
+    ctx.deadline = time.monotonic() + budget
+    guard = Guard(wall_budget=budget, gpu=guard_gpu,
+                  exclude=lambda: set(ctx.server.tree()) if ctx.server else set())
+    ctx.guard = guard
+    guard.start()
+    results: list[core.CaseResult] = []
+    t0 = time.monotonic()
+    # Transition switch cache.prefix_cache = "not_implemented": the engine under test has no
+    # cross-request cache yet, so its cache cases would pass trivially (equivalence) or fail for a
+    # reason already known; they are not run and count as ERROR, never PASS (references unaffected).
+    no_cache = ctx.model.get("cache.prefix_cache") == "not_implemented" and ctx.mode not in ("baseline", "prewarm")
+    for cdef in core.cases_for(suite):
+        if only and not core.only_match(cdef.id, only):
+            continue
+        if no_cache and (cdef.suite == "cache" or cdef.id.startswith("correctness.cache_equiv.")):
+            results.append(core.CaseResult(cdef.id, core.ERROR, reason="not implemented: the engine under test has no "
+                                           "prefix cache yet (transition switch cache.prefix_cache = not_implemented)"))
+            print(f"  {'ERROR':<10} {cdef.id:<48} {0.0:7.1f}s  not implemented (transition switch)", flush=True)
+            continue
+        if time.monotonic() > ctx.deadline:
+            results.append(core.CaseResult(cdef.id, core.TEST_BOUND, reason="suite budget exhausted before case"))
+            continue
+        if ctx.server_crash:
+            results.append(core.CaseResult(cdef.id, core.ERROR,
+                                           reason=f"not run: server crashed earlier ({ctx.server_crash['reason']})"))
+            print(f"  {'ERROR':<10} {cdef.id:<48} {0.0:7.1f}s  not run: server crashed", flush=True)
+            continue
+        if watch:
+            watch.case = cdef.id
+        ctx.expect_server_down = cdef.destructive
+        gen0 = ctx.server.generation if ctx.server is not None else None
+        r = core.run_case(cdef, ctx)
+        # A destructive case may leave the server it attacked exiting or exited (worker_kill: exit 3 by
+        # design). That generation is not watched again, set before the flag is cleared so the watchdog
+        # thread never sees the gap; a server the case (or a later case) started is watched as usual.
+        if cdef.destructive and ctx.server is not None and (ctx.server.generation == gen0 or not ctx.server.alive()):
+            ctx.quiet_generation = ctx.server.generation
+        ctx.expect_server_down = False
+        if watch and not cdef.destructive:
+            watch.check()
+        if ctx.server_crash and ctx.server_crash.get("during_case") == cdef.id:
+            r.verdict = core.ERROR
+            r.reason = f"server crashed during this case ({ctx.server_crash['reason']}); " + r.reason
+        results.append(r)
+        print(f"  {r.verdict:<10} {r.id:<48} {r.duration_s:7.1f}s  {r.reason[:120]}", flush=True)
+    if watch:
+        watch.stop()
+    os.environ.pop("TESTKIT_ABORT_FILE", None)
+    g = guard.stop()
+    verdict = core.suite_verdict(results, g["guard"])
+    empty_reason = None
+    if only and not results:
+        # A filter that leaves the suite empty ran nothing: never a PASS.
+        verdict = core.ERROR
+        empty_reason = f"--only {' '.join(only)} selects no case of suite {suite}"
+        print(f"testkit: {empty_reason}", flush=True)
+    prof_sha = hashlib.sha256((ctx.model.path.read_bytes() + ctx.hw.path.read_bytes())).hexdigest()
+    result = {
+        "job_id": job_id,
+        "suite": suite,
+        "verdict": verdict,
+        "config": {"model": ctx.model.id, "hw": ctx.hw.id, "profile_sha": prof_sha,
+                   "model_profile_sha": ctx.model.sha256, "hw_profile_sha": ctx.hw.sha256,
+                   "baseline_sha": ctx.baselines.sha(suite), "mode": ctx.mode, "quick": ctx.quick,
+                   "dialect": ctx.dialect, "base_url": ctx.client.base_url,
+                   "promise_overrides": {k: {"run": v, "profile": ctx.model.get(k)} for k, v in ctx.options.items()
+                                         if k in core.PROMISE_OVERRIDES}},
+        "env": env_info,
+        "guard": g,
+        "cases": [r.to_json() for r in results],
+        "counts": {v: sum(1 for r in results if r.verdict == v) for v in core.VERDICTS},
+        "n_runs": 1,
+        "medians": ctx.medians,
+        "artifacts": [a for r in results for a in r.artifacts],
+        "wall_s": round(time.monotonic() - t0, 1),
+    }
+    if ctx.server_crash:
+        result["server_crash"] = ctx.server_crash
+        result["verdict"] = core.ERROR
+        result["verdict_reason"] = f"server crashed: {ctx.server_crash['reason']}"
+    if empty_reason:
+        result["verdict_reason"] = empty_reason
+    if verdict == core.ERROR and g["guard"] == "HOST_BOUND_UNKNOWN":
+        result["verdict_reason"] = "guard numbers missing (client CPU, system CPU, GPU)"
+    warns = server_log_warnings(getattr(ctx.server, "log_dir", None))
+    if warns:
+        result["server_warnings"] = warns
+        for w in warns:
+            print(f"testkit: server log: {w}", flush=True)
+    ctx.out_dir.mkdir(parents=True, exist_ok=True)
+    (ctx.out_dir / "result.json").write_text(json.dumps(result, indent=1, sort_keys=False) + "\n")
+    return result
+
+
+# Server log lines that do not fail anything but change how a result reads: inferground serve prints
+# the first before ready when an environment variable moves its JIT cache away from the one it
+# prepared under --cache-dir (instances then compile inside the measured run).
+SERVER_WARNINGS = [re.compile(r"inferground: WARN (DG|EP)_JIT_CACHE_DIR is set.*")]
+
+
+def server_log_warnings(log_dir, limit: int = 10) -> list[str]:
+    """Distinct SERVER_WARNINGS lines of the managed server's logs (all generations so far)."""
+    if not log_dir or not Path(log_dir).is_dir():
+        return []
+    seen: list[str] = []
+    for f in sorted(Path(log_dir).glob("server.*.log")):
+        with open(f, errors="replace") as fh:
+            for line in fh:
+                if "inferground: WARN" not in line:
+                    continue
+                for pat in SERVER_WARNINGS:
+                    m = pat.search(line)
+                    if m and m.group(0).strip() not in seen:
+                        seen.append(m.group(0).strip())
+                if len(seen) >= limit:
+                    return seen
+    return seen
+
+
+def new_job_id() -> str:
+    """--job-id, else $TESTKIT_JOB_ID (a job scheduler's id, mapped by the caller), else a local id."""
+    return os.environ.get("TESTKIT_JOB_ID") or time.strftime("tk-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]

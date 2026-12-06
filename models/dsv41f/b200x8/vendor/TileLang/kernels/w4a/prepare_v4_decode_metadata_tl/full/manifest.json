@@ -1,0 +1,334 @@
+{
+ "entry": "prepare_v4_decode_metadata_tl",
+ "module": "prepare_decode_metadata.py",
+ "variant": "full",
+ "factory_args": {
+  "max_seqlen_q": 4,
+  "max_num_blocks": 64,
+  "window_size": 1024,
+  "swa_block_size": 64,
+  "block_size": 128,
+  "force_load_balance": false,
+  "ca_ratios": [
+   4,
+   8
+  ],
+  "dense_ratios": [
+   4
+  ],
+  "sparse_ratios": [
+   4,
+   128
+  ]
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "klen_stride",
+  "kv_ca_stride",
+  "n_seq",
+  "pos_ca_stride",
+  "slot_ca_stride",
+  "total_blocks",
+  "total_q"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_prepare_v4_decode_metadata_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_prepare_v4_decode_metadata_kernel",
+   "params_cu_order": [
+    {
+     "name": "block_tables_in",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_in",
+     "written_in_body": false
+    },
+    {
+     "name": "block_tables_offsets",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* block_tables_offsets",
+     "written_in_body": false
+    },
+    {
+     "name": "context_lens",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* context_lens",
+     "written_in_body": true
+    },
+    {
+     "name": "cu_seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "fix_routing_mask",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "signed char* fix_routing_mask",
+     "written_in_body": true
+    },
+    {
+     "name": "gate_force_random",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "signed char* gate_force_random",
+     "written_in_body": true
+    },
+    {
+     "name": "is_placeholder",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "const signed char* is_placeholder",
+     "written_in_body": false
+    },
+    {
+     "name": "klen",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* klen",
+     "written_in_body": true
+    },
+    {
+     "name": "kv_ca_index_offset_len",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* kv_ca_index_offset_len",
+     "written_in_body": true
+    },
+    {
+     "name": "kv_swa_index_offset_len",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* kv_swa_index_offset_len",
+     "written_in_body": true
+    },
+    {
+     "name": "positions",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* positions",
+     "written_in_body": true
+    },
+    {
+     "name": "positions_c",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* positions_c",
+     "written_in_body": true
+    },
+    {
+     "name": "query_indices",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* query_indices",
+     "written_in_body": true
+    },
+    {
+     "name": "seqlens_k",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* seqlens_k",
+     "written_in_body": false
+    },
+    {
+     "name": "seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "slot_mapping_store_ca",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* slot_mapping_store_ca",
+     "written_in_body": true
+    },
+    {
+     "name": "slot_mapping_store_swa",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* slot_mapping_store_swa",
+     "written_in_body": true
+    },
+    {
+     "name": "state_block_idx_in",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* state_block_idx_in",
+     "written_in_body": false
+    },
+    {
+     "name": "state_block_idx_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* state_block_idx_out",
+     "written_in_body": true
+    },
+    {
+     "name": "valid_token_mask",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "signed char* valid_token_mask",
+     "written_in_body": true
+    },
+    {
+     "name": "klen_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int klen_stride",
+     "written_in_body": false
+    },
+    {
+     "name": "kv_ca_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int kv_ca_stride",
+     "written_in_body": false
+    },
+    {
+     "name": "n_seq",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int n_seq",
+     "written_in_body": false
+    },
+    {
+     "name": "pos_ca_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int pos_ca_stride",
+     "written_in_body": false
+    },
+    {
+     "name": "slot_ca_stride",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int slot_ca_stride",
+     "written_in_body": false
+    },
+    {
+     "name": "total_blocks",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_blocks",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "128, 1",
+   "grid": [
+    "n_seq",
+    "1",
+    "1"
+   ],
+   "block": [
+    "128",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "block_tables_in",
+    "block_tables_offsets",
+    "context_lens",
+    "cu_seqlens_q",
+    "fix_routing_mask",
+    "gate_force_random",
+    "is_placeholder",
+    "klen",
+    "kv_ca_index_offset_len",
+    "kv_swa_index_offset_len",
+    "positions",
+    "positions_c",
+    "query_indices",
+    "seqlens_k",
+    "seqlens_q",
+    "slot_mapping_store_ca",
+    "slot_mapping_store_swa",
+    "state_block_idx_in",
+    "state_block_idx_out",
+    "valid_token_mask",
+    "klen_stride",
+    "kv_ca_stride",
+    "n_seq",
+    "pos_ca_stride",
+    "slot_ca_stride",
+    "total_blocks",
+    "total_q",
+    "n_seq",
+    "128",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "n_seq",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 7931,
+  "cu_lines": 113,
+  "sha256_cu": "e64a1de9bf9117d77aca61519ce6ef5a15647f2a4cea9fffb34912f4aee98ed2",
+  "sha256_host": "083d135c48dfa1a4475f19b4ad15715f5355cb06f4ee4bf34aef9ad9b2f0d1f8"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/prepare_v4_decode_metadata_tl/full/kernel.cubin <export-root>/w4a/prepare_v4_decode_metadata_tl/full/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 12856,
+  "sha256_cubin": "99563db7a0290e8e91e19e128968dcda0a16668c081ecdd7264f8efe7b2da09b",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/prepare_v4_decode_metadata_tl/full/kernel.o <export-root>/w4a/prepare_v4_decode_metadata_tl/full/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 27552,
+  "sha256_obj": "8e695d8daeb4f9612292736f63e9d21f5c6ad789b16a8c8dc064d001c609ca40",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

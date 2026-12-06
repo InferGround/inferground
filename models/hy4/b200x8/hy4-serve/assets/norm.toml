@@ -1,0 +1,16 @@
+# Hy4 kernel group norm as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (3 files).
+# Contents: CuTe DSL generated norm kernels (FlashInfer 0.7.1's CuTe DSL output), shipped precompiled.
+# libcute_dsl_runtime.so is not packed.
+[[asset]]
+name = "norm"
+version = "88d5006e131c"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["libnorm.so", "libnormkernels.so", "manifest.json"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/hy4/build-wide-nn.py"
+dest = "hy4/norm"
+kind = "kernel"
+toolchain = {"nvidia-cutlass-dsl" = "4.8.0", "flashinfer" = "0.7.1"}

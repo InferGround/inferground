@@ -1,0 +1,249 @@
+{
+ "entry": "swiglu_forward",
+ "variant": "bf16_2816",
+ "module": "tile_kernels.quant.swiglu_forward_cuda",
+ "factory": "get_swiglu_forward_and_per_token_cast_kernel_cuda",
+ "tilelang": "0.1.15",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "injected": [
+  {
+   "symbol": "tile_kernels.config.get_num_sms",
+   "injected_value": 148,
+   "reason": "swiglu's grid is persistent over num_sms; get_num_sms() needs a CUDA device.",
+   "codegen_impact": "grid.x constant only (the kernel is num_sms-persistent); no device code changes."
+  }
+ ],
+ "injected_device_props": [
+  {
+   "symbol": "get_device_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_sms",
+   "injected_value": 148,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_num_vec_cores",
+   "injected_value": 296,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  },
+  {
+   "symbol": "get_max_smem_per_sm",
+   "injected_value": 232448,
+   "reason": "tile_kernels.config reads CUDA device properties; CPU-only export host",
+   "codegen_impact": "num_sms -> persistent grid.x only; smem/vec-core values are advisory. No device-code arithmetic depends on them."
+  }
+ ],
+ "export_isolation": "one fresh process per entry; TILELANG_DISABLE_CACHE=1",
+ "swiglu_half_order": "gate_first: gate = x[:, : hidden] (left/first half), up = x[:, hidden :] (right/second half).",
+ "swiglu_evidence": "tile_kernels/quant/swiglu_forward_cuda.py:172 xl_local <- x[t, token_offset] (first half); :174 xr_local <- x[t, hidden + token_offset] (second half); :228-231 val = val_l/(1+exp(-val_l)) * val_r, i.e. silu(left)*right; corroborated by :246-247 'Gate clamp is upper-only' attached to val_l.",
+ "host_side_work": "NONE for the half split: vit.py:135 swiglu_forward(gate, dtype).view(n, shape//2) only reshapes the already 2816-wide output, so the split is entirely inside the kernel. Rust must pass the 5632-wide buffer and allocate the 2816-wide output.",
+ "factory_args": {
+  "hidden": 2816,
+  "num_experts": 0,
+  "alignment": 128,
+  "with_weight": false,
+  "with_routed_scaling": false,
+  "clamp_value": null,
+  "count_clamp": false,
+  "in_dtype": "bfloat16",
+  "out_config": "get_cast_output_config('bf16',(1,1),F,F,F)",
+  "num_sms": 148,
+  "use_pdl": false
+ },
+ "compile_path": "factory_returns_jitkernel",
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "swiglu_forward_and_per_token_cast_kernel_cuda_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "swiglu_forward_and_per_token_cast_kernel_cuda_kernel",
+   "launch_bounds": "1024, 1",
+   "params_cu_order": [
+    {
+     "decl": "bfloat16_t* __restrict__ out",
+     "name": "out",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "bfloat16_t* __restrict__ x",
+     "name": "x",
+     "dtype": "bfloat16_t",
+     "is_pointer": true
+    },
+    {
+     "decl": "int num_expanded_tokens",
+     "name": "num_expanded_tokens",
+     "dtype": "int",
+     "is_pointer": false
+    }
+   ],
+   "grid": [
+    "148",
+    "1",
+    "1"
+   ],
+   "block": [
+    "1024",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "pdl": false,
+   "host_c_authoritative": {
+    "num_args": 7,
+    "n_params": 3,
+    "n_grid_dims": 1,
+    "raw_launch_stack": [
+     "out",
+     "x",
+     "num_expanded_tokens",
+     "148",
+     "1024",
+     "1",
+     "1",
+     "0"
+    ],
+    "raw_tail_5": [
+     "148",
+     "1024",
+     "1",
+     "1",
+     "0"
+    ],
+    "grid": [
+     "148",
+     "1",
+     "1"
+    ],
+    "block": [
+     "1024",
+     "1",
+     "1"
+    ],
+    "smem": "0",
+    "smem_rule": "TVM stack = [params..., grid..., block(3), dyn_smem]; dyn_smem = LAST slot; if an extra trailing slot exists block.x != __launch_bounds__ and smem = raw[-2] (confidence=back_solved).",
+    "confidence": "high"
+   }
+  }
+ ],
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w5v06/swiglu_forward/bf16_2816/k.cubin <export-root>/w5v06/swiglu_forward/bf16_2816/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 13824,
+  "sha256_cubin": "14ed9c3ff0a14115235a1b44c3a69651609408684573287d2a23be54cc445069",
+  "obj_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ]
+ },
+ "selfcheck": {
+  "gate": "export_w5v06.py",
+  "checks": [
+   {
+    "name": "kernel count",
+    "expected": 1,
+    "actual": 1,
+    "ok": true
+   },
+   {
+    "name": "host_c_authoritative present",
+    "expected": true,
+    "actual": true,
+    "ok": true
+   },
+   {
+    "name": "dyn_smem == back-solve (raw last slot)",
+    "expected": "consistency",
+    "actual": {
+     "dyn_smem": "0",
+     "raw_tail5": [
+      "148",
+      "1024",
+      "1",
+      "1",
+      "0"
+     ],
+     "conf": "high"
+    },
+    "ok": true
+   },
+   {
+    "name": "threads == __launch_bounds__",
+    "expected": "consistency",
+    "actual": {
+     "lb": "1024, 1",
+     "block": [
+      "1024",
+      "1",
+      "1"
+     ]
+    },
+    "ok": true
+   },
+   {
+    "name": "pdl == use_pdl(False)",
+    "expected": false,
+    "actual": false,
+    "ok": true
+   },
+   {
+    "name": "hidden 2816 present",
+    "expected": 2816,
+    "actual": [
+     1024,
+     1940,
+     2816,
+     5632
+    ],
+    "ok": true
+   },
+   {
+    "name": "grid.x == num_sms injected (148)",
+    "expected": "148",
+    "actual": "148",
+    "ok": true
+   },
+   {
+    "name": "threads 1024",
+    "expected": "1024",
+    "actual": "1024",
+    "ok": true
+   }
+  ],
+  "status": "PASS",
+  "failures": []
+ },
+ "sha256_cu": "c4c298d75dde8991c27db6ac2b2d2aa96ae6942507ff8692a0e3f0a06da36fd6",
+ "sha256_host": "dadb9b1fb6f1cd6fb44bc0cb2491a74966c8555aae5e951a3bc3cf2d891c1f1d",
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 4285,
+  "cu_lines": 87,
+  "sha256_cu": "c4c298d75dde8991c27db6ac2b2d2aa96ae6942507ff8692a0e3f0a06da36fd6",
+  "sha256_host": "dadb9b1fb6f1cd6fb44bc0cb2491a74966c8555aae5e951a3bc3cf2d891c1f1d"
+ },
+ "minimum_sm_count": {
+  "value": 143,
+  "evidence": "generated kernel.cu contains the guard: if (143 <= (int)blockIdx.x) { return; }. The kernel is num_sms-persistent, so a device with fewer than 143 SMs would leave part of the token range unprocessed.",
+  "compiled_with_num_sms": 148,
+  "note": "grid.x == num_sms (148 on B200). Re-export required if the target GPU has fewer than 143 SMs."
+ }
+}

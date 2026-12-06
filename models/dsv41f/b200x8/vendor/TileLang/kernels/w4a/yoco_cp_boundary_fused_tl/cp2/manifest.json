@@ -1,0 +1,248 @@
+{
+ "entry": "yoco_cp_boundary_fused_tl",
+ "module": "prepare_cp_mirror.py",
+ "variant": "cp2",
+ "factory_args": {
+  "cp_size": 2
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "batch_size",
+  "contrib_pad_len",
+  "total_q_c"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 2,
+ "symbols": [
+  "_yoco_cp_boundary_fused_kernel",
+  "_yoco_cp_boundary_fused_kernel_1"
+ ],
+ "kernels": [
+  {
+   "symbol": "_yoco_cp_boundary_fused_kernel",
+   "params_cu_order": [
+    {
+     "name": "cu_lens",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* cu_lens",
+     "written_in_body": true
+    },
+    {
+     "name": "cu_seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "cu_seqlens_q_c",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q_c",
+     "written_in_body": false
+    },
+    {
+     "name": "batch_size",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int batch_size",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "256, 1",
+   "grid": [
+    "3",
+    "1",
+    "1"
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "1024",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "cu_lens",
+    "cu_seqlens_q",
+    "cu_seqlens_q_c",
+    "batch_size",
+    "3",
+    "256",
+    "1",
+    "1",
+    "1024",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "3",
+    "256",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "low: host stack has an extra trailing slot; see host_launch_raw",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": true,
+   "grid_source": "host.c stack trimmed to blockIdx axes used in kernel.cu",
+   "dyn_smem_confidence": "medium (extra trailing slot)"
+  },
+  {
+   "symbol": "_yoco_cp_boundary_fused_kernel_1",
+   "params_cu_order": [
+    {
+     "name": "cu_lens",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_lens",
+     "written_in_body": false
+    },
+    {
+     "name": "cu_seqlens_q",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q",
+     "written_in_body": false
+    },
+    {
+     "name": "cu_seqlens_q_c",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* cu_seqlens_q_c",
+     "written_in_body": false
+    },
+    {
+     "name": "yoco_contrib_index",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* yoco_contrib_index",
+     "written_in_body": true
+    },
+    {
+     "name": "yoco_gathered_reverse_index",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* yoco_gathered_reverse_index",
+     "written_in_body": true
+    },
+    {
+     "name": "batch_size",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int batch_size",
+     "written_in_body": false
+    },
+    {
+     "name": "contrib_pad_len",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int contrib_pad_len",
+     "written_in_body": false
+    },
+    {
+     "name": "cp_rank",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int cp_rank",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q_c",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q_c",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "256, 1",
+   "grid": [
+    "total_q_c + 255) >> 8) + ((contrib_pad_len + 255) >> 8",
+    "1",
+    "1"
+   ],
+   "block": [
+    "256",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 1,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "cu_lens",
+    "cu_seqlens_q",
+    "cu_seqlens_q_c",
+    "yoco_contrib_index",
+    "yoco_gathered_reverse_index",
+    "batch_size",
+    "contrib_pad_len",
+    "cp_rank",
+    "total_q_c",
+    "total_q_c + 255) >> 8) + ((contrib_pad_len + 255) >> 8",
+    "256",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "total_q_c + 255) >> 8) + ((contrib_pad_len + 255) >> 8",
+    "1",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x"
+   ],
+   "dynamic_shared_decl": true,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [
+  "__shared__ __align__(1024) int vals[];"
+ ],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 15006,
+  "cu_lines": 259,
+  "sha256_cu": "aee9d6845f9c30d208e25bffaa921b36ad885969d40794e7044a836b47b16aa1",
+  "sha256_host": "b288c8db7453443a0ceeab18f3e30cf477cfbe11e74a30d28a4d01ea6c3ace7b"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/yoco_cp_boundary_fused_tl/cp2/kernel.cubin <export-root>/w4a/yoco_cp_boundary_fused_tl/cp2/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 33560,
+  "sha256_cubin": "b52bb0b2a9ce448800b1533829710d043d5d6ca0123bb17ff1bbafa6cd1480c9",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/yoco_cp_boundary_fused_tl/cp2/kernel.o <export-root>/w4a/yoco_cp_boundary_fused_tl/cp2/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 48888,
+  "sha256_obj": "20923f8e1fb4659107c53ebc575b16d92c58babbd335f06498f180a62d4b4236",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

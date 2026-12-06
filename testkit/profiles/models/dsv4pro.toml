@@ -1,0 +1,165 @@
+# Model profile: DeepSeek-V4-Pro. Format: see README (profiles).
+# Every [gates] value is a DRAFT until the first reference baseline lands.
+
+[model]
+id = "dsv4pro"
+served_name = "deepseek-v4-pro"
+weights_sha256 = "02ae6bc455fe5732599237b72646447dd1e094315db20d2d425f303bb582f7ea"   # weights-id of the repaired checkpoint the Pro line and its SGLang reference use (verified-model)
+max_model_len = 1048576           # config.json max_position_embeddings
+chat_format = "dsv4"                # chat template family the expectations follow
+tool_call_format = "deepseekv4"
+reasoning = { parser = "deepseek-v4", toggle = "chat_template_kwargs.thinking", default_on = false }
+vision = false
+spec_decode = "mtp"
+bitwise_deterministic = false     # decode is not bitwise reproducible (R2 handoff)
+
+[features]
+tools = true
+parallel_tools = true
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+cache_tiers = ["device", "host", "disk"]
+
+[sampling]
+temperature = 1.0
+top_p = 1.0
+
+[accuracy]
+thinking = false
+max_tokens = 4096
+repeats = 1
+longbench_max_chars = 500000      # same items as glm53 (178 of 180 short items, <= ~102k tokens with the DeepSeek-V4 tokenizer)
+
+[correctness]
+max_tokens = 256
+concurrency = 64
+# Chat wide gate (greedy_agreement) null distribution: the second reference engine against the
+# first (not earlier than another production engine parts from SGLang), as for glm53. Against
+# SGLang's own two runs at concurrency 1 and 32 (SGLang 297e54fd, radix cache off) the gate fails even
+# where the second reference would: SGLang c1~c32 first divergence p50 141 characters, 1/510 at the
+# first character, while vLLM 0.34.0 (prefix cache off) vs SGLang has p50 63 and 55/510 at the first
+# character, and InferGround vs SGLang p50 66. Under that null p = 2.1e-28; under this one p = 0.759.
+chat_divergence_null = "cross_reference"
+# Appended to `serve` to start with speculative decoding off.
+spec_off_args = ["--disable-speculative-decoding"]
+
+[stability]
+# The release default serves 9,472 tokens. Worst case over every conversation-256 prompt with this
+# model's tokenizer (2026-11-28): long requests (turns x 8) at 60,000 characters reach 11,860 tokens
+# (3 of 256 over), at 28,000 7,994; so 28,000. stability.soak checks every prompt against the served
+# context with the server's own /tokenize before any load.
+long_chars = 28000
+# VRAM in stability.soak is judged per GPU against an absolute bound, not by the summed slope (user
+# decision 2026-11-28, as for dsv41f): the 4 h soak at 2048 on the release candidate failed only the
+# summed slope (138 MiB/h), its curve stepping and flattening like an allocation pool's retention, with
+# RSS, fds and errors clean (the job is named in the commit). Each GPU's growth from the end of the
+# warm-up (vram_warmup_s, or 60 s after a fill when later) to the end of the soak (median of the last
+# three samples) must stay within the bound; the summed slope stays in the result, reported only.
+# Without stability.soak_fill the bound is the allocation pool (server_info derived.alloc_pool_mb or the
+# log's "alloc_pool_mb = N") plus vram_per_gpu_margin_mib. No per-GPU samples, no margin, or no pool
+# size without a fill is an ERROR.
+vram_gate = "per_gpu_bound"
+vram_warmup_s = 900
+# This engine has no capped allocation pool (its dynamic memory is libtorch's caching allocator, with no
+# limit and no expandable segments) and reports no pool size, so the warm-up starts with large prefills
+# instead, as for dsv41f, and the bound is the margin alone. The lengths fit this engine's context
+# (9,472 tokens, serve --print-config max_model_len): set with its tokenizer on this exact fill (seed
+# 20261127, conversations-256, 1024 requests; the server counts 4 template tokens more than the bare
+# text, checked on all 1,024 prompts of the first attempt, which failed with dsv41f's 15000-60000 chars:
+# 25 prompts over the limit, up to 14,859 tokens). Each value is the largest round length whose tier
+# (i % 4) stays under the limit: the longest prompt is 9,269 tokens, 12 are >= 8,000 and 58 >= 6,000,
+# 2.69 M prompt tokens in all (DSV4-Pro mixed load 2026-11-28). A new seed, request count or dataset needs
+# the check again; stability.soak also checks every prompt against the served context before any load.
+# 256 in flight is below the engine's 512.
+soak_fill = { chars = [26000, 26000, 30000, 27500], requests = 1024, concurrency = 256 }
+# Margin (DSV4-Pro mixed load, final value 2026-11-29): a 4 h stability.soak of the release default (no
+# --config) with the fill above passed every gate: no unexpected errors, RSS +12.8 MiB/h, fds flat, and
+# a per-GPU growth after the 900 s warm-up of 166-330 MiB. The growth flattens in steps (per hour after
+# the warm-up 132-306, 20-110, 0-46 and 0-16 MiB; over the last 105 min only 16-28 MiB high-water steps
+# of the caching allocator, 0-60 MiB per GPU in all) and no sample of any GPU ever fell. Rule:
+# the largest per-GPU growth x 2, rounded up to a multiple of 256 MiB, at
+# least 512: 330 x 2 = 660 -> 768. It gates later regressions; growth above it, a curve that does not
+# flatten in steps, or unclean RSS / fds is investigated, and the margin is not raised for it. The 4 h
+# soak at 2048 (variable_rows_2048_without_prefix_cache = true, not the release default) grew
+# 180-398 MiB; turning variable_rows_2048_without_prefix_cache on by default needs this soak again.
+vram_per_gpu_margin_mib = 768
+
+# LongBench-v2 reference: PENDING-REFERENCE. One SGLang 297e54fd
+# stage with --context-length 131072 (baseline-ref.sh acc-lb), at most 2 attempts after the
+# 11-24 freeze. If both fail, plan B: InferGround reports the score plus two-run self-consistency,
+# no gate, documented in the README. The model card's LongBench-V2 (51.5) is the Base model,
+# full set, 1-shot, so it is not used. Until the reference lands accuracy.longbench_v2 is ERROR.
+
+[cache]
+kv_bytes_per_token = 5632         # ~5.5 KB per token
+page_tokens = 256
+# The server has no cached_tokens_total{source=...}; its host tier counts the tokens it loads back and
+# its disk tier the tokens it reads back from disk, so cache_equiv.host / .disk attribute hits by those
+# counters. It counts no device-tier hits of its own: cache_equiv.device derives them from the front
+# end's prompt_tokens_cached_total less these two (reported as derived).
+tier_hit_metrics = { host = "dsv4pro_prefix_host_hit_tokens_total", storage = "dsv4pro_prefix_disk_prefetched_tokens_total" }
+# The host tier is off by default (--kv-host-cache-size 0) and comes with the prefix cache and a host
+# size alone: the cases that use it (cache_equiv.host / .disk, cache.eviction_pressure / disk_restart)
+# relaunch a server testkit launched with --kv-host-cache-size <hw.kv_host_cache>, unless its command line
+# or its --config file (kv-host-cache-size) already gives a size or auto.
+# cache.long_doc: the document is cut as perf.mix's long documents (mix_long_chars), at most ~7,994
+# tokens with this tokenizer, under the served context of 9,472.
+long_doc_chars = 28000
+
+# The prefix cache is off by default (so are the host and disk tiers): every run but a perf-only or
+# stability one launches the server with this merged into its --config (perf.official and the soak
+# measure the default launch; --set stability.cache=on runs stability on it too).
+[cache.on]
+config = { scheduler = { prefix_cache = true } }
+
+[perf]
+# Confirmed on 2026-11-19 against the adopted official run
+# (bench_serving random over ShareGPT 35f0e213..., 8192/1024, n 512, seed 42, --tokenize-prompt,
+# SGLang 297e54fd client): 512 prompts, 4,194,304 input tokens; the corpus tokenizer
+# (official-0731) is byte-identical to the Pro model's (tokenizer.json 8f9f37ca..., config 6ac8c8dc...).
+official_corpus = "official-c256-sharegpt-dsv4"
+official_concurrency = 256
+# perf.mix soak_mix long documents (decided 2026-11-23): the gate runs at the official context
+# 9472, so they are cut to 28000 characters = at most 7,994 tokens with this tokenizer over all 256
+# conversations (60000 reached 11,860); the stability soak keeps stability.long_chars.
+mix_long_chars = 28000
+# Measurement aligned with SGLang bench_serving on 2026-11-19 (coordinator): this many warmup requests,
+# then /flush_cache, 1 s, synchronised client start; earlier readings are marked method spawn-join.
+official_warmup = 64
+official_output_len = 1024
+
+[gates]
+sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8: max of the references + 0.1, cap 0.25
+                                      # (decided 2026-11-22); references SGLang 0/64 (its DP ranks share seeds: 8-13 distinct of 16 per prompt;
+                                      # the identity share is unaffected)
+greedy_agreement_min = 0.96       # draft
+accuracy_tolerance_sigma = 2.0
+perf_regression_max = 0.02
+
+# api suite reference (SGLang 297e54fd with the deepseekv4 parsers):
+# 33 PASS, 7 FAIL, 1 SKIP (no --api-key). Recorded: the constrained-output valid rates (structured
+# json_object 0.993, json_schema / regex 1.0; tools named / named_strict / required /
+# required_strict 1.0), which InferGround is compared with. The reference does not meet seven
+# protocol checks, all absolute (no reference comparison), so InferGround is judged on them alone
+# (decided 2026-11-22: reference non-compliant): errors.400 (top_logprobs 200 accepted),
+# errors.413 (oversized body -> 400), errors.prompt_too_long and tools.conflicts (no $.error in the
+# error body), errors.unknown_model (HTTP 200), metrics (/metrics 404), usage.cached_tokens (absent:
+# the recipe runs with its radix cache off).
+
+# perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
+# to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
+[perf.mix_cache_off]
+config = { scheduler = { prefix_cache = false } }
+check = { "scheduler.prefix_cache" = false }
+
+[api]
+# api.long_context is judged against the SGLang reference served at 1048576 (baseline-ref.sh long-context stage)
+long_context_reference = "sglang"
+
+[long_context]
+# api.long_context: single requests from 16K to 1M - 32, cut at the served context
+run = true
+# The served context the first release promises (1M - 32, as the longest length of GLM and HY4)
+required_max = 1048544

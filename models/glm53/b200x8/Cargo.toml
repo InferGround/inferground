@@ -1,0 +1,24 @@
+# InferGround GLM-5.3 (glm53) sub-workspace.
+#
+# Isolated on purpose: `glm53-kernels` is a build crate (build.rs drives nvcc) and
+# must never be folded into the main InferGround workspace, where a missing CUDA
+# toolchain would break plain `cargo check --workspace` / `cargo test --workspace`.
+# The root Cargo.toml excludes this directory; the host workspace reaches
+# `glm53-engine` through an optional path dependency on the host model axis.
+#
+# Ordering constraint: the host model axis adds an optional
+# path dependency on `glm53-engine`, and cargo fails at resolve time (rc=101) while
+# that directory is absent. So this skeleton must exist *before* the `model-glm53`
+# feature is registered.
+[workspace]
+resolver = "2"
+members = ["glm53-kernels", "glm53-engine", "glm53-serve"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

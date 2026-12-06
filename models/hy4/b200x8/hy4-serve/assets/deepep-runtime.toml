@@ -1,0 +1,14 @@
+# Hy4 kernel group deepep-runtime as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (19 files).
+[[asset]]
+name = "deepep-runtime"
+version = "facc58e09835"
+license = "MIT"
+files = ["**/*"]
+licenses = ["LICENSES/DeepEP.LICENSE"]
+regenerate = "scripts/hy4/assemble-kernels.py"
+dest = "hy4/deepep-runtime"
+kind = "kernel"
+toolchain = {"deepep" = "099d5f2"}

@@ -1,0 +1,112 @@
+{
+ "batch": "dsv41f-W6-engram-gate",
+ "host": "<export-host> (B200, SM100)",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "gpu_used": false,
+ "toolchain": {
+  "venv": "<tilelang-0.1.15-venv>/bin/python",
+  "tilelang": "0.1.15",
+  "torch": "PYTHONPATH=<torch-2.13.0-site-packages>",
+  "wheel_pkg": "<export-root>/w5g1_tools/pkg (tile_kernels==2.1.0, sha256 df3ddffc...)",
+  "nvcc": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a",
+  "note": "the 0.1.15 venv lives on <export-host>; the local CPU host only has 0.1.12 under <reference-venv>"
+ },
+ "layout": "w6engram/<variant>/{kernel.cu,host.c,manifest.json}",
+ "entries": [
+  {
+   "entry": "engram_gate_fwd",
+   "variant": "mask1_inplace",
+   "artifact_dir": "mask1_inplace",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "engram_gate_fwd_kernel_cuda_kernel"
+   ],
+   "grid": [
+    "4",
+    "592",
+    "1"
+   ],
+   "block": [
+    "32",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "14336",
+   "grid_confidence": "back_solved",
+   "pdl": false,
+   "sha256_cu": "00774bd65a61e517fb6a430253829e806f447228ccbc7e619dd519a1c7342ba1",
+   "cu_bytes": 13955,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "factory_args": {
+    "hidden_size": 5120,
+    "eps": 1e-20,
+    "scalar": 0.013975424859373685,
+    "num_sms": 148,
+    "clamp_value": 1e-06,
+    "hc_mult": 4,
+    "save_for_backward": false,
+    "has_image_token_mask": true,
+    "inplace": true,
+    "use_pdl": false
+   }
+  },
+  {
+   "entry": "engram_gate_fwd",
+   "variant": "mask0_inplace",
+   "artifact_dir": "mask0_inplace",
+   "status": "EXPORTED",
+   "selfcheck": "PASS",
+   "kernel_count": 1,
+   "symbols": [
+    "engram_gate_fwd_kernel_cuda_kernel"
+   ],
+   "grid": [
+    "4",
+    "592",
+    "1"
+   ],
+   "block": [
+    "32",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "14336",
+   "grid_confidence": "back_solved",
+   "pdl": false,
+   "sha256_cu": "b2fc9a186200060059982a081febab532dbadd5d667321cf5f5e5d4e8addd895",
+   "cu_bytes": 12006,
+   "nvcc_rc": 0,
+   "arch_line": [
+    "Fatbin elf code:",
+    "arch = sm_100a"
+   ],
+   "factory_args": {
+    "hidden_size": 5120,
+    "eps": 1e-20,
+    "scalar": 0.013975424859373685,
+    "num_sms": 148,
+    "clamp_value": 1e-06,
+    "hc_mult": 4,
+    "save_for_backward": false,
+    "has_image_token_mask": false,
+    "inplace": true,
+    "use_pdl": false
+   }
+  }
+ ],
+ "totals": {
+  "variants": 2,
+  "pass": 2,
+  "failed": 0
+ }
+}

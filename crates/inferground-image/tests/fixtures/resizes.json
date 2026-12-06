@@ -1,0 +1,1 @@
+[{"name": "resize0", "src": [64, 48], "dst": [31, 23]}, {"name": "resize1", "src": [40, 30], "dst": [97, 71]}, {"name": "resize2", "src": [96, 17], "dst": [50, 9]}, {"name": "resize3", "src": [13, 77], "dst": [26, 154]}, {"name": "resize4", "src": [80, 80], "dst": [80, 37]}]

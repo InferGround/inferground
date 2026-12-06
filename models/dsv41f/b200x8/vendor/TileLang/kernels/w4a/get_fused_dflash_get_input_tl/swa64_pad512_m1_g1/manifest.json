@@ -1,0 +1,232 @@
+{
+ "entry": "get_fused_dflash_get_input_tl",
+ "module": "get_kv_index.py",
+ "variant": "swa64_pad512_m1_g1",
+ "factory_args": {
+  "swa_block_size": 64,
+  "padded_kv_len": 512,
+  "has_valid_token_mask": true,
+  "has_gate_force_random": true
+ },
+ "out_idx": "None",
+ "target": {
+  "kind": "cuda",
+  "arch": "sm_100a"
+ },
+ "tilelang": "0.1.15",
+ "dynamic_symbols": [
+  "dflash_block_size",
+  "kv_index_out_shape0",
+  "real_cnt",
+  "total_q"
+ ],
+ "status": "EXPORTED",
+ "kernel_count": 1,
+ "symbols": [
+  "_get_fused_dflash_get_input_kernel"
+ ],
+ "kernels": [
+  {
+   "symbol": "_get_fused_dflash_get_input_kernel",
+   "params_cu_order": [
+    {
+     "name": "ftp",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* ftp",
+     "written_in_body": false
+    },
+    {
+     "name": "gate_force_random_out",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "signed char* gate_force_random_out",
+     "written_in_body": true
+    },
+    {
+     "name": "input_ids_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* input_ids_out",
+     "written_in_body": true
+    },
+    {
+     "name": "kv_index_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* kv_index_out",
+     "written_in_body": true
+    },
+    {
+     "name": "last_valid_offset",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* last_valid_offset",
+     "written_in_body": false
+    },
+    {
+     "name": "newx_slot_mapping_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* newx_slot_mapping_out",
+     "written_in_body": true
+    },
+    {
+     "name": "positions",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* positions",
+     "written_in_body": false
+    },
+    {
+     "name": "positions_out",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "int* positions_out",
+     "written_in_body": true
+    },
+    {
+     "name": "slot_mapping_swa",
+     "dtype": "int",
+     "is_pointer": true,
+     "decl": "const int* slot_mapping_swa",
+     "written_in_body": false
+    },
+    {
+     "name": "valid_token_mask_out",
+     "dtype": "signed char",
+     "is_pointer": true,
+     "decl": "signed char* valid_token_mask_out",
+     "written_in_body": true
+    },
+    {
+     "name": "dflash_block_size",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int dflash_block_size",
+     "written_in_body": false
+    },
+    {
+     "name": "kv_index_out_shape0",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int kv_index_out_shape0",
+     "written_in_body": false
+    },
+    {
+     "name": "kv_len",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int kv_len",
+     "written_in_body": false
+    },
+    {
+     "name": "real_cnt",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int real_cnt",
+     "written_in_body": false
+    },
+    {
+     "name": "total_q",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int total_q",
+     "written_in_body": false
+    },
+    {
+     "name": "window_size",
+     "dtype": "int",
+     "is_pointer": false,
+     "decl": "int window_size",
+     "written_in_body": false
+    }
+   ],
+   "launch_bounds": "32, 1",
+   "grid": [
+    "real_cnt",
+    "dflash_block_size",
+    "1"
+   ],
+   "block": [
+    "32",
+    "1",
+    "1"
+   ],
+   "dyn_smem": "0",
+   "n_grid_dims": 2,
+   "pdl": true,
+   "pdl_trigger": false,
+   "host_launch_raw": [
+    "ftp",
+    "gate_force_random_out",
+    "input_ids_out",
+    "kv_index_out",
+    "last_valid_offset",
+    "newx_slot_mapping_out",
+    "positions",
+    "positions_out",
+    "slot_mapping_swa",
+    "valid_token_mask_out",
+    "dflash_block_size",
+    "kv_index_out_shape0",
+    "kv_len",
+    "real_cnt",
+    "total_q",
+    "window_size",
+    "real_cnt",
+    "dflash_block_size",
+    "32",
+    "1",
+    "1",
+    "0"
+   ],
+   "host_error": null,
+   "block_matches_launch_bounds": false,
+   "grid_parsed": [
+    "real_cnt",
+    "dflash_block_size",
+    "1"
+   ],
+   "block_source": "__launch_bounds__ in kernel.cu",
+   "grid_confidence": "high",
+   "block_idx_used": [
+    "x",
+    "y"
+   ],
+   "dynamic_shared_decl": false,
+   "grid_source": "host.c stack",
+   "dyn_smem_confidence": "high"
+  }
+ ],
+ "static_shared_decls": [],
+ "source": {
+  "cu": "kernel.cu",
+  "host": "host.c",
+  "cu_bytes": 3881,
+  "cu_lines": 79,
+  "sha256_cu": "4a77f108e75a709d6fcd08bc1bf038cbdd7c24425196f4d5824012f0f4c61a0a",
+  "sha256_host": "ab9509d4c643cc389f981625349a0af1d7c32afa22db0c0b9b45cc155021d739"
+ },
+ "nvcc": {
+  "cmd": "/usr/local/cuda-13.2/bin/nvcc --cubin -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/get_fused_dflash_get_input_tl/swa64_pad512_m1_g1/kernel.cubin <export-root>/w4a/get_fused_dflash_get_input_tl/swa64_pad512_m1_g1/kernel.cu",
+  "rc": 0,
+  "cubin_bytes": 10520,
+  "sha256_cubin": "1e1f3e0fc96612fc706ed1b07c2a6431443dcc7311633f2b42d3e01f24d3256a",
+  "obj_cmd": "/usr/local/cuda-13.2/bin/nvcc -c -std=c++17 -gencode arch=compute_100a,code=sm_100a -I<tilelang-0.1.15-site-packages>/tilelang/src -I<tilelang-0.1.15-site-packages>/tilelang/3rdparty/cutlass/include -o <export-root>/w4a/get_fused_dflash_get_input_tl/swa64_pad512_m1_g1/kernel.o <export-root>/w4a/get_fused_dflash_get_input_tl/swa64_pad512_m1_g1/kernel.cu",
+  "obj_rc": 0,
+  "obj_bytes": 24384,
+  "sha256_obj": "080a7b99b7d84170e760e4b64db8c9aa31ec5cfb54715b367a7a014a07be377d",
+  "cuobjdump_rc": 0,
+  "arch_line": [
+   "Fatbin elf code:",
+   "arch = sm_100a"
+  ],
+  "cuobjdump_head": [
+   "",
+   "Fatbin elf code:",
+   "================"
+  ]
+ },
+ "launch_rule": "smem=last stack slot; block=3 slots before it; grid=between params and block"
+}

@@ -1,0 +1,100 @@
+# DeepSeek-V4.1-Flash on 8x B200: the official configuration (the engine's freeze
+# recipe), as the model x hardware
+# defaults. The user's --config overrides any key.
+max-queued-requests = 1024
+# Default context length (geometry.rs DEFAULT_MAX_MODEL_LEN): the 1M tier, the
+# longest the engine has passed. The engine picks its context tier (16K, 32K,
+# 128K, 1M) from this length, so a shorter tier is an explicit --max-model-len
+# (each 1M request holds about 4.3 GiB of KV).
+max-model-len = 1048576
+
+[scheduler]
+# DSpark draft block: 5 (official) or 0 (off; --disable-speculative-decoding
+# does the same).
+speculative_nextn = 5
+# YOCO: prompt rows that run the consumer layers (even, 140..=1024).
+yoco_keep = 140
+# Packed prefill budget per step, tokens (multiple of 1024, at most 65536).
+prefill_budget_tokens = 65536
+# Device allocation pool per rank, MiB. 0 picks per launch from max-model-len
+# the prefix cache and vision (tunables::alloc_pool: --max-model-len 32768 or
+# less with prefix_cache_mb = 0 and vision = false gets ALLOC_POOL_MB_SHORT =
+# 46080, every other launch, the default 1M tier included, 40960). Any other value is used as set. serve
+# --print-config shows the value in effect as derived.alloc_pool_mb.
+alloc_pool_mb = 0
+# Mixed-load scheduling, on by default. alloc_pool_geometric_min_mb: where the
+# pool's geometric size classes start, MiB (1..=64); variable-length prefill
+# buffers then reuse retained blocks instead of allocating per row count (64
+# restores the engine's own classes). short_prompt_max: prompts of up to this
+# many tokens run whole as one tail dispatch (0 turns it off). producer_after_tail:
+# one more producer dispatch after a tail dispatch when a rank still has
+# producer work, so a waiting prompt starts in this round (false turns it off).
+alloc_pool_geometric_min_mb = 1
+short_prompt_max = 2048
+producer_after_tail = true
+# Mixed-load refill, on by default. refill_slots: a rank with at least this many
+# free slots and a ready short prompt asks for a tail-only prefill round between
+# the prefill votes (0 turns it off). producer_slot_reserve: a tail dispatch
+# keeps free slots for the waiting prompts ahead of it that need producer rows,
+# so long prompts are not starved. prefill_gemm_dynamic_m: the packed prefill's
+# row-count GEMMs use the run-time-M kernel, so new row counts compile nothing.
+refill_slots = 8
+producer_slot_reserve = true
+prefill_gemm_dynamic_m = true
+# On a tier above 16K (the KV arena), the packed prefill maps a prompt's KV pages
+# on its first chunk instead of chunk by chunk: a rank's first long request
+# makes a few driver access calls instead of one per chunk (false turns it off).
+kv_arena_map_prompt = true
+# Above the 32K tier the engine runs two geometries: work within 32768 tokens
+# keeps the 32K tier's, and a longer request takes the long one (its rank runs
+# each decode step with it, without CUDA graphs). long_kv_requests: full-length
+# requests of the served tier the KV cache holds per GPU beside the short slots
+# (at least 1; shorter long requests share that room). long_prefill_interval:
+# under load, decode steps per 2048 rows of a long prompt's prefill (0: no
+# wait; 1 is 1 step per 2048-row chunk on the 1M tier, 8 per 16384-row chunk on
+# 128K). Both as DeepSeek-V4-Pro's keys of the same names.
+long_kv_requests = 1
+long_prefill_interval = 1
+# Bucketed verify and draft graphs, and the captured draft step.
+verify_buckets = true
+draft_buckets = true
+draft_graph = true
+# Numerics. false (default, DeepInfer's default and the official
+# configuration): the split-K reduction order follows the batch, so chunking,
+# prefix-cache hits and batch neighbours change results statistically, not
+# bit for bit. true: bit-identical results for the same requests in the same
+# batch layout, about 4% lower throughput (not batch-invariant: a request can
+# still continue differently beside other requests than alone).
+deterministic = false
+# Engram tables in host memory (the default on every tier): read over PCIe with
+# the same kernel, token for token the same results as in GPU memory, at most
+# about 1% lower throughput, and 24.6 GB per GPU left for the KV pages, the
+# allocation pool and the prefix cache; serve takes longer to start (the tables
+# are loaded into host memory). true keeps them in GPU memory on the 16K and
+# 32K tiers, that is with --max-model-len 32768 or less (peak about 157 GB of
+# 183 GB per GPU instead of 130 GB); the default 1M tier keeps them in host
+# memory.
+engram_gpu_storage = false
+# Prefix cache per GPU, MiB (0 turns it off): pages of 128 tokens (548,352 B)
+# and snapshot slots of the producer layers' SWA rings (1,415,040 B), one slot
+# per 16 pages, reserved at start-up; 1024 holds about 210K tokens of prefixes
+# per GPU. A hit covers whole pages up to the last page boundary before the
+# prompt's final 144 tokens. Off by default for now: with it on, the official
+# benchmark is not yet within 2% of the throughput without it.
+prefix_cache_mb = 0
+# Where serve's own JIT compiles land (a kernel shape the pre-compiled list
+# misses compiles once, about 40 s, while all 8 GPUs wait). true (default):
+# <--cache-dir>/dsv41f/serve-jit, kept across restarts and loaded at start-up
+# before the server is ready; it only grows with the shapes met (about 100 MB at
+# most). Falls back to the session directory, with a warning, when that is not
+# writable. false: the launch's temporary session directory, removed at
+# shutdown, so the shape compiles again after every restart.
+persistent_jit = true
+# Image input, on by default. true: every worker puts the MoE gates' image
+# biases on the device (a few KB) and loads the vision tower on its first image
+# (about 0.35 GiB more on that GPU), and chat requests may carry images;
+# requests with images use the prefix cache for their text before the first
+# image; every tier gets the 40960 MiB pool. false: text only, image parts are
+# refused (400), and --max-model-len 32768 or less with the prefix cache off
+# gets the 46080 MiB pool.
+vision = true

@@ -1,0 +1,17 @@
+[package]
+name = "inferground-kvio-cuda"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+description = "Device<->host KV cache transfer kernels (SGLang HiCache TMA and register kernels) behind a C ABI and a thin Rust API. Model-agnostic; raw device pointers on a caller stream."
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"
+
+# Own workspace: build.rs drives nvcc (IG_NO_CUDA=1 for a declarations-only
+# build), so this crate stays out of the root workspace's members, like the
+# model sub-workspaces.
+[workspace]

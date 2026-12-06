@@ -1,0 +1,15 @@
+{
+  global:
+    dg_init;
+    dg_last_error;
+    dg_mk_alignment;
+    dg_gemm_1d1d;
+    dg_gemm_contiguous_1d1d;
+    dg_selftest;
+    dg_jit_info_json;
+    dg_set_mk_alignment;
+    dg_expert_moe_block_m;
+    dg_expert_moe_planner_error;
+  local:
+    *;
+};

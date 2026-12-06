@@ -1,0 +1,57 @@
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER < 1940
+#define _tl_orig_alignas alignas
+#define alignas(N) _tl_orig_alignas((N) <= 64 ? (N) : 64)
+#include <cuda.h>
+#undef alignas
+#define alignas _tl_orig_alignas
+#endif
+#include <tl_templates/cuda/reduce.h>
+#include <tl_templates/cuda/scan.h>
+#include <tl_templates/cuda/ldsm.h>
+#include <tl_templates/cuda/threadblock_swizzle.h>
+#include <tl_templates/cuda/debug.h>
+#ifdef ENABLE_BF16
+#include <tl_templates/cuda/cuda_bf16_fallbacks.cuh>
+#endif
+
+extern "C" __global__ void _replace_input_embeds_kernel(const bfloat16_t* image_pad_embeds, const int* image_pad_token_ids, const int* image_token_offset, const bfloat16_t* images_embeds, bfloat16_t* input_embeds, const int* input_ids, int image_token_id, int img_tokens, int num_pad_tokens, int num_tokens);
+extern "C" __global__ void __launch_bounds__(128, 1) _replace_input_embeds_kernel(const bfloat16_t* image_pad_embeds, const int* image_pad_token_ids, const int* image_token_offset, const bfloat16_t* images_embeds, bfloat16_t* input_embeds, const int* input_ids, int image_token_id, int img_tokens, int num_pad_tokens, int num_tokens) {
+  int input_id = 0;
+  bfloat16_t embed_buf[40];
+  cudaGridDependencySynchronize();
+  input_id = input_ids[((int64_t)((int)blockIdx.x))];
+  if (input_id == image_token_id) {
+    #pragma unroll
+    for (int i = 0; i < 5; ++i) {
+      bfloat16_t broadcast_var = bfloat16_t(0x0p+0f/*0.000000e+00*/);
+      uint4 condval;
+      if (((1 <= image_token_offset[((int64_t)((int)blockIdx.x))]) && (image_token_offset[((int64_t)((int)blockIdx.x))] <= img_tokens))) {
+        condval = *(uint4*)(images_embeds + ((((((int64_t)image_token_offset[((int64_t)((int)blockIdx.x))]) * (int64_t)5120) + (((int64_t)i) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8)) - (int64_t)5120));
+      } else {
+        condval = make_uint4(__pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var), __pack_nv_bfloat162(broadcast_var, broadcast_var));
+      }
+      *(uint4*)(embed_buf + (i * 8)) = condval;
+    }
+  }
+  if (input_id == image_token_id) {
+    #pragma unroll
+    for (int i_1 = 0; i_1 < 5; ++i_1) {
+      *(uint4*)(input_embeds + (((((int64_t)((int)blockIdx.x)) * (int64_t)5120) + (((int64_t)i_1) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8))) = *(uint4*)(embed_buf + (i_1 * 8));
+    }
+  }
+  for (int i_2 = 0; i_2 < num_pad_tokens; ++i_2) {
+    if (input_id == image_pad_token_ids[((int64_t)i_2)]) {
+      #pragma unroll
+      for (int i_3 = 0; i_3 < 5; ++i_3) {
+        *(uint4*)(embed_buf + (i_3 * 8)) = *(uint4*)(image_pad_embeds + (((((int64_t)i_2) * (int64_t)5120) + (((int64_t)i_3) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8)));
+      }
+    }
+    if (input_id == image_pad_token_ids[((int64_t)i_2)]) {
+      #pragma unroll
+      for (int i_4 = 0; i_4 < 5; ++i_4) {
+        *(uint4*)(input_embeds + (((((int64_t)((int)blockIdx.x)) * (int64_t)5120) + (((int64_t)i_4) * (int64_t)1024)) + (((int64_t)((int)threadIdx.x)) * (int64_t)8))) = *(uint4*)(embed_buf + (i_4 * 8));
+      }
+    }
+  }
+}
+

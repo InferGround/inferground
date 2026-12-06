@@ -1,0 +1,41 @@
+[package]
+name = "inferground-server"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.87"
+description = "InferGround serving frontend: OpenAI and Anthropic compatible HTTP with per-token SSE over a compile-time selected ModelBackend."
+categories = ["web-programming::http-server"]
+keywords = ["llm", "inference", "server", "sse", "openai"]
+repository.workspace = true
+
+[dependencies]
+# Serving seam (ModelBackend, events, prepare); light, shared with model serve crates.
+inferground-backend = { path = "../inferground-backend", version = "0.1.0" }
+# Cache-aware DP routing, ported from SGLang by inferground-cache.
+inferground-cache = { path = "../inferground-cache", version = "0.1.0" }
+# Format layer (oss-format): HF tokenizer, chat formats, SGLang parsers, and
+# the llguidance grammar handles for structured output.
+inferground-hf-tokenizer = { path = "../inferground-hf-tokenizer", version = "0.1.0" }
+inferground-grammar = { path = "../inferground-grammar", version = "0.1.0" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# tokio + axum like the SGLang model gateway; request schemas from the
+# gateway's openai-protocol crate (Apache-2.0), pinned to the version SGLang
+# v0.5.22 uses.
+tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+axum = { version = "0.8.6", default-features = false, features = ["http1", "http2", "json", "tokio", "query"] }
+futures-util = "0.3"
+# Listening socket with an explicit backlog (std uses 128).
+socket2 = "0.6"
+# Image input: decode, layout and Pillow-compatible resize (V4.1F vision).
+inferground-image = { path = "../inferground-image", version = "0.1.0" }
+base64 = "0.22"
+sha2 = "0.10"
+openai-protocol = "=1.0.0"
+validator = "0.20"
+
+[dev-dependencies]
+# Router-level tests (ServiceExt::oneshot); already in the tree through axum.
+tower = { version = "0.5", default-features = false, features = ["util"] }

@@ -1,0 +1,1075 @@
+//! Prefill admission for the pinned no-prefix-sharing Pro DP8 recipe.
+
+use super::{
+    needs_prefill, Phase, ProScheduler, RankLocalStepPlan, RequestId, Result, ScheduleError, StepId,
+    DP_OWNERS, MAX_PLANNER_SLOTS_PER_OWNER,
+};
+use std::{collections::VecDeque, sync::Arc};
+
+const MAX_DELAY_PASSES: usize = 30;
+const RECENT_ATTEMPTS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionReason {
+    NoPrefill,
+    Ready,
+    FirstSlotPressure,
+    MixedRanks,
+    SlotPressure,
+    WaitLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdmissionDecision {
+    pub allow_new_prefill: [bool; DP_OWNERS],
+    pub reason: AdmissionReason,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RankObservation {
+    running: usize,
+    waiting: usize,
+    continued: bool,
+    can_admit: bool,
+    /// Waiting prompts this pass could start on the rank: the free slots and
+    /// the prefill row budget (`prefill_admission_limit`).
+    admissible: usize,
+    /// `IG_PRO_DELAYER_LEGACY_ESTIMATE=1`: the estimate below as SGLang makes it.
+    legacy_estimate: bool,
+}
+
+impl RankObservation {
+    fn prefillable(self) -> bool {
+        self.continued || self.can_admit
+    }
+
+    /// The batch size a rejected attempt records in `recent`. SGLang
+    /// negotiates before its batch is built, so it bounds the size by the
+    /// queue and the free slots. This planner knows the batch the pass would
+    /// admit: with 8192-token prompts that is one prompt a rank, however long
+    /// the queue. The queue bound fills the window with the queue length
+    /// whenever prompts wait through delayed passes (a wave's requests
+    /// arriving while some ranks still decode the previous one). Ready then
+    /// needs all but `recent` slots free, and each rejection
+    /// records the queue again, so the next wave is admitted only on WaitLimit.
+    fn attempted(self) -> usize {
+        if !self.prefillable() {
+            0
+        } else if self.legacy_estimate {
+            self.waiting
+                .max(1)
+                .min((MAX_PLANNER_SLOTS_PER_OWNER - self.running).max(1))
+        } else {
+            self.admissible.max(1)
+        }
+    }
+}
+
+struct Pending {
+    step: StepId,
+    attempted: [usize; DP_OWNERS],
+}
+
+/// One coordinator owns the fixed DP8 admission decision. Queue-ratio and KV
+/// watermark overrides are absent from the pinned formal reference recipe.
+#[derive(Default)]
+pub struct ProPrefillDelayer {
+    recent: [VecDeque<usize>; DP_OWNERS],
+    delayed: usize,
+    bypassed_first_slot_pressure: bool,
+    pending: Option<Pending>,
+    /// The decision of a pass stopped for prefix-cache matches
+    /// ([`Self::prepare_step_or_match`]), until [`Self::resume_after_match`].
+    held_for_match: Option<AdmissionDecision>,
+}
+
+/// What [`ProPrefillDelayer::prepare_step_or_match`] did with a pass.
+#[derive(Debug)]
+pub enum PassOutcome {
+    /// Planned as [`ProPrefillDelayer::prepare_step`] plans it.
+    Planned(AdmissionDecision, Option<Arc<RankLocalStepPlan>>),
+    /// The pass would admit these requests (owner, id), still waiting for their prefix-cache
+    /// match ([`ProScheduler::pending_admissions`]). Nothing is planned yet: the serving layer
+    /// matches them, sets their cached prefixes and calls
+    /// [`ProPrefillDelayer::resume_after_match`], which plans the pass with this decision.
+    MatchFirst(Vec<(usize, RequestId)>),
+}
+
+/// `IG_PRO_DELAYER_LEGACY_ESTIMATE=1` (A/B and fallback): rejected attempts
+/// record SGLang's queue-bounded estimate (see [`RankObservation::attempted`]).
+fn legacy_estimate() -> bool {
+    #[cfg(test)]
+    if let Some(legacy) = tests::LEGACY_ESTIMATE.with(|cell| cell.get()) {
+        return legacy;
+    }
+    static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEGACY.get_or_init(|| crate::pro_host::settings::on("IG_PRO_DELAYER_LEGACY_ESTIMATE"))
+}
+
+impl ProPrefillDelayer {
+    /// Take the planner's local snapshots before queue admission. The caller
+    /// supplies per-rank readiness for new requests from its KV/memory budget.
+    /// Continued chunks remain eligible independently of this gate.
+    pub fn begin_pass(
+        &mut self,
+        scheduler: &ProScheduler,
+        new_prefill_has_resources: [bool; DP_OWNERS],
+    ) -> Result<AdmissionDecision> {
+        if scheduler.config.slots_per_owner != MAX_PLANNER_SLOTS_PER_OWNER {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        let step = scheduler.next_step_id()?;
+        let ranks = Self::observe(scheduler, new_prefill_has_resources);
+        self.negotiate(step, ranks)
+    }
+
+    fn observe(
+        scheduler: &ProScheduler,
+        new_prefill_has_resources: [bool; DP_OWNERS],
+    ) -> [RankObservation; DP_OWNERS] {
+        std::array::from_fn(|owner| {
+            let rank = &scheduler.ranks[owner];
+            let mut resident = rank.slots.iter().filter_map(|slot| slot.request.as_ref());
+            RankObservation {
+                running: resident
+                    .clone()
+                    .filter(|request| !needs_prefill(request))
+                    .count(),
+                waiting: rank.waiting.len(),
+                continued: resident.any(needs_prefill),
+                can_admit: new_prefill_has_resources[owner]
+                    && scheduler.prefill_admission_limit(owner) > 0,
+                admissible: scheduler.prefill_admission_limit(owner),
+                legacy_estimate: legacy_estimate(),
+            }
+        })
+    }
+
+    /// `negotiate`'s `Ready` branch, decided without its bookkeeping.
+    fn ready(&self, ranks: &[RankObservation; DP_OWNERS]) -> bool {
+        let running = ranks.iter().map(|rank| rank.running).max().unwrap_or(0);
+        let recent = self.recent.iter().flatten().copied().max().unwrap_or(0);
+        self.pending.is_none()
+            && ranks.iter().all(|rank| rank.prefillable())
+            && MAX_PLANNER_SLOTS_PER_OWNER - running >= recent
+    }
+
+    /// R2 E-19: plan the pass after the dispatched full-prefill `producer`
+    /// now, as `prepare_step` would plan it once `producer` completes, when
+    /// that pass admits a whole new prompt on every rank (`Ready`). The plan
+    /// is the scheduler's dispatched future of `producer`; `None` changes
+    /// nothing. The fixed native arena offers prefill resources on every rank.
+    pub fn prefill_future(
+        &mut self,
+        scheduler: &mut ProScheduler,
+        producer: StepId,
+    ) -> Result<Option<Arc<RankLocalStepPlan>>> {
+        let resources = [true; DP_OWNERS];
+        scheduler.plan_prefill_future(producer, |scheduler| {
+            if !self.ready(&Self::observe(scheduler, resources)) {
+                return Ok(None);
+            }
+            // Prefix cache: a pass that admits requests still waiting for their match is
+            // left to an ordinary pass, which matches them first.
+            if !scheduler.pending_admissions(resources).is_empty() {
+                return Ok(None);
+            }
+            let (decision, plan) = self.prepare_step(scheduler, resources)?;
+            if decision.reason != AdmissionReason::Ready {
+                return Err(ScheduleError::WrongStep);
+            }
+            Ok(plan)
+        })
+    }
+
+    fn negotiate(
+        &mut self,
+        step: StepId,
+        ranks: [RankObservation; DP_OWNERS],
+    ) -> Result<AdmissionDecision> {
+        if self.pending.is_some() {
+            return Err(ScheduleError::InFlight);
+        }
+        let candidates = ranks.iter().filter(|rank| rank.prefillable()).count();
+        let running = ranks.iter().map(|rank| rank.running).max().unwrap_or(0);
+        let free_slots = MAX_PLANNER_SLOTS_PER_OWNER - running;
+        let recent = self.recent.iter().flatten().copied().max().unwrap_or(0);
+        let reason = if candidates == 0 {
+            AdmissionReason::NoPrefill
+        } else if candidates < DP_OWNERS {
+            self.delay(AdmissionReason::MixedRanks)
+        } else if free_slots >= recent {
+            AdmissionReason::Ready
+        } else if !self.bypassed_first_slot_pressure {
+            self.bypassed_first_slot_pressure = true;
+            AdmissionReason::FirstSlotPressure
+        } else {
+            self.delay(AdmissionReason::SlotPressure)
+        };
+        let allow = !matches!(
+            reason,
+            AdmissionReason::MixedRanks | AdmissionReason::SlotPressure
+        );
+        if allow {
+            self.delayed = 0;
+        }
+        self.pending = Some(Pending {
+            step,
+            attempted: ranks.map(RankObservation::attempted),
+        });
+        Ok(AdmissionDecision {
+            allow_new_prefill: ranks.map(|rank| allow && rank.can_admit),
+            reason,
+        })
+    }
+
+    fn delay(&mut self, reason: AdmissionReason) -> AdmissionReason {
+        if self.delayed < MAX_DELAY_PASSES - 1 {
+            self.delayed += 1;
+            reason
+        } else {
+            AdmissionReason::WaitLimit
+        }
+    }
+
+    /// Observe the actual nonempty prefill batch when one was planned.
+    /// Rejected attempts contribute the same bounded estimate as SGLang.
+    /// Idle and decode-only passes without a prefill attempt leave history intact.
+    pub fn finish_pass(&mut self, plan: Option<&RankLocalStepPlan>) -> Result<()> {
+        let pending = self.pending.as_ref().ok_or(ScheduleError::WrongStep)?;
+        if plan.is_some_and(|plan| plan.id != pending.step) {
+            return Err(ScheduleError::WrongStep);
+        }
+        let pending = self.pending.take().expect("pass was checked");
+        for (owner, attempted) in pending.attempted.into_iter().enumerate() {
+            let actual = plan
+                .filter(|plan| plan.rank_modes[owner] == Some(Phase::Prefill))
+                .map_or(0, |plan| plan.ranks[owner].sequences.len());
+            let observed = if actual > 0 { actual } else { attempted };
+            if observed > 0 {
+                self.record(owner, observed);
+            }
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, owner: usize, count: usize) {
+        let recent = &mut self.recent[owner];
+        if recent.len() == RECENT_ATTEMPTS {
+            recent.pop_front();
+        }
+        recent.push_back(count);
+    }
+
+    /// The reason `negotiate` would give for `ranks`, without its bookkeeping
+    /// (`None`: no candidate).
+    fn would_delay(&self, ranks: &[RankObservation; DP_OWNERS]) -> Option<bool> {
+        let candidates = ranks.iter().filter(|rank| rank.prefillable()).count();
+        let running = ranks.iter().map(|rank| rank.running).max().unwrap_or(0);
+        let recent = self.recent.iter().flatten().copied().max().unwrap_or(0);
+        if candidates == 0 {
+            None
+        } else if candidates < DP_OWNERS {
+            Some(true)
+        } else if MAX_PLANNER_SLOTS_PER_OWNER - running >= recent {
+            Some(false)
+        } else {
+            Some(self.bypassed_first_slot_pressure)
+        }
+    }
+
+    /// Whether the next ordinary pass would hold new
+    /// prefill back (MixedRanks or SlotPressure) with room for one more delayed pass
+    /// before WaitLimit releases it. A verify continuation in that pass's place then
+    /// delays no prefill the policy would admit: the continuation pass counts as one of
+    /// the delayed passes ([`Self::prepare_held_step`]), so the bound of
+    /// MAX_DELAY_PASSES holds as before.
+    pub fn holds_next_admission(&self, scheduler: &ProScheduler) -> bool {
+        self.pending.is_none()
+            && self.would_delay(&Self::observe(scheduler, [true; DP_OWNERS])) == Some(true)
+            && self.delayed + 2 < MAX_DELAY_PASSES
+    }
+
+    /// The pass of a verify continuation granted under
+    /// [`Self::holds_next_admission`]. It admits no new prefill (the workers already run
+    /// the step). A pass that would delay counts as delayed, as `negotiate` counts it; one
+    /// that would admit (the state changed since the grant) leaves the count, the
+    /// first-slot-pressure bypass and the release to the next ordinary pass; one without
+    /// candidates resets the count as `negotiate` does.
+    pub fn prepare_held_step(
+        &mut self,
+        scheduler: &mut ProScheduler,
+    ) -> Result<(AdmissionDecision, Option<Arc<RankLocalStepPlan>>)> {
+        if scheduler.config.slots_per_owner != MAX_PLANNER_SLOTS_PER_OWNER {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        if self.pending.is_some() {
+            return Err(ScheduleError::InFlight);
+        }
+        let step = scheduler.next_step_id()?;
+        let ranks = Self::observe(scheduler, [true; DP_OWNERS]);
+        let reason = match self.would_delay(&ranks) {
+            None => {
+                self.delayed = 0;
+                AdmissionReason::NoPrefill
+            }
+            Some(true) => self.delay(AdmissionReason::MixedRanks),
+            Some(false) => AdmissionReason::Ready,
+        };
+        self.pending = Some(Pending { step, attempted: ranks.map(RankObservation::attempted) });
+        let decision = AdmissionDecision { allow_new_prefill: [false; DP_OWNERS], reason };
+        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
+        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        Ok((decision, plan?))
+    }
+
+    /// Prefix cache: [`Self::prepare_step`], except that a pass whose admissions include
+    /// requests still waiting for their prefix-cache match stops before planning and returns
+    /// them ([`PassOutcome::MatchFirst`]); the pass's decision and bookkeeping wait for
+    /// [`Self::resume_after_match`]. The serving layer matches only at such a pass, where the
+    /// running graph episode ends for the prefill anyway, instead of on arrival.
+    pub fn prepare_step_or_match(
+        &mut self,
+        scheduler: &mut ProScheduler,
+        new_prefill_has_resources: [bool; DP_OWNERS],
+    ) -> Result<PassOutcome> {
+        if self.held_for_match.is_some() {
+            return Err(ScheduleError::InFlight);
+        }
+        let decision = self.begin_pass(scheduler, new_prefill_has_resources)?;
+        let pending = scheduler.pending_admissions(decision.allow_new_prefill);
+        if !pending.is_empty() {
+            self.held_for_match = Some(decision);
+            return Ok(PassOutcome::MatchFirst(pending));
+        }
+        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
+        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        Ok(PassOutcome::Planned(decision, plan?))
+    }
+
+    /// Plan the pass [`Self::prepare_step_or_match`] stopped, with its decision, once every
+    /// request it returned has its match ([`ProScheduler::set_cached_prefix`]).
+    pub fn resume_after_match(
+        &mut self,
+        scheduler: &mut ProScheduler,
+    ) -> Result<(AdmissionDecision, Option<Arc<RankLocalStepPlan>>)> {
+        let decision = self.held_for_match.ok_or(ScheduleError::WrongStep)?;
+        if !scheduler.pending_admissions(decision.allow_new_prefill).is_empty() {
+            return Err(ScheduleError::WrongStep);
+        }
+        self.held_for_match = None;
+        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
+        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        Ok((decision, plan?))
+    }
+
+    /// Run one policy pass through the unchanged rank-local planner.
+    pub fn prepare_step(
+        &mut self,
+        scheduler: &mut ProScheduler,
+        new_prefill_has_resources: [bool; DP_OWNERS],
+    ) -> Result<(AdmissionDecision, Option<Arc<RankLocalStepPlan>>)> {
+        let decision = self.begin_pass(scheduler, new_prefill_has_resources)?;
+        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
+        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        Ok((decision, plan?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    thread_local! {
+        /// Overrides `IG_PRO_DELAYER_LEGACY_ESTIMATE` on this test thread.
+        pub(super) static LEGACY_ESTIMATE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+    use crate::pro_schedule::{Config, Finish, RankCompletion, RankLocalMode, SequenceCompletion};
+
+    fn observe(
+        policy: &mut ProPrefillDelayer,
+        ranks: [RankObservation; DP_OWNERS],
+    ) -> AdmissionDecision {
+        let decision = policy
+            .negotiate(
+                StepId {
+                    epoch: 1,
+                    ordinal: 1,
+                },
+                ranks,
+            )
+            .unwrap();
+        policy.finish_pass(None).unwrap();
+        decision
+    }
+
+    /// Continuation passes in place of delayed ones keep the policy's bound:
+    /// a prompt waiting on one rank alone (MixedRanks) is still admitted on the
+    /// thirtieth pass, counting the continuation passes; the delayer offers a held pass
+    /// only with room for one more delay after it.
+    #[test]
+    fn held_continuation_passes_count_as_delays_and_keep_the_release_bound() {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.submit(0, vec![5; 40], 8).unwrap();
+        let mut policy = ProPrefillDelayer::default();
+        let mut passes = 0;
+        while policy.holds_next_admission(&scheduler) {
+            let (decision, plan) = policy.prepare_held_step(&mut scheduler).unwrap();
+            assert_eq!(decision.allow_new_prefill, [false; DP_OWNERS]);
+            assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+            assert!(plan.is_none());
+            passes += 1;
+        }
+        assert_eq!(passes, MAX_DELAY_PASSES - 2);
+        let admitted = loop {
+            let (decision, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            passes += 1;
+            if let Some(plan) = plan {
+                assert_eq!(decision.reason, AdmissionReason::WaitLimit);
+                break plan;
+            }
+            assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+        };
+        assert_eq!(passes, MAX_DELAY_PASSES);
+        assert_eq!(admitted.rank_modes[0], Some(Phase::Prefill));
+    }
+
+    #[test]
+    fn a_held_pass_that_would_admit_leaves_the_count_and_the_bypass_alone() {
+        // Every rank waits with the slots free: an ordinary pass would admit (Ready).
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        for owner in 0..DP_OWNERS {
+            scheduler.submit(owner, vec![5; 40], 8).unwrap();
+        }
+        let mut policy = ProPrefillDelayer::default();
+        policy.delayed = 3;
+        assert!(!policy.holds_next_admission(&scheduler));
+        let (decision, plan) = policy.prepare_held_step(&mut scheduler).unwrap();
+        assert_eq!((decision.reason, decision.allow_new_prefill), (AdmissionReason::Ready, [false; DP_OWNERS]));
+        assert!(plan.is_none());
+        assert_eq!((policy.delayed, policy.bypassed_first_slot_pressure), (3, false));
+        let (decision, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+        assert_eq!(decision.reason, AdmissionReason::Ready);
+        assert!(plan.is_some_and(|plan| plan.rank_modes == [Some(Phase::Prefill); DP_OWNERS]));
+    }
+
+    #[test]
+    fn mixed_wait_releases_on_thirtieth_pass_and_resets_without_candidates() {
+        let mut policy = ProPrefillDelayer::default();
+        let mut ranks = [RankObservation::default(); DP_OWNERS];
+        ranks[0] = RankObservation {
+            running: 31,
+            waiting: 4,
+            can_admit: true,
+            continued: false,
+            admissible: 1,
+            ..RankObservation::default()
+        };
+        for _ in 0..29 {
+            let decision = observe(&mut policy, ranks);
+            assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+            assert_eq!(decision.allow_new_prefill, [false; DP_OWNERS]);
+        }
+        let released = observe(&mut policy, ranks);
+        assert_eq!(released.reason, AdmissionReason::WaitLimit);
+        assert_eq!(
+            released.allow_new_prefill,
+            [true, false, false, false, false, false, false, false]
+        );
+        assert_eq!(
+            observe(&mut policy, ranks).reason,
+            AdmissionReason::MixedRanks
+        );
+        assert_eq!(
+            observe(&mut policy, [RankObservation::default(); DP_OWNERS]).reason,
+            AdmissionReason::NoPrefill
+        );
+        assert_eq!(policy.delayed, 0);
+        assert!(policy.recent[0].iter().all(|&count| count == 1));
+    }
+
+    #[test]
+    fn all_ranks_use_recent_global_max_and_first_pressure_bypass_once() {
+        let mut policy = ProPrefillDelayer::default();
+        policy.record(6, 7);
+        for _ in 0..32 {
+            observe(&mut policy, [RankObservation::default(); DP_OWNERS]);
+        }
+        assert_eq!(policy.recent[6].len(), 1);
+        let all = [RankObservation {
+            running: 31,
+            waiting: 1,
+            can_admit: true,
+            continued: false,
+            admissible: 1,
+            ..RankObservation::default()
+        }; DP_OWNERS];
+        assert_eq!(
+            observe(&mut policy, all).reason,
+            AdmissionReason::FirstSlotPressure
+        );
+        for _ in 0..15 {
+            assert_eq!(
+                observe(&mut policy, all).reason,
+                AdmissionReason::SlotPressure
+            );
+        }
+        assert_eq!(observe(&mut policy, all).reason, AdmissionReason::Ready);
+    }
+
+    fn full_completions(plan: &RankLocalStepPlan) -> [RankCompletion; DP_OWNERS] {
+        std::array::from_fn(|owner| RankCompletion {
+            step: plan.id,
+            owner,
+            sequences: plan.ranks[owner].sequences.iter()
+                .map(|span| SequenceCompletion { logprobs: Vec::new(), accepted: Vec::new(), draft: None,
+                    request: span.request, slot: span.slot, positions: span.positions.clone(),
+                    sampled_token: span.sample.then_some(11 + owner as i32) })
+                .collect(),
+        })
+    }
+
+    fn full_planner(per_rank: usize, max_output: usize) -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        for request in 0..per_rank {
+            for owner in 0..DP_OWNERS {
+                scheduler.submit(owner, vec![(request * DP_OWNERS + owner) as i32; 8192], max_output).unwrap();
+            }
+        }
+        scheduler
+    }
+
+    /// Prefix cache: a pass that admits requests still waiting for their match stops before
+    /// planning; once they have it, the pass plans exactly what the same pass without the
+    /// deferral plans, and the delayer's history stays the same.
+    #[test]
+    fn a_pass_stopped_for_matches_plans_as_the_pass_without_them() {
+        let mut plain = full_planner(2, 4);
+        let mut plain_policy = ProPrefillDelayer::default();
+        let mut deferred = full_planner(0, 4);
+        for request in 0..2 {
+            for owner in 0..DP_OWNERS {
+                let id = deferred.submit(owner, vec![(request * DP_OWNERS + owner) as i32; 8192], 4).unwrap();
+                deferred.defer_to_match(owner, id).unwrap();
+            }
+        }
+        let mut policy = ProPrefillDelayer::default();
+        let mut stops = 0;
+        for _ in 0..8 {
+            let (expected_decision, expected) = plain_policy.prepare_step(&mut plain, [true; DP_OWNERS]).unwrap();
+            let (decision, plan) = match policy.prepare_step_or_match(&mut deferred, [true; DP_OWNERS]).unwrap() {
+                PassOutcome::Planned(decision, plan) => (decision, plan),
+                PassOutcome::MatchFirst(pending) => {
+                    stops += 1;
+                    assert!(!pending.is_empty());
+                    assert!(matches!(policy.prepare_step_or_match(&mut deferred, [true; DP_OWNERS]),
+                                     Err(ScheduleError::InFlight)));
+                    assert!(matches!(policy.resume_after_match(&mut deferred), Err(ScheduleError::WrongStep)),
+                            "not before every match is in");
+                    for (owner, request) in pending {
+                        deferred.set_cached_prefix(owner, request, 0).unwrap();
+                    }
+                    policy.resume_after_match(&mut deferred).unwrap()
+                }
+            };
+            assert_eq!(decision, expected_decision);
+            match (expected, plan) {
+                (None, None) => break,
+                (Some(expected), Some(plan)) => {
+                    assert_eq!(plan, expected);
+                    plain.mark_dispatched(expected.id).unwrap();
+                    plain.complete_step(expected.id, &full_completions(&expected)).unwrap();
+                    deferred.mark_dispatched(plan.id).unwrap();
+                    deferred.complete_step(plan.id, &full_completions(&plan)).unwrap();
+                }
+                (expected, plan) => panic!("planned {plan:?}, expected {expected:?}"),
+            }
+        }
+        assert_eq!(stops, 2, "one stop per wave");
+        assert_eq!((&policy.recent, policy.delayed), (&plain_policy.recent, plain_policy.delayed));
+    }
+
+    /// Prefix cache: no prefill future admits requests still waiting for their match; the next
+    /// ordinary pass matches them first.
+    #[test]
+    fn no_prefill_future_admits_requests_waiting_for_their_match() {
+        for defer in [false, true] {
+            let mut scheduler = full_planner(1, 4);
+            let mut policy = ProPrefillDelayer::default();
+            let (_, first) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            let plan = first.unwrap();
+            scheduler.mark_dispatched(plan.id).unwrap();
+            for owner in 0..DP_OWNERS {
+                let id = scheduler.submit(owner, vec![50 + owner as i32; 8192], 4).unwrap();
+                if defer {
+                    scheduler.defer_to_match(owner, id).unwrap();
+                }
+            }
+            let future = policy.prefill_future(&mut scheduler, plan.id).unwrap();
+            assert_eq!(future.is_some(), !defer, "defer {defer}");
+        }
+    }
+
+    /// R2 E-19: chaining prefill futures yields the same plans and the same
+    /// delayer history as planning each pass after its predecessor completed.
+    #[test]
+    fn prefill_futures_match_the_plans_after_completion() {
+        let mut plain = full_planner(3, 4);
+        let mut plain_policy = ProPrefillDelayer::default();
+        let mut expected = Vec::new();
+        loop {
+            let (_, plan) = plain_policy.prepare_step(&mut plain, [true; DP_OWNERS]).unwrap();
+            let Some(plan) = plan else { break };
+            plain.mark_dispatched(plan.id).unwrap();
+            plain.complete_step(plan.id, &full_completions(&plan)).unwrap();
+            let decode = plan.mode == RankLocalMode::Decode;
+            expected.push(plan);
+            if decode {
+                break;
+            }
+        }
+
+        let mut chained = full_planner(3, 4);
+        let mut policy = ProPrefillDelayer::default();
+        let mut planned = Vec::new();
+        let mut futures = 0;
+        let (_, first) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+        let mut plan = first.unwrap();
+        chained.mark_dispatched(plan.id).unwrap();
+        loop {
+            let done = full_completions(&plan);
+            let future = policy.prefill_future(&mut chained, plan.id).unwrap();
+            let next = match future {
+                Some(future) => {
+                    // The future's admissions are already issued to the workers.
+                    assert_eq!(chained.cancel(future.ranks[0].sequences[0].request), Err(ScheduleError::InFlight));
+                    assert_eq!(chained.complete_step(plan.id, &done), Err(ScheduleError::WrongStep));
+                    let (events, next) = chained.complete_with_prefill_future(plan.id, &done).unwrap();
+                    assert_eq!(events.len(), DP_OWNERS);
+                    assert!(Arc::ptr_eq(&future, &next));
+                    futures += 1;
+                    Some(next)
+                }
+                None => {
+                    chained.complete_step(plan.id, &done).unwrap();
+                    let (_, next) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+                    if let Some(next) = &next {
+                        chained.mark_dispatched(next.id).unwrap();
+                    }
+                    next
+                }
+            };
+            let decode = plan.mode == RankLocalMode::Decode;
+            planned.push(plan);
+            match next {
+                Some(next) if !decode => plan = next,
+                _ => break,
+            }
+        }
+        assert_eq!(futures, 2);
+        assert_eq!(planned, expected);
+        assert_eq!(policy.recent, plain_policy.recent);
+        assert_eq!(policy.delayed, plain_policy.delayed);
+        assert_eq!(chained.resident_counts(), plain.resident_counts());
+    }
+
+    /// Full-prompt waves with chained prefill futures plan as they do
+    /// step by step, never mixed, with no mixed steps alone and with 1024 variable
+    /// rows and tail padding on top (a measured run died here: a future
+    /// pass saw the producer's requests at their prompt ends without a token).
+    #[test]
+    fn prefill_futures_hold_under_no_mixed_steps_and_1024_variable_rows() {
+        let configs: [fn(&mut ProScheduler); 2] = [
+            |s| s.enable_no_mixed_steps().unwrap(),
+            |s| {
+                s.enable_variable_full_prefill().unwrap();
+                s.enable_variable_tail_padding().unwrap();
+                s.enable_variable_prefill_rows(1024).unwrap();
+                s.enable_no_mixed_steps().unwrap();
+            },
+        ];
+        for configure in configs {
+            let build = || {
+                let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+                configure(&mut scheduler);
+                for request in 0..3 {
+                    for owner in 0..DP_OWNERS {
+                        scheduler.submit(owner, vec![(request * DP_OWNERS + owner) as i32; 8192], 4).unwrap();
+                    }
+                }
+                scheduler
+            };
+            let mut plain = build();
+            let mut plain_policy = ProPrefillDelayer::default();
+            let mut expected = Vec::new();
+            loop {
+                let (_, plan) = plain_policy.prepare_step(&mut plain, [true; DP_OWNERS]).unwrap();
+                let Some(plan) = plan else { break };
+                plain.mark_dispatched(plan.id).unwrap();
+                plain.complete_step(plan.id, &full_completions(&plan)).unwrap();
+                let decode = plan.mode == RankLocalMode::Decode;
+                expected.push(plan);
+                if decode {
+                    break;
+                }
+            }
+            let mut chained = build();
+            let mut policy = ProPrefillDelayer::default();
+            let mut planned = Vec::new();
+            let mut futures = 0;
+            let (_, first) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+            let mut plan = first.unwrap();
+            chained.mark_dispatched(plan.id).unwrap();
+            loop {
+                let done = full_completions(&plan);
+                let next = match policy.prefill_future(&mut chained, plan.id).unwrap() {
+                    Some(_) => {
+                        futures += 1;
+                        Some(chained.complete_with_prefill_future(plan.id, &done).unwrap().1)
+                    }
+                    None => {
+                        chained.complete_step(plan.id, &done).unwrap();
+                        let (_, next) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+                        if let Some(next) = &next {
+                            chained.mark_dispatched(next.id).unwrap();
+                        }
+                        next
+                    }
+                };
+                let decode = plan.mode == RankLocalMode::Decode;
+                planned.push(plan);
+                match next {
+                    Some(next) if !decode => plan = next,
+                    _ => break,
+                }
+            }
+            assert_eq!(futures, 2);
+            assert_eq!(planned, expected);
+            assert!(planned.iter().all(|plan| plan.mode != RankLocalMode::Mixed));
+        }
+    }
+
+    /// Variable prompts arriving while full-prompt requests decode:
+    /// prefill steps carry several prompts per owner (aggregates above 128 rows)
+    /// and whole 1024-row chunks, never mix with decode, and alternate with decode
+    /// steps while owners with decode work only would sit idle.
+    #[test]
+    fn variable_arrivals_under_no_mixed_steps_and_1024_rows_alternate_and_aggregate() {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.enable_variable_tail_padding().unwrap();
+        scheduler.enable_variable_prefill_rows(1024).unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        for owner in 0..DP_OWNERS {
+            scheduler.submit(owner, vec![owner as i32 + 1; 8192], 200).unwrap();
+        }
+        let mut policy = ProPrefillDelayer::default();
+        let mut step = |scheduler: &mut ProScheduler, policy: &mut ProPrefillDelayer| {
+            let (_, plan) = policy.prepare_step(scheduler, [true; DP_OWNERS]).unwrap();
+            let plan = plan.unwrap();
+            scheduler.mark_dispatched(plan.id).unwrap();
+            scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap();
+            plan
+        };
+        // The full wave, then decode.
+        assert_eq!(step(&mut scheduler, &mut policy).mode, RankLocalMode::Prefill);
+        assert_eq!(step(&mut scheduler, &mut policy).mode, RankLocalMode::Decode);
+        for index in 0..20 {
+            scheduler.submit(0, vec![100 + index; 34], 3).unwrap();
+        }
+        scheduler.submit(1, (0..2500).map(|t| 100 + t % 50).collect(), 3).unwrap();
+        let plans: Vec<_> = (0..60).map(|_| step(&mut scheduler, &mut policy)).collect();
+        assert!(plans.iter().all(|plan| plan.mode != RankLocalMode::Mixed));
+        let prefill: Vec<_> = plans.iter().filter(|plan| plan.mode == RankLocalMode::Prefill).collect();
+        assert!(prefill.iter().any(|plan| plan.ranks[0].tokens.len() > 128 && plan.ranks[0].sequences.len() > 2));
+        assert!(prefill.iter().any(|plan| plan.ranks[1].sequences.iter().any(|span| span.tokens.len() == 1024)));
+        // Owners 2..8 decode only, so no two prefill steps run back to back.
+        assert!(plans.windows(2).all(|pair| !(pair[0].mode == RankLocalMode::Prefill && pair[1].mode == RankLocalMode::Prefill)));
+        // Prefill steps idle the owners without prefill work.
+        assert!(prefill.iter().all(|plan| plan.rank_modes[2..].iter().all(Option::is_none)));
+    }
+
+    /// R2 E-19: no future without a queued prompt on every rank; a refusal
+    /// changes nothing.
+    #[test]
+    fn prefill_future_needs_a_queued_prompt_on_every_rank() {
+        let mut scheduler = full_planner(1, 4);
+        scheduler.submit(3, vec![5; 8192], 4).unwrap();
+        let mut policy = ProPrefillDelayer::default();
+        let (_, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+        let plan = plan.unwrap();
+        assert_eq!(policy.prefill_future(&mut scheduler, plan.id), Err(ScheduleError::NotDispatched));
+        scheduler.mark_dispatched(plan.id).unwrap();
+        assert_eq!(policy.prefill_future(&mut scheduler, plan.id).unwrap(), None);
+        assert_eq!(scheduler.waiting_counts()[3], 1);
+        scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap();
+        let (decision, next) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+        assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+        assert_eq!(next.unwrap().mode, RankLocalMode::Decode);
+    }
+
+    /// R2 E-19: a producer request finishing on its first token keeps its
+    /// slot until the future was planned, so the future admits elsewhere.
+    #[test]
+    fn prefill_future_survives_a_finish_in_its_producer() {
+        let mut scheduler = full_planner(2, 1);
+        let mut policy = ProPrefillDelayer::default();
+        let (_, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+        let plan = plan.unwrap();
+        scheduler.mark_dispatched(plan.id).unwrap();
+        let future = policy.prefill_future(&mut scheduler, plan.id).unwrap().unwrap();
+        assert!(future.ranks.iter().all(|batch| batch.sequences[0].slot.index == 1));
+        let (events, next) = scheduler.complete_with_prefill_future(plan.id, &full_completions(&plan)).unwrap();
+        assert!(events.iter().all(|event| event.finish == Some(Finish::Length) && event.slot.unwrap().index == 0));
+        assert_eq!(next.id, future.id);
+        assert_eq!(scheduler.resident_counts(), [1; DP_OWNERS]);
+        scheduler.complete_step(next.id, &full_completions(&next)).unwrap();
+        assert_eq!(scheduler.resident_counts(), [0; DP_OWNERS]);
+    }
+
+    #[test]
+    fn real_planner_continues_a_chunk_and_decode_during_mixed_delay() {
+        let mut scheduler = ProScheduler::new(
+            Config {
+                slots_per_owner: MAX_PLANNER_SLOTS_PER_OWNER,
+                max_waiting_per_owner: 32,
+                max_context: 32,
+                prefill_tokens_per_owner: 4,
+            },
+            1,
+        )
+        .unwrap();
+        let chunk = scheduler.submit(0, vec![7; 8], 3).unwrap();
+        let decode = scheduler.submit(1, vec![6; 4], 3).unwrap();
+        let first = scheduler
+            .prepare_rank_local_step([true; DP_OWNERS])
+            .unwrap()
+            .unwrap();
+        let acks = std::array::from_fn(|owner| RankCompletion {
+            step: first.id,
+            owner,
+            sequences: first.ranks[owner]
+                .sequences
+                .iter()
+                .map(|span| SequenceCompletion { logprobs: Vec::new(), accepted: Vec::new(), draft: None,
+                    request: span.request,
+                    slot: span.slot,
+                    positions: span.positions.clone(),
+                    sampled_token: span.sample.then_some(11),
+                })
+                .collect(),
+        });
+        scheduler.mark_dispatched(first.id).unwrap();
+        scheduler.complete_step(first.id, &acks).unwrap();
+        scheduler.submit(1, vec![8; 4], 2).unwrap();
+        let mut policy = ProPrefillDelayer::default();
+        let (decision, planned) = policy
+            .prepare_step(&mut scheduler, [true; DP_OWNERS])
+            .unwrap();
+        assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+        assert_eq!(decision.allow_new_prefill, [false; DP_OWNERS]);
+        let planned = planned.unwrap();
+        assert_eq!(planned.mode, RankLocalMode::Mixed);
+        assert_eq!(planned.ranks[0].sequences[0].request, chunk);
+        assert_eq!(planned.ranks[0].sequences[0].positions, 4..8);
+        assert_eq!(planned.ranks[1].sequences[0].request, decode);
+        assert_eq!(planned.ranks[1].tokens, [11]);
+        assert_eq!(scheduler.waiting_counts()[1], 1);
+        assert_eq!(policy.recent[0].iter().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(policy.recent[1].iter().copied().collect::<Vec<_>>(), [1]);
+    }
+
+    /// When the closed-loop client's next requests reach the planner.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Arrivals {
+        /// After every rank finished the wave (a measured trace).
+        Drained,
+        /// Held while the wave runs and delivered together by the first pass
+        /// of its tail (ranks 0 and 1 still decoding, the rest idle), then by
+        /// each pass (a measured trace:
+        /// one pass submits 245 requests during the tail).
+        TailBatch,
+    }
+
+    struct Replay {
+        /// Plan modes, one letter per rank (`p` prefill, `d` decode, `-` idle).
+        modes: Vec<String>,
+        /// Requests the tail's first pass submitted (`TailBatch`).
+        tail_submitted: usize,
+        /// Distinct plans (rank-local sequences), for comparing two replays.
+        plans: Vec<Vec<Vec<(usize, std::ops::Range<usize>)>>>,
+    }
+
+    impl Replay {
+        /// Lengths of the runs of consecutive prefill steps after the first
+        /// wave's decode (the second wave's admission).
+        fn second_wave_prefill_runs(&self) -> Vec<usize> {
+            let prefill: Vec<bool> = self.modes.iter().map(|mode| mode.contains('p')).collect();
+            let start = prefill.iter().position(|&p| !p).expect("a decode step");
+            let mut runs = Vec::new();
+            let mut run = 0;
+            for &p in &prefill[start..] {
+                if p {
+                    run += 1;
+                } else if run > 0 {
+                    runs.push(run);
+                    run = 0;
+                }
+            }
+            if run > 0 {
+                runs.push(run);
+            }
+            runs
+        }
+
+        fn decode_steps(&self) -> usize {
+            self.modes.iter().filter(|mode| !mode.contains('p')).count()
+        }
+    }
+
+    /// The official load as the planner sees it: 512 requests, 256 in flight
+    /// (each finish sends the next), `prompt`-token prompts on the 8192
+    /// full-prefill planner with variable lengths, least-loaded placement.
+    /// Ranks 0 and 1 run `tail` more output tokens, so the first wave ends
+    /// with `tail` steps where only they decode.
+    fn replay(arrivals: Arrivals, legacy: bool, prompt: usize, output: usize, tail: usize) -> Replay {
+        const TOTAL: usize = 512;
+        const IN_FLIGHT: usize = 256;
+        LEGACY_ESTIMATE.with(|cell| cell.set(Some(legacy)));
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, MAX_PLANNER_SLOTS_PER_OWNER * 2).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        let mut policy = ProPrefillDelayer::default();
+        let mut live = [0usize; DP_OWNERS];
+        let mut sent = 0usize;
+        let submit = |scheduler: &mut ProScheduler, live: &mut [usize; DP_OWNERS], sent: &mut usize| {
+            let owner = (0..DP_OWNERS).min_by_key(|&owner| (live[owner], owner)).unwrap();
+            let length = if owner < 2 { output + tail } else { output };
+            scheduler.submit(owner, vec![(*sent % 997) as i32 + 1; prompt], length).unwrap();
+            live[owner] += 1;
+            *sent += 1;
+        };
+        for _ in 0..IN_FLIGHT {
+            submit(&mut scheduler, &mut live, &mut sent);
+        }
+        let (mut queued, mut tail_submitted, mut tail_seen) = (0usize, 0usize, false);
+        let (mut modes, mut plans) = (Vec::new(), Vec::new());
+        for _ in 0..20_000 {
+            let resident = scheduler.resident_counts();
+            let in_tail = resident[..2].iter().any(|&n| n > 0) && resident[2..].iter().all(|&n| n == 0);
+            let deliver = match arrivals {
+                Arrivals::Drained => resident == [0; DP_OWNERS],
+                Arrivals::TailBatch => tail_seen || in_tail || resident == [0; DP_OWNERS],
+            };
+            if deliver && queued > 0 {
+                if arrivals == Arrivals::TailBatch && !tail_seen && in_tail {
+                    tail_submitted = queued;
+                }
+                tail_seen |= in_tail;
+                for _ in 0..queued {
+                    submit(&mut scheduler, &mut live, &mut sent);
+                }
+                queued = 0;
+            }
+            let (_, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            let Some(plan) = plan else {
+                if sent == TOTAL && live == [0; DP_OWNERS] {
+                    break;
+                }
+                continue;
+            };
+            scheduler.mark_dispatched(plan.id).unwrap();
+            modes.push(plan.rank_modes.iter().map(|mode| match mode {
+                Some(Phase::Prefill) => 'p',
+                Some(Phase::Decode) => 'd',
+                None => '-',
+            }).collect());
+            plans.push(plan.ranks.iter().map(|batch| batch.sequences.iter()
+                .map(|span| (span.slot.index, span.positions.clone())).collect()).collect());
+            for event in scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap() {
+                if event.finish.is_some() {
+                    live[event.slot.expect("a finish names its slot").owner] -= 1;
+                    if sent + queued < TOTAL {
+                        queued += 1;
+                    }
+                }
+            }
+        }
+        LEGACY_ESTIMATE.with(|cell| cell.set(None));
+        assert_eq!((sent, live), (TOTAL, [0; DP_OWNERS]), "the replay finished every request");
+        Replay { modes, tail_submitted, plans }
+    }
+
+    /// The 1d gate's regression on CPU: the second wave's requests reaching
+    /// the planner during the first wave's tail. SGLang's queue-bounded
+    /// estimate for the delayed tail passes fills `recent` with the queue
+    /// length, and the second wave is admitted one prompt a rank per WaitLimit
+    /// (prefill runs [2, 1, 1, ...] as in the trace, 1,063 -> 1,490 decode
+    /// steps there). With the admissible batch as the estimate the second
+    /// wave runs 32 prefill steps in a row, as when it arrives after the tail.
+    #[test]
+    fn a_wave_arriving_in_the_tail_is_admitted_in_one_run() {
+        let drained = replay(Arrivals::Drained, false, 8192, 40, 14);
+        assert_eq!(drained.second_wave_prefill_runs(), [32]);
+
+        let legacy = replay(Arrivals::TailBatch, true, 8192, 40, 14);
+        assert!(legacy.tail_submitted >= 180, "the tail's pass submits most of the wave: {}", legacy.tail_submitted);
+        let runs = legacy.second_wave_prefill_runs();
+        assert_eq!(runs[0], 2, "{runs:?}");
+        assert!(runs.len() >= 16 && runs[1..].iter().filter(|&&run| run == 1).count() >= runs.len() / 2, "{runs:?}");
+        assert!(legacy.decode_steps() > drained.decode_steps() * 3 / 2, "{} vs {}", legacy.decode_steps(), drained.decode_steps());
+
+        let fixed = replay(Arrivals::TailBatch, false, 8192, 40, 14);
+        assert_eq!(fixed.tail_submitted, legacy.tail_submitted);
+        assert_eq!(fixed.second_wave_prefill_runs(), [32]);
+        assert_eq!(fixed.decode_steps(), drained.decode_steps());
+
+        // Without a tail the two estimates plan the same steps.
+        let even = replay(Arrivals::TailBatch, false, 8192, 40, 0);
+        assert_eq!(even.plans, replay(Arrivals::TailBatch, true, 8192, 40, 0).plans);
+        assert_eq!(even.second_wave_prefill_runs(), [32]);
+    }
+
+    /// Variable-length prefill (several short prompts a rank in one step):
+    /// the estimate changes nothing where no pass is rejected, and a rejected
+    /// pass records the batch the planner then admits.
+    #[test]
+    fn short_prompts_plan_as_before_and_rejections_record_the_admitted_batch() {
+        for prompt in [40, 1000, 3000] {
+            let fixed = replay(Arrivals::Drained, false, prompt, 40, 0);
+            let legacy = replay(Arrivals::Drained, true, prompt, 40, 0);
+            assert_eq!(fixed.plans, legacy.plans, "prompt {prompt}");
+            assert!(fixed.plans.iter().any(|plan| plan.iter().any(|seqs| seqs.len() > 1)),
+                    "prompt {prompt}: several spans a rank in one step");
+        }
+
+        // Seven ranks wait with 20 short prompts each, rank 7 with none: the
+        // pass is delayed (MixedRanks) and records an attempt per rank. Five
+        // 30-token prompts fit the 128 variable rows.
+        for legacy in [false, true] {
+            LEGACY_ESTIMATE.with(|cell| cell.set(Some(legacy)));
+            let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+            scheduler.enable_variable_full_prefill().unwrap();
+            for owner in 0..DP_OWNERS - 1 {
+                for _ in 0..20 {
+                    scheduler.submit(owner, vec![3; 30], 4).unwrap();
+                }
+            }
+            let admissible = scheduler.prefill_admission_limit(0);
+            assert_eq!(admissible, 5);
+            let mut policy = ProPrefillDelayer::default();
+            let (decision, _) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+            let recorded = *policy.recent[0].back().unwrap();
+            assert_eq!(recorded, if legacy { 20 } else { admissible });
+            // The rank's next admission is exactly the recorded batch.
+            scheduler.submit(DP_OWNERS - 1, vec![3; 30], 4).unwrap();
+            let mut fresh = ProPrefillDelayer::default();
+            let (decision, plan) = fresh.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            assert_eq!(decision.reason, AdmissionReason::Ready);
+            assert_eq!(plan.unwrap().ranks[0].sequences.len(), admissible);
+            LEGACY_ESTIMATE.with(|cell| cell.set(None));
+        }
+    }
+}

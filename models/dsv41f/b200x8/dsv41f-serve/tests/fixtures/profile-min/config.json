@@ -1,0 +1,15 @@
+{
+  "architectures": [
+    "DeepseekV41ForCausalLM"
+  ],
+  "model_type": "deepseek_v41",
+  "image_token_id": 129264,
+  "eos_token_id": 1,
+  "bos_token_id": 0,
+  "vision_config": {
+    "patch_size": 14,
+    "downsample_ratio": 3,
+    "max_image_tokens": 1024,
+    "min_pixels": 295936
+  }
+}

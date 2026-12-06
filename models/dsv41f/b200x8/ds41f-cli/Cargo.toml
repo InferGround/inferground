@@ -1,0 +1,45 @@
+[package]
+name = "ds41f-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "ds41f_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ig-cli-v41f"
+path = "src/main.rs"
+
+[features]
+# Links `d41f_cuda_ops_active` so the driver can assert the device path is live.
+# Off by default: the sandbox builds the mock shim, which does not define it.
+cuda-ops = []
+# Places the driver's intermediates in `cudaMalloc` memory. Needs libcudart at
+# build time (found by build.rs); off by default so the sandbox builds and tests
+# with no CUDA toolkit at all.
+cuda-mem = []
+# The stream-switch measurement build: the shim's entry calls name the legacy default
+# stream instead of the installed one, so the audit enumerates the pre-change
+# state. Off in every delivered build; there is no runtime way to reach the null.
+stream-audit-legacy = ["ds41f-shim/stream-audit-legacy"]
+
+[dependencies]
+ds41f-engine = { path = "../ds41f-engine" }
+ds41f-shim = { path = "../ds41f-shim" }
+ds41f-sys = { path = "../ds41f-sys" }
+# The pure-CPU dispatch/combine reference: `ep-layer0` compares the EP
+# path against it on the same inputs, and the comparison is part of the report.
+ds41f-ops = { path = "../ds41f-ops" }
+ds41f-weights = { path = "../ds41f-weights" }
+ds41f-model = { path = "../ds41f-model" }
+serde_json = "1"
+
+[dev-dependencies]
+# `audit-test-hook` adds `stream::audit_force_start`, which starts a record
+# without exporting `DS41F_STREAM_AUDIT` into every other test of this binary.
+# Dev-only: the delivered binary never compiles the hook.
+ds41f-shim = { path = "../ds41f-shim", features = ["audit-test-hook"] }

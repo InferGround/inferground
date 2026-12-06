@@ -1,0 +1,30 @@
+# GLM-5.3 x b200x8: modules compiled on the build host (draft for the build.sh native-build
+# step; the schema is the shared one, scripts/build/native-build.py).
+#
+# libfmha.so of the sdk kernel group is not a release asset: the build compiles it on the
+# user's host from the flashinfer-python 0.7.1 wheel kernels.toml pins (kind "source").
+#
+# What is checked (the same for every model): the inputs by sha256 (kernels.toml; the script
+# also checks the four sources and the headers it uses), the nvcc release, the device code
+# (scripts/build/device-sections.py: the manifest below, and in the script the digest the
+# sdk manifest names) and the exported symbols. The host compiler is not pinned: the module's
+# bytes are recorded in libfmha.so.json, which the engine checks the module against.
+schema = "inferground-native-build/1"
+
+[toolchain]
+nvcc = "13.0.88"
+cxx = "any"
+cxx_version = "13.3.0"
+
+[[build]]
+name = "fmha"
+inputs = ["flashinfer-python", "tvm-ffi", "flashinfer-cubin"]
+script = "models/glm53/b200x8/glm53-serve/tools/build-fmha.py"
+args = ["--flashinfer", "{input:flashinfer-python}", "--tvm-ffi", "{input:tvm-ffi}",
+        "--cubin", "{input:flashinfer-cubin}", "--nvcc", "{nvcc}", "--cxx", "{cxx}", "--cuda", "{cuda}",
+        "--work", "{work}", "--out", "{out}"]
+outputs = [
+  { from = "libfmha.so", to = "glm53/sdk/libfmha.so", required_exports = "models/glm53/b200x8/glm53-serve/tools/fmha.exports" },
+  { from = "libfmha.so.json", to = "glm53/sdk/libfmha.so.json" },
+]
+device_hashes = "models/glm53/b200x8/glm53-serve/tools/fmha.device-sections.json"

@@ -1,0 +1,7 @@
+repo: https://github.com/deepseek-ai/DeepJIT
+commit: cba802df081985141eeee36803685775c183a047
+source: DeepEP 93eb6eb2 third-party/deep_jit submodule (DeepInfer vendor/DeepEP, DeepInfer 774ce244)
+license: MIT (LICENSE copied from vendor/DeepJIT, the same upstream repository; the submodule checkout carries none)
+contents: include/ only (header-only use by ds41f-engram-abi: DeepEP context.cpp, driver.cpp and engram.hpp)
+why a second copy: vendor/DeepJIT is the DeepGEMM pin 2efdab42; four headers differ (backend/ascend/options.hpp, backend/cuda/driver.hpp, utils/gil.hpp, utils/lazy.hpp), and DeepEP builds against its own pin.
+modifications: none

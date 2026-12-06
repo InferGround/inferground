@@ -1,0 +1,14 @@
+{
+  "files": {
+    "libhy4_vit.so": {
+      "device_digest": "c9726c9716fe14224d1b37dde4b37fec1d5db516bdae77226016740c6bd77ead",
+      "elf": {
+        "1.sm_100a.cubin": "b2f3bb34d94c7b24ffeea268313c365a712e6bfebc3e202fa563e3b8c103eb51",
+        "2.sm_100a.cubin": "643b9e1ecfc74aea2da6dacf60bd9f20e6f7efe79e43fe305aeaa74d47be2b62",
+        "3.sm_100a.cubin": "b2e85a844d800c3698a89b8f3eb7a89146df7204d3b9c9ab9c0cb407d8e87755"
+      }
+    }
+  },
+  "nvcc": "13.0.88",
+  "schema": "inferground-native-device/2"
+}
