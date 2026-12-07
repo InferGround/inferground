@@ -28,7 +28,13 @@ namespace {
 
 // Upstream defaults: TMA_STAGE_BYTES, TMA_NUM_STAGES, TMA_STORE_WARPS,
 // TMA_BLOCK_QUOTA; register kernel DEFAULT_BLOCK_QUOTA and 1024 threads.
+// Devices with smaller opt-in shared memory (such as sm_120 at 99 KiB, where
+// the 6 x 32 KiB ring does not fit) fall back to a 3 x 24 KiB ring (~75 KiB)
+// so non-128B-multiple MLA rows (576 B, 656 B) still run on the TMA engine.
 using Tma = sglang::HiCacheTmaKernel<32 * 1024, 6, 4, 4>;
+using TmaCompact = sglang::HiCacheTmaKernel<24 * 1024, 3, 4, 4>;
+
+enum class TmaTier { None, Full, Compact };
 constexpr uint32_t kRegisterBlockQuota = 2;
 constexpr uint32_t kRegisterThreads = 1024;
 
@@ -140,26 +146,34 @@ bool register_dispatch(int64_t row_bytes, F&& f) {
   return false;
 }
 
-// use_hicache_tma_kernel in hicache.py.
-int tma_serves(int64_t row_bytes, uint32_t page_size, int device, bool* out) {
-  *out = false;
+// use_hicache_tma_kernel in hicache.py, with a compact-ring fallback when the
+// 6 x 32 KiB ring exceeds the device's opt-in shared memory limit.
+int tma_tier(int64_t row_bytes, uint32_t page_size, int device, TmaTier* out) {
+  *out = TmaTier::None;
   if (row_bytes <= 0 || row_bytes % 16 != 0) return DS_KVIO_OK;
-  // HiCacheTmaKernel::launch rejects rows wider than one smem stage; upstream's
-  // selector never sees such rows (whole-page pools use the item kernels).
-  if (row_bytes > 32 * 1024) return DS_KVIO_OK;
   int major = 0;
   const cudaError_t e = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device);
   if (e != cudaSuccess) return fail(DS_KVIO_ECUDA, cudaGetErrorString(e));
   if (major < 9) return DS_KVIO_OK;
-  if (page_size != 0 && page_size % Tma::rows_per_chunk(static_cast<uint32_t>(row_bytes)) != 0) return DS_KVIO_OK;
-  *out = Tma::fits_device(device);
+  const auto rb = static_cast<uint32_t>(row_bytes);
+  // HiCacheTmaKernel::launch rejects rows wider than one smem stage; upstream's
+  // selector never sees such rows (whole-page pools use the item kernels).
+  if (row_bytes <= 32 * 1024 && Tma::fits_device(device)) {
+    if (page_size == 0 || page_size % Tma::rows_per_chunk(rb) == 0) *out = TmaTier::Full;
+    return DS_KVIO_OK;
+  }
+  if (row_bytes <= 24 * 1024 && TmaCompact::fits_device(device)) {
+    if (page_size == 0 || page_size % TmaCompact::rows_per_chunk(rb) == 0) *out = TmaTier::Compact;
+    return DS_KVIO_OK;
+  }
   return DS_KVIO_OK;
 }
 
-int choose(int64_t row_bytes, uint32_t page_size, int device) {
-  bool tma = false;
-  if (const int rc = tma_serves(row_bytes, page_size, device, &tma); rc != DS_KVIO_OK) return rc;
-  if (tma) return DS_KVIO_KERNEL_TMA;
+int choose(int64_t row_bytes, uint32_t page_size, int device, TmaTier* tier_out = nullptr) {
+  TmaTier tier = TmaTier::None;
+  if (const int rc = tma_tier(row_bytes, page_size, device, &tier); rc != DS_KVIO_OK) return rc;
+  if (tier_out != nullptr) *tier_out = tier;
+  if (tier != TmaTier::None) return DS_KVIO_KERNEL_TMA;
   return register_has(row_bytes) ? DS_KVIO_KERNEL_REGISTER : DS_KVIO_KERNEL_NONE;
 }
 
@@ -280,40 +294,45 @@ extern "C" int ig_kvio_transfer_one_layer(const ig_kvio_one_layer_t* p, void* st
     if (p->length == 0) return DS_KVIO_OK;
     int device = 0;
     if (const int rc = current_device(&device); rc != DS_KVIO_OK) return rc;
-    const int kernel = choose(p->row_bytes, p->page_size, device);
+    TmaTier tier = TmaTier::None;
+    const int kernel = choose(p->row_bytes, p->page_size, device, &tier);
     if (kernel < 0) return kernel;
     StreamScope scope(stream);
     const auto cuda_stream = static_cast<cudaStream_t>(stream);
     if (kernel == DS_KVIO_KERNEL_TMA) {
       // HiCacheTmaKernel::run_one_impl after its tensor checks.
-      const bool has_v = p->v_src != nullptr;
-      const auto row_bytes = static_cast<uint32_t>(p->row_bytes);
-      sglang::HicacheTmaParams params{
-          .k_src = p->k_src,
-          .v_src = has_v ? p->v_src : nullptr,
-          .k_dst = p->k_dst,
-          .v_dst = has_v ? p->v_dst : nullptr,
-          .indices_src = p->indices_src,
-          .indices_dst = p->indices_dst,
-          .src_stride = p->src_stride_bytes,
-          .dst_stride = p->dst_stride_bytes,
-          .row_bytes = row_bytes,
-          .length = p->length,
-          .num_layers = 1,
-          .units_per_row_magic = Tma::units_per_row_magic(row_bytes),
-          .src_is_table = false,
-          .dst_is_table = false,
-          .has_v = has_v,
-          .has_src_map = false,
-          .src_map = {},
+      auto run_tma = [&]<typename K>() {
+        const bool has_v = p->v_src != nullptr;
+        const auto row_bytes = static_cast<uint32_t>(p->row_bytes);
+        sglang::HicacheTmaParams params{
+            .k_src = p->k_src,
+            .v_src = has_v ? p->v_src : nullptr,
+            .k_dst = p->k_dst,
+            .v_dst = has_v ? p->v_dst : nullptr,
+            .indices_src = p->indices_src,
+            .indices_dst = p->indices_dst,
+            .src_stride = p->src_stride_bytes,
+            .dst_stride = p->dst_stride_bytes,
+            .row_bytes = row_bytes,
+            .length = p->length,
+            .num_layers = 1,
+            .units_per_row_magic = K::units_per_row_magic(row_bytes),
+            .src_is_table = false,
+            .dst_is_table = false,
+            .has_v = has_v,
+            .has_src_map = false,
+            .src_map = {},
+        };
+        if (p->src_rows > 0 && p->src_stride_bytes != p->row_bytes &&
+            row_bytes <= sglang::kHicacheTmaMaxMapRowBytes) {
+          params.has_src_map = true;
+          K::encode_src_map(&params.src_map[0], params.k_src, p->src_rows, row_bytes, p->src_stride_bytes);
+          if (has_v) K::encode_src_map(&params.src_map[1], params.v_src, p->src_rows, row_bytes, p->src_stride_bytes);
+        }
+        K::launch(params, p->index_bits == 32, DLDevice{kDLCUDA, device});
       };
-      if (p->src_rows > 0 && p->src_stride_bytes != p->row_bytes &&
-          row_bytes <= sglang::kHicacheTmaMaxMapRowBytes) {
-        params.has_src_map = true;
-        Tma::encode_src_map(&params.src_map[0], params.k_src, p->src_rows, row_bytes, p->src_stride_bytes);
-        if (has_v) Tma::encode_src_map(&params.src_map[1], params.v_src, p->src_rows, row_bytes, p->src_stride_bytes);
-      }
-      Tma::launch(params, p->index_bits == 32, DLDevice{kDLCUDA, device});
+      if (tier == TmaTier::Compact) run_tma.template operator()<TmaCompact>();
+      else run_tma.template operator()<Tma>();
       return DS_KVIO_OK;
     }
     if (kernel == DS_KVIO_KERNEL_REGISTER) {
@@ -338,34 +357,39 @@ extern "C" int ig_kvio_transfer_all_layer(const ig_kvio_all_layer_t* p, void* st
     if (p->length == 0 || p->num_layers == 0) return DS_KVIO_OK;
     int device = 0;
     if (const int rc = current_device(&device); rc != DS_KVIO_OK) return rc;
-    const int kernel = choose(p->row_bytes, p->page_size, device);
+    TmaTier tier = TmaTier::None;
+    const int kernel = choose(p->row_bytes, p->page_size, device, &tier);
     if (kernel < 0) return kernel;
     StreamScope scope(stream);
     const auto cuda_stream = static_cast<cudaStream_t>(stream);
     if (kernel == DS_KVIO_KERNEL_TMA) {
       // HiCacheTmaKernel::run_all_impl after its tensor checks.
-      const bool has_v = p->v_ptrs_src != nullptr;
-      const auto row_bytes = static_cast<uint32_t>(p->row_bytes);
-      const sglang::HicacheTmaParams params{
-          .k_src = p->k_ptrs_src,
-          .v_src = has_v ? p->v_ptrs_src : nullptr,
-          .k_dst = const_cast<void*>(p->k_ptrs_dst),
-          .v_dst = has_v ? const_cast<void*>(p->v_ptrs_dst) : nullptr,
-          .indices_src = p->indices_src,
-          .indices_dst = p->indices_dst,
-          .src_stride = p->src_stride_bytes,
-          .dst_stride = p->dst_stride_bytes,
-          .row_bytes = row_bytes,
-          .length = p->length,
-          .num_layers = p->num_layers,
-          .units_per_row_magic = Tma::units_per_row_magic(row_bytes),
-          .src_is_table = true,
-          .dst_is_table = true,
-          .has_v = has_v,
-          .has_src_map = false,
-          .src_map = {},
+      auto run_tma_all = [&]<typename K>() {
+        const bool has_v = p->v_ptrs_src != nullptr;
+        const auto row_bytes = static_cast<uint32_t>(p->row_bytes);
+        const sglang::HicacheTmaParams params{
+            .k_src = p->k_ptrs_src,
+            .v_src = has_v ? p->v_ptrs_src : nullptr,
+            .k_dst = const_cast<void*>(p->k_ptrs_dst),
+            .v_dst = has_v ? const_cast<void*>(p->v_ptrs_dst) : nullptr,
+            .indices_src = p->indices_src,
+            .indices_dst = p->indices_dst,
+            .src_stride = p->src_stride_bytes,
+            .dst_stride = p->dst_stride_bytes,
+            .row_bytes = row_bytes,
+            .length = p->length,
+            .num_layers = p->num_layers,
+            .units_per_row_magic = K::units_per_row_magic(row_bytes),
+            .src_is_table = true,
+            .dst_is_table = true,
+            .has_v = has_v,
+            .has_src_map = false,
+            .src_map = {},
+        };
+        K::launch(params, p->index_bits == 32, DLDevice{kDLCUDA, device});
       };
-      Tma::launch(params, p->index_bits == 32, DLDevice{kDLCUDA, device});
+      if (tier == TmaTier::Compact) run_tma_all.template operator()<TmaCompact>();
+      else run_tma_all.template operator()<Tma>();
       return DS_KVIO_OK;
     }
     if (kernel == DS_KVIO_KERNEL_REGISTER) {

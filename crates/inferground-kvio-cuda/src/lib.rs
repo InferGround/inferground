@@ -117,9 +117,11 @@ pub struct Items {
 /// Which kernel serves a row size on a device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kernel {
-    /// `hicache_tma.cuh`: multiples of 16 bytes up to 32 KiB on sm90+ when
-    /// the page size is a multiple of the rows per chunk and shared memory
-    /// fits. Wider rows (whole pages) go through `transfer_items`.
+    /// `hicache_tma.cuh`: multiples of 16 bytes up to 32 KiB (or 24 KiB on
+    /// devices whose opt-in shared memory holds only the compact ring, such as
+    /// `sm_120` at 99 KiB) on sm90+ when the page size is a multiple of the
+    /// rows per chunk and shared memory fits. Wider rows (whole pages) go
+    /// through `transfer_items`.
     Tma,
     /// `hicache.cuh`, for a row size instantiated from `shapes.toml`.
     Register,

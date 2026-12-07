@@ -280,13 +280,14 @@ fn run(case: &Case, seed: u64) {
 fn cases() -> Vec<Case> {
     let mut v = Vec::new();
     // (row bytes, page size, expected kernel): 656 B MLA-like rows and 576 B
-    // rows only fit TMA; 1024 B with page 16 is not a multiple of the TMA
-    // chunk (32 rows), so it takes the register kernel; 1024 B page 128 TMA.
+    // rows only fit TMA; 1024 B with page 8 is not a multiple of the TMA
+    // chunk (32 rows on the 32 KiB ring, 16 rows on the 24 KiB compact ring),
+    // so it takes the register kernel; 1024 B page 128 TMA.
     let shapes = [
         (656usize, 128u32, Kernel::Tma),
         (576, 64, Kernel::Tma),
         (1024, 128, Kernel::Tma),
-        (1024, 16, Kernel::Register),
+        (1024, 8, Kernel::Register),
         (128, 2, Kernel::Register),
         // Reported pool shapes: 576 B latent rows, 128 per page; 8448 B
         // indexer blocks (64 tokens each), 2 per page.
