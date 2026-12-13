@@ -197,6 +197,23 @@ impl TpHead {
         self.sampler.sample(&self.gathered_logits, global, offset, local, rows)
     }
 
+    /// Device sampling from FP32 logits of this rank's `local` head rows (see
+    /// [`super::device_sampling::DeviceSampler::sample_f32_rows`]).
+    pub(super) fn sample_f32_rows(
+        &mut self, logits: &DeviceBuf, local: usize, rows: &[super::device_sampling::SampledRow],
+    ) -> Result<Vec<super::device_sampling::DrawnRow>> {
+        self.sampler.sample_f32_rows(logits, local, rows)
+    }
+
+    /// Check: the rows whose FP32 logits from the last projection and from
+    /// `logits` differ (see [`super::device_sampling::DeviceSampler::compare_rows`]).
+    pub(super) fn compare_projected_rows(
+        &mut self, global: usize, offset: usize, logits: &DeviceBuf, local: usize,
+        rows: &[super::device_sampling::SampledRow],
+    ) -> Result<Vec<usize>> {
+        self.sampler.compare_rows(&self.gathered_logits, global, offset, logits, local, rows)
+    }
+
     pub(super) fn sampled_draws(&self) -> u64 {
         self.sampler.draws
     }

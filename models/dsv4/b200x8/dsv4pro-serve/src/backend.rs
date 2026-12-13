@@ -7,8 +7,13 @@
 //! - requests carry a `GenRequest` (any prompt length, a stop-id set,
 //!   `min_new_tokens`, sampling, grammar) instead of exactly 8192 ids and one
 //!   EOS id;
-//! - a full owner queue is `Reject::Busy` (503), a bad request is `Invalid`,
-//!   an over-long one is `TooLong` (400);
+//! - the step engine takes at most `2 * SLOTS` live requests per owner (its
+//!   planner's limit); later arrivals wait here, in arrival order, and get an
+//!   owner when one has room, as SGLang's scheduler keeps every request past
+//!   its running limit in its waiting queue. Only past the running slots plus
+//!   `--max-queued-requests` is a request `Reject::Busy` (503), as SGLang
+//!   refuses only past `max_queued_requests`. A bad request is `Invalid`, an
+//!   over-long one is `TooLong` (400);
 //! - a cancellation that arrives while the workers run a verify continuation
 //!   is deferred to the next plan call instead of failing the service
 //!   (`pro_serve_batcher.rs` `run`: "a cancellation arrived inside a verify
@@ -72,12 +77,17 @@ pub struct EngineEvent {
     /// `tokens` already reached the request's sink inside the round
     /// ([`Streamer::push`]); the driver only counts them.
     pub streamed: bool,
+    /// The logprob entry of the stop token that ends the request (`finish` is a stop on a
+    /// token), when it asked for logprobs. Not in `tokens` or `logprobs`: the driver records
+    /// it with `EventSink::set_stop_logprob` before the end, and the frontend counts the token
+    /// ([`ModelBackend::counts_stop_token`]).
+    pub stop_logprob: Option<TokenLogprob>,
 }
 
 impl EngineEvent {
     pub fn new(rid: RequestId) -> Self {
         Self { rid, tokens: SmallVec::new(), logprobs: None, finish: None, cached_tokens: None,
-               spec_verify_steps: 0, spec_accepted_tokens: 0, streamed: false }
+               spec_verify_steps: 0, spec_accepted_tokens: 0, streamed: false, stop_logprob: None }
     }
 }
 
@@ -102,7 +112,7 @@ pub struct Round {
 }
 
 /// The batcher's overlap and forecast counters `/metrics` exports, by batcher key.
-const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 11] = [
+const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 14] = [
     ("forecast_requests", "dsv4pro_forecast_requests_total", "Decode steps for which the planner was asked to plan the next step ahead", MetricKind::Counter),
     ("forecast_hits", "dsv4pro_forecast_hits_total", "Next steps the planner planned ahead (decode futures)", MetricKind::Counter),
     ("capacity_fallbacks", "dsv4pro_capacity_fallbacks_total", "Planned-ahead steps dropped because a rank voted they do not fit", MetricKind::Counter),
@@ -116,10 +126,16 @@ const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 11] = [
      "Batcher passes a cache flush or a drain ran to wait for a verify continuation still running on the workers (0 while the server waits for continuations itself)", MetricKind::Counter),
     ("retractions", "dsv4pro_retractions_total",
      "Requests taken out of their slot because their GPU's long-context KV region ran short; each prefills its prompt and output so far again and continues", MetricKind::Counter),
+    ("unstarted_cancellations", "dsv4pro_unstarted_cancellations_total",
+     "Requests cancelled after their admission to a slot and before their first prefill step ran (no slot to retire)", MetricKind::Counter),
+    ("requeued_unstarted", "dsv4pro_requeued_unstarted_total",
+     "Requests taken out of their slot for their GPU's long-context KV region before their first prefill step ran; each waits in its queue again (nothing to recompute)", MetricKind::Counter),
+    ("outside_retirement_episode_ends", "dsv4pro_outside_retirement_episode_ends_total",
+     "Live decode graph episodes ended early because a slot retirement named no request of the step just committed (a long-context retraction of a request between its prefill chunks); the retirement then went to the workers on its own", MetricKind::Counter),
 ];
 
 /// Form B: the prefix-cache counters `/metrics` exports, by batcher key.
-const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 46] = [
+const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 63] = [
     ("prefix_matched_requests", "dsv4pro_prefix_matched_requests_total", "Requests matched against the prefix cache", MetricKind::Counter),
     ("prefix_hits", "dsv4pro_prefix_hits_total", "Requests that started at a cached prefix", MetricKind::Counter),
     ("prefix_cached_tokens", "dsv4pro_prefix_cached_tokens_total", "Prompt tokens served from the prefix cache", MetricKind::Counter),
@@ -134,6 +150,9 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 46] = [
     ("prefix_evicted_full_tokens", "dsv4pro_prefix_evicted_full_tokens_total", "Full-KV tokens evicted from the trees", MetricKind::Counter),
     ("prefix_evicted_swa_tokens", "dsv4pro_prefix_evicted_swa_tokens_total", "SWA tokens evicted from the trees", MetricKind::Counter),
     ("prefix_extra_swa_reclaims", "dsv4pro_prefix_extra_swa_reclaims_total", "Extra SWA window pages taken back", MetricKind::Counter),
+    ("prefix_long_evictions", "dsv4pro_prefix_long_evictions_total", "Room checks that evicted tree pages for the long region (long prefix cache)", MetricKind::Counter),
+    ("prefix_long_evicted_full_tokens", "dsv4pro_prefix_long_evicted_full_tokens_total", "Full-KV tokens evicted for the long region (long prefix cache)", MetricKind::Counter),
+    ("prefix_long_free_pages", "dsv4pro_prefix_long_free_pages", "Long-region pages free (all owners)", MetricKind::Gauge),
     ("prefix_finish_skips", "dsv4pro_prefix_finish_skips_total", "Finished requests freed without a tree insert", MetricKind::Counter),
     ("prefix_checkpoints", "dsv4pro_prefix_checkpoints_total", "Prompts inserted into the trees right after their prefill", MetricKind::Counter),
     ("prefix_checkpoint_page_skips", "dsv4pro_prefix_checkpoint_page_skips_total", "Checkpoints skipped: the request's pages did not cover the prompt", MetricKind::Counter),
@@ -151,6 +170,17 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 46] = [
     ("prefix_host_backup_tokens", "dsv4pro_prefix_host_backup_tokens_total", "Tokens written through to the host tier", MetricKind::Counter),
     ("prefix_host_backup_bytes", "dsv4pro_prefix_host_backup_bytes_total", "Bytes written through to the host tier", MetricKind::Counter),
     ("prefix_host_load_back_bytes", "dsv4pro_prefix_host_load_back_bytes_total", "Bytes loaded back from the host tier", MetricKind::Counter),
+    ("prefix_host_load_starts", "dsv4pro_prefix_host_load_starts_total", "Merged host-tier load-back copies issued (one per wave of matches)", MetricKind::Counter),
+    ("prefix_host_load_wait_ns", "dsv4pro_prefix_host_load_wait_ns_total", "Time issuing host-tier load-backs and ordering the step after them (ns)", MetricKind::Counter),
+    ("prefix_host_load_no_slot_matches", "dsv4pro_prefix_host_load_no_slot_matches_total", "Prefix matches made while every load-back slot was busy (a host part stays on the host)", MetricKind::Counter),
+    ("prefix_host_load_probes", "dsv4pro_prefix_host_load_probes_total", "Host-tier load-backs measured by a probe match (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_lent_short_pages", "dsv4pro_prefix_host_load_lent_short_pages_total", "Short-region pages lent for host-tier load-backs (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_lent_long_pages", "dsv4pro_prefix_host_load_lent_long_pages_total", "Long-region pages lent for host-tier load-backs (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_room_evicted_full_tokens", "dsv4pro_prefix_host_load_room_evicted_full_tokens_total", "Full-KV tokens evicted from the trees to make room for host-tier load-backs (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_no_room", "dsv4pro_prefix_host_load_no_room_total", "Host-tier load-backs without device room after eviction; the request ran from its device hit", MetricKind::Counter),
+    ("prefix_host_load_probe_mismatches", "dsv4pro_prefix_host_load_probe_mismatches_total", "Host-tier load-backs that differed from their probe; the request ran from its device hit", MetricKind::Counter),
+    ("prefix_host_load_start_probes", "dsv4pro_prefix_host_load_start_probes_total", "Extra probes that located where a host-tier load-back starts (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_late_starts", "dsv4pro_prefix_host_load_late_starts_total", "Host-tier load-backs that start past the device hit (long prefix cache)", MetricKind::Counter),
     ("prefix_disk_prefetched_tokens", "dsv4pro_prefix_disk_prefetched_tokens_total", "Tokens prefetched from the disk tier into the host tier", MetricKind::Counter),
     ("prefix_disk_prefetch_unfulfilled_tokens", "dsv4pro_prefix_disk_prefetch_unfulfilled_tokens_total", "Tokens found on the disk tier that a prefetch could not load", MetricKind::Counter),
     ("prefix_disk_backup_pages", "dsv4pro_prefix_disk_backup_pages_total", "Pages written to the disk tier", MetricKind::Counter),
@@ -166,6 +196,12 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 46] = [
     ("prefix_ensure_room_ns", "dsv4pro_prefix_ensure_room_ns_total", "Room checks before a step, evictions included (ns, all owners)", MetricKind::Counter),
     ("prefix_tree_full_tokens", "dsv4pro_prefix_tree_full_tokens", "Full-KV tokens the trees hold", MetricKind::Gauge),
     ("prefix_tree_swa_tokens", "dsv4pro_prefix_tree_swa_tokens", "SWA tokens the trees hold", MetricKind::Gauge),
+    ("prefix_unstarted_releases", "dsv4pro_prefix_unstarted_releases_total",
+     "Prefix matches released for requests cancelled before their first prefill step ran", MetricKind::Counter),
+    ("prefix_held_locks", "dsv4pro_prefix_held_locks",
+     "Prefix tree locks held (all owners, as each owner last reported; every owner reports when the server goes idle)", MetricKind::Gauge),
+    ("prefix_waiting_pins", "dsv4pro_prefix_waiting_pins",
+     "SWA pages pinned for matched requests not resident yet (all owners, as each owner last reported)", MetricKind::Gauge),
 ];
 
 /// The driver's submission queue as an engine sees it inside a round. The live
@@ -283,7 +319,12 @@ const STOP_SETTLE_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug)]
 pub struct BackendConfig {
-    pub max_queued_per_owner: usize,
+    /// Live requests the step engine holds per owner, running and waiting
+    /// together: its planner refuses more (`max_waiting_per_owner`).
+    pub engine_per_owner: usize,
+    /// Requests waiting past the running slots, over all owners
+    /// (`--max-queued-requests`): with the running slots, the admission limit.
+    pub max_queued: usize,
     /// How long an idle driver waits for a submission before re-checking.
     pub idle_poll: Duration,
     /// Follow the front end's cache-aware `routed_rank` (see [`place`]). On
@@ -296,11 +337,22 @@ pub struct BackendConfig {
 
 impl Default for BackendConfig {
     fn default() -> Self {
-        // Same per-owner limit as the live batcher (`2 * SLOTS`).
-        Self { max_queued_per_owner: 2 * SLOTS_PER_OWNER, idle_poll: Duration::from_millis(50),
+        // Same per-owner limit as the live batcher (`2 * SLOTS`); the profile's default
+        // `--max-queued-requests`.
+        Self { engine_per_owner: 2 * SLOTS_PER_OWNER, max_queued: DEFAULT_MAX_QUEUED, idle_poll: Duration::from_millis(50),
                honor_routed_rank: false }
     }
 }
+
+impl BackendConfig {
+    /// The most requests live at once, running and waiting: `submit` refuses past it.
+    pub fn in_flight_limit(&self) -> usize {
+        OWNERS * SLOTS_PER_OWNER + self.max_queued
+    }
+}
+
+/// The profile's default `--max-queued-requests`.
+pub const DEFAULT_MAX_QUEUED: usize = OWNERS * 2 * SLOTS_PER_OWNER;
 
 /// When no owner has a free slot, how far past the least-loaded owner the routed owner may be
 /// and still get a request for its prefix affinity.
@@ -457,12 +509,17 @@ pub fn launch_plan(spec: &LaunchSpec) -> Result<LaunchPlan> {
     let roles = crate::cache_spec::LayerRoles::from_config(&spec.weights.config).map_err(anyhow::Error::msg)?;
     let nextn = spec.speculative_enabled() && roles.nextn_layers() > 0;
     let mut sched = profile::sched_defaults();
-    sched.extend(spec.sched.clone());
+    let mut user = spec.sched.clone();
+    // A table that leaves the whole-prompt wave keys out (see `official::fill_full_wave_keys`).
+    crate::official::fill_full_wave_keys(&mut user);
+    sched.extend(user);
     // Q2.6 16.77: whole variable spans with the prefix cache off (validate checked the same).
     crate::official::resolve_variable_cuts(&mut sched);
     crate::official::resolve_late_binding(&mut sched);
-    // Long context: the long region the planner admits requests past the short context against.
-    let (long_pages, _) = crate::official::resolve_long_pool(&mut sched, spec.max_model_len).map_err(anyhow::Error::msg)?;
+    // Long context: the long region the planner admits requests past the short context against,
+    // and the long prefix cache in effect (see `official::resolve_long_context`).
+    let (long_pages, _, _) = crate::official::resolve_long_context(&mut sched, spec.max_model_len)
+        .map_err(anyhow::Error::msg)?;
     let on = |key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     if long_pages > 0 && sched.get("long_prefill_interval").and_then(serde_json::Value::as_u64).unwrap_or(0) > 0
         && !on("no_mixed_steps")
@@ -541,7 +598,10 @@ fn host_origin_switches(tiers: &[(&'static str, String)], origin: &inferground_b
 /// `spawn_group` applies to the workers' switches ([`cache_tier_switches`] with the prefix cache
 /// on). The host tier's bytes are each worker's requested share; a worker pins
 /// whole pages of it, and half or a quarter when a pin fails (its `HOST_TIER` line says what it got).
-pub fn cache_tiers_in_effect(sched: &inferground_backend::ConfigTable, cache: &inferground_backend::CacheSpec)
+/// With them, the long prefix cache and the long region `launch_plan` gives for `max_model_len`
+/// (`official::resolve_long_context`; the host tier takes the long prefix cache's trees).
+pub fn cache_tiers_in_effect(sched: &inferground_backend::ConfigTable, max_model_len: u32,
+                             cache: &inferground_backend::CacheSpec)
     -> inferground_backend::ConfigTable
 {
     use serde_json::Value;
@@ -578,6 +638,19 @@ pub fn cache_tiers_in_effect(sched: &inferground_backend::ConfigTable, cache: &i
     out.insert("disk_dir".into(), disk_dir.map_or(Value::Null, Value::from));
     out.insert("disk_bytes".into(), switch("IG_PRO_DISK_CACHE_BYTES").and_then(|bytes| bytes.parse::<u64>().ok()).map_or(Value::Null, Value::from));
     out.insert("disk_off_reason".into(), disk_off.map_or(Value::Null, Value::from));
+    let mut long = merged.clone();
+    match crate::official::resolve_long_context(&mut long, max_model_len) {
+        Ok((pages, _, off)) => {
+            out.insert("long_prefix_cache".into(), long.get("long_prefix_cache").cloned().unwrap_or(Value::Null));
+            out.insert("long_prefix_cache_off_reason".into(), off.map_or(Value::Null, Value::from));
+            out.insert("long_pool_pages".into(), pages.into());
+        }
+        Err(error) => {
+            out.insert("long_prefix_cache".into(), Value::Null);
+            out.insert("long_prefix_cache_off_reason".into(), error.into());
+            out.insert("long_pool_pages".into(), Value::Null);
+        }
+    }
     out
 }
 
@@ -657,9 +730,21 @@ struct Admitted {
     usage: Usage,
 }
 
+/// A request no owner had room for when it arrived: it has no owner yet.
+struct Waiting {
+    item: Admitted,
+    request: EngineRequest,
+    /// The front end's routed rank, for [`place`] when the request gets its owner.
+    routed: Option<usize>,
+}
+
 struct Queue {
+    /// Owned requests the driver has not handed to the engine yet.
     items: VecDeque<(Admitted, EngineRequest)>,
-    /// Admitted and not yet ended, per owner.
+    /// Requests waiting for an owner with room, oldest first (SGLang's waiting queue past
+    /// the engine's own limit).
+    waiting: VecDeque<Waiting>,
+    /// Owned and not yet ended, per owner (the step engine's share of the live requests).
     counts: [usize; OWNERS],
     closed: bool,
     failure: Option<String>,
@@ -734,6 +819,7 @@ struct Handle {
 }
 
 struct Shared {
+    cfg: BackendConfig,
     queue: Mutex<Queue>,
     ready: Condvar,
     health: Mutex<Health>,
@@ -762,7 +848,9 @@ impl Backend {
         caps: Capabilities, cfg: BackendConfig, make: impl FnOnce(Intake) -> std::result::Result<E, String>,
     ) -> std::result::Result<Self, String> {
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue { items: VecDeque::new(), counts: [0; OWNERS], closed: false, failure: None, flush: None }),
+            cfg: cfg.clone(),
+            queue: Mutex::new(Queue { items: VecDeque::new(), waiting: VecDeque::new(), counts: [0; OWNERS], closed: false,
+                                      failure: None, flush: None }),
             ready: Condvar::new(),
             health: Mutex::new(Health::Ready),
             handles: Mutex::new(HashMap::new()),
@@ -802,20 +890,23 @@ impl ModelBackend for Backend {
         crate::official::validate(sched)
     }
 
-    /// The variable prefill cuts, late binding and the long region in effect
-    /// (`official::resolve_variable_cuts`, `resolve_late_binding`, `resolve_long_pool`).
+    /// The variable prefill cuts, late binding, the long region, the long prefix cache and the
+    /// whole-prompt wave keys in effect (`official::resolve_variable_cuts`, `resolve_late_binding`,
+    /// `resolve_long_context`, `fill_full_wave_keys`).
     fn derived_config(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
         let mut derived = crate::official::derived_cuts(sched);
         derived.extend(crate::official::derived_late_binding(sched));
         derived.extend(crate::official::derived_long_pool(sched, max_model_len));
+        derived.extend(crate::official::derived_long_prefix_cache(sched, max_model_len));
+        derived.extend(crate::official::derived_full_wave(sched));
         derived
     }
 
     /// The cache tiers the launch builds ([`cache_tiers_in_effect`]).
-    fn cache_tiers(sched: &inferground_backend::ConfigTable, _max_model_len: u32, cache: &inferground_backend::CacheSpec)
+    fn cache_tiers(sched: &inferground_backend::ConfigTable, max_model_len: u32, cache: &inferground_backend::CacheSpec)
         -> inferground_backend::ConfigTable
     {
-        cache_tiers_in_effect(sched, cache)
+        cache_tiers_in_effect(sched, max_model_len, cache)
     }
 
     /// `--kv-host-cache-size auto` is based on this ([`profile::HOST_MEMORY_RESERVE`]).
@@ -867,7 +958,7 @@ impl ModelBackend for Backend {
             if let Some(failure) = &queue.failure {
                 return Err(format!("the Pro engine failed: {failure}"));
             }
-            let live: usize = queue.counts.iter().sum();
+            let live: usize = queue.counts.iter().sum::<usize>() + queue.waiting.len();
             if live > 0 || !queue.items.is_empty() || queue.flush.is_some() {
                 return Err(format!("{}: {live} requests live", inferground_backend::FLUSH_BUSY_PREFIX));
             }
@@ -881,11 +972,18 @@ impl ModelBackend for Backend {
         &self.caps
     }
 
-    /// The admission bound `submit` enforces: every live request on an owner,
-    /// running or waiting, counts against `max_queued_per_owner` (512 over the
-    /// eight owners by default).
+    /// As SGLang and vLLM: the stop token that ends a request (EOS or a stop id) counts in
+    /// `completion_tokens` and, for a request with logprobs, has its entry (the driver records
+    /// it before the end); its text is never shown.
+    fn counts_stop_token(&self) -> bool {
+        true
+    }
+
+    /// The admission bound `submit` enforces: the running slots plus
+    /// `--max-queued-requests` (256 + 512 by default), whether a request waits in the
+    /// engine's planner or here for an owner.
     fn max_in_flight_requests(&self) -> Option<u32> {
-        u32::try_from(OWNERS * self.cfg.max_queued_per_owner).ok()
+        u32::try_from(self.cfg.in_flight_limit()).ok()
     }
 
     /// Non-blocking; never waits for a GPU step.
@@ -895,16 +993,20 @@ impl ModelBackend for Backend {
         if queue.failure.is_some() || queue.closed {
             return Err(Reject::Busy);
         }
-        let owner = place(&queue.counts, req.routed_rank.map(usize::from), self.cfg.honor_routed_rank,
-                          self.cfg.max_queued_per_owner);
-        if queue.counts[owner] >= self.cfg.max_queued_per_owner {
+        if queue.counts.iter().sum::<usize>() + queue.waiting.len() >= self.cfg.in_flight_limit() {
             return Err(Reject::Busy);
         }
+        let routed = req.routed_rank.map(usize::from);
+        let owner = place(&queue.counts, routed, self.cfg.honor_routed_rank, self.cfg.engine_per_owner);
+        // Arrival order: while older requests wait for an owner, a new one waits behind them.
+        let owned = queue.waiting.is_empty() && queue.counts[owner] < self.cfg.engine_per_owner;
         let mut handles = self.shared.handles.lock().unwrap();
         if handles.contains_key(&req.rid) {
             return Err(Reject::Invalid(format!("request {} is still live", req.rid)));
         }
-        queue.counts[owner] += 1;
+        if owned {
+            queue.counts[owner] += 1;
+        }
         let token = self.shared.next_token.fetch_add(1, Ordering::Relaxed);
         let cancelled = Arc::new(AtomicBool::new(false));
         let sink = Arc::new(sink);
@@ -925,13 +1027,19 @@ impl ModelBackend for Backend {
             cache_salt: req.cache_salt,
         };
         let usage = Usage { prompt_tokens, ..Usage::default() };
-        queue.items.push_back((Admitted { owner, prompt_tokens, sink, cancelled, usage }, request));
+        let item = Admitted { owner, prompt_tokens, sink, cancelled, usage };
+        if owned {
+            queue.items.push_back((item, request));
+        } else {
+            queue.waiting.push_back(Waiting { item, request, routed });
+        }
         self.shared.ready.notify_all();
         Ok(ReqHandle { rid: req.rid, token })
     }
 
     /// Deferred: the request ends with `Finish::Abort` once the planner has
-    /// released its slot.
+    /// released its slot, or at the driver's next round while it still waits
+    /// for an owner.
     fn cancel(&self, handle: ReqHandle) {
         if let Some(live) = self.shared.handles.lock().unwrap().get(&handle.rid) {
             if live.token == handle.token {
@@ -947,10 +1055,13 @@ impl ModelBackend for Backend {
         for (item, _) in &queue.items {
             queued[item.owner] += 1;
         }
+        // Requests waiting for an owner belong to no rank yet: spread over the ranks, so
+        // the sum is right.
+        let waiting = |owner: usize| ((queue.waiting.len() + OWNERS - 1 - owner) / OWNERS) as u32;
         LoadSnapshot {
             ranks: (0..OWNERS).map(|owner| RankLoad {
                 running: queue.counts[owner] as u32 - queued[owner],
-                queued: queued[owner],
+                queued: queued[owner] + waiting(owner),
                 ..RankLoad::default()
             }).collect(),
         }
@@ -1019,7 +1130,9 @@ struct Driver<E: StepEngine> {
     backups_due: bool,
 }
 
-type Drained = (Vec<(Admitted, EngineRequest)>, bool);
+/// The driver's share of the queue for one round: the owned submissions, the requests
+/// cancelled while they waited for an owner, and whether the backend is closed and drained.
+type Drained = (Vec<(Admitted, EngineRequest)>, Vec<(RequestId, Admitted)>, bool);
 
 impl<E: StepEngine> Driver<E> {
     fn new(shared: Arc<Shared>, engine: E, poll: Duration, late: Arc<Mutex<Vec<(Admitted, RequestId)>>>) -> Self {
@@ -1062,7 +1175,14 @@ impl<E: StepEngine> Driver<E> {
 
     fn serve(&mut self) -> Result<(), String> {
         loop {
-            let (submitted, stop) = self.drain()?;
+            let (submitted, unowned, stop) = self.drain()?;
+            if !unowned.is_empty() {
+                // No engine saw them: they end here, and their place is free at once.
+                for (rid, item) in unowned {
+                    self.end_unowned(rid, item, Finish::Abort);
+                }
+                self.flush();
+            }
             if stop {
                 // Before the workers stop: the last prompts reach the host and disk tiers,
                 // so a restart finds them on disk.
@@ -1133,18 +1253,43 @@ impl<E: StepEngine> Driver<E> {
         if let Some(failure) = queue.failure.clone() {
             return Err(failure);
         }
+        let cap = self.shared.cfg.engine_per_owner;
         // A continuation still on the workers is settled before the driver waits (see `serve`).
-        if self.live.is_empty() && queue.items.is_empty() && !self.continuing {
+        if self.live.is_empty() && queue.items.is_empty() && queue.waiting.is_empty() && !self.continuing {
             if queue.closed {
-                return Ok((Vec::new(), true));
+                return Ok((Vec::new(), Vec::new(), true));
             }
             queue = self.shared.ready.wait_timeout(queue, self.poll).unwrap().0;
-        } else if let Some(wait) = self.idle.take().filter(|_| queue.items.is_empty()) {
+        } else if let Some(wait) = self.idle.take()
+            .filter(|_| queue.items.is_empty() && !(!queue.waiting.is_empty() && queue.counts.iter().any(|&n| n < cap)))
+        {
             // The last round planned nothing although requests are live: give a
             // burst of arrivals that long before planning again.
             queue = self.shared.ready.wait_timeout(queue, wait).unwrap().0;
         }
-        Ok((queue.items.drain(..).collect(), false))
+        // Requests cancelled while they wait for an owner end now (SGLang drops an aborted
+        // request from its waiting queue at the next scheduling pass).
+        let mut unowned = Vec::new();
+        if queue.waiting.iter().any(|waiting| waiting.item.cancelled.load(Ordering::SeqCst)) {
+            let (cancelled, kept): (VecDeque<Waiting>, VecDeque<Waiting>) = std::mem::take(&mut queue.waiting)
+                .into_iter().partition(|waiting| waiting.item.cancelled.load(Ordering::SeqCst));
+            queue.waiting = kept;
+            unowned.extend(cancelled.into_iter().map(|waiting| (waiting.request.rid, waiting.item)));
+        }
+        // The oldest waiting requests get the owners that have room, as they would have
+        // had they arrived now.
+        while let Some(front) = queue.waiting.front() {
+            let owner = place(&queue.counts, front.routed, self.shared.cfg.honor_routed_rank, cap);
+            if queue.counts[owner] >= cap {
+                break;
+            }
+            let Waiting { mut item, mut request, .. } = queue.waiting.pop_front().expect("front present");
+            queue.counts[owner] += 1;
+            item.owner = owner;
+            request.owner = owner;
+            queue.items.push_back((item, request));
+        }
+        Ok((queue.items.drain(..).collect(), unowned, false))
     }
 
     fn publish(&mut self, round: Round) -> Result<(), String> {
@@ -1168,6 +1313,11 @@ impl<E: StepEngine> Driver<E> {
             if let Some(finish) = event.finish {
                 // A cancelled request that finished on its own still reports Abort.
                 let finish = if cancelled { Finish::Abort } else { finish };
+                // The stop token counts as output: its logprob entry reaches the frontend
+                // beside the end (the frontend takes it once `End` arrives).
+                if let (Finish::Stop(_), Some(entry)) = (&finish, event.stop_logprob) {
+                    item.sink.set_stop_logprob(entry);
+                }
                 self.end(event.rid, finish);
             }
         }
@@ -1186,10 +1336,16 @@ impl<E: StepEngine> Driver<E> {
     fn end(&mut self, rid: RequestId, finish: Finish) {
         self.sent.retain(|sent| *sent != rid);
         let Some(item) = self.live.remove(&rid) else { return };
+        self.shared.queue.lock().unwrap().counts[item.owner] -= 1;
+        self.end_unowned(rid, item, finish);
+    }
+
+    /// End a request no owner counts (one that waited for an owner, or one [`end`](Self::end)
+    /// has taken off its owner).
+    fn end_unowned(&mut self, rid: RequestId, item: Admitted, finish: Finish) {
         if finish == Finish::Abort {
             self.shared.counters.aborted.fetch_add(1, Ordering::Relaxed);
         }
-        self.shared.queue.lock().unwrap().counts[item.owner] -= 1;
         self.shared.handles.lock().unwrap().remove(&rid);
         let mut usage = item.usage;
         usage.prompt_tokens = item.prompt_tokens;
@@ -1198,11 +1354,14 @@ impl<E: StepEngine> Driver<E> {
 
     fn fail_all(&mut self, message: &str) {
         *self.shared.health.lock().unwrap() = Health::Failed(message.to_string());
-        let queued: Vec<(Admitted, EngineRequest)> = {
+        let (queued, waiting): (Vec<(Admitted, EngineRequest)>, VecDeque<Waiting>) = {
             let mut queue = self.shared.queue.lock().unwrap();
             queue.failure.get_or_insert_with(|| message.to_string());
-            queue.items.drain(..).collect()
+            (queue.items.drain(..).collect(), std::mem::take(&mut queue.waiting))
         };
+        for waiting in waiting {
+            self.end_unowned(waiting.request.rid, waiting.item, Finish::Error(message.to_string()));
+        }
         for (item, request) in queued {
             self.live.insert(request.rid, item);
         }
@@ -1252,6 +1411,8 @@ mod tests {
         flushes: Arc<Mutex<Vec<inferground_backend::CacheTier>>>,
         /// Every submitted request's owner, in submission order.
         placed: Arc<Mutex<Vec<(RequestId, usize)>>>,
+        /// The most live requests per owner the engine held at once.
+        peak: Arc<Mutex<[usize; OWNERS]>>,
         /// Off: never grants a continuation, so admissions may arrive at any
         /// round (the placement tests submit while others run).
         continues: bool,
@@ -1264,7 +1425,8 @@ mod tests {
     impl MockEngine {
         fn new() -> Self {
             Self { live: Vec::new(), continuing: false, fail_after: None, rounds: 0, quits: Arc::new(AtomicBool::new(false)),
-                   flushes: Arc::default(), placed: Arc::default(), continues: true, continue_past_finish: false }
+                   flushes: Arc::default(), placed: Arc::default(), peak: Arc::default(), continues: true,
+                   continue_past_finish: false }
         }
     }
 
@@ -1289,6 +1451,15 @@ mod tests {
                 let progress = Progress { max_new_tokens: req.max_new_tokens, min_new_tokens: req.min_new_tokens, generated: 0 };
                 self.live.push((req, progress, true));
             }
+            let mut held = [0usize; OWNERS];
+            for (req, _, _) in &self.live {
+                held[req.owner] += 1;
+            }
+            let mut peak = self.peak.lock().unwrap();
+            for owner in 0..OWNERS {
+                peak[owner] = peak[owner].max(held[owner]);
+            }
+            drop(peak);
             let width = if self.continuing { 2 } else { 1 };
             let mut finished = Vec::new();
             for (req, progress, first) in &mut self.live {
@@ -1302,6 +1473,14 @@ mod tests {
                     finished.push(req.rid);
                 }
                 let mut event = EngineEvent::new(req.rid);
+                // With logprobs: one entry per committed token (the stop token's apart).
+                let entry = |token: u32| TokenLogprob { token, logprob: -(token as f32) / 1000.0, top: vec![(token, -(token as f32) / 1000.0)] };
+                if req.logprobs.is_some() {
+                    event.logprobs = Some(committed.deliver.iter().map(|&token| entry(token)).collect());
+                    if let Some(crate::stop::StopFinish::Stop(token)) = committed.finish {
+                        event.stop_logprob = Some(entry(token));
+                    }
+                }
                 event.tokens = committed.deliver.into_iter().collect();
                 event.finish = committed.finish.map(crate::stop::finish);
                 event.cached_tokens = std::mem::take(first).then_some(0);
@@ -1341,6 +1520,49 @@ mod tests {
                 Event::End { finish, usage } => return (ids, finish, usage),
             }
         }
+    }
+
+    /// The stop token counts as output (as SGLang and vLLM): the backend says so, leaves the
+    /// token out of `Tokens` and `Usage` as the contract asks, and for a request with logprobs
+    /// records its entry before `End`, so the frontend's count (the tokens plus the stop token)
+    /// equals the entries. The EOS id, a request's own stop id, a stop inside a step of two
+    /// tokens (a verify continuation); no entry for a length end or without logprobs.
+    #[test]
+    fn the_stop_tokens_logprob_reaches_the_sink_before_the_end() {
+        let engine = MockEngine::new();
+        let backend = Backend::start(caps(), BackendConfig::default(), engine);
+        assert!(backend.counts_stop_token());
+        let run = |rid: u64, max: u32, stops: &[u32], logprobs: Option<u8>| {
+            let (sink, stream) = event_channel(4096);
+            let mut request = request(rid, 64, max, stops);
+            request.logprobs = logprobs;
+            backend.submit(request, sink).unwrap();
+            let (mut ids, mut entries) = (Vec::new(), Vec::new());
+            loop {
+                match stream.recv_timeout(Duration::from_secs(5)).expect("event within 5 s") {
+                    Event::Tokens { ids: more, logprobs, .. } => {
+                        ids.extend(more);
+                        entries.extend(logprobs.unwrap_or_default());
+                    }
+                    Event::End { finish, usage } => return (ids, entries, finish, usage, stream.take_stop_logprob()),
+                }
+            }
+        };
+        let entry = |token: u32| TokenLogprob { token, logprob: -(token as f32) / 1000.0, top: vec![(token, -(token as f32) / 1000.0)] };
+        // EOS (1, at the fifth position), and a stop id of the request's own (its third token).
+        for (rid, stops, stop, count) in [(1, vec![1], 1, 4), (2, vec![1, 104], 104, 2)] {
+            let (ids, entries, finish, usage, stop_entry) = run(rid, 16, &stops, Some(1));
+            assert_eq!(finish, Finish::Stop(stop), "request {rid}");
+            assert_eq!((ids.len(), usage.completion_tokens), (count, count as u32), "request {rid}: the token is not in Tokens or Usage");
+            assert!(!ids.contains(&stop), "request {rid}");
+            assert_eq!(stop_entry, Some(entry(stop)), "request {rid}");
+            assert_eq!(entries.len() + 1, usage.completion_tokens as usize + 1, "request {rid}: entries = the counted output");
+        }
+        // No entry without logprobs, nor for a length end.
+        assert_eq!(run(3, 16, &[1], None).4, None);
+        let (_, _, finish, _, stop_entry) = run(4, 3, &[1], Some(1));
+        assert_eq!((finish, stop_entry), (Finish::Length, None));
+        backend.shutdown(Duration::from_secs(1));
     }
 
     /// A request without `max_tokens` (its limit the rest of the context) runs to that limit, past
@@ -1527,19 +1749,19 @@ mod tests {
             host_bytes: 512 << 30, disk_dir: Some("/srv/kv".into()), disk_bytes: 256 << 30,
         };
         let table = |pairs: &[(&str, bool)]| pairs.iter().map(|(k, v)| (k.to_string(), Value::Bool(*v))).collect::<inferground_backend::ConfigTable>();
-        let off = cache_tiers_in_effect(&inferground_backend::ConfigTable::new(), &cache);
+        let off = cache_tiers_in_effect(&inferground_backend::ConfigTable::new(), 9472, &cache);
         assert_eq!((off["prefix_cache"].as_bool(), off["host_bytes_per_rank"].as_u64()), (Some(false), Some(0)));
         assert_eq!((off["host_off_reason"].as_str(), off["disk_dir"].clone(), off["disk_off_reason"].as_str()),
                    (Some("prefix_cache is off"), Value::Null, Some("the disk tier needs the host tier")));
-        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), &cache);
+        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), 9472, &cache);
         assert_eq!((on["host_bytes_per_rank"].as_u64(), on["host_off_reason"].clone()), (Some(64 << 30), Value::Null));
         assert_eq!((on["disk_dir"].as_str(), on["disk_bytes"].as_u64(), on["disk_off_reason"].clone()),
                    (Some("/srv/kv"), Some(256 << 30), Value::Null));
         let no_disk = inferground_backend::CacheSpec { disk_dir: None, ..cache.clone() };
-        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), &no_disk);
+        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), 9472, &no_disk);
         assert_eq!(on["disk_off_reason"], "no --kv-disk-cache-dir");
         let zero = inferground_backend::CacheSpec { host_bytes: 0, ..cache };
-        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), &zero);
+        let on = cache_tiers_in_effect(&table(&[("prefix_cache", true)]), 9472, &zero);
         assert!(on["host_off_reason"].as_str().unwrap().starts_with("off by default; --kv-host-cache-size <size>|auto turns it on"));
         assert_eq!(on["disk_off_reason"], "the disk tier needs the host tier");
         assert_eq!(<Backend as ModelBackend>::host_memory_reserve(), Some(32 << 30));
@@ -1592,7 +1814,57 @@ mod tests {
         spec.sched.insert("no_mixed_steps".into(), false.into());
         assert!(launch_plan(&spec).unwrap_err().to_string().contains("long_prefill_interval > 0 needs no_mixed_steps"));
         spec.sched.insert("long_prefill_interval".into(), 0.into());
-        assert!(launch_plan(&spec).is_ok());
+        let plan = launch_plan(&spec).unwrap();
+        // no_mixed_steps = false with the whole-prompt wave keys left out: they launch off.
+        assert_eq!(plan.sched["full_wave_decode_every"], serde_json::Value::from(0));
+        assert_eq!(plan.sched["full_wave_decode_passes"], serde_json::Value::from(1));
+    }
+
+    /// The launch turns the long prefix cache on (by default) with the prefix cache and a long
+    /// region only, with the larger long region, a host tier or not, and the cache tiers report
+    /// what the launch gives.
+    #[test]
+    fn the_launch_keeps_the_long_prefix_cache_to_the_prefix_cache_and_a_long_region() {
+        use serde_json::Value;
+        let mut spec = launch_spec(std::path::PathBuf::from("/bin/true"));
+        spec.weights.config = pro_config();
+        let long = |spec: &LaunchSpec| {
+            let plan = launch_plan(spec).unwrap();
+            (plan.sched["long_prefix_cache"].clone(), plan.sched["long_pool_pages"].clone())
+        };
+        let tiers = |spec: &LaunchSpec| {
+            let tiers = cache_tiers_in_effect(&spec.sched, spec.max_model_len, &spec.cache);
+            (tiers["long_prefix_cache"].clone(), tiers["long_pool_pages"].clone())
+        };
+        // The defaults (the prefix cache off), at the official context and at 1M.
+        assert_eq!(long(&spec), (Value::from(false), Value::from(0u64)));
+        spec.max_model_len = 1 << 20;
+        assert_eq!(long(&spec), (Value::from(false), Value::from(4059u64)));
+        assert_eq!(tiers(&spec), long(&spec));
+        // The prefix cache at the official context: no long region.
+        spec.sched.insert("prefix_cache".into(), true.into());
+        spec.max_model_len = 9472;
+        assert_eq!(long(&spec), (Value::from(false), Value::from(0u64)));
+        // The prefix cache at 1M: on, 9068 pages.
+        spec.max_model_len = 1 << 20;
+        assert_eq!(long(&spec), (Value::from(true), Value::from(9068u64)));
+        assert_eq!(tiers(&spec), long(&spec));
+        // A shorter context with a long region: on, the fewest pages.
+        spec.max_model_len = 32768;
+        let fewest = Value::from(ig_engine::pro_geometry::long_pool_min_pages(32768) as u64);
+        assert_eq!(long(&spec), (Value::from(true), fewest));
+        assert_eq!(tiers(&spec), long(&spec));
+        spec.max_model_len = 1 << 20;
+        // A host tier: still on, 9068 pages (the host tier takes the long prefix cache's trees).
+        spec.cache.host_bytes = 512 << 30;
+        assert_eq!(long(&spec), (Value::from(true), Value::from(9068u64)));
+        assert_eq!(tiers(&spec), long(&spec));
+        let reason = cache_tiers_in_effect(&spec.sched, spec.max_model_len, &spec.cache)["long_prefix_cache_off_reason"].clone();
+        assert_eq!(reason, Value::Null);
+        // `false` by hand, without a host tier: off, 4059 pages.
+        spec.cache.host_bytes = 0;
+        spec.sched.insert("long_prefix_cache".into(), false.into());
+        assert_eq!(long(&spec), (Value::from(false), Value::from(4059u64)));
     }
 
     /// An engine without a prefix cache (the default `flush_cache`).
@@ -2012,24 +2284,40 @@ mod tests {
         backend.shutdown(Duration::from_secs(1));
     }
 
+    /// Full owners: later requests wait for an owner instead of being refused; only past the
+    /// running slots plus `--max-queued-requests` is a request `Busy`. Shutdown ends the owned
+    /// and the waiting requests alike.
     #[test]
-    fn full_owner_queue_is_busy_and_shutdown_ends_live_requests() {
-        let cfg = BackendConfig { max_queued_per_owner: 1, ..BackendConfig::default() };
-        let backend = Backend::start(caps(), cfg, MockEngine::new());
+    fn past_the_queue_limit_is_busy_and_shutdown_ends_owned_and_waiting_requests() {
+        let cfg = BackendConfig { engine_per_owner: 1, max_queued: 8, ..BackendConfig::default() };
+        let limit = OWNERS * SLOTS_PER_OWNER + 8;
+        // No continuations: the driver may run rounds between these submissions, and
+        // admissions then reach the engine at any round.
+        let engine = MockEngine { continues: false, ..MockEngine::new() };
+        let placed = Arc::clone(&engine.placed);
+        let backend = Backend::start(caps(), cfg, engine);
         // The reported in-flight bound is the one admission enforces.
-        assert_eq!(backend.max_in_flight_requests(), Some(OWNERS as u32));
+        assert_eq!(backend.max_in_flight_requests(), Some(limit as u32));
         let mut streams = Vec::new();
-        for rid in 0..OWNERS as u64 {
+        for rid in 0..limit as u64 {
             let (sink, stream) = event_channel(256);
             let mut req = request(rid, 4, 60_000, &[]);
-            req.routed_rank = Some(rid as u16);
-            backend.submit(req, sink).unwrap();
+            req.routed_rank = Some((rid % OWNERS as u64) as u16);
+            backend.submit(req, sink).unwrap_or_else(|reject| panic!("request {rid} of {limit}: {reject:?}"));
             streams.push(stream);
         }
         let (sink, _stream) = event_channel(256);
-        let mut extra = request(99, 4, 4, &[]);
+        let mut extra = request(999, 4, 4, &[]);
         extra.routed_rank = Some(0);
         assert_eq!(backend.submit(extra, sink).unwrap_err(), Reject::Busy);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while placed.lock().unwrap().len() < OWNERS {
+            assert!(Instant::now() < deadline, "the engine took one request per owner");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let load = backend.load();
+        assert_eq!((load.running() + load.queued()) as usize, limit);
+        assert_eq!(load.queued() as usize, limit - OWNERS, "one owned request per owner, the rest wait");
         // Nobody reads the streams while the driver runs: the sinks coalesce
         // and shutdown still ends every request.
         backend.shutdown(Duration::from_millis(50));
@@ -2040,10 +2328,97 @@ mod tests {
     }
 
     #[test]
-    fn the_default_in_flight_bound_is_sixty_four_per_owner_running_included() {
+    fn the_default_in_flight_bound_is_the_running_slots_plus_the_default_queue() {
         let backend = Backend::start(caps(), BackendConfig::default(), MockEngine::new());
-        assert_eq!(backend.max_in_flight_requests(), Some(512));
+        assert_eq!(backend.max_in_flight_requests(), Some(256 + 512));
         assert_eq!(backend.capabilities().dp_ranks as u32 * backend.capabilities().max_running_per_rank, 256);
+        backend.shutdown(Duration::from_millis(50));
+        let cfg = BackendConfig { max_queued: 100, ..BackendConfig::default() };
+        let backend = Backend::start(caps(), cfg, MockEngine::new());
+        assert_eq!(backend.max_in_flight_requests(), Some(356));
+        backend.shutdown(Duration::from_millis(50));
+    }
+
+    /// The soak's 503s: more than 512 requests live at once. The engine still never holds more
+    /// than its 64 per owner; the rest wait here, get owners in arrival order as requests end,
+    /// and every one runs to its end.
+    #[test]
+    fn past_the_engines_limit_requests_wait_in_arrival_order_and_all_complete() {
+        let engine = MockEngine { continues: false, ..MockEngine::new() };
+        let placed = Arc::clone(&engine.placed);
+        let peak = Arc::clone(&engine.peak);
+        let backend = Backend::start(caps(), BackendConfig::default(), engine);
+        let total = 700u64;
+        let mut streams = Vec::new();
+        let mut waited = 0;
+        for rid in 0..total {
+            let (sink, stream) = event_channel(256);
+            let mut req = request(rid, 8, 40, &[]);
+            req.routed_rank = Some((rid % 3) as u16);
+            backend.submit(req, sink).unwrap_or_else(|reject| panic!("request {rid}: {reject:?}"));
+            waited = waited.max(backend.load().queued());
+            streams.push(stream);
+        }
+        assert!(waited > 0, "some requests waited for an owner");
+        for stream in &streams {
+            let (ids, finish, usage) = collect(stream);
+            assert_eq!(finish, Finish::Length);
+            assert_eq!((ids.len(), usage.completion_tokens), (40, 40));
+        }
+        let order: Vec<u64> = placed.lock().unwrap().iter().map(|(rid, _)| rid.0).collect();
+        assert_eq!(order, (0..total).collect::<Vec<_>>(), "the engine got every request once, in arrival order");
+        let peak = *peak.lock().unwrap();
+        assert!(peak.iter().all(|&n| n <= 2 * SLOTS_PER_OWNER), "engine-side peak per owner {peak:?}");
+        let load = backend.load();
+        assert_eq!((load.running(), load.queued()), (0, 0));
+        backend.shutdown(Duration::from_secs(1));
+    }
+
+    /// A client that goes away while its request waits for an owner: the request ends with
+    /// `Abort` at the driver's next round and its place is free at once. One that goes away
+    /// while it runs frees its owner, and the oldest waiting request takes it.
+    #[test]
+    fn a_disconnected_request_frees_its_place_while_it_waits_and_while_it_runs() {
+        let engine = MockEngine { continues: false, ..MockEngine::new() };
+        let placed = Arc::clone(&engine.placed);
+        let cfg = BackendConfig { engine_per_owner: 1, max_queued: 2, ..BackendConfig::default() };
+        let backend = Backend::start(caps(), cfg, engine);
+        let mut running = Vec::new();
+        for rid in 0..OWNERS as u64 {
+            let (sink, stream) = event_channel(256);
+            running.push((backend.submit(request(rid, 4, 60_000, &[]), sink).unwrap(), stream));
+        }
+        // Wait until the engine runs all eight.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while placed.lock().unwrap().len() < OWNERS {
+            assert!(Instant::now() < deadline, "the engine took the first eight");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (sink, gone) = event_channel(256);
+        let gone_handle = backend.submit(request(100, 4, 4, &[]), sink).unwrap();
+        let (sink, next) = event_channel(256);
+        backend.submit(request(101, 4, 4, &[]), sink).unwrap();
+        assert_eq!(backend.load().queued(), 2);
+        let aborted = |backend: &Backend| backend.metrics().samples.iter()
+            .find(|s| s.name == "dsv4pro_aborted_requests_total").unwrap().value;
+        let before = aborted(&backend);
+        let started = Instant::now();
+        backend.cancel(gone_handle);
+        let (ids, finish, _) = collect(&gone);
+        assert_eq!((ids.len(), finish), (0, Finish::Abort));
+        assert!(started.elapsed() < Duration::from_secs(1), "ended at the next round: {:?}", started.elapsed());
+        assert_eq!(aborted(&backend), before + 1.0);
+        assert_eq!(backend.load().queued(), 1, "its place is free");
+        assert!(!placed.lock().unwrap().iter().any(|(rid, _)| rid.0 == 100), "the engine never saw it");
+        // A running request goes away: its owner takes the oldest waiting request.
+        let (handle, stream) = running.remove(3);
+        backend.cancel(handle);
+        assert_eq!(collect(&stream).1, Finish::Abort);
+        let (ids, finish, _) = collect(&next);
+        assert_eq!((ids.len(), finish), (4, Finish::Length));
+        let owner = placed.lock().unwrap().iter().find(|(rid, _)| rid.0 == 101).map(|(_, owner)| *owner);
+        assert_eq!(owner, Some(3), "the freed owner");
+        assert_eq!(backend.health(), Health::Ready);
         backend.shutdown(Duration::from_millis(50));
     }
 

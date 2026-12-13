@@ -1,5 +1,5 @@
 //! Device sampling of the capacity worker, over the shared
-//! `inferground-sampling-cuda` kernels (FlashInfer 0.7.1 softmax / renorm / sampling / radix
+//! `hy4-sampling-cuda` kernels (FlashInfer 0.7.1 softmax / renorm / sampling / radix
 //! top-k, SGLang v0.5.22 target-only speculative sampling and penalizers).
 //!
 //! The greedy path is untouched: a step whose output requests are all greedy never reaches
@@ -28,7 +28,7 @@
 //! Results are copied to a pinned stage on the same stream; the caller reads them after
 //! its step synchronization.
 use crate::{Error, Result};
-use inferground_sampling_cuda as ds;
+use hy4_sampling_cuda as ds;
 use hy4_kernels::host::{d2h_async, h2d_async, DeviceBuf, Stream};
 use std::sync::Arc;
 

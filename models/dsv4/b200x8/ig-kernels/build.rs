@@ -491,6 +491,8 @@ fn main() {
         .file("cuda/pro_r3_rope_woa.cu")
         // R3 9.25: in-place WQ_B / WoA layouts of the FlashMLA fused prefill attention.
         .file("cuda/pro_r3_mega_layout.cu")
+        // Faster in-place Pro layout switches (routed gate/up, WQ_B, WoA); the old ones stay as a fallback.
+        .file("cuda/pro_layout_switch.cu")
         // R3 FP4 accuracy simulation for activations (measurement only).
         .file("cuda/pro_r3_fp4_sim.cu")
         // R3 FP4 stage A: BF16 activations to packed MXFP4.

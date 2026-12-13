@@ -84,7 +84,7 @@ configuration is the official one: Multi-token prediction with 3 draft tokens pl
 | `--served-model-name` | `glm-5.3` | Name reported by `/v1/models` |
 | `--max-model-len` | `1048576` | Longest prompt plus output. With MTP drafts on (the default) a request also reserves 4 positions past its output, so `prompt + max_tokens` can be at most 1,048,572; a longer request gets HTTP 400 naming the longest prompt that fits |
 | `--max-queued-requests` | `256` | Requests waiting beyond the running ones (32 per GPU); more get 503 |
-| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the deployment (split across the 8 GPUs, pinned at startup); used only with the prefix cache on (see below). A size such as `64G`, or `auto`: half of the free host memory left after 128 GiB, at most 512 GiB. `serve --print-config` shows the size and where it came from. Pinning 512 GiB adds 1 to 3 minutes to startup; with the tier on, official throughput is 1.9% lower (see [PERFORMANCE.md](../../models/glm53/b200x8/PERFORMANCE.md)) |
+| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the deployment (split across the 8 GPUs, pinned at startup); used only with the prefix cache on (see below). A size such as `64G`, or `auto`: half of the free host memory left after 128 GiB, at most 512 GiB. `serve --print-config` shows the size and where it came from. Every GPU pins its share before the server reports ready: in our runs 512 GiB added 1 to 3 minutes to startup, 1,536 GiB 2 to 13 minutes (see [PERFORMANCE-v2026.12.14.md](../../models/glm53/b200x8/PERFORMANCE-v2026.12.14.md), 2.2); with the tier on, official throughput is 1.9% lower (see [PERFORMANCE-v2026.12.7.md](../../models/glm53/b200x8/PERFORMANCE-v2026.12.7.md)) |
 | `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (the server warns and leaves the disk tier off without it): an absolute directory shared by the 8 GPUs, and the total size of its files. Keep one directory per set of weights |
 | `--config FILE.toml` | none | Override any option above |
 
@@ -99,7 +99,7 @@ that resend their history): a request then skips the prefill of the whole
 0.3% of official throughput, within the run-to-run spread; on the mixed
 load's soak phase (long documents, tools, structured output; 256 concurrent) it
 raised output throughput by 15% and cut TTFT p90 by a third; on its greedy phase it moved within 1% (see
-PERFORMANCE.md, mixed load). Cached pages use GPU memory that running requests
+PERFORMANCE-v2026.12.7.md, mixed load). Cached pages use GPU memory that running requests
 are not using and are evicted when they need it; with the host tier on as well,
 official throughput is 1.9% lower (above). The host-memory and disk tiers above
 extend it and need it on; `serve --print-config` shows all three under
@@ -113,6 +113,36 @@ the official throughput unchanged (-0.1%) and the time per output token about 6%
 higher. `prefill_delay = 30` in a `--config` file brings back the earlier
 behaviour: slower first tokens under load, about 6% faster tokens after them,
 the same total throughput.
+
+The eight GPUs start their prompts in the same prefill steps
+(`[scheduler] aligned_prefill`, on by default after 2026.12.7): on every other
+prefill step each GPU takes the prompts it has not started before the ones it
+is partway through, so the cheap first rows of new prompts fall on the same
+steps everywhere and no GPU waits on another's long-context rows. On 8x B200
+it raised official throughput by 0.8% (alternated runs, see
+[changes since 2026.12.7](../../models/glm53/b200x8/PERFORMANCE-v2026.12.14.md#26-changes-since-2026127)),
+with greedy outputs bitwise identical.
+`aligned_prefill = false` turns it off. It needs `policy = "prefill_first"`,
+the default: with `policy = "compatible"` it is off, and `aligned_prefill =
+true` is refused.
+
+The MoE layers of verify steps run DeepGEMM's Mega MoE kernel, which does the
+expert-parallel exchange, both expert GEMMs and SwiGLU in one kernel (on by
+default since 2026.12.14). On 8x B200 it raised official throughput by 5.8%
+(alternated runs, see
+[changes since 2026.12.7](../../models/glm53/b200x8/PERFORMANCE-v2026.12.14.md#26-changes-since-2026127)).
+Greedy outputs are not bitwise those of 2026.12.7; the release's correctness and
+accuracy checks pass. It takes 4.07 GiB more memory per GPU (the KV cache keeps
+its size, so the number of running requests does not change) and about 6 s
+more start-up. `GLM53_MEGA_MOE_VERIFY=0` in the server's environment turns it
+off: the server passes it to the eight workers itself, and refuses any value
+other than `0` or `1`.
+
+The prefill and mixed steps run the Mega MoE kernel too (on by default since
+2026.12.14): +9.55% official throughput over Mega MoE on the verify steps alone,
+1.41 GiB more memory per GPU and about 0.6 s more start-up.
+`GLM53_MEGA_MOE_EXTEND=0` keeps those steps on the release kernels;
+`GLM53_MEGA_MOE_VERIFY=0` turns both off.
 
 The server is ready when `curl http://127.0.0.1:30000/health` returns 200.
 
@@ -207,6 +237,8 @@ for the full correctness, accuracy and stability suites.
 |---|---|
 | `requires 8 GPUs` at start | The `hw-b200x8` build refuses to run on fewer GPUs; there is no degraded mode |
 | `CUDA_VISIBLE_DEVICES is empty` or `IG_NO_CUDA is set` at start | The shell hides the GPUs; unset both, or set `CUDA_VISIBLE_DEVICES` to the eight cards to use |
+| `GLM53_MEGA_MOE_VERIFY takes 0 (off) or 1 (on, the default)` at start | The variable holds another value; unset it (Mega MoE on) or set it to `0` (off) |
+| `GLM53_MEGA_MOE_EXTEND takes 0 (off) or 1 (on, the default with Mega MoE verify)` or `GLM53_MEGA_MOE_EXTEND=1 needs GLM53_MEGA_MOE_VERIFY on` at start | Unset `GLM53_MEGA_MOE_EXTEND` (it follows `GLM53_MEGA_MOE_VERIFY`) or set it to `0`; it cannot be on with `GLM53_MEGA_MOE_VERIFY=0` |
 | `artifact checksum mismatch` | A cached artifact is damaged; it is rebuilt automatically, otherwise delete the directory printed in the error |
 | `kernel stamp mismatch` | The binary and `inferground-kernels/` come from different builds; rebuild |
 | 503 responses | The request queue is full; raise `--max-queued-requests` or add capacity |

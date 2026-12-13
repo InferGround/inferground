@@ -292,3 +292,4 @@ def cache_hit(ctx):
 
 
 from testkit.suites import perf_mix  # noqa: E402,F401  (registers perf.mix)
+from testkit.suites import perf_agent  # noqa: E402,F401  (registers perf.agent)

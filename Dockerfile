@@ -123,6 +123,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # reference Python C-API symbols; the interpreter is never initialized) and
 # libgomp (GLM-5.3: torch runtime). The image codecs are built from pinned
 # source and linked statically; NVSHMEM and NCCL come with the runtime wheels.
+# MiniMax-H3 needs ffprobe and ffmpeg 6.x on PATH (Ubuntu 24.04 ships 6.1.1) to probe
+# and decode reference videos and audio as SGLang does; its MP4 encoder is the pinned
+# ffmpeg 4.2.2 under inferground-kernels/runtime/.
 # DeepSeek-V4.1-Flash also needs g++ at run time: DeepGEMM compiles kernels
 # while artifacts are prepared and at server start, with the pinned CUDA
 # 13.2.86 compiler: the build downloads its wheels into
@@ -146,6 +149,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
       libpython3.12t64 libgomp1 \
  && if [ "${MODEL}" = dsv41f ]; then apt-get install -y --no-install-recommends g++; fi \
+ && if [ "${MODEL}" = mxh3 ]; then apt-get install -y --no-install-recommends ffmpeg; fi \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /opt/inferground/release/ /opt/inferground/release/

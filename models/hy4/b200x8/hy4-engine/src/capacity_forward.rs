@@ -57,6 +57,17 @@ pub struct Options {
     /// each sequence's KV on one CTA (`packed::launch_sm_count`). Off: the derivation
     /// baseline's launch arguments.
     pub batch_invariant: bool,
+    /// The attention output gate's projection reuses q_a's quantization of the same normed rows
+    /// (the rank configuration's `service.share_qkv_gate_quant`; hy4-serve `[scheduler]
+    /// share_qkv_gate_quant`; absent: `HY4_DEBUG_SHARE_QKV_GATE_QUANT=1`). The same bits, one
+    /// quantization fewer per layer. On in the served defaults; off when the key is absent.
+    pub share_qkv_gate_quant: bool,
+    /// Every row of a sparse MLA decode in one launch, oversubscribed launches on the static tile
+    /// scheduler of the patched libfmha.so (`packed::Decoder::set_static_sparse`; the rank
+    /// configuration's `service.static_sparse_decode`; hy4-serve `[scheduler] static_sparse_decode`;
+    /// absent: `HY4_DEBUG_STATIC_SPARSE_DECODE=1`). On in the served defaults. Off (the key absent):
+    /// at most one row per SM per launch.
+    pub static_sparse_decode: bool,
     /// DFly2 speculative decoding: the five draft layers (`capacity_dfly_weights`) propose
     /// `mtp_drafts` (K, 1 to `DFLY_DRAFTS`) drafts per request after every step, which the next
     /// step verifies. Exclusive with `mtp`.
@@ -71,8 +82,21 @@ pub struct Options {
     /// default. Above it the startup bound holds the prefill layer's overflow block for the worst
     /// routing (`serve_scheduler::overflow_reserve_bytes`), so that allocation fits any round.
     pub step_rows: u32,
+    /// Pooled prefill (context parallel across the ranks, `cp_plan`; the rank configuration's
+    /// `pooled_prefill`, absent: off). On: every layer's main and indexer caches hold a scratch
+    /// region of [`crate::cp_plan::CP_SCRATCH_TOKENS`] slots after the arena's, for the foreign
+    /// rows a pooled step brings. Off: the allocations and every step exactly as without it.
+    pub pooled_prefill: bool,
 }
 impl Options {
+    /// Slots of the scratch region after the arena's in every KV allocation (0 with pooling off).
+    pub(crate) fn scratch_tokens(self) -> u32 {
+        if self.pooled_prefill { crate::cp_plan::CP_SCRATCH_TOKENS as u32 } else { 0 }
+    }
+    /// Slots of every KV allocation: the arena's and the scratch region's.
+    pub(crate) fn cache_tokens(self) -> u32 {
+        self.resident_tokens + self.scratch_tokens()
+    }
     pub(crate) fn step_requests(self) -> usize {
         (self.active_per_rank as usize).min(serving_dsa::MAX_DSA_SEQUENCES_PER_STEP)
     }
@@ -110,6 +134,7 @@ impl Options {
             || self.resident_tokens == 0
             || !self.resident_tokens.is_multiple_of(128)
             || self.resident_tokens > 1_048_576
+            || self.cache_tokens() > 1_048_576
             || !(1..=crate::serving_batch::MAX_STEP_ROWS).contains(&self.chunk_rows)
             || !(1..=MAX_ACTIVE_PER_RANK).contains(&self.active_per_rank)
             || self.active_per_rank as usize > self.chunk_rows
@@ -142,7 +167,7 @@ impl Options {
 /// allocated when it is taken.
 pub(crate) fn cache_upper_bound(options: &Options, main_bytes: u64) -> u64 {
     main_bytes
-        + u64::from(options.resident_tokens) * 132 * (22 + u64::from(options.mtp))
+        + u64::from(options.cache_tokens()) * 132 * (22 + u64::from(options.mtp))
         + options.score_bytes
         + (64 << 20)
         + (crate::serving_rope::DEVICE_BYTES + crate::serving_rope::PINNED_BYTES) as u64
@@ -244,6 +269,204 @@ pub(crate) fn reserve_outcome(returned: std::result::Result<(i64, i64), i32>) ->
     returned.map_err(|status| {
         error(format!("the torch cache's reserve (hy4_bf16_reserve_cache) returned {status}; the start is refused"))
     })
+}
+
+/// The startup bound's check of a start (`free`: device memory read after the torch reserve, plus
+/// what the reserve holds): a start short of the bound is refused (NOT_RESIDENT).
+pub(crate) fn resident(free: u64, cache_upper_bound: u64) -> Result<()> {
+    if free < cache_upper_bound {
+        return Err(error(format!("NOT_RESIDENT: free={free}, cache_upper_bound={cache_upper_bound}")));
+    }
+    Ok(())
+}
+
+/// The outcome of the startup bound's check ([`startup_fit`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StartupFit {
+    /// The start fits as it is.
+    Resident,
+    /// Pooled prefill on and some rank short of the bound with the exchange in place: every rank's
+    /// shortfall, in rank order (0: that rank fits).
+    FallBack([u64; crate::cp_plan::CP_RANKS]),
+}
+
+/// The startup bound's check, with pooled prefill's fallback. Off (`share` none): [`resident`].
+/// On, the exchange's communicator came out of the room the pool's rounding leaves under the bound,
+/// which the machine measured and the bound's formula does not hold, so a rank may fall short:
+/// `share` hands every rank's shortfall to every rank (a collective, [`Exchange::share_shortfall`]),
+/// and when any rank is short every rank falls back together, so no rank waits on an exchange the
+/// others dropped. The caller then retires its exchange and the ranks agree on going on ([`agree_after_retire`]).
+///
+/// [`Exchange::share_shortfall`]: crate::cp_runtime::Exchange::share_shortfall
+pub(crate) fn startup_fit(
+    free: u64,
+    cache_upper_bound: u64,
+    share: Option<impl FnOnce(u64) -> Result<[u64; crate::cp_plan::CP_RANKS]>>,
+) -> Result<StartupFit> {
+    let Some(share) = share else {
+        return resident(free, cache_upper_bound).map(|()| StartupFit::Resident);
+    };
+    let short = share(cache_upper_bound.saturating_sub(free))?;
+    if short.iter().all(|&s| s == 0) {
+        return Ok(StartupFit::Resident);
+    }
+    Ok(StartupFit::FallBack(short))
+}
+
+/// After a fallback ([`StartupFit::FallBack`]) has retired every rank's exchange: the check again with
+/// `free_after` (read after the agreement's barrier, plus the reserve), and on success the line the start
+/// logs (why, and by how many bytes each rank was short). The pool and the served length stay as the switch set them;
+/// only the pooled steps are gone.
+pub(crate) fn fell_back(
+    rank: u8,
+    free: u64,
+    cache_upper_bound: u64,
+    short: &[u64; crate::cp_plan::CP_RANKS],
+    free_after: u64,
+) -> Result<String> {
+    resident(free_after, cache_upper_bound).map_err(|e| {
+        error(format!("{e} (with pooled prefill fallen back: the exchange's room was short by {} B on some rank)", short.iter().max().unwrap_or(&0)))
+    })?;
+    let ranks: Vec<String> = short.iter().enumerate().filter(|(_, &s)| s > 0).map(|(r, _)| r.to_string()).collect();
+    Ok(format!(
+        "HY4_POOLED_PREFILL_FALLBACK rank={rank} reason=startup_bound short_bytes={} short_max={} short_ranks={} free={free} cache_upper_bound={cache_upper_bound} free_without_exchange={free_after}",
+        short[usize::from(rank)],
+        short.iter().max().unwrap_or(&0),
+        ranks.join(",")
+    ))
+}
+
+/// The startup agreement's limit on each meeting ([`agree_after_retire`]): the first covers the slowest
+/// rank's retire ([`crate::cp_runtime::RETIRE_TIMEOUT`]) and the reads around it.
+pub(crate) const AGREE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How a start that fell back ended its agreement ([`agree_after_retire`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Agreed {
+    /// Every rank has room with the exchange retired: the start goes on without pooled steps.
+    Continue,
+    /// Some rank is still short, or some rank failed: every rank refuses the start.
+    Refuse,
+    /// This rank's retire or one of its meetings did not end in time: the start is refused.
+    Timeout,
+}
+
+impl Agreed {
+    fn label(self) -> &'static str {
+        match self {
+            Agreed::Continue => "continue",
+            Agreed::Refuse => "refuse",
+            Agreed::Timeout => "timeout",
+        }
+    }
+}
+
+/// The agreement's result on one rank ([`agree_after_retire`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Retired {
+    pub outcome: Agreed,
+    /// `HY4_POOLED_PREFILL_RETIRE`: the outcome, its cause, free memory before the retire, after it
+    /// (before the first meeting, the barrier) and after the barrier, what the retire gave back by then, and
+    /// the largest shortfall over the ranks (`none` where the agreement ended before that reading).
+    pub record: String,
+    /// The fallback line (going on), or why the start is refused.
+    pub message: String,
+    /// This rank's own retire or meeting failed: it declares the group failed, so no rank waits on.
+    pub declare_failed: bool,
+}
+
+/// After a fallback ([`StartupFit::FallBack`]): the ranks agree whether the start goes on. Each rank
+/// has retired its exchange (`retired`: `Ok(true)` done, `Ok(false)` not within its bound), reads
+/// free memory, meets the others (`meet`: one word to and from every rank on the host) so that no
+/// rank reads again while a peer still holds the communicator's memory, reads free memory again, and
+/// meets once more with its shortfall under the bound: the largest over the ranks decides for all,
+/// so every rank goes on or every rank refuses. A meeting that times out refuses the start like a
+/// shortfall.
+pub(crate) fn agree_after_retire(
+    rank: u8,
+    cache_upper_bound: u64,
+    short: &[u64; crate::cp_plan::CP_RANKS],
+    free_before_retire: u64,
+    retired: Result<bool>,
+    mut read_free: impl FnMut() -> Result<u64>,
+    mut meet: impl FnMut(u64) -> std::result::Result<[u64; crate::cp_plan::CP_RANKS], crate::cp_runtime::Missed>,
+) -> Retired {
+    use crate::cp_runtime::Missed;
+    let (mut before_meeting, mut after_meeting, mut global) = (None, None, None);
+    let missed = |m: Missed, at: &str| match m {
+        Missed::TimedOut => (
+            Agreed::Timeout,
+            format!("{at}_timeout"),
+            format!("pooled prefill fell back, and not every rank met ({at}) within {} s", AGREE_TIMEOUT.as_secs()),
+            true,
+        ),
+        Missed::Failed(r) => (Agreed::Refuse, format!("rank{r}_failed"), format!("pooled prefill fell back, and rank {r} ended the agreement ({at})"), false),
+        Missed::Error(e) => (Agreed::Refuse, "error".to_string(), format!("pooled prefill fell back: the agreement ({at}): {e}"), true),
+    };
+    let (outcome, cause, message, declare_failed) = 'agree: {
+        match retired {
+            Ok(true) => {}
+            Ok(false) => {
+                break 'agree (
+                    Agreed::Timeout,
+                    "retire_timeout".to_string(),
+                    format!(
+                        "pooled prefill fell back, and retiring the exchange communicator did not finish within {} s",
+                        crate::cp_runtime::RETIRE_TIMEOUT.as_secs()
+                    ),
+                    true,
+                )
+            }
+            Err(e) => break 'agree (Agreed::Refuse, "error".to_string(), format!("pooled prefill fell back: retiring the exchange: {e}"), true),
+        }
+        let first = match read_free() {
+            Ok(v) => v,
+            Err(e) => break 'agree (Agreed::Refuse, "error".to_string(), format!("pooled prefill fell back: reading free memory: {e}"), true),
+        };
+        before_meeting = Some(first);
+        if let Err(m) = meet(0) {
+            break 'agree missed(m, "retired");
+        }
+        let free_after = match read_free() {
+            Ok(v) => v,
+            Err(e) => break 'agree (Agreed::Refuse, "error".to_string(), format!("pooled prefill fell back: reading free memory: {e}"), true),
+        };
+        after_meeting = Some(free_after);
+        let all = match meet(cache_upper_bound.saturating_sub(free_after)) {
+            Ok(all) => all,
+            Err(m) => break 'agree missed(m, "shortfall"),
+        };
+        let most = all.iter().copied().max().unwrap_or(0);
+        global = Some(most);
+        if most > 0 {
+            let ranks: Vec<String> = all.iter().enumerate().filter(|(_, &s)| s > 0).map(|(r, _)| r.to_string()).collect();
+            break 'agree (
+                Agreed::Refuse,
+                "short".to_string(),
+                format!(
+                    "NOT_RESIDENT: free={free_after}, cache_upper_bound={cache_upper_bound} (pooled prefill fell back, and with the \
+                     exchange retired on every rank, rank(s) {} are still short by up to {most} B: every rank refuses the start)",
+                    ranks.join(",")
+                ),
+                false,
+            );
+        }
+        match fell_back(rank, free_before_retire, cache_upper_bound, short, free_after) {
+            Ok(line) => (Agreed::Continue, "fits".to_string(), line, false),
+            Err(e) => (Agreed::Refuse, "error".to_string(), e.to_string(), true),
+        }
+    };
+    let shown = |v: Option<u64>| v.map_or_else(|| "none".to_string(), |v| v.to_string());
+    let returned = after_meeting.map_or_else(|| "none".to_string(), |v| (i128::from(v) - i128::from(free_before_retire)).to_string());
+    let record = format!(
+        "HY4_POOLED_PREFILL_RETIRE rank={rank} outcome={} cause={cause} free_before_retire={free_before_retire} \
+         free_before_barrier={} free_after_barrier={} returned={returned} global_short={} cache_upper_bound={cache_upper_bound}",
+        outcome.label(),
+        shown(before_meeting),
+        shown(after_meeting),
+        shown(global)
+    );
+    Retired { outcome, record, message, declare_failed }
 }
 
 /// How often a serving rank reads the torch cache's counters: at every step whose epoch is a multiple of
@@ -630,7 +853,10 @@ fn take_host_stages() -> Vec<f32> {
 }
 /// One model layer over this rank's plan rows: NN projections, main MLA append and view,
 /// DSA selection, sparse attention, value restoration and the NN contribution (MoE
-/// included). A rank without rows still joins the layer's collectives.
+/// included). A rank without rows still joins the layer's collectives. In a pooled step the
+/// layer's KV exchange (`exchange`) runs once the rows' KV is written and before anything reads
+/// it: on a full layer right after the indexer K store, on a shared layer after the main append,
+/// on a rank without rows after its (empty) append.
 ///
 /// # Safety
 /// As the owners' `layer`, `full` and `attend`: every buffer stays alive until the stream
@@ -647,11 +873,19 @@ unsafe fn layer_pass<D: ArenaDevice>(
     local: &std::ops::Range<usize>,
     layer: u16,
     snapshot: Option<&mut dfly::Attention>,
+    exchange: Option<&mut crate::cp_runtime::Exchange>,
 ) -> Result<()> {
     let mut since = std::time::Instant::now();
     let mut inputs = nn.prepare(stream, layer)?;
     host_mark(0, &mut since);
+    let exchange = exchange.filter(|e| e.is_active());
+    // The layer's main cache, viewed before the append borrows the main step.
+    let main_cache = match exchange {
+        Some(_) => Some(main.cache_view(layer)?),
+        None => None,
+    };
     if local.is_empty() {
+        let keys = exchange.as_ref().and_then(|_| dsa.key_cache_view(layer));
         dsa.idle(layer)?;
         let empty = DeviceBuf::from_dev_ptr(inputs.query.ptr().cast_mut(), 0);
         unsafe {
@@ -665,6 +899,9 @@ unsafe fn layer_pass<D: ArenaDevice>(
                 },
             )?
         };
+        if let (Some(exchange), Some((cache, tokens))) = (exchange, &main_cache) {
+            unsafe { exchange.layer(stream, cache, *tokens, keys.as_ref())? };
+        }
         drop(inputs);
         nn.finish_layer(stream, layer, &empty)?;
         return Ok(());
@@ -699,12 +936,22 @@ unsafe fn layer_pass<D: ArenaDevice>(
                 beta: index.beta,
             };
             // The index dump (diagnostics, capacity_index_dump.rs) only on a dumped layer.
-            match inputs.index_dump.as_deref_mut() {
-                None => dsa.full(layer, projection)?,
-                Some(dump) => capacity_nn::index_dump::full(dump, stream, dsa, layer, projection)?,
+            match (inputs.index_dump.as_deref_mut(), exchange) {
+                (None, None) => dsa.full(layer, projection)?,
+                (None, Some(exchange)) => {
+                    let (cache, tokens) = main_cache.as_ref().ok_or_else(|| error("a pooled step's layer has no main cache view"))?;
+                    dsa.full_exchanged(layer, projection, &mut |keys| exchange.layer(stream, cache, *tokens, Some(keys)))?
+                }
+                (Some(dump), None) => capacity_nn::index_dump::full(dump, stream, dsa, layer, projection)?,
+                (Some(_), Some(_)) => return Err(error("the index dump does not take a pooled step")),
             }
         },
-        None => dsa.shared(layer)?,
+        None => {
+            if let (Some(exchange), Some((cache, tokens))) = (exchange, &main_cache) {
+                unsafe { exchange.layer(stream, cache, *tokens, None)? };
+            }
+            dsa.shared(layer)?
+        }
     };
     // DFly: the head rows' top-k slots at the drafter's KV layers, before the next full layer
     // overwrites the selection.
@@ -924,6 +1171,8 @@ struct Owners<'o, 'r> {
     dsa: &'r mut serving_dsa::Runtime,
     /// The drafter's snapshots, taken during the target step's layers (eager steps only).
     dfly: Option<&'o mut dfly::Attention>,
+    /// A pooled step's exchange (eager steps only).
+    exchange: Option<&'o mut crate::cp_runtime::Exchange>,
 }
 /// One step's host inputs to its submission.
 struct StepInputs<'s> {
@@ -962,6 +1211,7 @@ unsafe fn submit<'o, 'r, 'p, 'a, D: ArenaDevice>(
     host_mark(22, since);
     let mut logits = Vec::new();
     let mut snapshot = o.dfly;
+    let mut exchange = o.exchange;
     for layer in 0..input.layer_end {
         if layer == capacity_nn::MTP_LAYER {
             // The trunk is complete: its LM head and greedy run first, then the MTP
@@ -970,7 +1220,19 @@ unsafe fn submit<'o, 'r, 'p, 'a, D: ArenaDevice>(
             o.nn.mtp_begin(stream, input.mtp_ids, input.mtp_dest, o.greedy.results())?;
         }
         unsafe {
-            layer_pass(o.nn, o.bank, o.decoder, &mut main, &mut dsa, stream, plan, local, layer, snapshot.as_deref_mut())?
+            layer_pass(
+                o.nn,
+                o.bank,
+                o.decoder,
+                &mut main,
+                &mut dsa,
+                stream,
+                plan,
+                local,
+                layer,
+                snapshot.as_deref_mut(),
+                exchange.as_deref_mut(),
+            )?
         };
     }
     // The layers time themselves (stages 0..19); the tail starts here.
@@ -1008,15 +1270,54 @@ unsafe fn submit_mtp_only<'o, 'r, 'p, 'a, D: ArenaDevice>(
     let mut main = unsafe { o.main.begin_last(stream, plan)? };
     let mut dsa = unsafe { o.dsa.begin_last(stream, plan)? };
     host_mark(27, since);
-    unsafe { layer_pass(o.nn, o.bank, o.decoder, &mut main, &mut dsa, stream, plan, local, capacity_nn::MTP_LAYER, None)? };
+    unsafe { layer_pass(o.nn, o.bank, o.decoder, &mut main, &mut dsa, stream, plan, local, capacity_nn::MTP_LAYER, None, None)? };
     let (greedy, stage) = o.draft_greedy.as_mut().ok_or_else(|| error("second drafts need the MTP layer"))?;
     let logits = o.nn.mtp_finish(stream, input.last)?;
     reduce_rows(greedy, stage, stream, &logits)?;
     Ok((main, dsa))
 }
+/// Rows of another rank's prompt this rank computes in a pooled step (`serving_batch::ForeignInput`,
+/// owning its tokens).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignRows {
+    pub request_id: u32,
+    pub owner: u8,
+    pub slot: u32,
+    pub epoch: u32,
+    pub start: u32,
+    pub tokens: Vec<u32>,
+    pub region: u32,
+}
+/// Where this rank holds a pooled step's prompt (by the step's prompt index, as the transfers name
+/// it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptPlace {
+    /// Its own request (the id), in its own pages.
+    Own(u32),
+    /// Another rank's prompt it computes rows of, from this scratch slot.
+    Region(u32),
+    /// Neither.
+    Absent,
+}
+/// This rank's part of a pooled step ([`Runtime::set_pooled_step`]): the rows of other ranks'
+/// prompts it computes, the rows of its own prompts others compute (request id, rows), and the
+/// step's transfers (`cp_exchange::transfers`, the same on every rank) with where this rank holds
+/// each prompt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PooledStep {
+    pub foreign: Vec<ForeignRows>,
+    pub received: Vec<(u32, u32)>,
+    pub transfers: Vec<crate::cp_exchange::Transfer>,
+    pub places: Vec<PromptPlace>,
+}
 pub struct Runtime {
     /// Dropped first, so the graphs retire before the buffers their nodes read.
     graphs: VerifyGraphs,
+    /// The pooled prefill's exchange (`Options::pooled_prefill`), dropped before the runtimes whose
+    /// caches and row copies it uses and the MoE communicator it was split from.
+    exchange: Option<crate::cp_runtime::Exchange>,
+    /// The next step's pooled part ([`Self::set_pooled_step`]), taken by the next step.
+    pooled_step: Option<PooledStep>,
     id: u64,
     nn: capacity_nn::Layers,
     bank: Bank,
@@ -1213,6 +1514,12 @@ impl Runtime {
         nn.set_batch_invariant(options.batch_invariant)?;
         // The absorbed bmm under batch_invariant: DeepGEMM's deterministic einsum.
         bank.set_batch_invariant(if options.batch_invariant { Some(nn.open_bf16(options.chunk_rows)?) } else { None });
+        nn.set_share_qkv_gate_quant(options.share_qkv_gate_quant)?;
+        eprintln!(
+            "HY4_SHARE_QKV_GATE_QUANT rank={} on={}",
+            options.rank,
+            u8::from(options.share_qkv_gate_quant)
+        );
         if options.verify_shared_overlap {
             nn.enable_verify_shared_overlap(options.output_rows())?;
             eprintln!(
@@ -1228,6 +1535,15 @@ impl Runtime {
             nn.open_dfly_weights(source)?;
         }
         drop(dfly_source);
+        // The pooled exchange's communicator and buffers, before free memory is read: the startup
+        // bound then counts what NCCL's connections took (the pool gave up room for them,
+        // `serve_launch::with_pooled_prefill`). Its row copies bind once the main runtime opens.
+        let mut exchange = if options.pooled_prefill {
+            let stream = owner.lock().map_err(error)?;
+            Some(unsafe { crate::cp_runtime::Exchange::open(nn.moe_communicator(), options.rank, &stream)? })
+        } else {
+            None
+        };
         // The end of weight loading: the libtorch caching allocator's cache returned to the driver,
         // once, before free memory is read against the startup bound.
         nn.empty_torch_cache()?;
@@ -1256,19 +1572,51 @@ impl Runtime {
         })?;
         super::capacity_worker::startup_mark("torch_cache_reserved");
         let main_bytes = serving_mla::required_bytes_fp8_layers(
-            options.resident_tokens,
+            options.cache_tokens(),
             options.chunk_rows,
             options.mtp,
         )?;
         let cache_upper_bound = cache_upper_bound(&options, main_bytes as u64);
-        let (free_after_reserve, _) = device_memory_info().map_err(error)?;
-        let free = free_after_reserve + held;
-        if free < cache_upper_bound {
-            return Err(error(format!(
-                "NOT_RESIDENT: free={free}, cache_upper_bound={cache_upper_bound}"
-            )));
-        }
-        let dsa = unsafe {
+        let read_free = || -> Result<u64> { Ok(device_memory_info().map_err(error)?.0 + held) };
+        let free = read_free()?;
+        // With pooled prefill on, every rank learns every rank's fit; any short rank makes all of
+        // them drop the exchange and serve with the switch's pool but no pooled steps.
+        let share = exchange.as_mut().map(|e| {
+            let owner = owner.clone();
+            move |short: u64| -> Result<[u64; crate::cp_plan::CP_RANKS]> {
+                let stream = owner.lock().map_err(error)?;
+                e.share_shortfall(&stream, short)
+            }
+        });
+        let pooled_fell_back = match startup_fit(free, cache_upper_bound, share)? {
+            StartupFit::Resident => false,
+            StartupFit::FallBack(short) => {
+                // Every rank holds the same shortfalls, so every rank retires the exchange here and
+                // takes part in the agreement; a rank that does not go on ends at once.
+                let retired = match exchange.take() {
+                    Some(e) => e.retire(crate::cp_runtime::RETIRE_TIMEOUT),
+                    None => Ok(true),
+                };
+                let mut sync = crate::cp_runtime::startup_sync(options.rank);
+                let agreed = agree_after_retire(options.rank, cache_upper_bound, &short, free, retired, &read_free, |value| {
+                    match sync.as_mut() {
+                        Ok(s) => crate::cp_runtime::meet(s, value, AGREE_TIMEOUT),
+                        Err(e) => Err(crate::cp_runtime::Missed::Error(e.to_string())),
+                    }
+                });
+                eprintln!("{}", agreed.record);
+                if agreed.outcome != Agreed::Continue {
+                    if let (true, Ok(s)) = (agreed.declare_failed, sync.as_ref()) {
+                        s.fail();
+                    }
+                    eprintln!("inferground: error: {}", agreed.message);
+                    crate::cp_runtime::exit_now();
+                }
+                eprintln!("{}", agreed.message);
+                true
+            }
+        };
+        let mut dsa = unsafe {
             serving_dsa::Runtime::open_with_mtp(
                 serving_dsa::Assets {
                     qk: leaf(
@@ -1332,11 +1680,14 @@ impl Runtime {
                 &config_path,
                 owner.clone(),
                 options.rank,
-                options.resident_tokens,
+                options.cache_tokens(),
                 options.score_bytes,
                 options.mtp,
             )?
         };
+        if options.pooled_prefill {
+            dsa.set_scratch_tokens(options.scratch_tokens())?;
+        }
         super::capacity_worker::startup_mark("dsa_open");
         let identity = leaf(
             &artifacts.leaves,
@@ -1351,7 +1702,7 @@ impl Runtime {
                 "72a782abc3503b44a98b01dbc5e20fcbdeca3c4bb3bce4a981b11aec7ce5609c",
             ],
         )?;
-        let main = unsafe {
+        let mut main = unsafe {
             serving_mla::Runtime::open_fp8_layers(
                 &artifacts.leaves,
                 identity.bytes,
@@ -1359,13 +1710,19 @@ impl Runtime {
                 owner.clone(),
                 Rc::clone(&dsa.full_rope()),
                 options.rank,
-                options.resident_tokens,
+                options.cache_tokens(),
                 options.chunk_rows,
                 main_bytes,
                 &artifacts.fp8,
                 options.mtp,
             )?
         };
+        if options.pooled_prefill {
+            main.set_scratch_tokens(options.scratch_tokens())?;
+        }
+        if let Some(exchange) = exchange.as_mut() {
+            unsafe { exchange.bind(main.exchange_copies()?)? };
+        }
         super::capacity_worker::startup_mark("main_mla_open");
         let mut decoder = unsafe {
             Decoder::open_fp8(
@@ -1378,6 +1735,16 @@ impl Runtime {
         };
         // Before any launch or graph capture: the launch argument is part of a captured graph.
         decoder.set_batch_invariant(options.batch_invariant);
+        decoder.set_static_sparse(options.static_sparse_decode)?;
+        eprintln!("HY4_STATIC_SPARSE_DECODE rank={} on={}", options.rank, u8::from(options.static_sparse_decode));
+        // on: pooled steps run (the switch on and no fallback at the startup bound).
+        eprintln!(
+            "HY4_POOLED_PREFILL rank={} on={} scratch_tokens={} fell_back={}",
+            options.rank,
+            u8::from(exchange.is_some()),
+            options.scratch_tokens(),
+            u8::from(pooled_fell_back)
+        );
         // Hy4's attention sinks, read as the competitor reads them, before any launch (P3 S1).
         {
             // With DFly2: the trunk's 78 rows, then the draft layers' at 78 + i.
@@ -1418,6 +1785,8 @@ impl Runtime {
         }
         Ok(Self {
             graphs: VerifyGraphs::default(),
+            exchange,
+            pooled_step: None,
             id,
             nn,
             bank,
@@ -1647,7 +2016,37 @@ impl Runtime {
         let _ = take_host_stages();
         let mut since = std::time::Instant::now();
         let result = {
-            let plan = requests.plan(chunks, group_mode)?;
+            let pooled = self.pooled_step.take();
+            let plan = match &pooled {
+                None => {
+                    if let Some(exchange) = self.exchange.as_mut() {
+                        exchange.clear();
+                    }
+                    requests.plan(chunks, group_mode)?
+                }
+                Some(step) => {
+                    if group_mode != crate::serving_batch::CollectiveMode::Extend {
+                        return Err(error("a pooled step is an extend step"));
+                    }
+                    let foreign: Vec<_> = step
+                        .foreign
+                        .iter()
+                        .map(|f| crate::serving_batch::ForeignInput {
+                            request_id: f.request_id,
+                            owner: f.owner,
+                            slot: f.slot,
+                            epoch: f.epoch,
+                            start: f.start,
+                            token_ids: &f.tokens,
+                            region: f.region,
+                        })
+                        .collect();
+                    let plan = requests.plan_pooled(chunks, &foreign, &step.received, self.options.scratch_tokens())?;
+                    let exchange = self.exchange_plan(requests, step)?;
+                    self.exchange.as_mut().ok_or_else(|| error("a pooled step without pooled prefill"))?.stage_plan(exchange);
+                    plan
+                }
+            };
             host_mark(19, &mut since);
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
                 self.forward_inner(epoch, &plan, output_requests, observe_complete_logits, next_tokens)
@@ -1837,6 +2236,7 @@ impl Runtime {
             main: &mut self.main,
             dsa: &mut self.dsa,
             dfly: None,
+            exchange: None,
         };
         let input = MtpOnlyInputs { ids: &ids, hidden: &hidden, extend, last: &head_rows };
         let phase_b = self.phase_b.as_ref();
@@ -2074,7 +2474,7 @@ impl Runtime {
         for request in output_requests {
             let sequence = sequences
                 .iter()
-                .find(|s| s.request_id == *request)
+                .find(|s| s.request_id == *request && s.foreign.is_none())
                 .ok_or_else(|| error("output request is not in actual local plan"))?;
             if !seen.insert(*request) || sequence.rows.is_empty() {
                 return Err(error("duplicate or empty output request"));
@@ -2126,6 +2526,10 @@ impl Runtime {
             (Vec::new(), Vec::new())
         };
         let stream = self.owner.lock().map_err(error)?;
+        // The pooled exchange's plan of this step (none: nothing moves), before the first layer.
+        if let Some(exchange) = self.exchange.as_mut() {
+            exchange.begin_step(&stream)?;
+        }
         host_mark(20, &mut since);
         let (start, end) = (2 * self.parity, 2 * self.parity + 1);
         let enqueue_started = std::time::Instant::now();
@@ -2196,6 +2600,7 @@ impl Runtime {
             dsa: &mut self.dsa,
             // A captured or replayed verify step never carries the drafter (verify graphs need MTP).
             dfly: if graph_mode == GraphMode::Eager { self.dfly.as_mut() } else { None },
+            exchange: if graph_mode == GraphMode::Eager { self.exchange.as_mut() } else { None },
         };
         let (main, dsa, mut logits) = match graph_mode {
             GraphMode::Eager => {
@@ -2312,6 +2717,9 @@ impl Runtime {
                 )?;
             }
         }
+        if let Some(exchange) = self.exchange.as_mut() {
+            exchange.end_step(&stream)?;
+        }
         self.timing[end].record(&stream).map_err(error)?;
         let host_enqueue_ms = enqueue_started.elapsed().as_secs_f32() * 1e3;
         let host_enqueue_cpu_ms = thread_cpu_ns().saturating_sub(cpu_started) as f32 / 1e6;
@@ -2321,6 +2729,9 @@ impl Runtime {
             std::process::abort();
         }
         host_mark(24, &mut since);
+        if let Some(exchange) = self.exchange.as_mut() {
+            exchange.check_after_sync()?;
+        }
         let gpu_ms = self.timing[end].elapsed_ms(&self.timing[start]).map_err(error)?;
         let gpu_gap_ms = match self.previous_end {
             Some(previous) => Some(self.timing[start].elapsed_ms(&self.timing[previous]).map_err(error)?),
@@ -2497,14 +2908,18 @@ impl Runtime {
             None
         };
         let arena = plan.arena(rank)?;
+        // A pooled step's foreign sequences commit nothing here (their owner commits their rows);
+        // a local sequence that received rows commits them with its own, from its committed
+        // prefix, and so does a local request that only received rows.
         let prefixes = sequences
             .iter()
+            .filter(|s| s.foreign.is_none())
             .map(|s| {
                 Ok(capacity_requests::PrefixCommit {
                     request_id: s.request_id,
                     slot: s.slot,
                     generation: s.epoch,
-                    start: s.prefix_len,
+                    start: s.committed(),
                     end: s
                         .prefix_len
                         .checked_add(
@@ -2516,6 +2931,15 @@ impl Runtime {
                         .ok_or_else(|| error("prefix commit overflow"))?,
                 })
             })
+            .chain(plan.received_only().iter().map(|r| {
+                Ok(capacity_requests::PrefixCommit {
+                    request_id: r.request_id,
+                    slot: r.slot,
+                    generation: r.epoch,
+                    start: r.from,
+                    end: r.to,
+                })
+            }))
             .collect::<Result<Vec<_>>>()?;
         host_mark(25, &mut since);
         Ok((
@@ -2559,6 +2983,63 @@ impl Runtime {
     /// pads of these spans are overwritten from the encode cache (`serve_vision`).
     pub fn set_step_vision(&mut self, spans: Vec<crate::serve_vision::VisionSpan>) {
         self.step_vision = spans;
+    }
+    /// This rank's byte plan of `step`'s exchange: its own prompts in their pages, the others' in
+    /// their scratch regions.
+    fn exchange_plan(&self, requests: &Requests, step: &PooledStep) -> Result<crate::cp_exchange::RankPlan> {
+        let blocks: Vec<Option<&[u32]>> = step
+            .places
+            .iter()
+            .map(|p| match *p {
+                PromptPlace::Own(request) => requests.table(request).map(Some),
+                _ => Ok(None),
+            })
+            .collect::<Result<_>>()?;
+        let regions: Vec<Option<u32>> =
+            step.places.iter().map(|p| if let PromptPlace::Region(r) = *p { Some(r) } else { None }).collect();
+        // Every transfer this rank takes part in names a prompt it holds, within its pages or its
+        // scratch region.
+        let rank = usize::from(self.rank);
+        let scratch = self.options.scratch_tokens();
+        let held = |t: &crate::cp_exchange::Transfer| {
+            let end = u64::from(t.start) + u64::from(t.rows);
+            match (step.places.get(t.prompt), blocks.get(t.prompt)) {
+                (Some(PromptPlace::Own(_)), Some(Some(b))) => end <= b.len() as u64 * 128,
+                (Some(PromptPlace::Region(r)), _) => u64::from(*r) + end <= u64::from(scratch),
+                _ => false,
+            }
+        };
+        if step.transfers.iter().any(|t| (t.src == rank || t.dst == rank) && !held(t)) {
+            return Err(error("a pooled transfer names a prompt this rank does not hold, or rows beyond its place"));
+        }
+        let layout = crate::cp_exchange::Layout {
+            rank,
+            pool_tokens: self.options.resident_tokens,
+            blocks: &blocks,
+            regions: &regions,
+        };
+        Ok(crate::cp_exchange::rank_plan(&step.transfers, &layout))
+    }
+    /// Whether pooled steps run: the switch on and no fallback at the startup bound
+    /// ([`StartupFit::FallBack`]); every rank answers the same.
+    pub fn pooled_prefill(&self) -> bool {
+        self.exchange.is_some()
+    }
+
+    /// Debug-only (`cp_runtime::TIMING_ENV`): the last pooled step's exchange time (ms) and layer
+    /// count on this rank, taken; none without pooled prefill, without the knob or after a step that
+    /// moved nothing here.
+    pub fn take_pooled_exchange_timing(&mut self) -> Option<(f64, u32)> {
+        self.exchange.as_mut().and_then(|e| e.take_timing())
+    }
+    /// The next step's pooled part: the next forward step plans its rows with it
+    /// (`Requests::plan_pooled`) and runs its exchange in every layer. Refused with pooling off.
+    pub fn set_pooled_step(&mut self, step: PooledStep) -> Result<()> {
+        if self.exchange.is_none() {
+            return Err(error("a pooled step without pooled prefill"));
+        }
+        self.pooled_step = Some(step);
+        Ok(())
     }
     /// Admit a request whose first pages are a prefix-cache hit: the table borrows the
     /// cache-held blocks and the main and DSA ledgers adopt the hit as the start of the
@@ -2614,6 +3095,135 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The startup bound with pooled prefill on: room for the exchange keeps the start as it is;
+    /// a rank short of it (this one or another) makes every rank fall back, log why and by how
+    /// much, and start, unless the bound is short even without the exchange. Off, the plain check.
+    #[test]
+    fn a_start_short_of_the_exchange_room_falls_back_to_pooled_prefill_off() {
+        // Bytes of the release machine's first pooled start: the bound with the switch on, free
+        // memory without the communicator, and the default split's communicator.
+        let bound = 55_255_911_428u64;
+        let free_without = 56_272_633_852u64;
+        let (fixed, default) = (620_838_908u64, 3_305_193_468u64);
+        let no_share: Option<fn(u64) -> Result<[u64; 8]>> = None;
+        // Off: the plain check, as before.
+        assert_eq!(startup_fit(free_without, bound, no_share).unwrap(), StartupFit::Resident);
+        let e = startup_fit(bound - 1, bound, no_share).unwrap_err().to_string();
+        assert!(e.contains(&format!("NOT_RESIDENT: free={}, cache_upper_bound={bound}", bound - 1)), "{e}");
+        // On, room enough on every rank: no fallback; every rank shares 0.
+        let free = free_without - fixed;
+        let mut asked = None;
+        let fit = startup_fit(free, bound, Some(|short: u64| {
+            asked = Some(short);
+            Ok([short; 8])
+        }))
+        .unwrap();
+        assert_eq!((fit, asked), (StartupFit::Resident, Some(0)));
+        // On, this rank short (the default split): every rank falls back and starts.
+        let free = free_without - default;
+        let short = bound - free;
+        assert_eq!(short, 2_288_471_044);
+        let fit = startup_fit(free, bound, Some(|s: u64| Ok([s; 8]))).unwrap();
+        assert_eq!(fit, StartupFit::FallBack([short; 8]));
+        let StartupFit::FallBack(all) = fit else { unreachable!() };
+        let line = fell_back(3, free, bound, &all, free_without).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "HY4_POOLED_PREFILL_FALLBACK rank=3 reason=startup_bound short_bytes={short} short_max={short} \
+                 short_ranks=0,1,2,3,4,5,6,7 free={free} cache_upper_bound={bound} free_without_exchange={free_without}"
+            )
+        );
+        // On, only another rank short: this rank falls back too, with its own shortfall 0.
+        let mut others = [0u64; 8];
+        others[6] = 1_000;
+        let fit = startup_fit(free_without - fixed, bound, Some(|_| Ok(others))).unwrap();
+        assert_eq!(fit, StartupFit::FallBack(others));
+        let line = fell_back(0, free_without - fixed, bound, &others, free_without).unwrap();
+        assert!(line.contains(" short_bytes=0 short_max=1000 short_ranks=6 "), "{line}");
+        // Short even without the exchange: refused, naming the fallback.
+        let e = fell_back(0, free, bound, &all, bound - 1).unwrap_err().to_string();
+        assert!(e.contains("NOT_RESIDENT: free=") && e.contains("pooled prefill fallen back"), "{e}");
+        // A failed share refuses the start.
+        assert!(startup_fit(free, bound, Some(|_| Err(error("ncclSend failed")))).is_err());
+    }
+
+    /// After a fallback the ranks agree on the host: the readings before the retire, before and after
+    /// the barrier, what came back and the largest shortfall go into one line on every rank; every
+    /// rank goes on, or every rank refuses (a shortfall left after every rank retired, a timeout, a
+    /// failed rank), and only a rank whose own step failed declares the group failed.
+    #[test]
+    fn a_start_that_fell_back_goes_on_or_refuses_with_every_rank() {
+        use crate::cp_runtime::Missed;
+        let bound = 55_255_911_428u64;
+        let free = 52_967_440_384u64;
+        let short = [2_288_471_044u64; 8];
+        // Free memory read twice: before the barrier and after it.
+        let reads = |values: [u64; 2]| {
+            let mut at = 0;
+            move || -> Result<u64> {
+                at += 1;
+                Ok(values[at - 1])
+            }
+        };
+        // The barrier's words, then the shortfalls'; what this rank sent is kept.
+        let meetings = |answers: Vec<std::result::Result<[u64; 8], Missed>>, sent: std::rc::Rc<std::cell::RefCell<Vec<u64>>>| {
+            let mut answers = answers.into_iter();
+            move |value: u64| {
+                sent.borrow_mut().push(value);
+                answers.next().unwrap()
+            }
+        };
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        // This rank read early, still short before the barrier, and has room after it: every rank goes on.
+        let (early, late) = (free + 1_000_000_000, free + 3_101_687_808);
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, late]), meetings(vec![Ok([0; 8]), Ok([0; 8])], sent.clone()));
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Continue, false));
+        assert_eq!(*sent.borrow(), vec![0, 0]);
+        assert_eq!(
+            r.record,
+            format!(
+                "HY4_POOLED_PREFILL_RETIRE rank=2 outcome=continue cause=fits free_before_retire={free} \
+                 free_before_barrier={early} free_after_barrier={late} returned=3101687808 global_short=0 cache_upper_bound={bound}"
+            )
+        );
+        assert!(r.message.starts_with("HY4_POOLED_PREFILL_FALLBACK rank=2 ") && r.message.ends_with(&format!(" free_without_exchange={late}")), "{}", r.message);
+        // Rank 5 still short after every rank retired: every rank refuses, this one with its own room.
+        sent.borrow_mut().clear();
+        let mut others = [0u64; 8];
+        others[5] = 7_000;
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, late]), meetings(vec![Ok([0; 8]), Ok(others)], sent.clone()));
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Refuse, false));
+        assert!(r.record.contains(" outcome=refuse cause=short ") && r.record.contains(" global_short=7000 "), "{}", r.record);
+        assert!(r.message.starts_with(&format!("NOT_RESIDENT: free={late}, cache_upper_bound={bound} (")) && r.message.contains("rank(s) 5 "), "{}", r.message);
+        // This rank short after the barrier: it sends its shortfall.
+        sent.borrow_mut().clear();
+        let mut own = [0u64; 8];
+        own[2] = bound - early;
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, early]), meetings(vec![Ok([0; 8]), Ok(own)], sent.clone()));
+        assert_eq!((r.outcome, sent.borrow()[1]), (Agreed::Refuse, bound - early));
+        // The barrier times out on this rank: refused, it declares the group failed; no later reading.
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, late]), meetings(vec![Err(Missed::TimedOut)], sent.clone()));
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Timeout, true));
+        assert!(r.record.contains(" outcome=timeout cause=retired_timeout ") && r.record.contains(&format!(" free_before_barrier={early} free_after_barrier=none returned=none global_short=none ")), "{}", r.record);
+        // Another rank failed during the shortfalls' meeting: refused, without declaring again.
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, late]), meetings(vec![Ok([0; 8]), Err(Missed::Failed(6))], sent.clone()));
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Refuse, false));
+        assert!(r.record.contains(" cause=rank6_failed ") && r.record.contains(" global_short=none "), "{}", r.record);
+        // The retire did not finish in time, or failed: no reading, no meeting, the group declared failed.
+        let never = |_: u64| -> std::result::Result<[u64; 8], Missed> { panic!("no meeting after a failed retire") };
+        let r = agree_after_retire(2, bound, &short, free, Ok(false), reads([early, late]), never);
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Timeout, true));
+        assert!(r.record.contains(" cause=retire_timeout free_before_retire=52967440384 free_before_barrier=none "), "{}", r.record);
+        let r = agree_after_retire(2, bound, &short, free, Err(error("ncclCommDestroy returned 3")), reads([early, late]), never);
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Refuse, true));
+        assert!(r.message.contains("ncclCommDestroy returned 3"), "{}", r.message);
+        // No region to meet in (outside the service): refused.
+        let r = agree_after_retire(2, bound, &short, free, Ok(true), reads([early, late]), |_| Err(Missed::Error("no region".into())));
+        assert_eq!((r.outcome, r.declare_failed), (Agreed::Refuse, true));
+        assert!(r.record.contains(" cause=error "), "{}", r.record);
+    }
     /// The fault injection hits every row of the sampled requests with the seed, nothing
     /// else, and nothing at all when off; it only turns tokens into non-finite reductions.
     #[test]
@@ -2696,8 +3306,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: false,
             batch_invariant: false,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: 0,
             step_rows: 8192,
+            pooled_prefill: false,
         };
         base.validate().unwrap();
         // GLM-5.3's MTP configuration, valid there, is refused by name (P5 builds DFly2).
@@ -2756,6 +3369,42 @@ mod tests {
         .validate()
         .unwrap();
     }
+    #[test]
+    fn pooled_prefill_adds_the_scratch_region_to_every_kv_allocation() {
+        let off = Options {
+            rank: 0,
+            resident_tokens: 1_007_872,
+            chunk_rows: 4096,
+            score_bytes: 128 << 20,
+            active_per_rank: 32,
+            mtp: false,
+            mtp_drafts: 3,
+            verify_graph: false,
+            verify_shared_overlap: false,
+            dfly: true,
+            batch_invariant: false,
+            share_qkv_gate_quant: true,
+            static_sparse_decode: true,
+            vision_reserve_bytes: 0,
+            step_rows: 8192,
+            pooled_prefill: false,
+        };
+        off.validate().unwrap();
+        // Off: the allocation is the pool, as before the switch.
+        assert_eq!((off.scratch_tokens(), off.cache_tokens()), (0, 1_007_872));
+        let scratch = crate::cp_plan::CP_SCRATCH_TOKENS as u32;
+        let pool = off.resident_tokens - scratch;
+        let on = Options { pooled_prefill: true, resident_tokens: pool, ..off };
+        on.validate().unwrap();
+        assert_eq!((on.scratch_tokens(), on.cache_tokens()), (scratch, 1_007_872));
+        // A pool shrunk by the scratch region takes the same startup bound as the unshrunk pool off.
+        let main = |o: Options| serving_mla::required_bytes_fp8_layers(o.cache_tokens(), o.chunk_rows, o.mtp).unwrap() as u64;
+        assert_eq!(main(on), main(off));
+        assert_eq!(cache_upper_bound(&on, main(on)), cache_upper_bound(&off, main(off)));
+        // The allocation stays within the cache's extent.
+        assert!(Options { pooled_prefill: true, resident_tokens: 1_048_576, ..off }.validate().is_err());
+        Options { pooled_prefill: true, resident_tokens: 1_048_576 - scratch, ..off }.validate().unwrap();
+    }
     /// The startup bound of the served configuration (1M resident tokens, 4096 rows, 512 MiB of
     /// scores): the measured runs' bound (52,657,848,324 B in their ready events) plus the mRoPE step
     /// table and its stage (2 MiB) and the allocations after startup (`lazy_bytes`); with vision on,
@@ -2775,8 +3424,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: false,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: 0,
             step_rows: 8192,
+            pooled_prefill: false,
         };
         let main = serving_mla::required_bytes_fp8_layers(served.resident_tokens, served.chunk_rows, false).unwrap() as u64;
         let text = cache_upper_bound(&served, main);
@@ -2818,8 +3470,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: false,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: crate::serve_vision::VisionBudget::for_largest_image().total(),
             step_rows: 8192,
+            pooled_prefill: false,
         };
         assert_eq!(served.vision_reserve_bytes, 3_863_113_728);
         let bound = |tokens: u32| {
@@ -2955,8 +3610,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: false,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: crate::serve_vision::VisionBudget::for_largest_image().total(),
             step_rows: 8192,
+            pooled_prefill: false,
         };
         let bound = |tokens: u32| {
             let options = Options { resident_tokens: tokens, ..served };

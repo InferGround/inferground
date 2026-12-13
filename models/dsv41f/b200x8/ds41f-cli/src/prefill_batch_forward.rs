@@ -2140,6 +2140,9 @@ impl NativeDecodeBatch {
         ));
         // A prefill between a graph's warm walk and its capture voids the warm.
         super::decode_batch_graph::bump_dispatch_epoch();
+        // The allocation pool's hot reserve (`DS41F_ALLOC_POOL_KEEP_HOT_MB`, a no-op when off):
+        // the blocks this dispatch hands out are the ones it may keep beyond its ceiling.
+        crate::allocpool::begin_producer_dispatch();
         // KV arena: map each request's pages through the rows this dispatch writes.
         for request in requests {
             // DS41F_KV_ARENA_MAP_PROMPT: the whole prompt's pages on the first chunk.

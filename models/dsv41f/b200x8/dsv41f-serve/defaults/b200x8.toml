@@ -20,7 +20,11 @@ prefill_budget_tokens = 65536
 # the prefix cache and vision (tunables::alloc_pool: --max-model-len 32768 or
 # less with prefix_cache_mb = 0 and vision = false gets ALLOC_POOL_MB_SHORT =
 # 46080, every other launch, the default 1M tier included, 40960). Any other value is used as set. serve
-# --print-config shows the value in effect as derived.alloc_pool_mb.
+# --print-config shows the value in effect as derived.alloc_pool_mb. On the
+# default launch only (1M tier, prefix cache off, vision on, the 40960 pool) the
+# pool also keeps up to 20480 MiB of large prefill blocks beyond its size
+# (tunables::keep_hot, derived.alloc_pool_keep_hot_mb); an exported
+# DS41F_ALLOC_POOL_KEEP_HOT_MB wins, 0 turns it off.
 alloc_pool_mb = 0
 # Mixed-load scheduling, on by default. alloc_pool_geometric_min_mb: where the
 # pool's geometric size classes start, MiB (1..=64); variable-length prefill

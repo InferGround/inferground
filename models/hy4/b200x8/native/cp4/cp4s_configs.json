@@ -1,0 +1,13 @@
+{
+ "schema": "hy4-cp4s-configs/1",
+ "about": "The pooled exchange communicator configurations the sweep (scripts/hy4/cp4s.sh) starts, in this order, each through HY4_DEBUG_POOLED_EXCHANGE_COMM; fit_bytes is the most communicator bytes per rank a configuration may take to count as fitting.",
+ "fit_bytes": 900000000,
+ "configs": [
+  {"name": "C1", "comm": "max_ctas=8"},
+  {"name": "C2", "comm": "max_ctas=4"},
+  {"name": "C3", "comm": "max_ctas=2"},
+  {"name": "C4", "comm": "max_ctas=1"},
+  {"name": "C5", "comm": "split_share=1"},
+  {"name": "C6", "comm": "split_share=1,max_ctas=4"}
+ ]
+}

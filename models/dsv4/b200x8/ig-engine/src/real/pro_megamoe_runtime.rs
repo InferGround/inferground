@@ -13,6 +13,7 @@ use super::{
         ProMegaMoeSharedA8,
         ProSharedOps, WeightApi,
     },
+    pro_layout_switch::SwitchClock,
     pro_ops::ProOperatorOwner,
     DeviceBuf, ProBf16Activation, ProDeviceExpertLayer, ProDeviceTensor, ProF32Activation, ProRank,
     Result,
@@ -317,6 +318,9 @@ struct HybridLayout {
     layout: Cell<ProMegaMoeMode>,
     switches: Cell<u32>,
     switch_us: Cell<u64>,
+    // `IG_PRO_LAYOUT_SWITCH_LEGACY` unset: the faster kernels (pro_layout_switch).
+    fast: bool,
+    clock: SwitchClock,
 }
 
 impl HybridLayout {
@@ -329,30 +333,90 @@ impl HybridLayout {
         }
         let started = std::time::Instant::now();
         ig_kernels::sync()?;
-        for layer in self.layers.borrow().iter() {
-            unsafe { layer.convert(&self.converter, target, pt_stream())? };
-        }
+        unsafe { self.enqueue(target)? };
         ig_kernels::sync()?;
-        self.layout.set(target);
-        self.switches.set(self.switches.get() + 1);
+        self.clock.account()?;
         self.switch_us.set(self.switch_us.get() + started.elapsed().as_micros() as u64);
         Ok(())
     }
+
+    /// Enqueue the conversion of every layer to `target` (no-op when already there) and take
+    /// the new layout as current.
+    ///
+    /// # Safety
+    /// The device is drained: nothing that reads the routed weights is pending on any stream.
+    /// The caller drains again before any such work and then calls `clock.account`.
+    unsafe fn enqueue(&self, target: ProMegaMoeMode) -> Result<bool> {
+        if self.layout.get() == target {
+            return Ok(false);
+        }
+        self.clock.begin()?;
+        for layer in self.layers.borrow().iter() {
+            if self.fast {
+                unsafe { layer.convert_fast(target, pt_stream())? };
+            } else {
+                unsafe { layer.convert(&self.converter, target, pt_stream())? };
+            }
+        }
+        self.clock.finish()?;
+        self.layout.set(target);
+        self.switches.set(self.switches.get() + 1);
+        Ok(true)
+    }
+}
+
+/// Combined switches (`switch_layouts`): count and host time, drains included.
+#[derive(Default)]
+struct CombinedSwitches {
+    switches: u32,
+    host_us: u64,
 }
 
 thread_local! {
     static HYBRID_LAYOUT: RefCell<Option<Rc<HybridLayout>>> = const { RefCell::new(None) };
+    static COMBINED: RefCell<CombinedSwitches> = RefCell::new(CombinedSwitches::default());
+}
+
+/// Bring the attention layout (`r3_mega`: the R3 9.25 mega layout, when registered) and the
+/// routed gate/up layout (`hybrid`, when the hybrid is open) to the given targets. With the
+/// faster switch both conversions share one drain before and one after; the legacy switch
+/// converts them one after the other, each between its own drains.
+pub(in crate::real) fn switch_layouts(r3_mega: bool, hybrid: ProMegaMoeMode) -> Result<()> {
+    let layout = HYBRID_LAYOUT.with(|slot| slot.borrow().clone());
+    if !crate::real::pro_layout_switch::fast()? {
+        crate::real::pro_r3_mega::set(r3_mega)?;
+        return layout.map_or(Ok(()), |layout| layout.set(hybrid));
+    }
+    let hybrid_due = layout.as_ref().is_some_and(|layout| layout.layout.get() != hybrid);
+    if !crate::real::pro_r3_mega::switch_due(r3_mega) && !hybrid_due {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    ig_kernels::sync()?;
+    unsafe {
+        crate::real::pro_r3_mega::enqueue_switch(r3_mega)?;
+        if let Some(layout) = layout.as_ref() {
+            layout.enqueue(hybrid)?;
+        }
+    }
+    ig_kernels::sync()?;
+    crate::real::pro_r3_mega::account()?;
+    if let Some(layout) = layout.as_ref() {
+        layout.clock.account()?;
+    }
+    COMBINED.with(|combined| {
+        let mut combined = combined.borrow_mut();
+        combined.switches += 1;
+        combined.host_us += started.elapsed().as_micros() as u64;
+    });
+    Ok(())
 }
 
 /// R3 hybrid prefill: restore the W4A8 routed layout before replaying a decode graph that
 /// contains MegaMoE (a no-op without the hybrid or when already W4A8).
 pub fn ensure_decode_layout() -> Result<()> {
     // R3 9.25: the attention WQ_B / WoA layouts follow the same switch points.
-    crate::real::pro_r3_mega::ensure_natural()?;
-    HYBRID_LAYOUT.with(|slot| match slot.borrow().as_ref() {
-        Some(layout) => layout.set(ProMegaMoeMode::W4A8),
-        None => Ok(()),
-    })
+    switch_layouts(false, ProMegaMoeMode::W4A8)
 }
 
 /// Expert placement: the static table (`IG_PRO_R3_EXPERT_PLACEMENT`, measurement) and the
@@ -800,6 +864,8 @@ impl ProMegaMoeRuntime {
                 layout: Cell::new(ProMegaMoeMode::W4A8),
                 switches: Cell::new(0),
                 switch_us: Cell::new(0),
+                fast: crate::real::pro_layout_switch::fast()?,
+                clock: SwitchClock::new()?,
             });
             HYBRID_LAYOUT.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&layout)));
             runtime.hybrid = Some(Hybrid { session: second, ops, layout, step: Cell::new(false) });
@@ -1026,23 +1092,59 @@ impl ProMegaMoeRuntime {
             let handle = routed.l1_handle()?;
             if routed.layer() == 0 {
                 // Startup self-check: W4A8 -> W4A4 -> W4A8 restores expert 0 bit for bit.
+                // Checks the conversion in use (the faster one unless IG_PRO_LAYOUT_SWITCH_LEGACY=1).
+                let convert = |to: ProMegaMoeMode| -> Result<()> {
+                    unsafe {
+                        if hybrid.layout.fast {
+                            handle.convert_fast(to, pt_stream())?;
+                        } else {
+                            handle.convert(&hybrid.layout.converter, to, pt_stream())?;
+                        }
+                        ig_kernels::sync_per_thread()?;
+                    }
+                    Ok(())
+                };
                 let before = routed.read_expert0()?;
-                unsafe {
-                    handle.convert(&hybrid.layout.converter, ProMegaMoeMode::W4A4, pt_stream())?;
-                    ig_kernels::sync_per_thread()?;
-                }
+                convert(ProMegaMoeMode::W4A4)?;
                 let converted = routed.read_expert0()?;
-                unsafe {
-                    handle.convert(&hybrid.layout.converter, ProMegaMoeMode::W4A8, pt_stream())?;
-                    ig_kernels::sync_per_thread()?;
-                }
+                convert(ProMegaMoeMode::W4A8)?;
                 if converted != expected_w4a4_expert0(&before)? {
                     return Err("R3 hybrid: W4A4 gate/up layout differs from the CPU reference".into());
                 }
                 if routed.read_expert0()? != before {
                     return Err("R3 hybrid: routed gate/up layout round trip failed".into());
                 }
-                eprintln!("PRO_R3_HYBRID_CHECK {{\"routed_l1_w4a4_vs_cpu\":\"bitwise\",\"round_trip\":\"bitwise\",\"bytes\":{}}}", before.len());
+                eprintln!(
+                    "PRO_R3_HYBRID_CHECK {{\"routed_l1_w4a4_vs_cpu\":\"bitwise\",\"round_trip\":\"bitwise\",\"bytes\":{},\"fast\":{}}}",
+                    before.len(), hybrid.layout.fast
+                );
+            }
+            if crate::real::pro_layout_switch::verify()? {
+                // Every layer: legacy and faster conversion, both directions, same bytes.
+                use crate::real::pro_layout_switch::{require_same, Digest};
+                let started = std::time::Instant::now();
+                let digest = || -> Result<Digest> { Ok(Digest::new().add(&routed.read_gate_up()?)) };
+                let run = |fast: bool, to: ProMegaMoeMode| -> Result<Digest> {
+                    unsafe {
+                        if fast {
+                            handle.convert_fast(to, pt_stream())?;
+                        } else {
+                            handle.convert(&hybrid.layout.converter, to, pt_stream())?;
+                        }
+                        ig_kernels::sync_per_thread()?;
+                    }
+                    digest()
+                };
+                let original = digest()?;
+                let legacy = run(false, ProMegaMoeMode::W4A4)?;
+                let legacy_back = run(false, ProMegaMoeMode::W4A8)?;
+                let fast = run(true, ProMegaMoeMode::W4A4)?;
+                let fast_back = run(true, ProMegaMoeMode::W4A8)?;
+                require_same("Pro routed gate/up", original, legacy, legacy_back, fast, fast_back)?;
+                eprintln!(
+                    "PRO_LAYOUT_SWITCH_CHECK {{\"part\":\"routed_gate_up\",\"layer\":{},\"legacy_vs_fast\":\"same\",\"round_trip\":\"same\",\"digest\":\"{:016x}\",\"ms\":{}}}",
+                    routed.layer(), fast.value(), started.elapsed().as_millis()
+                );
             }
             hybrid.layout.layers.borrow_mut().push(handle);
         }
@@ -1502,9 +1604,17 @@ impl ProMegaMoeRuntime {
         if let Some(hybrid) = self.hybrid.take() {
             HYBRID_LAYOUT.with(|slot| slot.borrow_mut().take());
             eprintln!(
-                "PRO_R3_HYBRID_SWITCHES {{\"rank\":{},\"switches\":{},\"switch_ms\":{:.1}}}",
-                self.rank.rank(), hybrid.layout.switches.get(), hybrid.layout.switch_us.get() as f64 / 1e3
+                "PRO_R3_HYBRID_SWITCHES {{\"rank\":{},\"switches\":{},\"switch_ms\":{:.1},\"gpu_ms\":{:.1},\"fast\":{}}}",
+                self.rank.rank(), hybrid.layout.switches.get(), hybrid.layout.switch_us.get() as f64 / 1e3,
+                hybrid.layout.clock.gpu_ms(), hybrid.layout.fast
             );
+            COMBINED.with(|combined| {
+                let combined = combined.borrow();
+                eprintln!(
+                    "PRO_LAYOUT_SWITCHES {{\"rank\":{},\"combined\":{},\"host_ms\":{:.1}}}",
+                    self.rank.rank(), combined.switches, combined.host_us as f64 / 1e3
+                );
+            });
             unsafe { (self.api.close)(hybrid.session.as_ptr()) };
         }
         if let Some(session) = self.session.take() {

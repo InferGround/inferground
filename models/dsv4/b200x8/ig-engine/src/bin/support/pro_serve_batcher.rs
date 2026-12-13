@@ -393,6 +393,10 @@ pub struct Batcher {
     /// The step engine forbids granting a new continuation
     /// while a cancellation waits (its next pass must be able to carry it).
     continuation_blocked: bool,
+    /// The long prefix cache: the owners whose last graph or verify completion found their long
+    /// region short of their residents' next steps. No episode continues while any did, and the
+    /// next pass retracts a request on each ([`Batcher::retract_for_long_room`]).
+    long_room_short: Vec<usize>,
     /// R2 D-3e (`R2_PRO_ASYNC_PUBLISH=1`): the publisher thread's queue, and
     /// the events held until the next step's packets are written.
     publisher: Option<Sender<Vec<(Sender<Event>, Event)>>>,
@@ -413,6 +417,9 @@ pub struct Batcher {
     capture_step: Option<Value>,
     graph_start: Option<Map<String, Value>>,
     live: BTreeMap<(u64, u64), Submission>,
+    /// Form B: the owner whose tree holds each live request's prefix match, until the request
+    /// retires there or a match release reaches it (`release_unstarted_matches`).
+    prefix_matched: HashMap<(u64, u64), usize>,
     last_step: Value,
     pub stats: Map<String, Value>,
     counters: HashMap<&'static str, u64>,
@@ -456,9 +463,10 @@ fn prefix_cache() -> bool {
 /// (a worker matches only its own requests).
 /// Overlap and forecast counters `/metrics` exports next to the `prefix_*`
 /// ones: how often the next step was planned ahead and why it was not.
-pub const SCHEDULER_COUNTERS: [&str; 11] = [
+pub const SCHEDULER_COUNTERS: [&str; 14] = [
     "forecast_requests", "forecast_hits", "capacity_fallbacks", "prefill_chained", "chain_extensions",
     "continued_steps", "continue_grants", "graph_episodes", "mixed_steps", SETTLED_CONTINUATIONS, "retractions",
+    "unstarted_cancellations", "requeued_unstarted", "outside_retirement_episode_ends",
 ];
 
 /// Passes a cache flush or the end of a drain ran to settle a verify
@@ -498,6 +506,35 @@ fn hold_arrivals<T>(prefix_cache: bool, continuing: bool, held: &mut Vec<T>, arr
 /// and its owner's tree takes it in when it finishes, as a request no match saw.
 fn needs_prefix_match(item: &Submission) -> bool {
     item.ids.len() != ig_engine::pro_schedule::FULL_PREFILL_PROMPT
+}
+
+/// Form B: the prefix matches to release for planner `events`, per owner, in event order: each
+/// cancelled request without a slot whose match `matched` names, taken out of it. That is a
+/// request cancelled before its first prefill chunk ran, or one the long region requeued then
+/// (a release without a slot: it waits for a new match).
+fn unstarted_releases(events: &[Value], matched: &mut HashMap<(u64, u64), usize>) -> R<Vec<(usize, Vec<Value>)>> {
+    let mut owners: Vec<(usize, Vec<Value>)> = Vec::new();
+    for row in events {
+        if !row["slot"].is_null() || row["finish"] != "cancelled" {
+            continue;
+        }
+        let Some(owner) = matched.remove(&identity(&row["request"])?) else { continue };
+        match owners.iter_mut().find(|(o, _)| *o == owner) {
+            Some((_, requests)) => requests.push(row["request"].clone()),
+            None => owners.push((owner, vec![row["request"].clone()])),
+        }
+    }
+    Ok(owners)
+}
+
+/// The long prefix cache: the owners whose completion (`done`, one reply per owner in order)
+/// reports its long region short of its residents' next steps; a reply without the report (the
+/// long prefix cache off) has room.
+fn long_room_short(done: &[Value]) -> Vec<usize> {
+    done.iter().enumerate()
+        .filter(|(_, reply)| reply.get("long_room").and_then(Value::as_bool) == Some(false))
+        .map(|(owner, _)| owner)
+        .collect()
 }
 
 fn exported_counters(counters: &HashMap<&'static str, u64>) -> Vec<(&'static str, u64)> {
@@ -581,6 +618,28 @@ fn prefix_match_broadcast() -> bool {
 fn episode_retire() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| ig_engine::pro_host::settings::on("R2_PRO_EPISODE_RETIRE"))
+}
+
+/// Whether retiring the slots `events` end (after the committed step whose plan is `committed`,
+/// when the caller has it) must first end the live verify episode (`live`). The workers of an
+/// episode retire only spans of the step they just committed, their cohort, whichever packet
+/// carries the retirement (its own exchange, a merged step, a continuation's receipt). Any other
+/// retirement, such as a long-region retraction of a resident between its prefill chunks (it
+/// holds a slot and pages but runs in no decode step), ends the episode first and goes out on
+/// its own, where the workers check it against their slot cursors; so does any retirement when
+/// the plan is not at hand. The planner retracts nothing while a continuation runs
+/// (`continuing`), and a continuation cannot be ended here, so such a retirement is refused.
+fn retirement_ends_episode(live: bool, continuing: bool, committed: Option<&Value>, events: &[Value]) -> R<bool> {
+    let retiring = events.iter().any(|row| !row["slot"].is_null() && !row["finish"].is_null());
+    if !live || !retiring
+        || committed.is_some_and(|plan| ig_engine::pro_schedule::retirements_outside_step(plan, events) == 0)
+    {
+        return Ok(false);
+    }
+    if continuing {
+        return Err("Native retirement outside the committed step while a verify continuation runs".into());
+    }
+    Ok(true)
 }
 
 /// step 2 (`[scheduler] episode_free_decode`, `IG_PRO_EPISODE_FREE_DECODE=1`):
@@ -764,10 +823,10 @@ impl Batcher {
             workers, planner, replay_started: None, prefix_stats: vec![Value::Null; OWNERS],
             fused_step: ig_engine::pro_host::settings::on("R2_PRO_FUSED_STEP"), lap_at: None,
             idle_delayed: false,
-            idle_delay: ig_engine::pro_host::settings::var("R2_PRO_IDLE_DELAY_MS").and_then(|ms| ms.parse().ok()).map(Duration::from_millis), laps: Vec::new(), deferred_commit: None, continue_granted: None, pending_retire: None, continuation_blocked: false, publisher, held: Vec::new(), deferred_arrivals: Vec::new(),
+            idle_delay: ig_engine::pro_host::settings::var("R2_PRO_IDLE_DELAY_MS").and_then(|ms| ms.parse().ok()).map(Duration::from_millis), laps: Vec::new(), deferred_commit: None, continue_granted: None, pending_retire: None, continuation_blocked: false, long_room_short: Vec::new(), publisher, held: Vec::new(), deferred_arrivals: Vec::new(),
             graph_max_replays: limits[0], cfg, source, observe,
             graph_receipt: None, graph_episode_replays: 0, graph_episode_positions: 0, capture_step: Some(capture_step),
-            graph_start: None, live: BTreeMap::new(), last_step: Value::Null, stats,
+            graph_start: None, live: BTreeMap::new(), prefix_matched: HashMap::new(), last_step: Value::Null, stats,
             counters: HashMap::new(),
         })
     }
@@ -1065,6 +1124,87 @@ impl Batcher {
         }
     }
 
+    /// The long prefix cache: note the owners whose completion `done` found their long region
+    /// short of their residents' next steps (a completion without the field, as without the long
+    /// prefix cache, has room).
+    fn note_long_room(&mut self, done: &[Value]) {
+        self.long_room_short = long_room_short(done);
+        if !self.long_room_short.is_empty() {
+            self.bump("prefix_long_room_short", 1);
+        }
+    }
+
+    /// The long prefix cache: one or more owners refused the eager step `plan` before it
+    /// launched anywhere, their long region unable to hold it even after their trees' eviction
+    /// (`prepared`: every owner's reply). Every owner discards it (giving back what it staged)
+    /// and the planner drops it and retracts a request on each refusing owner, SGLang's
+    /// `retract_decode`; the next pass plans again. No request fails for it unless it is the
+    /// last one on its owner ([`Self::retract_for_long_room`]). The same for owners whose short
+    /// region or SWA pool ran short (`short_room`: tree pages a host write-through in flight
+    /// keeps locked): a request is retracted there too, never ended.
+    fn refuse_for_long_room(&mut self, plan: &Value, step: &Value, digest: &str, prepared: &[Value]) -> R<()> {
+        let refusing = |key: &str| -> Vec<usize> {
+            prepared.iter().enumerate()
+                .filter(|(_, reply)| reply.get(key).is_some())
+                .map(|(owner, _)| owner)
+                .collect()
+        };
+        let (owners, short_owners) = (refusing("long_short"), refusing("short_room"));
+        let fields = merge(object(vec![("wire_schema", json!(WIRE))]), &receipt_fields(step, digest));
+        if !owners.is_empty() {
+            self.trace("long_room_refused", plan);
+            self.bump("prefix_long_room_refusals", 1);
+        }
+        if !short_owners.is_empty() {
+            self.trace("short_room_refused", plan);
+            self.bump("prefix_short_room_refusals", 1);
+        }
+        let discarded = self.broadcast("discard_prepared_slots", "slots_discarded", fields)?;
+        verify_step(&discarded, step, digest)?;
+        self.retract_for_room(Some(step), &owners, &short_owners)
+    }
+
+    /// The long prefix cache's last line of defence: have the planner retract one request on
+    /// each of `owners`, whose long region ran short (`step`: the dispatched step they refused,
+    /// already discarded). An owner with a single long-page holder left ends that request
+    /// instead (SGLang's `FINISH_ABORT` of the last request): its client gets the reason, the
+    /// next pass cancels it, a counter and one log line record it, and the workers go on.
+    fn retract_for_long_room(&mut self, step: Option<&Value>, owners: &[usize]) -> R<()> {
+        self.retract_for_room(step, owners, &[])
+    }
+
+    /// [`Self::retract_for_long_room`] for `owners`, and one retraction on each of
+    /// `short_owners`, whose short region ran short (never an end of a request there).
+    fn retract_for_room(&mut self, step: Option<&Value>, owners: &[usize], short_owners: &[usize]) -> R<()> {
+        let mut fields = vec![("step", step.cloned().unwrap_or(Value::Null)), ("owners", json!(owners))];
+        if !short_owners.is_empty() {
+            fields.push(("short_owners", json!(short_owners)));
+        }
+        let reply = self.planner.exchange("retract_for_long_room", object(fields))?;
+        if let Some(count) = reply["requeued_unstarted"].as_u64() {
+            self.counters.insert("requeued_unstarted", count);
+        }
+        let retracted = reply["retracted"].as_array().map_or(0, Vec::len);
+        self.bump("prefix_long_room_retractions", retracted as u64);
+        for request in reply["aborts"].as_array().into_iter().flatten() {
+            let key = identity(request)?;
+            // Ended once: the next pass's cancellation retires it.
+            if !self.live.get(&key).is_some_and(|item| !item.cancelled.swap(true, Ordering::SeqCst)) {
+                continue;
+            }
+            self.bump("prefix_long_room_aborts", 1);
+            let reason = "the request alone needs more long-context KV pages than its owner can hold".to_string();
+            let item = self.live.get(&key).expect("a live request");
+            eprintln!("PRO_LONG_ROOM_ABORT {}", json!({"request": request, "owner": item.owner(), "reason": reason}));
+            if self.publisher.is_some() {
+                item.queue(&mut self.held, Event::Refused(reason));
+            } else {
+                item.deliver(Event::Refused(reason));
+            }
+        }
+        Ok(())
+    }
+
     fn finish_graph(&mut self) -> R<()> {
         let Some((step, digest)) = self.graph_receipt.clone() else { return Ok(()) };
         let fields = merge(object(vec![("wire_schema", json!(WIRE))]), &receipt_fields(&step, &digest));
@@ -1090,13 +1230,17 @@ impl Batcher {
         Ok(())
     }
 
-    fn retire(&mut self, events: &[Value], step: &Value) -> R<()> {
+    /// Retire the slots `events` end, after committed `step`; `committed` is that step's plan
+    /// when the caller has it (a live verify episode takes only retirements of its spans).
+    fn retire(&mut self, events: &[Value], step: &Value, committed: Option<&Value>) -> R<()> {
         let mut slots: Vec<(usize, Vec<Value>)> = Vec::new();
         let mut finished_tokens = 0u64;
         for row in events {
             let slot = &row["slot"];
             if !slot.is_null() && !row["finish"].is_null() {
                 let owner = slot["owner"].as_u64().ok_or("retire slot owner absent")? as usize;
+                // Its owner's retirement releases or finishes the match.
+                self.prefix_matched.remove(&identity(&row["request"])?);
                 let mut item = json!({"request": row["request"], "slot": slot});
                 if prefix_cache() && row["finish"] != "cancelled" {
                     if let Some(finished) = self.finished_tokens(events, &row["request"])? {
@@ -1116,6 +1260,12 @@ impl Batcher {
         if finished_tokens > 0 {
             // Form B: a retirement that carries finished tokens for the trees.
             self.bump("prefix_retire_tokens", finished_tokens);
+        }
+        // Only spans of the committed step retire inside a live verify episode; any other
+        // retirement goes out after the episode ends, checked against the slot cursors.
+        if retirement_ends_episode(self.graph_receipt.is_some(), self.continue_granted.is_some(), committed, events)? {
+            self.bump("outside_retirement_episode_ends", 1);
+            self.finish_graph()?;
         }
         // Inside a live verify episode whose next packet is a receipt
         // (a continuation runs) or a merged step (a deferred commit waits), the
@@ -1210,6 +1360,9 @@ impl Batcher {
                             ("prefix_evicted_full_tokens", "evicted_full_tokens"),
                             ("prefix_evicted_swa_tokens", "evicted_swa_tokens"),
                             ("prefix_extra_swa_reclaims", "extra_swa_reclaims"),
+                            ("prefix_long_evictions", "long_evictions"),
+                            ("prefix_long_evicted_full_tokens", "long_evicted_full_tokens"),
+                            ("prefix_long_free_pages", "long_free_pages"),
                             ("prefix_finish_skips", "finish_skips"),
                             ("prefix_checkpoints", "checkpoints"),
                             ("prefix_checkpoint_page_skips", "checkpoint_page_skips"),
@@ -1222,9 +1375,21 @@ impl Batcher {
                             ("prefix_finish_skip_ahead_rows", "finish_skip_ahead_rows"),
                             ("prefix_finish_ahead_inserts", "finish_ahead_inserts"),
                             ("prefix_tree_full_tokens", "tree_full_tokens"), ("prefix_tree_swa_tokens", "tree_swa_tokens"),
+                            ("prefix_held_locks", "held_locks"), ("prefix_waiting_pins", "waiting_pins"),
                             ("prefix_host_hit_tokens", "host_hit_tokens"), ("prefix_host_backup_tokens", "host_backup_tokens"),
                             ("prefix_host_backup_bytes", "host_backup_bytes"),
                             ("prefix_host_load_back_bytes", "host_load_back_bytes"),
+                            ("prefix_host_load_starts", "host_load_starts"),
+                            ("prefix_host_load_wait_ns", "host_load_wait_ns"),
+                            ("prefix_host_load_no_slot_matches", "host_load_no_slot_matches"),
+                            ("prefix_host_load_probes", "host_load_probes"),
+                            ("prefix_host_load_lent_short_pages", "host_load_lent_short_pages"),
+                            ("prefix_host_load_lent_long_pages", "host_load_lent_long_pages"),
+                            ("prefix_host_load_room_evicted_full_tokens", "host_load_room_evicted_full_tokens"),
+                            ("prefix_host_load_no_room", "host_load_no_room"),
+                            ("prefix_host_load_probe_mismatches", "host_load_probe_mismatches"),
+                            ("prefix_host_load_start_probes", "host_load_start_probes"),
+                            ("prefix_host_load_late_starts", "host_load_late_starts"),
                             ("prefix_disk_prefetched_tokens", "disk_prefetched_tokens"),
                             ("prefix_disk_prefetch_unfulfilled_tokens", "disk_prefetch_unfulfilled_tokens"),
                             ("prefix_disk_backup_pages", "disk_backup_pages"),
@@ -1269,6 +1434,33 @@ impl Batcher {
         Ok(())
     }
 
+    /// Form B: the planner retires a cancelled request without a slot when no step of it ran
+    /// (still waiting, or admitted before its first prefill chunk), so no retirement reaches
+    /// its owner; the owner releases the match it holds for it (tree lock, branch-point pin)
+    /// here instead. Cancellations come only with `plan`, between steps.
+    fn release_unstarted_matches(&mut self, events: &[Value]) -> R<()> {
+        let owners = unstarted_releases(events, &mut self.prefix_matched)?;
+        if owners.is_empty() {
+            return Ok(());
+        }
+        // As `exchange_prefix_matches`: the pending publications and a deferred commit go first.
+        self.end_laps(false);
+        self.release_held(true)?;
+        self.flush_commit()?;
+        let fields: Vec<(usize, Map<String, Value>)> = owners.iter()
+            .map(|(owner, requests)| (*owner, object(vec![("wire_schema", json!(WIRE)), ("requests", json!(requests))])))
+            .collect();
+        let replies = self.workers.exchange("release_prefix_matches", "prefix_matches_released", &fields, EXCHANGE_TIMEOUT)?;
+        for ((owner, requests), reply) in owners.iter().zip(&replies) {
+            if reply["owner"].as_u64() != Some(*owner as u64) || reply["requests"] != json!(requests) {
+                return Err("Native worker released other prefix matches".into());
+            }
+            self.prefix_stats[*owner] = reply["cache_stats"].clone();
+        }
+        self.bump("prefix_unstarted_releases", owners.iter().map(|(_, requests)| requests.len() as u64).sum());
+        Ok(())
+    }
+
     fn match_prefixes(&mut self, submitted: &[Submission], requests: &[Value]) -> R<(Vec<Value>, Value)> {
         let started = monotonic_ns();
         let result = self.planner.exchange("submit", object(vec![("requests", json!(requests))]))?;
@@ -1289,6 +1481,10 @@ impl Batcher {
         let (matched_requests, matched_tokens) = (queries.len() as u64,
             ids.iter().zip(submitted).filter(|(id, item)| !id.is_null() && needs_prefix_match(item))
                 .map(|(_, item)| item.ids.len() as u64).sum::<u64>());
+        for query in &queries {
+            let owner = query["owner"].as_u64().ok_or("prefix query owner absent")? as usize;
+            self.prefix_matched.insert(identity(&query["request"])?, owner);
+        }
         let replies = self.exchange_prefix_matches(queries)?;
         let mut cached_tokens = 0u64;
         let mut hits: Vec<(Value, u32)> = Vec::new();
@@ -1389,6 +1585,8 @@ impl Batcher {
             let item = self.live.get(&identity(&entry["request"])?)
                 .ok_or("the planner asked to match a request that is not live")?;
             matched_tokens += item.ids.len() as u64;
+            let owner = entry["owner"].as_u64().ok_or("prefix match owner absent")? as usize;
+            self.prefix_matched.insert(identity(&entry["request"])?, owner);
             queries.push(json!({
                 "owner": entry["owner"], "request": entry["request"], "prompt": &*item.ids,
                 "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null),
@@ -1453,9 +1651,10 @@ impl Batcher {
             // P2.3 (E2): a slot release for a request whose finish was published
             // a step earlier (`retire` took it); nothing reaches the client. A release
             // for a request still live is a retraction (its owner's long region ran
-            // short): it waits to prefill again and keeps its stream.
+            // short): it waits to prefill again and keeps its stream. One without a slot
+            // requeued a request whose first chunk never ran (the planner counts those).
             if row["release"].as_bool() == Some(true) {
-                if self.live.contains_key(&identity(&row["request"])?) {
+                if !row["slot"].is_null() && self.live.contains_key(&identity(&row["request"])?) {
                     self.bump("retractions", 1);
                 }
                 continue;
@@ -1551,6 +1750,7 @@ impl Batcher {
             || self.continuation_blocked
             || !self.deferred_arrivals.is_empty()
             || !self.episode_room(2)
+            || !self.long_room_short.is_empty()
         {
             return Ok((false, json!([])));
         }
@@ -1596,6 +1796,9 @@ impl Batcher {
                 }
                 if !self.episode_room(2) {
                     blockers.push("episode_replays".into());
+                }
+                if !self.long_room_short.is_empty() {
+                    blockers.push("long_room".into());
                 }
                 let reply = self.planner.exchange("continuation_blockers", object(vec![("step", step.clone())]))?;
                 if reply["step"] != *step {
@@ -1646,6 +1849,9 @@ impl Batcher {
             self.bump("prepare_broadcast_ns", (monotonic_ns() - started) as u64);
             if active_graph {
                 self.bump("g_prepare_broadcast_ns", (monotonic_ns() - started) as u64);
+            }
+            if prepared.iter().any(|reply| reply.get("long_short").is_some() || reply.get("short_room").is_some()) {
+                return self.refuse_for_long_room(&plan, &step, &digest, &prepared);
             }
             verify_step(&prepared, &step, &digest)?;
             self.note_hbm_reserve_dips(&prepared);
@@ -1774,6 +1980,7 @@ impl Batcher {
                 done
             };
             self.check_graph_replies(&plan, &done)?;
+            self.note_long_room(&done);
             self.lap("t_check_replies_ns");
             done
         } else {
@@ -1970,7 +2177,7 @@ impl Batcher {
                 self.commit_execution(&plan, &done, &step, &digest, false, false, None)?;
                 discard(Value::Array(done));
                 let last = self.last_step.clone();
-                self.retire(&finished, &last)?;
+                self.retire(&finished, &last, None)?;
                 discard(plan);
                 return Ok(());
             };
@@ -2114,7 +2321,7 @@ impl Batcher {
         }
         self.lap("t_bookkeeping_ns");
         let started = monotonic_ns();
-        self.retire(&events, step)?;
+        self.retire(&events, step, Some(plan))?;
         self.publish(&events)?;
         self.bump("retire_publish_ns", (monotonic_ns() - started) as u64);
         if graph {
@@ -2322,6 +2529,13 @@ impl Batcher {
                 None if prefix_cache() && !match_at_arrival() => flag_for_match(requests, &submitted),
                 None => requests,
             };
+            // The long prefix cache: an owner's last completion found its long region short;
+            // retract there now (the events come with this pass's plan) and end the episode.
+            let long_short = !continuation && !self.long_room_short.is_empty();
+            if long_short {
+                let owners = std::mem::take(&mut self.long_room_short);
+                self.retract_for_long_room(None, &owners)?;
+            }
             let mut result = self.planner.exchange("plan", object(vec![("requests", json!(requests)), ("cancel", json!(cancel_json)),
                 ("continuation", json!(continuation))]))?;
             self.bump("planner_plan_ns", (monotonic_ns() - started) as u64);
@@ -2357,6 +2571,16 @@ impl Batcher {
                 self.lap("t_prefix_wave_ns");
             }
             let retired = result["retired"].as_array().cloned().unwrap_or_default();
+            // The planner's own count (cumulative): cancellations of admitted requests whose
+            // first prefill chunk never ran.
+            if let Some(count) = result["unstarted_cancellations"].as_u64() {
+                self.counters.insert("unstarted_cancellations", count);
+            }
+            // Likewise: residents put back in their queue for the long region before their first
+            // prefill chunk ran (no retirement).
+            if let Some(count) = result["requeued_unstarted"].as_u64() {
+                self.counters.insert("requeued_unstarted", count);
+            }
             let mut plan = result["plan"].clone();
             if !plan.is_null() {
                 self.attach_masks(&mut plan, continuation)?;
@@ -2365,11 +2589,12 @@ impl Batcher {
             if continuation && (!retired.is_empty() || plan.is_null() || !self.b32_plan(&plan)) {
                 return Err("the planner left a verify continuation the workers already run".into());
             }
-            if self.graph_receipt.is_some() && (!retired.is_empty() || !self.b32_plan(&plan)) {
+            if self.graph_receipt.is_some() && (!retired.is_empty() || !self.b32_plan(&plan) || long_short) {
                 self.finish_graph()?;
             }
             let last = self.last_step.clone();
-            self.retire(&retired, &last)?;
+            self.retire(&retired, &last, None)?;
+            self.release_unstarted_matches(&retired)?;
             self.publish(&retired)?;
             self.lap("t_plan_checks_ns");
             if plan.is_null() {
@@ -2422,6 +2647,87 @@ impl Batcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Inside a live verify episode a retirement rides it only when it names a span of the
+    /// committed step (the workers' cohort): a finish there does, with or without a continuation
+    /// running; a retraction of a resident that ran no span of the step (between its prefill
+    /// chunks) ends the episode first, and is refused while a continuation runs; without the
+    /// committed plan any retirement ends it. Outside an episode, or with nothing to retire,
+    /// nothing ends.
+    #[test]
+    fn only_retirements_of_the_committed_steps_spans_ride_a_live_episode() {
+        let request = |ordinal: u64| json!({"epoch": 1, "ordinal": ordinal});
+        let slot = |index: u64, generation: u64| json!({"owner": 4, "index": index, "generation": generation});
+        let mut ranks = vec![json!({"tokens": [], "sequences": []}); OWNERS];
+        ranks[4] = json!({"tokens": [5, 6], "sequences": [{"request": request(10), "slot": slot(0, 2), "tokens": {"start": 0, "end": 2},
+                          "positions": {"start": 9600, "end": 9602}, "sample": true}]});
+        let plan = json!({"ranks": ranks});
+        let finish = json!({"request": request(10), "slot": slot(0, 2), "token": 7, "finish": "length"});
+        let token = json!({"request": request(10), "slot": slot(0, 2), "token": 7, "finish": null});
+        let retraction = json!({"request": request(11), "slot": slot(1, 3), "token": null, "finish": "cancelled", "release": true});
+        let slotless = json!({"request": request(12), "slot": null, "token": null, "finish": "cancelled"});
+        for continuing in [false, true] {
+            assert!(!retirement_ends_episode(true, continuing, Some(&plan), &[finish.clone(), slotless.clone()]).unwrap());
+        }
+        assert!(retirement_ends_episode(true, false, Some(&plan), &[finish.clone(), retraction.clone()]).unwrap());
+        assert!(retirement_ends_episode(true, true, Some(&plan), &[finish.clone(), retraction.clone()]).is_err());
+        assert!(retirement_ends_episode(true, false, None, &[finish.clone()]).unwrap());
+        assert!(!retirement_ends_episode(false, false, Some(&plan), &[retraction.clone()]).unwrap());
+        assert!(!retirement_ends_episode(true, false, None, &[token, slotless]).unwrap());
+        // `/metrics` carries how many episodes such retirements ended.
+        let counters = HashMap::from([("outside_retirement_episode_ends", 2)]);
+        assert!(exported_counters(&counters).contains(&("outside_retirement_episode_ends", 2)));
+    }
+
+    /// A cancelled request the planner retires without a slot (never ran on its owner) has its
+    /// owner release the match it holds, and so does one the long region requeued before its
+    /// first chunk (a release without a slot); one retiring its slot leaves that to the
+    /// retirement; an unmatched one (the cache off) releases nothing.
+    #[test]
+    fn only_slotless_cancellations_release_their_owners_match() {
+        let request = |ordinal: u64| json!({"epoch": 3, "ordinal": ordinal});
+        let slot = json!({"owner": 2, "index": 1, "generation": 4});
+        let mut matched: HashMap<(u64, u64), usize> = [(3, 2), (4, 5), (5, 2), (6, 2), (7, 2), (8, 5)].into_iter()
+            .map(|(ordinal, owner)| ((3, ordinal), owner)).collect();
+        let events = vec![
+            json!({"request": request(3), "slot": null, "token": null, "finish": "cancelled"}),
+            json!({"request": request(4), "slot": null, "token": null, "finish": "cancelled"}),
+            json!({"request": request(5), "slot": slot, "token": null, "finish": "cancelled"}),
+            json!({"request": request(6), "slot": null, "token": null, "finish": "cancelled", "release": true}),
+            json!({"request": request(7), "slot": null, "token": 11, "finish": null}),
+            json!({"request": request(8), "slot": null, "token": null, "finish": "cancelled"}),
+            json!({"request": request(9), "slot": null, "token": null, "finish": "cancelled"}),
+        ];
+        let owners = unstarted_releases(&events, &mut matched).unwrap();
+        assert_eq!(owners, vec![(2, vec![request(3), request(6)]), (5, vec![request(4), request(8)])]);
+        let left: HashSet<u64> = matched.keys().map(|key| key.1).collect();
+        assert_eq!(left, HashSet::from([5, 7]), "released matches are forgotten");
+        assert!(unstarted_releases(&events, &mut matched).unwrap().is_empty(), "released once");
+    }
+
+    /// The owners whose completion reports no long room; without the report (the long prefix
+    /// cache off) every owner has room, and the counters of the last line of defence are exported.
+    #[test]
+    fn completions_without_long_room_name_their_owners() {
+        let done = |reports: [Option<bool>; OWNERS]| -> Vec<Value> {
+            reports.iter().map(|report| match report {
+                Some(room) => json!({"type": "slots_done", "long_room": room}),
+                None => json!({"type": "slots_done"}),
+            }).collect()
+        };
+        assert_eq!(long_room_short(&done([None; OWNERS])), Vec::<usize>::new());
+        assert_eq!(long_room_short(&done([Some(true); OWNERS])), Vec::<usize>::new());
+        let mut reports = [Some(true); OWNERS];
+        reports[2] = Some(false);
+        reports[7] = Some(false);
+        assert_eq!(long_room_short(&done(reports)), vec![2, 7]);
+        let counters = HashMap::from([("prefix_long_room_aborts", 1), ("prefix_long_room_retractions", 3),
+                                      ("prefix_long_room_refusals", 2), ("prefix_long_room_short", 4)]);
+        let exported = exported_counters(&counters);
+        for key in counters.keys() {
+            assert!(exported.iter().any(|(name, _)| name == key), "{key}");
+        }
+    }
 
     /// A plan is long when some owner's span ends past 9,472 positions; its expected votes carry
     /// the long geometry, a short plan's exactly today's.

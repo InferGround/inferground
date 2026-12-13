@@ -426,7 +426,10 @@ def test_runtime_crash_aborts_suite_fast(tmp_path):
 def test_every_plan_line_is_valid():
     """Every internal plan line (label, lease <= 3.5 h, payload) names a stage the payload script
     knows and a recipe it can build (DRY_RUN=1; no GPU, no engine start). Rows of other sessions'
-    scripts are checked for their columns and that the script exists."""
+    scripts are checked for their columns and that the script exists. Only rows for this machine
+    (their host file is the first one, as _internal_host reads it) are dry-run here: a row for
+    another machine names that machine's paths, so here its fields are checked and its host file
+    must exist; its paths are checked on that machine (host-env-paths.sh) before it is handed over."""
     import shlex
     from concurrent.futures import ThreadPoolExecutor
 
@@ -436,6 +439,8 @@ def test_every_plan_line_is_valid():
     # outputs live under the machines' shared work root: two levels above the data cache
     data = _internal_host().get("TESTKIT_DATA", "")
     run_root = "/" + "/".join(Path(data).parts[1:3]) + "/" if data else "/"
+    hosts = sorted((ROOT / "jobs" / "internal" / "hosts").glob("*.env"))
+    local_host = hosts[0].name if hosts else None
     bad, outs, runs = [], {}, []
     for plan in plans:
         for n, line in enumerate(plan.read_text().splitlines(), 1):
@@ -472,6 +477,11 @@ def test_every_plan_line_is_valid():
             if argv[:1] == ["bash"] and script and "/testkit/jobs/internal/" not in script:
                 if not Path(script).is_file():
                     bad.append(f"{plan.name}:{n} {label}: payload script {script} missing")
+                continue
+            host = next((a for a in argv[1:] if a.endswith(".env") and "/hosts/" in a), None)
+            if host is not None and Path(host).name != local_host:
+                if not (ROOT / "jobs" / "internal" / "hosts" / Path(host).name).is_file():
+                    bad.append(f"{plan.name}:{n} {label}: host file {Path(host).name} missing")
                 continue
             runs.append((f"{plan.name}:{n} {label}", argv, dict(os.environ, DRY_RUN="1", **extra_env)))
 

@@ -76,11 +76,17 @@ pub const RECIPE_SWITCHES: &[(&str, &str, Disposition)] = &[
     ("IG_PRO_INDEX_LANES_PARALLEL", "1", AlwaysOn),
     // About 157 MB per GPU; the long-context tiers may need it off.
     ("IG_PRO_JOURNAL_RESIDENT", "1", Sched("journal_resident")),
+    // The previous weight layout switch kernels and drains (same bytes, slower); off uses the
+    // faster switch.
+    ("IG_PRO_LAYOUT_SWITCH_LEGACY", "1", Feature("layout_switch_legacy")),
     ("IG_PRO_MAIN_CPUS", "8,10,12,14,72,74,76,78", Pinning),
     ("IG_PRO_NEXTN", "1", Sched("nextn_mtp")),
     // The workers' prefix-cache trees; the serving
     // process's batcher reads it too.
     ("IG_PRO_PREFIX_CACHE", "1", Feature("prefix_cache")),
+    // The long prefix cache: with a long region, the trees keep long requests' long-region
+    // pages too, and the planner matches a retracted request again. Needs prefix_cache.
+    ("IG_PRO_LONG_PREFIX_CACHE", "1", Feature("long_prefix_cache")),
     // Whole variable spans: under varlen prefill a variable chunk takes the prompt's
     // remaining rows unpadded instead of a row bucket (the block pads once at its end).
     // Needs varlen_prefill. Off until its GPU comparison passes.
@@ -139,6 +145,15 @@ pub const RECIPE_SWITCHES: &[(&str, &str, Disposition)] = &[
     // unchanged (measured on 8x B200).
     ("IG_PRO_VARIABLE_TAIL_PADDING", "1", Sched("variable_tail_padding")),
     ("IG_PRO_NO_MIXED_STEPS", "1", Sched("no_mixed_steps")),
+    // Whole-prompt waves (every ready prompt 8192 tokens at position 0) prefill back to back under
+    // no_mixed_steps; a pass count K decodes once after every K prefill passes in a row while
+    // decode work waits, so the requests of a wave start and finish spread out (the planner only;
+    // needs no_mixed_steps). 8 by default; 0: the planner plans as without it.
+    ("IG_PRO_FULL_WAVE_DECODE_EVERY", "{}", Sched("full_wave_decode_every")),
+    // The decode passes of each such yield (4 by default); more space the groups of a wave apart
+    // by longer than their replacement requests take to reach the planner (the planner only;
+    // needs full_wave_decode_every > 0 when not 1).
+    ("IG_PRO_FULL_WAVE_DECODE_PASSES", "{}", Sched("full_wave_decode_passes")),
     // Continued chunks wait for the next wave: under no_mixed_steps the second and later chunks
     // of a long prompt no longer take a prefill step of their own between decode steps; they
     // prefill with the next wave of new prompts, or after defer_cap_passes decode passes, and the
@@ -222,6 +237,28 @@ pub const RECIPE_SWITCHES: &[(&str, &str, Disposition)] = &[
     // varlen-c4 kernel group.
     ("IG_PRO_VARLEN_RESIDENT_META", "1", Sched("varlen_resident_meta")),
     ("IG_PRO_C4_DEVICE_PLAN", "1", Sched("c4_device_plan")),
+    // Three host-side changes that leave every result unchanged bit for bit (the same kernels on
+    // the same inputs; only host waits, stream placement or allocation time change). The per-row
+    // draws of a sampling pass run on 16 side streams in parallel instead of one after another
+    // on the pass's stream; the drains left inside a queued varlen layer (routing flag read,
+    // MegaMoE boundary, multi-span row join) follow the layer drain rule, with the routing flag
+    // checked once before the step's results are read; a wide epoch builds every slot's packed
+    // attention state when it starts instead of on the slot's first prepare. On by default:
+    // +4.6% soak and +1.8% official output, every other mixed-load phase +1.8% to +4.7%, soak
+    // latency p90 lower for every request kind, greedy outputs at concurrency 1 identical and the
+    // fan-out's shadow checks without a mismatch (a 4-vs-4 comparison together with the held
+    // prefill delay, which stays off; 8x B200).
+    ("IG_PRO_SAMPLING_FANOUT", "1", Sched("sampling_fanout")),
+    ("IG_PRO_VARLEN_LAYER_NO_SYNC", "1", Sched("varlen_layer_no_sync")),
+    ("IG_PRO_PREBUILD_SLOTS", "1", Sched("prebuild_slots")),
+    // After a sampling replay, the spans the graph's sampling stage leaves alone (grammar spans)
+    // draw from the stage's FP32 head logits instead of projecting the same rows a second time
+    // (two AllGathers, the head GEMM and a drain fewer; no new kernel). On by default: shadow
+    // checks comparing the two logits byte for byte found no row that differs, the steady decode
+    // cycle 0.38-0.44 ms shorter, soak output +0.8%, every other mixed-load phase, official
+    // output and soak latency p90 within bounds (a 4-vs-4 comparison against the defaults above;
+    // 8x B200).
+    ("IG_PRO_BONUS_FROM_GRAPH", "1", Sched("bonus_from_graph")),
     ("PRO_NATIVE_C4_INDEX_ASSETS", "paged-f32", AlwaysOn),
     ("PRO_NATIVE_WOA_FP8_BUILD", "1", AlwaysOn),
     ("PRO_R1_NATIVE_B32_ATTENTION_FINISH", "batched", Geometry),
@@ -464,21 +501,135 @@ pub fn derived_late_binding(sched: &ConfigTable) -> ConfigTable {
     out
 }
 
+/// The whole-prompt wave keys a user's table leaves out, before it is merged with the defaults
+/// (8 and 4): `full_wave_decode_every` becomes 0 when the table sets `no_mixed_steps = false`
+/// (the rule needs no_mixed_steps), and `full_wave_decode_passes` becomes 1 when `every` is then 0
+/// (more passes need a pass count). A table written before these defaults (`no_mixed_steps =
+/// false`, or `full_wave_decode_every = 0` alone) so starts as it did; only values the table sets
+/// itself can conflict. Returns why it filled a key, if it did. `validate`, `launch_plan` and
+/// `derived_config` all call it on the user's table, so the workers, the checks and
+/// `--print-config` agree.
+pub fn fill_full_wave_keys(user: &mut ConfigTable) -> Option<&'static str> {
+    let mut why = None;
+    if !user.contains_key("full_wave_decode_every")
+        && user.get("no_mixed_steps").and_then(serde_json::Value::as_bool) == Some(false)
+    {
+        user.insert("full_wave_decode_every".into(), 0.into());
+        why = Some("no_mixed_steps = false: whole-prompt waves decode in groups only under no_mixed_steps");
+    }
+    if !user.contains_key("full_wave_decode_passes")
+        && user.get("full_wave_decode_every").and_then(serde_json::Value::as_u64) == Some(0)
+    {
+        user.insert("full_wave_decode_passes".into(), 1.into());
+        why = why.or(Some("full_wave_decode_every = 0: one decode pass, as without the rule"));
+    }
+    why
+}
+
+/// `Backend::derived_config` for the whole-prompt wave keys: the values in effect, `_source`
+/// "auto" when [`fill_full_wave_keys`] filled one, else "set" (the defaults or the user's table),
+/// and why.
+pub fn derived_full_wave(sched: &ConfigTable) -> ConfigTable {
+    let mut user = sched.clone();
+    let filled = fill_full_wave_keys(&mut user);
+    let mut merged = crate::profile::sched_defaults();
+    merged.extend(user);
+    let mut out = ConfigTable::new();
+    for key in ["full_wave_decode_every", "full_wave_decode_passes"] {
+        out.insert(key.into(), merged.get(key).cloned().unwrap_or(serde_json::Value::Null));
+    }
+    out.insert("full_wave_decode_source".into(), (if filled.is_some() { "auto" } else { "set" }).into());
+    out.insert("full_wave_decode_basis".into(), filled.unwrap_or("as set").into());
+    out
+}
+
+/// The long prefix cache before the long region is known: `long_prefix_cache` (on by default) acts
+/// on the prefix cache's trees (the host tier takes them, long-region pages included). The table
+/// gets `long_prefix_cache = false` with the prefix cache off. Returns why it switched the key off,
+/// if it did. [`resolve_long_context`] calls it, then turns the key off without a long region;
+/// `validate` (which does not know `--max-model-len`) calls it alone.
+pub fn resolve_long_prefix_cache(sched: &mut ConfigTable) -> Option<&'static str> {
+    let on = |key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if !on("long_prefix_cache") {
+        return None;
+    }
+    if on("prefix_cache") {
+        return None;
+    }
+    sched.insert("long_prefix_cache".into(), false.into());
+    Some("prefix_cache = false: the long prefix cache acts on the prefix cache's trees")
+}
+
+/// `Backend::derived_config` for the long prefix cache: the value in effect, `_source` "auto" when
+/// [`resolve_long_context`] turned it off, else "set", and why.
+pub fn derived_long_prefix_cache(sched: &ConfigTable, max_model_len: u32) -> ConfigTable {
+    let mut merged = crate::profile::sched_defaults();
+    merged.extend(sched.clone());
+    let mut out = ConfigTable::new();
+    let (switched, basis) = match resolve_long_context(&mut merged, max_model_len) {
+        Ok((_, _, Some(reason))) => (true, reason.to_string()),
+        Ok(_) if merged.get("long_prefix_cache").and_then(serde_json::Value::as_bool) == Some(true) => {
+            (false, "on with the prefix cache and a long region".into())
+        }
+        Ok(_) => (false, "as set".into()),
+        Err(error) => (false, error),
+    };
+    out.insert("long_prefix_cache".into(), merged.get("long_prefix_cache").cloned().unwrap_or(serde_json::Value::Null));
+    out.insert("long_prefix_cache_source".into(), (if switched { "auto" } else { "set" }).into());
+    out.insert("long_prefix_cache_basis".into(), basis.into());
+    out
+}
+
+/// The long region `long_pool_pages = "auto"` gives with the long prefix cache in effect at the full
+/// context (`--max-model-len` of `profile::MAX_MODEL_LEN`): the trees keep finished requests'
+/// long-region pages there too, so the fewest pages, which run one full-context request alone, would
+/// leave them nothing. 9,068 book pages an owner (12.08 GiB a GPU) is the region the C256 agent
+/// comparison ran with. A shorter context keeps the fewest pages: its region was never measured
+/// with more, and a small region under memory pressure retracts long requests early, as before.
+pub const LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE: u64 = 9_068;
+
+/// Whether `long_pool_pages = "auto"` takes [`LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE`] for this
+/// table (as [`resolve_long_prefix_cache`] left it): the prefix cache and the long prefix cache on,
+/// at the full context.
+fn long_pool_floor(sched: &ConfigTable, max_model_len: u32) -> bool {
+    let on = |key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    max_model_len >= crate::profile::MAX_MODEL_LEN && on("prefix_cache") && on("long_prefix_cache")
+}
+
+/// A `long_pool_pages` page count: a number, or the same digits as a string. `--config` keeps a
+/// key's type, and the default here is the string "auto", so a page count there is written
+/// `long_pool_pages = "12000"`.
+fn long_pool_count(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::String(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
+            text.parse().ok()
+        }
+        _ => value.as_u64(),
+    }
+}
+
 /// Long context: the long region's book pages per owner for a deployment of `max_model_len`.
 /// `long_pool_pages = "auto"` gives the fewest pages that admit a request of `max_model_len`
 /// positions (`ig_engine::pro_geometry::long_pool_min_pages`, the planner's own admission rule;
-/// 0 within the short context); a number is the user's and must be at least that many, or a
-/// request the deployment accepts would be refused by the planner. The table gets the number;
-/// returns it and whether it was derived. `launch_plan` and `derived_config` call it.
+/// 0 within the short context), and at the full context with the long prefix cache in effect (the
+/// table as [`resolve_long_prefix_cache`] left it) at least [`LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE`]; a
+/// number is the user's and must be at least the pages needed, or a request the deployment accepts
+/// would be refused by the planner. The table gets the number; returns it and whether it was
+/// derived. `launch_plan` and `derived_config` call it.
 pub fn resolve_long_pool(sched: &mut ConfigTable, max_model_len: u32) -> Result<(u64, bool), String> {
     let needed = ig_engine::pro_geometry::long_pool_min_pages(max_model_len as usize) as u64;
+    let auto_pages = if long_pool_floor(sched, max_model_len) {
+        needed.max(LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE)
+    } else {
+        needed
+    };
     let (pages, auto) = match sched.get("long_pool_pages") {
-        Some(serde_json::Value::String(text)) if text == "auto" => (needed, true),
-        Some(value) => match value.as_u64() {
+        Some(serde_json::Value::String(text)) if text == "auto" => (auto_pages, true),
+        Some(value) => match long_pool_count(value) {
             Some(pages) => (pages, false),
             None => return Err(format!("scheduler key long_pool_pages = {value}: expected \"auto\" or a page count")),
         },
-        None => (needed, true),
+        None => (auto_pages, true),
     };
     if pages < needed {
         return Err(format!(
@@ -489,21 +640,46 @@ pub fn resolve_long_pool(sched: &mut ConfigTable, max_model_len: u32) -> Result<
     Ok((pages, auto))
 }
 
+/// The long context of one launch, in the order the rules depend on each other:
+/// [`resolve_long_prefix_cache`] (the prefix cache), then [`resolve_long_pool`]
+/// (whose "auto" floor needs the long prefix cache in effect), then `long_prefix_cache = false`
+/// when that leaves no long region (0 pages: the workers keep the short context only, and the
+/// switch would act on nothing). Returns the pages, whether they were derived, and why the long
+/// prefix cache was turned off, if it was. `launch_plan`, `derived_config` and
+/// `cache_tiers_in_effect` call it.
+pub fn resolve_long_context(sched: &mut ConfigTable, max_model_len: u32)
+    -> Result<(u64, bool, Option<&'static str>), String>
+{
+    let switched = resolve_long_prefix_cache(sched);
+    let (pages, auto) = resolve_long_pool(sched, max_model_len)?;
+    let on = sched.get("long_prefix_cache").and_then(serde_json::Value::as_bool) == Some(true);
+    if pages == 0 && on {
+        sched.insert("long_prefix_cache".into(), false.into());
+        return Ok((pages, auto, Some("no long region: --max-model-len within the short context")));
+    }
+    Ok((pages, auto, switched))
+}
+
 /// `Backend::derived_config` for the long region: the pages in effect, `_source` "auto" when
 /// [`resolve_long_pool`] derived them, else "set", and the basis (with the device bytes per GPU).
 pub fn derived_long_pool(sched: &ConfigTable, max_model_len: u32) -> ConfigTable {
     let mut merged = crate::profile::sched_defaults();
     merged.extend(sched.clone());
     let mut out = ConfigTable::new();
-    match resolve_long_pool(&mut merged, max_model_len) {
-        Ok((pages, auto)) => {
+    match resolve_long_context(&mut merged, max_model_len) {
+        Ok((pages, auto, _)) => {
             let bytes = pages * ig_engine::pro_geometry::LONG_POOL_PAGE_BYTES as u64;
+            let how = match (auto, long_pool_floor(&merged, max_model_len)) {
+                (true, true) => "with the long prefix cache at the full context, at least \
+                                 LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE",
+                (true, false) => "the fewest pages",
+                (false, _) => "as set, at least the pages needed",
+            };
             out.insert("long_pool_pages".into(), pages.into());
             out.insert("long_pool_pages_source".into(), (if auto { "auto" } else { "set" }).into());
             out.insert("long_pool_pages_basis".into(), format!(
-                "{} for --max-model-len {max_model_len} (requests past {OFFICIAL_MAX_CONTEXT} positions \
-                 use the long region); {bytes} device bytes per GPU",
-                if auto { "the fewest pages" } else { "as set, at least the pages needed" }).into());
+                "{how} for --max-model-len {max_model_len} (requests past {OFFICIAL_MAX_CONTEXT} positions \
+                 use the long region); {bytes} device bytes per GPU").into());
         }
         Err(error) => {
             out.insert("long_pool_pages".into(), serde_json::Value::Null);
@@ -519,10 +695,13 @@ pub fn derived_long_pool(sched: &ConfigTable, max_model_len: u32) -> ConfigTable
 /// `"auto"`, `"off"`, one CPU per rank (`main_cpus`) or one CPU (`serve_cpu`).
 /// The cuts are checked as [`resolve_variable_cuts`] leaves them, as the workers get them.
 pub fn validate(sched: &ConfigTable) -> Result<(), String> {
+    let mut user = sched.clone();
+    fill_full_wave_keys(&mut user);
     let mut merged = crate::profile::sched_defaults();
-    merged.extend(sched.clone());
+    merged.extend(user);
     resolve_variable_cuts(&mut merged);
     resolve_late_binding(&mut merged);
+    resolve_long_prefix_cache(&mut merged);
     worker_env(&merged, None)?;
     let cpus = |key: &str, count: usize| -> Result<(), String> {
         let value = scalar(&merged[key]);
@@ -594,6 +773,28 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
         return Err("scheduler key varlen_fused_query = true needs varlen_prefill = true \
                     (set varlen_fused_query = false to set varlen_prefill = false)".into());
     }
+    // Whole-prompt waves decoding every K passes (8 by default; 0: off): a planner rule of no_mixed_steps.
+    let every = &merged["full_wave_decode_every"];
+    match every.as_u64() {
+        Some(0) => {}
+        Some(1..=1000) if !on("no_mixed_steps") => {
+            return Err(format!("scheduler key full_wave_decode_every = {every} needs no_mixed_steps = true \
+                                (set full_wave_decode_every = 0 to set no_mixed_steps = false)"));
+        }
+        Some(1..=1000) => {}
+        _ => return Err(format!("scheduler key full_wave_decode_every = {every}: expected a pass count from 0 to 1000 (0: off)")),
+    }
+    // Decode passes per yield of such a wave (4 by default; 1 with K = 0).
+    let passes = &merged["full_wave_decode_passes"];
+    match passes.as_u64() {
+        Some(1) => {}
+        Some(2..=64) if every.as_u64() == Some(0) => {
+            return Err(format!("scheduler key full_wave_decode_passes = {passes} needs full_wave_decode_every > 0 \
+                                (set full_wave_decode_passes = 1 to set full_wave_decode_every = 0)"));
+        }
+        Some(2..=64) => {}
+        _ => return Err(format!("scheduler key full_wave_decode_passes = {passes}: expected a pass count from 1 to 64 (1: one)")),
+    }
     // Deferred continued chunks (off by default): a planner rule of no_mixed_steps, with a pass cap.
     if on("defer_continued_chunks") && !on("no_mixed_steps") {
         return Err("scheduler key defer_continued_chunks = true needs no_mixed_steps = true \
@@ -603,9 +804,11 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     if !cap.as_u64().is_some_and(|passes| (1..=1000).contains(&passes)) {
         return Err(format!("scheduler key defer_cap_passes = {cap}: expected a pass count from 1 to 1000"));
     }
+    // The long prefix cache acts on the prefix cache's trees: without the prefix cache it is off
+    // (`resolve_long_prefix_cache`, above), whatever the table says.
     // Long context: the region's pages are checked against --max-model-len in `launch_plan`.
     let pages = &merged["long_pool_pages"];
-    if pages.as_str() != Some("auto") && pages.as_u64().is_none() {
+    if pages.as_str() != Some("auto") && long_pool_count(pages).is_none() {
         return Err(format!("scheduler key long_pool_pages = {pages}: expected \"auto\" or a page count"));
     }
     let interval = &merged["long_prefill_interval"];
@@ -645,6 +848,13 @@ pub fn worker_env(sched: &ConfigTable, topology: Option<&Topology>) -> Result<Ve
             ServeProcess("serve_cpu") => env.extend(serve_cpu.clone().map(|cpu| (name, cpu))),
             Geometry | ServeProcess(_) | Diagnostic | Removed => {}
         }
+    }
+    // The long prefix cache (on by default) acts only with the prefix cache and a long region:
+    // `resolve_long_context` turns the key off otherwise, and a table that has not been through
+    // it (the prefix cache off, or `long_pool_pages` still "auto") carries no switch either.
+    let long_region = sched.get("long_pool_pages").and_then(long_pool_count).unwrap_or(0) > 0;
+    if !(long_region && sched.get("prefix_cache").and_then(serde_json::Value::as_bool) == Some(true)) {
+        env.retain(|(name, _)| *name != "IG_PRO_LONG_PREFIX_CACHE");
     }
     Ok(env)
 }
@@ -810,6 +1020,20 @@ mod tests {
         assert!(env.contains(&("IG_PRO_LONG_POOL_PAGES", "5000".into())), "{env:?}");
         assert!(env.contains(&("R2_PRO_LONG_PREFILL_INTERVAL", "16".into())), "{env:?}");
         assert!(env.contains(&("IG_PRO_LONG_BLOCK_WAIT", "4".into())), "{env:?}");
+        // As `--config` passes it: the key keeps the default's type, so the count is a string.
+        let mut quoted = ConfigTable::new();
+        quoted.insert("long_pool_pages".into(), "12000".into());
+        assert!(validate(&quoted).is_ok());
+        let (pages, derived, merged) = resolved(&quoted, 1 << 20).unwrap();
+        assert_eq!((pages, derived, merged["long_pool_pages"].as_u64()), (12000, false, Some(12000)));
+        assert!(worker_env(&merged, None).unwrap().contains(&("IG_PRO_LONG_POOL_PAGES", "12000".into())));
+        assert_eq!(derived_long_pool(&quoted, 1 << 20)["long_pool_pages"].as_u64(), Some(12000));
+        quoted.insert("long_pool_pages".into(), "4000".into());
+        assert!(resolved(&quoted, 1 << 20).unwrap_err().contains("long_pool_pages >= 4059"));
+        for bad in ["", "-1", "12k", " 12000"] {
+            quoted.insert("long_pool_pages".into(), bad.into());
+            assert!(validate(&quoted).unwrap_err().contains("long_pool_pages"), "{bad:?}");
+        }
         set.insert("long_pool_pages".into(), 4000.into());
         let refused = resolved(&set, 1 << 20).unwrap_err();
         assert!(refused.contains("--max-model-len 1048576") && refused.contains("long_pool_pages >= 4059"), "{refused}");
@@ -952,6 +1176,33 @@ mod tests {
         assert!(on(&sched, "IG_PRO_SAMPLED_DRAFTS") && !on(&sched, "IG_PRO_PENALTY_DRAFTS"));
         sched.insert("sampled_drafts".into(), false.into());
         assert!(!on(&sched, "IG_PRO_SAMPLED_DRAFTS"));
+    }
+
+    /// The draw fan-out, the queued layers' relaxed drains, the wide slots' prebuild and the
+    /// bonus draws from the graph's logits reach the workers by default, and each key turns its
+    /// own switch off alone.
+    #[test]
+    fn host_side_switches_are_on_by_default_and_each_can_be_turned_off() {
+        let switches = [
+            ("sampling_fanout", "IG_PRO_SAMPLING_FANOUT"),
+            ("varlen_layer_no_sync", "IG_PRO_VARLEN_LAYER_NO_SYNC"),
+            ("prebuild_slots", "IG_PRO_PREBUILD_SLOTS"),
+            ("bonus_from_graph", "IG_PRO_BONUS_FROM_GRAPH"),
+        ];
+        let on = |sched: &ConfigTable, name: &str| worker_env(sched, None).unwrap().iter().any(|(n, v)| *n == name && v == "1");
+        let defaults = defaults();
+        assert_eq!(validate(&defaults), Ok(()));
+        for (_, name) in switches {
+            assert!(on(&defaults, name), "{name} is on by default");
+        }
+        for (key, name) in switches {
+            let mut sched = defaults.clone();
+            sched.insert(key.into(), false.into());
+            assert_eq!(validate(&sched), Ok(()), "{key} = false alone is valid");
+            for (_, other) in switches {
+                assert_eq!(on(&sched, other), other != name, "{key} = false: {other}");
+            }
+        }
     }
 
     #[test]
@@ -1220,6 +1471,184 @@ mod tests {
         for bad in [serde_json::Value::from(0), 1001.into(), "15".into(), (-1).into()] {
             assert!(with(&[("defer_cap_passes", bad.clone())]).unwrap_err().contains("defer_cap_passes"), "{bad}");
         }
+    }
+
+    /// The long prefix cache: on by default, and in effect only with the prefix cache and a long
+    /// region (a host tier too); then the long region is at least
+    /// `LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE` pages. The defaults (the prefix cache off: the
+    /// official, mix and soak launches) carry no switch and keep the fewest pages; validate takes
+    /// the key either way, and `false` turns it off.
+    #[test]
+    fn the_long_prefix_cache_is_on_by_default_where_it_applies() {
+        assert_eq!(defaults()["long_prefix_cache"], serde_json::Value::Bool(true));
+        let env = |table: &ConfigTable| serve_env(table, Some(&b200x8())).unwrap();
+        let has_switch = |table: &ConfigTable| env(table).iter().any(|(n, _)| *n == "IG_PRO_LONG_PREFIX_CACHE");
+        let with = |pairs: &[(&str, serde_json::Value)]| -> ConfigTable {
+            let mut table = defaults();
+            table.extend(pairs.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
+            table
+        };
+        let cached = || with(&[("prefix_cache", true.into()), ("late_binding", false.into())]);
+        // The rule: the prefix cache off turns it off and says why.
+        let mut table = defaults();
+        assert!(resolve_long_prefix_cache(&mut table).unwrap().contains("prefix_cache = false"));
+        assert_eq!(table["long_prefix_cache"], serde_json::Value::Bool(false));
+        let mut table = cached();
+        assert_eq!(resolve_long_prefix_cache(&mut table), None);
+        assert_eq!(table["long_prefix_cache"], serde_json::Value::Bool(true));
+        // The defaults at the official context and at 1M: off, no switch, the fewest pages.
+        for len in [9472, 1 << 20] {
+            let mut table = defaults();
+            let (pages, auto, off) = resolve_long_context(&mut table, len).unwrap();
+            assert_eq!((pages as usize, auto), (ig_engine::pro_geometry::long_pool_min_pages(len as usize), true), "{len}");
+            assert!(off.unwrap().contains("prefix_cache = false"), "{len}");
+            assert!(!has_switch(&table), "{len}");
+        }
+        assert!(!has_switch(&defaults()), "the unresolved defaults carry no switch");
+        // The prefix cache at the official context: no long region, so off.
+        let mut table = cached();
+        let (pages, _, off) = resolve_long_context(&mut table, 9472).unwrap();
+        assert_eq!(pages, 0);
+        assert!(off.unwrap().contains("no long region"));
+        assert!(!has_switch(&table) && !has_switch(&cached()));
+        // The prefix cache at 1M: on, with the larger region, and both processes get the switch.
+        let mut table = cached();
+        assert_eq!(resolve_long_context(&mut table, 1 << 20).unwrap(), (LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE, true, None));
+        assert!(env(&table).contains(&("IG_PRO_LONG_PREFIX_CACHE", "1".into())));
+        assert!(env(&table).contains(&("IG_PRO_LONG_POOL_PAGES", "9068".into())));
+        assert!(worker_env(&table, Some(&b200x8())).unwrap().contains(&("IG_PRO_LONG_PREFIX_CACHE", "1".into())));
+        // `false` by hand: off, the fewest pages.
+        let mut table = with(&[("prefix_cache", true.into()), ("late_binding", false.into()), ("long_prefix_cache", false.into())]);
+        assert_eq!(resolve_long_context(&mut table, 1 << 20).unwrap(), (4059, true, None));
+        assert!(!has_switch(&table));
+        // A shorter context keeps the fewest pages, the long prefix cache on (robust.pressure's 32K
+        // launch retracts long requests in that small region).
+        let mut table = cached();
+        let (pages, auto, off) = resolve_long_context(&mut table, 32768, ).unwrap();
+        assert_eq!((pages as usize, auto, off), (ig_engine::pro_geometry::long_pool_min_pages(32768), true, None));
+        assert!(pages < 100 && has_switch(&table));
+        // A page count by hand is kept, at least the pages needed.
+        let mut table = with(&[("prefix_cache", true.into()), ("late_binding", false.into()), ("long_pool_pages", "5000".into())]);
+        assert_eq!(resolve_long_context(&mut table, 1 << 20).unwrap(), (5000, false, None));
+        assert!(has_switch(&table));
+        // What --print-config shows.
+        let shown = |table: &ConfigTable, len: u32| {
+            let mut out = derived_long_prefix_cache(table, len);
+            out.extend(derived_long_pool(table, len));
+            (out["long_prefix_cache"].clone(), out["long_prefix_cache_source"].clone(), out["long_pool_pages"].clone())
+        };
+        let user = |pairs: &[(&str, serde_json::Value)]| -> ConfigTable { pairs.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect() };
+        assert_eq!(shown(&ConfigTable::new(), 1 << 20), (false.into(), "auto".into(), 4059u64.into()));
+        assert_eq!(shown(&user(&[("prefix_cache", true.into())]), 1 << 20), (true.into(), "set".into(), 9068u64.into()));
+        assert_eq!(shown(&user(&[("prefix_cache", true.into())]), 9472), (false.into(), "auto".into(), 0u64.into()));
+        assert_eq!(shown(&user(&[("prefix_cache", true.into()), ("long_prefix_cache", false.into())]), 1 << 20),
+                   (false.into(), "set".into(), 4059u64.into()));
+        // validate takes the key either way (the prefix cache off turns it off, not a refusal).
+        let valid = |pairs: &[(&str, serde_json::Value)]| validate(&user(pairs));
+        assert_eq!(valid(&[]), Ok(()));
+        assert_eq!(valid(&[("long_prefix_cache", true.into())]), Ok(()));
+        assert_eq!(valid(&[("long_prefix_cache", false.into())]), Ok(()));
+        assert_eq!(valid(&[("long_prefix_cache", true.into()), ("prefix_cache", true.into()), ("late_binding", false.into())]), Ok(()));
+    }
+
+    /// Whole-prompt waves decoding every K passes: 8 by default, which the environment carries
+    /// as 8; another pass count, 0 (the planner leaves the wave back to back) included, enters it
+    /// as set. K > 0 needs no_mixed_steps, and K is a pass count from 0 to 1000; with K = 0 a
+    /// table that leaves full_wave_decode_passes out gets 1 ([`fill_full_wave_keys`]).
+    #[test]
+    fn full_wave_decode_every_is_eight_by_default_and_needs_no_mixed_steps() {
+        assert_eq!(defaults()["full_wave_decode_every"], serde_json::Value::from(8));
+        let env = |table: &ConfigTable| serve_env(table, Some(&b200x8())).unwrap();
+        assert!(env(&defaults()).contains(&("IG_PRO_FULL_WAVE_DECODE_EVERY", "8".into())));
+        let mut set = defaults();
+        set.insert("full_wave_decode_every".into(), 0.into());
+        set.insert("full_wave_decode_passes".into(), 1.into());
+        assert!(env(&set).contains(&("IG_PRO_FULL_WAVE_DECODE_EVERY", "0".into())));
+        let with = |pairs: &[(&str, serde_json::Value)]| validate(&pairs.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+        assert_eq!(with(&[]), Ok(()));
+        assert_eq!(with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 1.into())]), Ok(()));
+        assert_eq!(with(&[("full_wave_decode_every", 0.into())]), Ok(()));
+        assert_eq!(with(&[("no_mixed_steps", false.into()), ("full_wave_decode_every", 0.into())]), Ok(()));
+        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_every", 8.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_every = 8 needs no_mixed_steps = true")
+                && refused.contains("set full_wave_decode_every = 0"), "{refused}");
+        for bad in [serde_json::Value::from(1001), "8".into(), (-1).into(), true.into()] {
+            assert!(with(&[("full_wave_decode_every", bad.clone())]).unwrap_err().contains("full_wave_decode_every"), "{bad}");
+        }
+    }
+
+    /// Decode passes per yield of a whole-prompt wave: 4 by default, which the environment
+    /// carries as 4; another pass count enters it as set. More than 1 needs
+    /// full_wave_decode_every > 0, and the count is from 1 to 64.
+    #[test]
+    fn full_wave_decode_passes_is_four_by_default_and_needs_full_wave_decode_every() {
+        assert_eq!(defaults()["full_wave_decode_passes"], serde_json::Value::from(4));
+        let env = |table: &ConfigTable| serve_env(table, Some(&b200x8())).unwrap();
+        assert!(env(&defaults()).contains(&("IG_PRO_FULL_WAVE_DECODE_PASSES", "4".into())));
+        let mut set = defaults();
+        set.insert("full_wave_decode_passes".into(), 1.into());
+        assert!(env(&set).contains(&("IG_PRO_FULL_WAVE_DECODE_PASSES", "1".into())));
+        let with = |pairs: &[(&str, serde_json::Value)]| validate(&pairs.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+        assert_eq!(with(&[("full_wave_decode_every", 8.into()), ("full_wave_decode_passes", 4.into())]), Ok(()));
+        assert_eq!(with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 1.into())]), Ok(()));
+        let refused = with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 4.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_passes = 4 needs full_wave_decode_every > 0")
+                && refused.contains("set full_wave_decode_passes = 1"), "{refused}");
+        // Set by the table itself, with no_mixed_steps = false (which leaves K at 0): refused too.
+        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_passes", 4.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_passes = 4 needs full_wave_decode_every > 0"), "{refused}");
+        for bad in [serde_json::Value::from(0), 65.into(), "4".into(), (-1).into(), true.into()] {
+            let pairs = [("full_wave_decode_every", 8.into()), ("full_wave_decode_passes", bad.clone())];
+            assert!(with(&pairs).unwrap_err().contains("full_wave_decode_passes"), "{bad}");
+        }
+    }
+
+    /// A table written before the whole-prompt wave defaults (8 and 4) with `no_mixed_steps =
+    /// false` still validates: K and the passes it leaves out become 0 and 1, the environment
+    /// carries those, and `--print-config` shows them as "auto". K set by the table stays its own.
+    #[test]
+    fn a_table_with_mixed_steps_gets_the_wave_keys_off() {
+        let mut user = ConfigTable::new();
+        user.insert("no_mixed_steps".into(), false.into());
+        assert_eq!(validate(&user), Ok(()));
+        let mut filled = user.clone();
+        assert!(fill_full_wave_keys(&mut filled).unwrap().contains("no_mixed_steps = false"));
+        assert_eq!((filled["full_wave_decode_every"].as_u64(), filled["full_wave_decode_passes"].as_u64()), (Some(0), Some(1)));
+        let mut merged = defaults();
+        merged.extend(filled);
+        let env = serve_env(&merged, Some(&b200x8())).unwrap();
+        assert!(env.contains(&("IG_PRO_FULL_WAVE_DECODE_EVERY", "0".into())));
+        assert!(env.contains(&("IG_PRO_FULL_WAVE_DECODE_PASSES", "1".into())));
+        assert!(!env.iter().any(|(name, _)| *name == "IG_PRO_NO_MIXED_STEPS"));
+        let derived = derived_full_wave(&user);
+        assert_eq!(derived["full_wave_decode_every"], serde_json::Value::from(0));
+        assert_eq!(derived["full_wave_decode_passes"], serde_json::Value::from(1));
+        assert_eq!(derived["full_wave_decode_source"], "auto");
+        user.insert("full_wave_decode_every".into(), 8.into());
+        assert!(validate(&user).unwrap_err().contains("full_wave_decode_every = 8 needs no_mixed_steps = true"));
+    }
+
+    /// A table that turns the rule off with `full_wave_decode_every = 0` alone, as before the
+    /// defaults changed, still validates: the passes it leaves out become 1. The defaults (and a
+    /// table that sets both keys) are "set" in `--print-config`.
+    #[test]
+    fn full_wave_decode_every_zero_alone_turns_the_rule_off() {
+        let mut user = ConfigTable::new();
+        user.insert("full_wave_decode_every".into(), 0.into());
+        assert_eq!(validate(&user), Ok(()));
+        let mut filled = user.clone();
+        assert!(fill_full_wave_keys(&mut filled).unwrap().contains("full_wave_decode_every = 0"));
+        assert_eq!(filled["full_wave_decode_passes"].as_u64(), Some(1));
+        let derived = derived_full_wave(&user);
+        assert_eq!(derived["full_wave_decode_passes"], serde_json::Value::from(1));
+        assert_eq!(derived["full_wave_decode_source"], "auto");
+        let defaults_derived = derived_full_wave(&ConfigTable::new());
+        assert_eq!(defaults_derived["full_wave_decode_every"], serde_json::Value::from(8));
+        assert_eq!(defaults_derived["full_wave_decode_passes"], serde_json::Value::from(4));
+        assert_eq!(defaults_derived["full_wave_decode_source"], "set");
+        user.insert("full_wave_decode_passes".into(), 1.into());
+        assert_eq!(fill_full_wave_keys(&mut user.clone()), None);
+        assert_eq!(derived_full_wave(&user)["full_wave_decode_source"], "set");
     }
 
     #[test]

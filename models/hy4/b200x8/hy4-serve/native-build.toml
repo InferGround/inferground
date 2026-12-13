@@ -3,7 +3,11 @@
 #
 # libfmha.so of the sdk kernel group is not a release asset: it includes FlashInfer's
 # trtllm/fmha/kernelParams.h, whose NVIDIA notice does not allow redistribution. The build
-# compiles it from the flashinfer-python 0.7.4 wheel kernels.toml pins (kind "source").
+# compiles it from the flashinfer-python 0.7.4 wheel kernels.toml pins (kind "source"), with
+# the static-scheduler patch (--static-sparse; host code, the device digest is the same, and
+# libfmha.so.json names the patch): a sparse decode launch of more single-CTA tiles than SMs takes
+# the static tile scheduler. The decoder's split launches, at most one row per SM, never reach it;
+# its single launch ([scheduler] static_sparse_decode, on by default) needs it.
 #
 # What is checked (the same for every model): the inputs by sha256 (kernels.toml; the script
 # also checks the four sources and the headers it uses), the nvcc release, the device code
@@ -23,7 +27,7 @@ inputs = ["flashinfer-python", "tvm-ffi", "flashinfer-cubin"]
 script = "models/hy4/b200x8/hy4-serve/tools/build-fmha.py"
 args = ["--flashinfer", "{input:flashinfer-python}", "--tvm-ffi", "{input:tvm-ffi}",
         "--cubin", "{input:flashinfer-cubin}", "--nvcc", "{nvcc}", "--cxx", "{cxx}", "--cuda", "{cuda}",
-        "--work", "{work}", "--out", "{out}"]
+        "--work", "{work}", "--out", "{out}", "--static-sparse"]
 outputs = [
   { from = "libfmha.so", to = "hy4/sdk/libfmha.so", required_exports = "models/hy4/b200x8/hy4-serve/tools/fmha.exports" },
   { from = "libfmha.so.json", to = "hy4/sdk/libfmha.so.json" },

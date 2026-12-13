@@ -101,6 +101,38 @@ pub const BATCH_INVARIANT_KEY: &str = "batch_invariant";
 /// neither required nor read at startup, and a request with an image is refused with
 /// [`VISION_OFF`] (HTTP 400).
 pub const VISION_KEY: &str = "vision";
+/// Scheduler key: the attention output gate's projection reuses q_a's quantization of the same
+/// normed rows (one quantization fewer per layer, the same bits). On by default
+/// (`serve_launch::Defaults::share_qkv_gate_quant`).
+pub const SHARE_QKV_GATE_QUANT_KEY: &str = "share_qkv_gate_quant";
+/// Scheduler key: every row of a sparse MLA decode in one launch, oversubscribed launches on the
+/// static tile scheduler of the patched FMHA module, instead of at most one row per SM per launch.
+/// The same bits. On by default (`serve_launch::Defaults::static_sparse_decode`).
+pub const STATIC_SPARSE_DECODE_KEY: &str = "static_sparse_decode";
+/// Scheduler key: the iHC on hpc-ops' kernels (its pre, its fused post_pre between sublayers, its
+/// head; the installed `ihc` kernel group) instead of the stage A pre and post. Another reduction
+/// order: the outputs change (at rounding level). Off by default (`serve_launch::Defaults::ihc_hpc`);
+/// on, a missing group refuses the start (`serve_launch::launch_ihc`).
+pub const IHC_HPC_KEY: &str = "ihc_hpc";
+/// Scheduler key: pooled prefill, the ranks computing slices of each other's prompts in one step
+/// (context parallel). On by default (`serve_launch::POOLED_PREFILL_BY_DEFAULT`). On, every layer's
+/// KV allocation keeps its size and gives its last 16,384 slots to a pooled step's foreign rows, so
+/// the KV pool per rank, and the context it holds, is that much smaller
+/// (`serve_launch::with_pooled_prefill`). The exchange's communicator takes room the pool's rounding
+/// leaves under the startup bound; a start without that room on some rank serves with pooled steps
+/// off (the same pool), and every rank logs `HY4_POOLED_PREFILL_FALLBACK` with the bytes short.
+pub const POOLED_PREFILL_KEY: &str = "pooled_prefill";
+/// Scheduler key: Mega MoE, the routed experts of every MoE layer on DeepGEMM's fused kernel
+/// (dispatch, expert GEMMs and combine in one kernel; the shared expert runs before it). Off by
+/// default (`serve_launch::MEGA_MOE_BY_DEFAULT`). On, it runs where it can serve: with `batch_invariant =
+/// false` or a named `chunk_rows` above 3,840 the launch runs without it, and while it is on
+/// speculation off's default chunk rows are capped at 3,840. On, the symmetric buffer and the
+/// kernel's scales come out of the KV pool per rank (94,720 tokens, `serve_launch::with_mega_moe`),
+/// so the served context is that much shorter: 805,366 with the key `true`, 900,086 by default
+/// (below `serve_launch::MIN_SERVED_CONTEXT`, which bounds the step rows' reserve on the pool before
+/// this cut). Outputs are not bitwise equal to off (the kernel quantizes activations per 32
+/// columns). A start without the kernels in the deepgemm group is refused.
+pub const MEGA_MOE_KEY: &str = "mega_moe";
 /// The refusal of a request with an image while [`VISION_KEY`] is off.
 pub const VISION_OFF: &str = "image input is turned off on this server ([scheduler] vision = false)";
 /// The copied line's speculative-decoding options: MTP drafts, the verify graph (it needs two
@@ -167,10 +199,12 @@ pub const IMAGE_PREPROCESS_LIMIT: usize = 16;
 /// pool, `serve_launch::B200X8_DFLY_RESIDENT_TOKENS` with DFly2 on (the default) and
 /// `serve_launch::B200X8_RESIDENT_TOKENS` off, is set in one place: its formula over the revert
 /// table's BF16 banks, DFly2's bytes and the freed bytes, rounded down to
-/// `serve_launch::KV_POOL_TIER`; the profile's length is this function of the defaults, so a new
-/// tier moves both. The profile advertises it for the defaults (`/v1/models`' `max_model_len`) and
-/// the launch admits against the served length, which [`check_served_length`] holds to it, so a
-/// request the pool cannot hold is refused at the front, never by a rank.
+/// `serve_launch::KV_POOL_TIER`; the profile's length is this function of the defaults (the pool
+/// before pooled prefill's cut), so a new tier moves both. The front end reports the served length
+/// (`served_max_model_len`, [`served_length`]: on the default launch, with pooled prefill on, the
+/// pool less its scratch region) in `/v1/models`' `max_model_len`, and the launch admits against
+/// it, which [`check_served_length`] holds to the pool, so a request the pool cannot hold is
+/// refused at the front, never by a rank.
 pub fn context_limit(defaults: &Defaults) -> u32 {
     serve_launch::context_limit(defaults)
 }
@@ -216,6 +250,11 @@ fn static_profile() -> StaticProfile {
     sched.insert(KV_CACHE_DTYPE_KEY.into(), KV_CACHE_DTYPE.into());
     sched.insert(BATCH_INVARIANT_KEY.into(), d.batch_invariant.into());
     sched.insert(VISION_KEY.into(), d.vision.into());
+    sched.insert(SHARE_QKV_GATE_QUANT_KEY.into(), d.share_qkv_gate_quant.into());
+    sched.insert(STATIC_SPARSE_DECODE_KEY.into(), d.static_sparse_decode.into());
+    sched.insert(IHC_HPC_KEY.into(), d.ihc_hpc.into());
+    sched.insert(POOLED_PREFILL_KEY.into(), serve_launch::POOLED_PREFILL_BY_DEFAULT.into());
+    sched.insert(MEGA_MOE_KEY.into(), serve_launch::MEGA_MOE_BY_DEFAULT.into());
     StaticProfile {
         served_name: "hy4",
         architectures: &[profile::ARCHITECTURE],
@@ -271,6 +310,12 @@ impl serve_front::EventSink for Publisher {
     }
     fn cached(&mut self, tokens: u32) {
         self.cached = tokens;
+    }
+    /// The stop token's logprob entry, for the frontend to count it ([`Backend::counts_stop_token`]).
+    fn stop_token(&mut self, token: u32, logprob: Option<&serve_front::TokenLogprob>) {
+        if let Some(v) = logprob {
+            self.sink.set_stop_logprob(TokenLogprob { token, logprob: v.logprob, top: v.top.clone() });
+        }
     }
 }
 
@@ -469,6 +514,16 @@ impl ModelBackend for Backend {
         defaults_with(sched).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// The length the launch of this table serves ([`served_length`] of its defaults), which the
+    /// front end then reports (`serve --print-config`, `/v1/models`, `/tokenize`,
+    /// `/get_model_info`): with pooled prefill on, the profile's length on the default pool is
+    /// lowered to what the pool less its scratch region holds; any other length is kept, and the
+    /// launch holds it to the pool ([`check_served_length`]). A table [`defaults_with`] refuses keeps
+    /// the length as resolved (`validate_config` refuses that table first).
+    fn served_max_model_len(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> u32 {
+        defaults_with(sched).map_or(max_model_len, |d| served_length(max_model_len, &d))
+    }
+
     /// The values in effect that follow the speculative mode ([`derived`]).
     fn derived_config(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
         derived(sched, max_model_len)
@@ -581,6 +636,13 @@ impl ModelBackend for Backend {
 
     fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// The stop token that ends a request counts as output, as in SGLang and vLLM: the
+    /// frontend adds it to `completion_tokens` and, with logprobs, adds the entry the
+    /// publisher records ([`Publisher::stop_token`]).
+    fn counts_stop_token(&self) -> bool {
+        true
     }
 
     fn submit(&self, req: GenRequest, sink: EventSink) -> Result<ReqHandle, Reject> {
@@ -712,6 +774,10 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
     // the rows per step unless `resident_tokens` and `chunk_rows` name them, and its depths.
     let (mut dfly, mut drafts, mut prefill_drafts, mut backlog, mut pool, mut chunk, mut step, mut disabled) =
         (d.dfly, None, None, None, None, None, None, false);
+    // Applied last: the scratch region comes out of the pool the other keys chose.
+    let mut pooled = serve_launch::POOLED_PREFILL_BY_DEFAULT;
+    // Then Mega MoE: its buffer and scales come out of the pool too.
+    let mut mega = serve_launch::MEGA_MOE_BY_DEFAULT;
     for (k, v) in sched {
         match k.as_str() {
             "active_per_rank" => d.active_per_rank = u32_of(k, v)?,
@@ -777,6 +843,11 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             }
             BATCH_INVARIANT_KEY => d.batch_invariant = bool_of(k, v)?,
             VISION_KEY => d.vision = bool_of(k, v)?,
+            SHARE_QKV_GATE_QUANT_KEY => d.share_qkv_gate_quant = bool_of(k, v)?,
+            STATIC_SPARSE_DECODE_KEY => d.static_sparse_decode = bool_of(k, v)?,
+            IHC_HPC_KEY => d.ihc_hpc = bool_of(k, v)?,
+            POOLED_PREFILL_KEY => pooled = bool_of(k, v)?,
+            MEGA_MOE_KEY => mega = bool_of(k, v)?,
             inferground_backend::GRAMMAR_MASK_THREADS_KEY => {
                 // Reserved backend key the binary always sets; read through
                 // LaunchSpec::grammar_mask_threads, not a hy4 tunable.
@@ -837,6 +908,18 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
     if let Some(rows) = chunk {
         d.chunk_rows = rows;
     }
+    // Mega MoE where it can serve: the key on (the profile's value, always merged in, is its
+    // default) with batch invariant steps and no named chunk rows above its rows; speculation off's
+    // larger default chunk is capped at its rows.
+    let mega = mega
+        && d.batch_invariant
+        && !d.verify_graph
+        && chunk.is_none_or(|rows| rows <= serve_launch::MEGA_MOE_ROWS);
+    if mega && chunk.is_none() {
+        d.chunk_rows = d.chunk_rows.min(serve_launch::MEGA_MOE_ROWS);
+    }
+    d = serve_launch::with_pooled_prefill(d, pooled).map_err(anyhow::Error::msg)?;
+    d = serve_launch::with_mega_moe(d, mega).map_err(anyhow::Error::msg)?;
     // MTP, the verify graph and lookup drafts are off in hy4-engine's B200X8 and never turned on
     // above; DFly2's drafts are the only ones.
     debug_assert!(
@@ -869,8 +952,10 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
 /// K, the prefill drafts and the backlog (0 off), `step_rows` and the overflow reserve they take,
 /// `chunk_rows` (`chunk_rows_source`: `"set"` when the table names
 /// another value than the profile's, else `"default"`, the mode's), the KV pool per rank, the
-/// context it holds ([`context_limit`]) and the served length ([`served_length`] of
-/// `max_model_len`). Empty for a table `launch` would refuse.
+/// scratch region pooled prefill takes from it (0 off), the tokens Mega MoE takes from it (0 off),
+/// the context it holds ([`context_limit`])
+/// and the served length ([`served_length`] of `max_model_len`). Empty for a table `launch` would
+/// refuse.
 pub fn derived(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
     let Ok(d) = defaults_with(sched) else { return inferground_backend::ConfigTable::new() };
     let set = sched.get("chunk_rows").and_then(Value::as_u64).is_some_and(|rows| rows != u64::from(defaults().chunk_rows));
@@ -884,6 +969,9 @@ pub fn derived(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> 
         STEP_ROWS_KEY: d.step_rows,
         "overflow_reserve": hy4_engine::serve_scheduler::overflow_reserve_bytes(d.step_rows as usize),
         "resident_tokens": d.resident_tokens,
+        "scratch_tokens": serve_launch::scratch_tokens(&d),
+        "exchange_tokens": if d.pooled_prefill { hy4_engine::cp_plan::CP_EXCHANGE_TOKENS } else { 0 },
+        "mega_moe_tokens": serve_launch::mega_cut_tokens(&d),
         "context_limit": context_limit(&d),
         "served_length": served_length(max_model_len, &d),
     });
@@ -910,8 +998,9 @@ pub struct Plan {
 /// this process and its EOS ids. A served length above what the configured KV pool holds is
 /// refused first ([`check_served_length`]). With image input on (`[scheduler] vision`), the vit kernel group
 /// and the checkpoint's image path are checked first (`serve_launch::check_vision`); with it off,
-/// neither is read. Writes only the staged guard and DeepEP keys of an installed build into
-/// `run_dir`, after every check.
+/// neither is read. With the hpc iHC on (`[scheduler] ihc_hpc`), its kernel group is checked too
+/// (`serve_launch::launch_ihc`). Writes only the staged guard and DeepEP keys of an installed build
+/// into `run_dir`, after every check.
 pub fn plan_launch(
     spec: &LaunchSpec,
     session: &str,
@@ -953,6 +1042,8 @@ pub fn plan_launch(
     // build and a stage manifest alike; a missing part refuses the start (no text-only fallback,
     // refused).
     serve_launch::launch_vision(&defaults, &layout).map_err(anyhow::Error::msg)?;
+    // The hpc iHC on: its kernel group, for the installed build and a stage manifest alike.
+    serve_launch::launch_ihc(&defaults, &layout).map_err(anyhow::Error::msg)?;
     if layout.roots.is_some() {
         // An installed build: the guard and the DeepEP cache keys of this install.
         layout = serve_launch::stage_installed(&layout, run_dir, GUARD).map_err(anyhow::Error::msg)?;
@@ -1053,15 +1144,14 @@ impl Backend {
 /// The served length of a launch: `max_model_len` (`--max-model-len`, or the profile's length, the
 /// defaults' [`context_limit`]), except that the profile's length on the default pool of the
 /// launched mode is lowered to what that launch holds ([`context_limit`] of `defaults`), so
-/// switching the mode or K alone starts: DFly2 on with the off pool's profile, or a K whose 2K is
-/// larger than the default K's. It is never raised: the front end serves at most the profile's
+/// switching the mode or K alone starts: DFly2 on with the off pool's profile, a K whose 2K is
+/// larger than the default K's, or pooled prefill on (the default pool less its scratch region). It is never raised: the front end serves at most the profile's
 /// length (`/v1/models`), so a smaller K, or DFly2 off, serves the default's (at K = 5, 1,005,686;
 /// a K = 3 launch holds 1,005,690). Any other length is served as given, and
-/// [`check_served_length`] holds it to the pool.
+/// [`check_served_length`] holds it to the pool. The backend's `served_max_model_len` gives the
+/// front end this length before it reports any, so every report names the length served.
 pub fn served_length(max_model_len: u32, defaults: &Defaults) -> u32 {
-    if max_model_len == context_limit(self::defaults())
-        && defaults.resident_tokens == serve_launch::default_pool(defaults.dfly, defaults.step_rows)
-    {
+    if max_model_len == context_limit(self::defaults()) && serve_launch::is_default_pool(defaults) {
         max_model_len.min(context_limit(defaults))
     } else {
         max_model_len
@@ -1184,6 +1274,35 @@ impl Prepare for Backend {
     }
 }
 
+/// The defaults of a launch whose `[scheduler]` table sets nothing: [`defaults`] with pooled
+/// prefill as [`serve_launch::POOLED_PREFILL_BY_DEFAULT`] says, then Mega MoE as
+/// [`serve_launch::MEGA_MOE_BY_DEFAULT`] says (the default chunk rows are within its rows).
+#[cfg(test)]
+fn default_launch() -> Defaults {
+    let d = serve_launch::with_pooled_prefill(defaults().clone(), serve_launch::POOLED_PREFILL_BY_DEFAULT).unwrap();
+    serve_launch::with_mega_moe(d, serve_launch::MEGA_MOE_BY_DEFAULT).unwrap()
+}
+
+/// `d` (a launch whose table names neither key) with pooled prefill and Mega MoE as their defaults
+/// say: Mega MoE caps the chunk rows at its rows.
+#[cfg(test)]
+fn with_default_pooling(d: Defaults) -> Defaults {
+    let mut d = serve_launch::with_pooled_prefill(d, serve_launch::POOLED_PREFILL_BY_DEFAULT).unwrap();
+    if serve_launch::MEGA_MOE_BY_DEFAULT {
+        d.chunk_rows = d.chunk_rows.min(serve_launch::MEGA_MOE_ROWS);
+    }
+    serve_launch::with_mega_moe(d, serve_launch::MEGA_MOE_BY_DEFAULT).unwrap()
+}
+/// A `[scheduler]` table with pooled prefill and Mega MoE off unless it names the keys: for the
+/// tests of other keys' pools and lengths, which their cuts would move.
+#[cfg(test)]
+fn pooled_off(v: Value) -> inferground_backend::ConfigTable {
+    let mut t = v.as_object().unwrap().clone();
+    t.entry(POOLED_PREFILL_KEY).or_insert(Value::Bool(false));
+    t.entry(MEGA_MOE_KEY).or_insert(Value::Bool(false));
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1239,7 +1358,7 @@ mod tests {
         t.insert(inferground_backend::HOST_TIER_SOURCE_KEY.into(), "auto".into());
         t.insert(inferground_backend::HOST_TIER_AVAILABLE_KEY.into(), (1u64 << 40).into());
         t.insert(inferground_backend::HOST_TIER_RESERVE_KEY.into(), (64u64 << 30).into());
-        assert_eq!(defaults_with(&t).unwrap(), *defaults());
+        assert_eq!(defaults_with(&t).unwrap(), default_launch());
     }
 
     #[test]
@@ -1259,19 +1378,19 @@ mod tests {
         let table = |v: Value| v.as_object().unwrap().clone();
         let d = defaults_with(&table(serde_json::json!({"chunk_rows": 1024, "mixed_steps": false, "prefill_delay": null}))).unwrap();
         assert_eq!((d.chunk_rows, d.mixed_steps, d.prefill_delay), (1024, false, None));
-        assert_eq!(defaults_with(&table(serde_json::json!({}))).unwrap(), *defaults());
+        assert_eq!(defaults_with(&table(serde_json::json!({}))).unwrap(), default_launch());
         assert!(defaults_with(&table(serde_json::json!({"chunk_row": 1}))).is_err());
         assert!(defaults_with(&table(serde_json::json!({"policy": "fifo"}))).is_err());
         assert!(defaults_with(&table(serde_json::json!({"mtp_drafts": 300}))).is_err());
         assert!(defaults_with(&table(serde_json::json!({STAGE_MANIFEST_KEY: 3}))).is_err());
         let off = defaults_with(&table(serde_json::json!({SPECULATIVE_DECODING_KEY: false}))).unwrap();
         assert_eq!((off.dfly, off.mtp_drafts, off.lookup_drafts, off.verify_graph), (false, 0, false, false));
-        assert_eq!(defaults_with(&table(serde_json::json!({SPECULATIVE_DECODING_KEY: true}))).unwrap(), *defaults());
+        assert_eq!(defaults_with(&table(serde_json::json!({SPECULATIVE_DECODING_KEY: true}))).unwrap(), default_launch());
         let threads = inferground_backend::GRAMMAR_MASK_THREADS_KEY;
-        assert_eq!(defaults_with(&table(serde_json::json!({threads: 8}))).unwrap(), *defaults());
+        assert_eq!(defaults_with(&table(serde_json::json!({threads: 8}))).unwrap(), default_launch());
         assert!(defaults_with(&table(serde_json::json!({threads: "8"}))).is_err());
         // The profile's own defaults table round-trips to the defaults.
-        assert_eq!(defaults_with(&static_profile().sched_defaults).unwrap(), *defaults());
+        assert_eq!(defaults_with(&static_profile().sched_defaults).unwrap(), default_launch());
         // The prefix cache is off by default (the user's rule of 12-04) and `--config` with
         // prefix_cache = true turns it on; the profile shows the default as `serve
         // --print-config` prints it.
@@ -1279,6 +1398,19 @@ mod tests {
         assert_eq!(static_profile().sched_defaults["prefix_cache"], serde_json::json!(false));
         assert!(defaults_with(&table(serde_json::json!({"prefix_cache": true}))).unwrap().prefix_cache);
         assert!(defaults_with(&table(serde_json::json!({"prefix_cache": "no"}))).is_err());
+        // share_qkv_gate_quant and static_sparse_decode are on by default (2026-12-07), ihc_hpc off;
+        // `--config` turns each the other way.
+        assert_eq!(static_profile().sched_defaults[SHARE_QKV_GATE_QUANT_KEY], serde_json::json!(true));
+        assert!(!defaults_with(&table(serde_json::json!({"share_qkv_gate_quant": false}))).unwrap().share_qkv_gate_quant);
+        assert!(defaults_with(&table(serde_json::json!({"share_qkv_gate_quant": 1}))).is_err());
+        assert_eq!(static_profile().sched_defaults[STATIC_SPARSE_DECODE_KEY], serde_json::json!(true));
+        assert!(!defaults_with(&table(serde_json::json!({"static_sparse_decode": false}))).unwrap().static_sparse_decode);
+        assert!(defaults_with(&table(serde_json::json!({"static_sparse_decode": "yes"}))).is_err());
+        assert_eq!(static_profile().sched_defaults[IHC_HPC_KEY], serde_json::json!(false));
+        assert!(!defaults().ihc_hpc);
+        assert!(defaults_with(&table(serde_json::json!({"ihc_hpc": true}))).unwrap().ihc_hpc);
+        assert!(!defaults_with(&table(serde_json::json!({"ihc_hpc": false}))).unwrap().ihc_hpc);
+        assert!(defaults_with(&table(serde_json::json!({"ihc_hpc": "on"}))).is_err());
     }
 
     #[test]
@@ -1520,7 +1652,7 @@ mod wiring_tests {
             "artifacts": {"nn": {"dense": b("dense"), "norm": b("norm"), "head": b("head"),
                 "router": b("router"), "moe": b("moe"), "prefill": b("prefill"), "stage_a": b("stage-a")},
                 "leaves": "/x/leaves", "fp8": "/x/fp8", "sdk": "/x/sdk", "rope": "/x/rope",
-                "projection": "/x/projection"},
+                "projection": "/x/projection", "ihc": "/x/ihc"},
             "deepgemm": {"path": "/x/dg"}, "deepep": {"path": "/x/ep"},
             "preloads": [{"path": "/x/guard/no-compile.so"}, {"path": "/lib/libcuda.so.1"}],
             "library_directories": ["/l/a", "/l/b"],
@@ -1584,7 +1716,8 @@ mod wiring_tests {
         let manifest = vision_fixtures::stage_manifest(&checkpoint, Some(&vit));
         let path = dir.join("stage.json");
         std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-        let spec = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path}));
+        // ig-hy4-serve has no pooled prefill: the comparison turns it off.
+        let spec = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}));
         let (session, run, sync) = ("0".repeat(32), dir.join("run"), PathBuf::from("/dev/shm/hy4-serve-test"));
         let inherited: Vec<(String, String)> =
             [("PATH", "/bin"), ("HY4_DEBUG_FIRST_CHUNK", "1024"), ("SECRET", "x")].map(|(k, v)| (k.into(), v.into())).into();
@@ -1697,10 +1830,10 @@ mod wiring_tests {
         // Off is what they are: saying so is accepted; with --disable-speculative-decoding DFly2 is
         // off as well.
         let off = json!({"mtp_drafts": 0, "verify_graph": false, "lookup_drafts": false});
-        assert_eq!(defaults_with(&table(off.clone())).unwrap(), *defaults());
+        assert_eq!(defaults_with(&table(off.clone())).unwrap(), default_launch());
         let mut disabled = off.clone();
         disabled[SPECULATIVE_DECODING_KEY] = json!(false);
-        assert_eq!(defaults_with(&table(disabled)).unwrap(), serve_launch::with_dfly(B200X8.clone(), false, None, None).unwrap());
+        assert_eq!(defaults_with(&table(disabled)).unwrap(), with_default_pooling(serve_launch::with_dfly(B200X8.clone(), false, None, None).unwrap()));
         assert_eq!(SPECULATIVE_DECODING_KEY, inferground_backend::SPECULATIVE_DECODING_KEY);
         for key in SPECULATIVE_KEYS {
             assert!(static_profile().sched_defaults.contains_key(key), "{key} is shown, as off");
@@ -1725,11 +1858,12 @@ mod wiring_tests {
     /// every K, and only with DFly2 on (the default value means nothing off; any other is refused).
     #[test]
     fn the_speculative_key_turns_dfly_on_with_its_pool() {
-        let table = |v: Value| v.as_object().unwrap().clone();
+        // The pools before pooled prefill's cut: the cut is the pooled prefill test's.
+        let table = pooled_off;
         assert_eq!(static_profile().sched_defaults[SPECULATIVE_KEY], json!(SPECULATIVE_DFLY));
         assert_eq!(static_profile().sched_defaults[SPECULATIVE_DRAFTS_KEY], json!(5));
         let on = defaults_with(&table(json!({SPECULATIVE_KEY: "dfly"}))).unwrap();
-        assert_eq!(on, *defaults(), "DFly2 is the default");
+        assert_eq!(with_default_pooling(on.clone()), default_launch(), "DFly2 is the default");
         assert!(on.dfly && !on.verify_graph && !on.lookup_drafts);
         assert_eq!((on.mtp_drafts, on.resident_tokens), (5, serve_launch::B200X8_DFLY_RESIDENT_TOKENS));
         assert_eq!(on.resident_tokens, 917_120);
@@ -1747,6 +1881,8 @@ mod wiring_tests {
         // The profile's table (always merged in) names the build's default pool: the default pool of
         // the chosen mode, DFly2's on, the full one off.
         let mut merged = static_profile().sched_defaults;
+        merged.insert(POOLED_PREFILL_KEY.into(), json!(false));
+        merged.insert(MEGA_MOE_KEY.into(), json!(false));
         assert_eq!(defaults_with(&merged).unwrap(), on);
         merged.insert(SPECULATIVE_KEY.into(), json!(SPECULATIVE_OFF));
         assert_eq!(defaults_with(&merged).unwrap(), off);
@@ -1788,7 +1924,7 @@ mod wiring_tests {
     #[test]
     fn speculation_off_serves_the_advertised_length_and_not_one_token_more() {
         let table = |v: Value| v.as_object().unwrap().clone();
-        let off = defaults_with(&table(json!({SPECULATIVE_KEY: "off"}))).unwrap();
+        let off = defaults_with(&table(json!({SPECULATIVE_KEY: "off", POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}))).unwrap();
         let profile_len = static_profile().max_model_len;
         assert_eq!((profile_len, off.dfly, off.resident_tokens), (917_110, false, 1_048_576));
         // The front end serves the profile's length and refuses any --max-model-len above it.
@@ -1810,7 +1946,7 @@ mod wiring_tests {
     /// (the merged table's) is accepted, and means nothing.
     #[test]
     fn the_speculative_drafts_key_sets_k_from_one_to_five_with_dfly_only() {
-        let table = |v: Value| v.as_object().unwrap().clone();
+        let table = pooled_off;
         assert_eq!(defaults().mtp_drafts, serve_launch::DFLY_DEFAULT_DRAFTS);
         for k in 1..=5u8 {
             let d = defaults_with(&table(json!({SPECULATIVE_DRAFTS_KEY: k}))).unwrap();
@@ -1824,6 +1960,8 @@ mod wiring_tests {
             );
             // The merged table with K: the profile's pool means DFly2's.
             let mut merged = static_profile().sched_defaults;
+            merged.insert(POOLED_PREFILL_KEY.into(), json!(false));
+            merged.insert(MEGA_MOE_KEY.into(), json!(false));
             merged.insert(SPECULATIVE_DRAFTS_KEY.into(), json!(k));
             assert_eq!(defaults_with(&merged).unwrap(), d);
         }
@@ -1865,7 +2003,7 @@ mod wiring_tests {
         let path = dir.join("stage.json");
         std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let (session, run, sync) = ("0".repeat(32), dir.join("run"), PathBuf::from("/dev/shm/hy4-serve-test"));
-        let spec = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_KEY: "dfly"}));
+        let spec = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_KEY: "dfly", POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}));
         assert_eq!(spec.max_model_len, context_limit(&B200X8));
         let plan = plan_launch(&spec, &session, &run, &sync, &[]).unwrap();
         assert!(plan.defaults.dfly);
@@ -1877,10 +2015,10 @@ mod wiring_tests {
             assert_eq!((config["dfly"].clone(), config["mtp"].clone(), config["mtp_drafts"].clone()), (json!(true), json!(false), json!(5)));
             assert_eq!(config["resident_tokens"], json!(serve_launch::B200X8_DFLY_RESIDENT_TOKENS));
         }
-        let default = plan_launch(&launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path})), &session, &run, &sync, &[]).unwrap();
+        let default = plan_launch(&launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false})), &session, &run, &sync, &[]).unwrap();
         assert_eq!(plan.prepared.configs, default.prepared.configs, "DFly2 is the default launch");
         // K = 3: the same pool and served length, three drafts in every rank's configuration.
-        let three = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_DRAFTS_KEY: 3}));
+        let three = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_DRAFTS_KEY: 3, POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}));
         let plan_three = plan_launch(&three, &session, &run, &sync, &[]).unwrap();
         assert_eq!(plan_three.capabilities.max_model_len, plan.capabilities.max_model_len);
         assert_eq!(plan_three.capabilities.spec_decode.as_ref().map(|s| s.depth), Some(3));
@@ -1900,7 +2038,7 @@ mod wiring_tests {
         long.max_model_len = 32_768;
         assert_eq!(plan_launch(&long, &session, &run, &sync, &[]).unwrap().capabilities.max_model_len, 32_768);
         // Off: no `dfly` key, the full pool, the profile's served length, no speculative decoding.
-        let off = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_KEY: "off"}));
+        let off = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_KEY: "off", POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}));
         let plan_off = plan_launch(&off, &session, &run, &sync, &[]).unwrap();
         assert!(plan_off.prepared.configs.iter().all(|(_, bytes)| serde_json::from_slice::<Value>(bytes).unwrap().get("dfly").is_none()));
         for (_, bytes) in &plan_off.prepared.configs {
@@ -1919,7 +2057,7 @@ mod wiring_tests {
         assert_eq!(plan_off.capabilities.max_model_len, spec.max_model_len);
         assert_eq!(plan_off.capabilities.spec_decode, None);
         // Prefill drafts reach every rank's service.
-        let two = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_PREFILL_DRAFTS_KEY: 2}));
+        let two = launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, SPECULATIVE_PREFILL_DRAFTS_KEY: 2, POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}));
         let plan_two = plan_launch(&two, &session, &run, &sync, &[]).unwrap();
         for (_, bytes) in &plan_two.prepared.configs {
             assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap()["service"]["prefill_drafts"], json!(2));
@@ -1936,19 +2074,26 @@ mod wiring_tests {
         assert_eq!(static_profile().sched_defaults["chunk_rows"], json!(2240));
         assert_eq!(defaults().chunk_rows, 2240);
         let rows = |v: Value| defaults_with(&table(v)).unwrap().chunk_rows;
-        assert_eq!(rows(json!({SPECULATIVE_KEY: "off"})), 4096);
+        assert_eq!(rows(json!({SPECULATIVE_KEY: "off"})), 4096, "Mega MoE is off by default");
         assert_eq!(rows(json!({SPECULATIVE_DECODING_KEY: false})), 4096);
+        assert_eq!(rows(json!({SPECULATIVE_KEY: "off", MEGA_MOE_KEY: true})), 3840, "capped at Mega MoE's rows");
+        assert_eq!(rows(json!({SPECULATIVE_KEY: "off", MEGA_MOE_KEY: false})), 4096);
         assert_eq!(rows(json!({"chunk_rows": 4096})), 4096, "explicit with DFly2 on");
         assert_eq!(rows(json!({"chunk_rows": 1024, SPECULATIVE_KEY: "off"})), 1024, "explicit with DFly2 off");
         assert_eq!(rows(json!({SPECULATIVE_KEY: "off", "chunk_rows": 1024})), 1024, "in any key order");
         let mut merged = static_profile().sched_defaults;
         merged.insert(SPECULATIVE_KEY.into(), json!(SPECULATIVE_OFF));
         assert_eq!(defaults_with(&merged).unwrap().chunk_rows, 4096, "the profile's 2,240 is the mode's default");
+        let mut capped = merged.clone();
+        capped.insert(MEGA_MOE_KEY.into(), json!(true));
+        assert_eq!(defaults_with(&capped).unwrap().chunk_rows, 3840, "capped at Mega MoE's rows");
         let derived_of = |sched: &inferground_backend::ConfigTable| derived(sched, context_limit(&B200X8));
         let on = derived_of(&static_profile().sched_defaults);
         assert_eq!((on["chunk_rows"].clone(), on["chunk_rows_source"].clone()), (json!(2240), json!("default")));
         let off = derived_of(&merged);
         assert_eq!((off["chunk_rows"].clone(), off["chunk_rows_source"].clone()), (json!(4096), json!("default")));
+        let off_capped = derived_of(&capped);
+        assert_eq!((off_capped["chunk_rows"].clone(), off_capped["chunk_rows_source"].clone()), (json!(3840), json!("default")));
         merged.insert("chunk_rows".into(), json!(1024));
         let set = derived_of(&merged);
         assert_eq!((set["chunk_rows"].clone(), set["chunk_rows_source"].clone()), (json!(1024), json!("set")));
@@ -1961,7 +2106,7 @@ mod wiring_tests {
     /// prefill bound takes it with its reserve; `--print-config`'s derived block shows it.
     #[test]
     fn step_rows_follow_the_speculative_mode_and_move_the_pool() {
-        let table = |v: Value| v.as_object().unwrap().clone();
+        let table = pooled_off;
         assert_eq!(static_profile().sched_defaults[STEP_ROWS_KEY], json!(17_920));
         let d = defaults_with(&table(json!({}))).unwrap();
         assert_eq!((d.step_rows, d.resident_tokens, context_limit(&d)), (17_920, 917_120, 917_110));
@@ -1978,6 +2123,8 @@ mod wiring_tests {
         let e = defaults_with(&table(json!({STEP_ROWS_KEY: 24_576}))).unwrap_err().to_string();
         assert!(e.contains("below 900000"), "{e}");
         let mut merged = static_profile().sched_defaults;
+        merged.insert(POOLED_PREFILL_KEY.into(), json!(false));
+        merged.insert(MEGA_MOE_KEY.into(), json!(false));
         let derived_of = |sched: &inferground_backend::ConfigTable| derived(sched, context_limit(&B200X8));
         let shown = derived_of(&merged);
         assert_eq!((shown[STEP_ROWS_KEY].clone(), shown["overflow_reserve"].clone()), (json!(17_920), json!(4_237_885_440u64)));
@@ -1988,6 +2135,159 @@ mod wiring_tests {
         // The pool line names the step rows and the reserve.
         let line = serve_launch::pool_line(&d, context_limit(&d));
         assert!(line.contains("\"step_rows\":17920") && line.contains("\"overflow_reserve\":4237885440"), "{line}");
+    }
+
+    /// `[scheduler] pooled_prefill`: on by default; on, the scratch region and the exchange buffers'
+    /// share come out of the pool the other keys chose, the profile's length is lowered with them, and
+    /// print-config shows both; `false` serves the whole pool.
+    #[test]
+    fn pooled_prefill_is_on_by_default_and_takes_its_scratch_from_the_pool() {
+        // Mega MoE off unless named: its cut is its own test's.
+        let table = |v: Value| {
+            let mut t = v.as_object().unwrap().clone();
+            t.entry(MEGA_MOE_KEY).or_insert(Value::Bool(false));
+            t
+        };
+        assert_eq!(static_profile().sched_defaults[POOLED_PREFILL_KEY], json!(true));
+        let off = defaults_with(&table(json!({POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: false}))).unwrap();
+        assert!(!off.pooled_prefill);
+        assert_eq!((off.resident_tokens, context_limit(&off)), (917_120, 917_110));
+        let on = defaults_with(&table(json!({}))).unwrap();
+        assert!(on.pooled_prefill);
+        assert_eq!((on.resident_tokens, context_limit(&on)), (917_120 - 16_384 - 640, 917_110 - 16_384 - 640));
+        let named_on = defaults_with(&table(json!({POOLED_PREFILL_KEY: true}))).unwrap();
+        assert_eq!((named_on.pooled_prefill, named_on.resident_tokens), (true, on.resident_tokens));
+        // The profile's length is lowered to what the smaller pool holds, and that starts; off serves
+        // the profile's length.
+        let served = served_length(context_limit(&B200X8), &on);
+        assert_eq!(served, context_limit(&on));
+        check_served_length(served, &on).unwrap();
+        assert_eq!(served_length(context_limit(&B200X8), &off), 917_110);
+        // With DFly2 off, from the full pool.
+        let off_on = defaults_with(&table(json!({SPECULATIVE_KEY: "off"}))).unwrap();
+        assert_eq!(off_on.resident_tokens, 1_048_576 - 16_384 - 640);
+        // A named pool gives the region up too.
+        let named = defaults_with(&table(json!({"resident_tokens": 917_120 - 128}))).unwrap();
+        assert_eq!(named.resident_tokens, 917_120 - 128 - 16_384 - 640);
+        assert!(defaults_with(&table(json!({POOLED_PREFILL_KEY: "on"}))).is_err());
+        let mut merged = static_profile().sched_defaults;
+        merged.insert(MEGA_MOE_KEY.into(), json!(false));
+        let shown = derived(&merged, context_limit(&B200X8));
+        assert_eq!(
+            (shown["resident_tokens"].clone(), shown["scratch_tokens"].clone(), shown["exchange_tokens"].clone()),
+            (json!(900_096), json!(16_384), json!(640))
+        );
+        assert_eq!(shown["served_length"], json!(900_086));
+        merged.insert(POOLED_PREFILL_KEY.into(), json!(false));
+        merged.insert(MEGA_MOE_KEY.into(), json!(false));
+        let shown = derived(&merged, context_limit(&B200X8));
+        assert_eq!((shown["scratch_tokens"].clone(), shown["served_length"].clone()), (json!(0), json!(917_110)));
+    }
+
+    /// `[scheduler] mega_moe`: off by default; on, it runs where it can serve, the fused kernel's buffer and
+    /// scales come out of the pool the other keys chose, the profile's length is lowered with them,
+    /// print-config shows the tokens taken, and speculation off's default chunk is capped at its
+    /// rows; `false` serves the whole pool; with steps outside the extend mode or named chunk rows
+    /// above its rows the launch runs without it.
+    #[test]
+    fn mega_moe_is_off_by_default_and_takes_its_bytes_from_the_pool_when_on() {
+        let table = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(static_profile().sched_defaults[MEGA_MOE_KEY], json!(false));
+        let on = defaults_with(&table(json!({MEGA_MOE_KEY: true}))).unwrap();
+        assert!(on.mega_moe && on.pooled_prefill);
+        let off = defaults_with(&table(json!({}))).unwrap();
+        assert!(!off.mega_moe && off.pooled_prefill);
+        assert_eq!(defaults_with(&table(json!({MEGA_MOE_KEY: false}))).unwrap(), off);
+        assert_eq!((off.resident_tokens - on.resident_tokens, context_limit(&on)), (94_720, 805_366));
+        assert_eq!(context_limit(&off), 900_086);
+        // The profile's length is lowered to what the smaller pool holds, and that starts.
+        let served = served_length(context_limit(&B200X8), &on);
+        assert_eq!(served, 805_366);
+        check_served_length(served, &on).unwrap();
+        // Without pooled prefill; and with DFly2 off, whose default chunk is capped at its rows.
+        let plain = defaults_with(&table(json!({POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: true}))).unwrap();
+        assert_eq!((plain.mega_moe, plain.resident_tokens), (true, 917_120 - 94_720));
+        let no_dfly = table(json!({SPECULATIVE_KEY: "off", POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: true}));
+        let capped = defaults_with(&no_dfly).unwrap();
+        assert_eq!((capped.mega_moe, capped.chunk_rows, capped.resident_tokens), (true, 3840, 1_048_576 - 94_720));
+        let mut no_dfly_off = no_dfly.clone();
+        no_dfly_off.insert(MEGA_MOE_KEY.into(), json!(false));
+        assert_eq!(defaults_with(&no_dfly_off).unwrap().chunk_rows, 4096);
+        // Named chunk rows above its rows, or steps outside the extend mode: the launch runs without it.
+        let mut wide = no_dfly.clone();
+        wide.insert("chunk_rows".into(), json!(4096));
+        let wide = defaults_with(&wide).unwrap();
+        assert_eq!((wide.mega_moe, wide.chunk_rows, wide.resident_tokens), (false, 4096, 1_048_576));
+        let loose = defaults_with(&table(json!({BATCH_INVARIANT_KEY: false, MEGA_MOE_KEY: true}))).unwrap();
+        assert_eq!((loose.mega_moe, loose.resident_tokens), (false, off.resident_tokens));
+        // A value that is not a boolean is refused.
+        assert!(defaults_with(&table(json!({MEGA_MOE_KEY: "on"}))).is_err());
+        let mut merged = static_profile().sched_defaults;
+        let shown = derived(&merged, context_limit(&B200X8));
+        assert_eq!((shown["mega_moe_tokens"].clone(), shown["served_length"].clone()), (json!(0), json!(900_086)));
+        merged.insert(MEGA_MOE_KEY.into(), json!(true));
+        let shown = derived(&merged, context_limit(&B200X8));
+        assert_eq!((shown["mega_moe_tokens"].clone(), shown["served_length"].clone()), (json!(94_720), json!(805_366)));
+    }
+
+    /// The front end is told the length the launch serves (`served_max_model_len`), so its four
+    /// reports (`serve --print-config`, `/v1/models`, `/tokenize`, `/get_model_info`, all the lowered
+    /// length) name it: with pooled prefill on (the default), the profile's 917,110 on the default
+    /// pool becomes 900,086; off (`pooled_prefill = false`), 917,110. It agrees with the launch: a plan at the reported length starts and
+    /// advertises that length, the same as the derived block's `served_length`. A shorter length is
+    /// kept; with DFly2 off the pool less the region still holds the profile's length; a named pool
+    /// keeps the length as given (the launch holds it to the pool); a refused table keeps it as
+    /// resolved.
+    #[test]
+    fn the_front_end_is_told_the_length_the_launch_serves() {
+        let profile_len = static_profile().max_model_len;
+        assert_eq!(profile_len, 917_110);
+        // The profile's table is the default launch: pooled prefill on, Mega MoE off.
+        let mut on = static_profile().sched_defaults;
+        assert_eq!((on[POOLED_PREFILL_KEY].clone(), on[MEGA_MOE_KEY].clone()), (json!(true), json!(false)));
+        assert_eq!(Backend::served_max_model_len(&on, profile_len), 900_086);
+        let mut mega = on.clone();
+        mega.insert(MEGA_MOE_KEY.into(), json!(true));
+        assert_eq!(Backend::served_max_model_len(&mega, profile_len), 805_366);
+        // The lengths below are pooled prefill's: Mega MoE's cut is its own test's.
+        on.insert(MEGA_MOE_KEY.into(), json!(false));
+        let mut off = on.clone();
+        off.insert(POOLED_PREFILL_KEY.into(), json!(false));
+        assert_eq!(Backend::served_max_model_len(&off, profile_len), 917_110);
+        assert_eq!(Backend::served_max_model_len(&on, profile_len), 900_086);
+        assert_eq!(derived(&off, 917_110)["served_length"], json!(917_110));
+        assert_eq!(derived(&on, 900_086)["served_length"], json!(900_086));
+        assert_eq!(Backend::served_max_model_len(&on, 4096), 4096);
+        let mut spec_off = on.clone();
+        spec_off.insert(SPECULATIVE_KEY.into(), json!(SPECULATIVE_OFF));
+        assert_eq!(Backend::served_max_model_len(&spec_off, profile_len), 917_110);
+        let mut named = on.clone();
+        named.insert("resident_tokens".into(), json!(786_432));
+        assert_eq!(Backend::served_max_model_len(&named, profile_len), profile_len);
+        let mut refused = on.clone();
+        refused.insert(POOLED_PREFILL_KEY.into(), json!("on"));
+        assert!(Backend::validate_config(&refused).is_err());
+        assert_eq!(Backend::served_max_model_len(&refused, profile_len), profile_len);
+        // The launch at the reported length, as the front end hands it over.
+        let dir = scratch("plan-served-len");
+        let checkpoint = vision_fixtures::vision_checkpoint(&dir.join("checkpoint"));
+        let vit = vision_fixtures::vit_group(&dir.join("vit"));
+        let manifest = vision_fixtures::stage_manifest(&checkpoint, Some(&vit));
+        let path = dir.join("stage.json");
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let (session, run, sync) = ("0".repeat(32), dir.join("run"), PathBuf::from("/dev/shm/hy4-serve-test"));
+        for (pooled, want) in [(false, 917_110), (true, 900_086)] {
+            let mut spec =
+                launch_spec(&checkpoint, json!({STAGE_MANIFEST_KEY: path, POOLED_PREFILL_KEY: pooled, MEGA_MOE_KEY: false}));
+            assert_eq!(spec.max_model_len, profile_len);
+            spec.max_model_len = Backend::served_max_model_len(&spec.sched, spec.max_model_len);
+            assert_eq!(spec.max_model_len, want, "pooled_prefill = {pooled}");
+            let plan = plan_launch(&spec, &session, &run, &sync, &[]).unwrap();
+            assert_eq!(plan.capabilities.max_model_len, want, "pooled_prefill = {pooled}");
+            assert_eq!(plan.defaults.pooled_prefill, pooled);
+            assert_eq!(derived(&spec.sched, spec.max_model_len)["served_length"], json!(want));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `[scheduler] speculative_prefill_drafts`: 0 to K (default 0), and `speculative_backlog_tokens`
@@ -2047,7 +2347,7 @@ mod wiring_tests {
     /// not. Off, the profile's length on the full pool.
     #[test]
     fn the_advertised_length_is_admitted_and_one_more_is_refused_for_every_k() {
-        let table = |v: Value| v.as_object().unwrap().clone();
+        let table = pooled_off;
         let advertised = static_profile().max_model_len;
         assert_eq!(advertised, 917_110);
         let fits = |d: &Defaults, length: u32| {
@@ -2213,6 +2513,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         let backend = Backend { front, capabilities: Backend::default_capabilities(1 << 20), pool_tokens: 1 << 20, tiers: CacheTiers { host: false, disk: None, host_off_reason: None, disk_off_reason: None } };
@@ -2262,6 +2563,83 @@ done"#;
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The stop token counts as output (`counts_stop_token`): a request with logprobs that
+    /// emits one token and then the stop token in the same step gets that token in `Tokens`, the
+    /// stop token's entry (its top included) through `set_stop_logprob`, and a usage without
+    /// it, which the frontend completes: entries = completion tokens once it adds the stop token.
+    #[test]
+    fn the_stop_token_entry_reaches_the_frontend() {
+        const STOPPING: &str = r#"printf '{"event":"ready","rank":%s,"reservation_extra":0}\n' "$RANK"
+while IFS= read -r line; do
+  case "$line" in
+    *'"op":"submit"'*)
+      key=$(printf '%s' "$line" | sed 's/.*"key":\([0-9]*\).*/\1/')
+      printf '{"event":"admitted","keys":[%s]}\n' "$key"
+      printf '{"event":"step","items":[[%s,42,false,[-0.25,[[42,-0.25],[7,-2.0]]]],[%s,120025,true,"stop",[-0.5,[[120025,-0.5],[42,-1.5]]]]]}\n' "$key" "$key"
+      printf '{"event":"retired","keys":[%s]}\n' "$key"
+      ;;
+  esac
+done"#;
+        let dir = std::env::temp_dir().join(format!("hy4-serve-stop-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let workers = (0..serve_front::RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec!["/bin/sh".into(), "-c".into(), STOPPING.into()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    // Explicitly no GPU: a launch with the GPUs hidden requires it (refuse_hidden_gpus).
+                    ("CUDA_VISIBLE_DEVICES".into(), String::new()),
+                    ("RANK".into(), rank.to_string()),
+                ],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 1 << 20,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: 0,
+            nccl_library: None,
+            eos_token_ids: None,
+            pooled_prefill: false,
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        let backend = Backend { front, capabilities: Backend::default_capabilities(1 << 20), pool_tokens: 1 << 20, tiers: CacheTiers { host: false, disk: None, host_off_reason: None, disk_off_reason: None } };
+        assert!(backend.counts_stop_token());
+        let mut req = request(1, Some(3), None);
+        req.logprobs = Some(2);
+        let (sink, stream) = event_channel(0);
+        backend.submit(req, sink).unwrap();
+        let mut seen = Vec::new();
+        while let Some(event) = stream.recv_timeout(Duration::from_secs(20)) {
+            let end = matches!(event, Event::End { .. });
+            seen.push(event);
+            if end {
+                break;
+            }
+        }
+        match &seen[..] {
+            [Event::Tokens { ids, logprobs: Some(lps), .. }, Event::End { finish: Finish::Stop(120_025), usage }] => {
+                assert_eq!((ids.as_slice(), lps.len()), (&[42][..], 1));
+                assert_eq!(usage.completion_tokens, 1, "the backend's usage leaves the stop token out");
+                let stop = stream.take_stop_logprob().expect("the stop token's entry");
+                assert_eq!((stop.token, stop.logprob, stop.top), (120_025, -0.5, vec![(120_025, -0.5), (42, -1.5)]));
+                // The frontend adds the stop token: two output tokens, two entries.
+                assert_eq!(lps.len() + 1, usage.completion_tokens as usize + 1);
+            }
+            other => panic!("events {other:?}"),
+        }
+        backend.shutdown(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// P6: an image request as hy4-image's hook steps make it (a synthetic PNG of 120 x 70,
     /// resized to 128 x 64, 32 patches) reaches its routed rank with the image in its submit
     /// frame, which the worker's reading (`serve_vision::parse_image_frame`) takes against the
@@ -2300,6 +2678,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         let backend = Backend { front, capabilities: Backend::default_capabilities(1 << 20), pool_tokens: 1 << 20, tiers: CacheTiers { host: false, disk: None, host_off_reason: None, disk_off_reason: None } };
@@ -2396,7 +2775,7 @@ mod vision_tests {
             assert_eq!(e, "vision must be a boolean", "{bad}");
         }
         // Only the vision field moves.
-        let mut want = defaults().clone();
+        let mut want = default_launch();
         want.vision = false;
         assert_eq!(defaults_with(&table(json!({VISION_KEY: false}))).unwrap(), want);
     }

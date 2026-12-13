@@ -37,6 +37,7 @@ impl JinjaTemplate {
         env.add_filter("string", python_string);
         env.add_function("raise_exception", raise_exception);
         env.add_function("strftime_now", strftime_now);
+        env.add_test("iterable", python_iterable);
         env.add_template_owned(TEMPLATE_NAME, source.to_owned())?;
         Ok(Self { env })
     }
@@ -45,6 +46,12 @@ impl JinjaTemplate {
     pub fn render(&self, context: Value) -> Result<String, Error> {
         self.env.get_template(TEMPLATE_NAME)?.render(context)
     }
+}
+
+/// Jinja2's `iterable` test (`iter(value)` succeeds): unlike minijinja's,
+/// false for `None`, which templates check before taking a length.
+fn python_iterable(value: &Value) -> bool {
+    value.kind() != ValueKind::None && value.try_iter().is_ok()
 }
 
 /// Python's `str()` of a value as Jinja prints it: floats as `repr`, booleans

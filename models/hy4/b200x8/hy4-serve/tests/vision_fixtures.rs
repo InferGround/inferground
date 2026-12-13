@@ -109,7 +109,7 @@ pub fn stage_manifest(checkpoint: &Path, vit: Option<&Path>) -> Value {
         "artifacts": {"nn": {"dense": b("dense"), "norm": b("norm"), "head": b("head"),
             "router": b("router"), "moe": b("moe"), "prefill": b("prefill"), "stage_a": b("stage-a")},
             "leaves": "/x/leaves", "fp8": "/x/fp8", "sdk": "/x/sdk", "rope": "/x/rope",
-            "projection": "/x/projection"},
+            "projection": "/x/projection", "ihc": "/x/ihc"},
         "deepgemm": {"path": "/x/dg"}, "deepep": {"path": "/x/ep"},
         "preloads": [{"path": "/x/guard/no-compile.so"}, {"path": "/lib/libcuda.so.1"}],
         "library_directories": ["/l/a", "/l/b"],

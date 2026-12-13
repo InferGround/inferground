@@ -59,6 +59,7 @@ class Ctx:
         self.baseline_out: list[dict] = []
         self.baseline_artifacts: dict[str, bytes] = {}
         self.shared: dict[str, Any] = {}  # cross-case memo within one suite run
+        self.metrics_snapshots: list[dict] = []   # /metrics of each server generation (path coverage)
         self.deadline: float | None = None
         self.guard: Guard | None = None
         self.server_crash: dict | None = None  # set by the crash watchdog
@@ -109,6 +110,7 @@ class Ctx:
         if not self.server:
             raise core.Skip("restart needs a managed server")
         self.expect_server_down = True
+        self.snapshot_metrics()
         self.server.stop()
         self.server.cleanup()
         self.client.close()
@@ -117,6 +119,18 @@ class Ctx:
         self.client = Client(self.server.base_url, api_key=self.client.api_key, timeout=self.client.timeout,
                              dialect=self.client.dialect, served_name=self.client.served_name)
         return t
+
+    def snapshot_metrics(self) -> None:
+        """Keep this server generation's /metrics (its counters end with it): path coverage adds the
+        generations of a run."""
+        from testkit.suites.robust import scrape, snapshot_entry
+
+        try:
+            s = scrape(self.client)
+        except Exception:  # noqa: BLE001 - a server that does not answer leaves no snapshot
+            s = None
+        if s is not None:
+            self.metrics_snapshots.append(snapshot_entry(s))
 
     # -- outputs -------------------------------------------------------
     def artifact(self, name: str, obj, *, compress: bool | None = None) -> str:
@@ -301,6 +315,40 @@ def serve_config(binary: str | None, model_path: str | None, serve_args: str = "
         return text[:8000] or f"print-config exit {out.returncode}: {out.stderr.strip()[-400:]}"
 
 
+def spec_state(config, key: str):
+    """The value of `key` anywhere in a --print-config document (the last one wins: the derived values come
+    after the configured ones); None when it is not there."""
+    found = None
+    if isinstance(config, dict):
+        for k, v in config.items():
+            if k == key and not isinstance(v, (dict, list)):
+                found = v
+            elif isinstance(v, dict):
+                inner = spec_state(v, key)
+                found = inner if inner is not None else found
+    return found
+
+
+def spec_mismatch(model, config) -> str | None:
+    """Whether the binary speculates by default as the profile says (model.spec_decode against
+    model.spec_config_key of --print-config): a profile that says "none" for a binary that drafts skips the
+    speculation cases without a word. The problem, or None."""
+    key = model.get("model.spec_config_key")
+    if not key:
+        return None
+    if not isinstance(config, dict):
+        return f"speculation: --print-config gave no document to check {key!r} in: {str(config)[:200]}"
+    value = spec_state(config, key)
+    if value is None:
+        return f"speculation: --print-config has no {key!r} (model.spec_config_key)"
+    on = str(value).lower() not in ("false", "0", "off", "none", "")
+    want = model.get("model.spec_decode") not in (None, "", "none")
+    if on != want:
+        return (f"speculation: the profile says spec_decode = {model.get('model.spec_decode')!r}, the binary's "
+                f"default is {key} = {value!r}")
+    return None
+
+
 def git_sha() -> str | None:
     try:
         return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10,
@@ -421,6 +469,9 @@ def run_suite(suite: str, ctx: Ctx, *, job_id: str, env_info: dict, only: list[s
         print(f"  {r.verdict:<10} {r.id:<48} {r.duration_s:7.1f}s  {r.reason[:120]}", flush=True)
     if watch:
         watch.stop()
+    if not ctx.server_crash:
+        ctx.snapshot_metrics()
+    write_metrics_final(ctx, job_id, suite)
     os.environ.pop("TESTKIT_ABORT_FILE", None)
     g = guard.stop()
     verdict = core.suite_verdict(results, g["guard"])
@@ -466,6 +517,34 @@ def run_suite(suite: str, ctx: Ctx, *, job_id: str, env_info: dict, only: list[s
     ctx.out_dir.mkdir(parents=True, exist_ok=True)
     (ctx.out_dir / "result.json").write_text(json.dumps(result, indent=1, sort_keys=False) + "\n")
     return result
+
+
+def write_metrics_final(ctx, job_id: str, suite: str) -> None:
+    """metrics.final.json: this run's /metrics snapshots and the log evidence of the model profile's
+    log-evidenced required paths (testkit path-coverage reads them). Logs are read line by line, and only
+    when the profile has such a path."""
+    from testkit.suites.robust import log_patterns
+
+    pats = log_patterns(ctx.model)
+    files: list[Path] = []
+    srv = getattr(ctx, "server", None)
+    if srv is not None and getattr(srv, "log_dir", None) and Path(srv.log_dir).is_dir():
+        files = sorted(Path(srv.log_dir).glob("server.*.log"))
+    elif ctx.options.get("robust.server_log"):
+        files = [Path(ctx.options["robust.server_log"])]
+    hits = {name: 0 for name in pats} if files else {}
+    for f in files if pats else []:
+        try:
+            with open(f, errors="replace") as fh:
+                for line in fh:
+                    for name, rx in pats.items():
+                        hits[name] += len(rx.findall(line))
+        except OSError:
+            pass
+    doc = {"job_id": job_id, "suite": suite, "model": ctx.model.id, "snapshots": ctx.metrics_snapshots,
+           "log_hits": hits}
+    ctx.out_dir.mkdir(parents=True, exist_ok=True)
+    (ctx.out_dir / "metrics.final.json").write_text(json.dumps(doc) + "\n")
 
 
 # Server log lines that do not fail anything but change how a result reads: inferground serve prints

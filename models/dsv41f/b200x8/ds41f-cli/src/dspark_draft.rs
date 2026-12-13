@@ -198,6 +198,73 @@ pub(in crate::decode40) struct PendingDraft {
     inputs: DraftInputs,
 }
 
+/// `DS41F_HOSTGAP_DRAFT_ONE_UPLOAD` (default on): the draft step's eight per-step inputs are
+/// views of one device block, filled by one staged copy of its host image, instead of eight
+/// buffers filled by eight copies. `0`: the eight buffers and copies.
+pub(in crate::decode40) const DRAFT_ONE_UPLOAD_ENV: &str = "DS41F_HOSTGAP_DRAFT_ONE_UPLOAD";
+
+pub(in crate::decode40) fn draft_one_upload() -> Result<bool, String> {
+    static VALUE: std::sync::OnceLock<Result<bool, String>> = std::sync::OnceLock::new();
+    VALUE.get_or_init(|| super::env_switch_default_on(DRAFT_ONE_UPLOAD_ENV)).clone()
+}
+
+/// The per-step inputs in the order `upload_inputs` copies them: ftp, last_valid_offset,
+/// positions, slots, D1's token IDs, golden, sample positions, seeds. Their capacities in bytes
+/// are the eight buffers' sizes.
+const INPUTS: usize = 8;
+const INPUT_CAPACITY: [usize; INPUTS] =
+    [REQUESTS * 4, REQUESTS * 4, REQUESTS * 4, REQUESTS * 4, ROWS * 4, REQUESTS * 4, BLOCK * REQUESTS * 4, REQUESTS * 8];
+/// Each input of the one-upload block starts on a 256-byte boundary, the alignment its own
+/// allocation had.
+const INPUT_ALIGN: usize = 256;
+const INPUT_OFFSETS: [usize; INPUTS] = input_offsets();
+const INPUT_BLOCK_BYTES: usize = align_input(INPUT_OFFSETS[INPUTS - 1] + INPUT_CAPACITY[INPUTS - 1]);
+
+const fn align_input(bytes: usize) -> usize {
+    bytes.div_ceil(INPUT_ALIGN) * INPUT_ALIGN
+}
+
+const fn input_offsets() -> [usize; INPUTS] {
+    let mut offsets = [0; INPUTS];
+    let mut index = 1;
+    while index < INPUTS {
+        offsets[index] = align_input(offsets[index - 1] + INPUT_CAPACITY[index - 1]);
+        index += 1;
+    }
+    offsets
+}
+
+/// One step's input bytes, in `INPUTS` order (`ids`: D1's token IDs, checked by the caller).
+fn input_bytes(inputs: &DraftInputs, ids: &[i32]) -> [Vec<u8>; INPUTS] {
+    [
+        i32_le(&inputs.ftp),
+        i32_le(&inputs.last_valid_offset),
+        i32_le(&inputs.positions),
+        i32_le(&inputs.slots),
+        i32_le(ids),
+        i32_le(&inputs.golden),
+        i32_le(&inputs.sample_positions),
+        inputs.seeds.iter().flat_map(|seed| seed.to_le_bytes()).collect(),
+    ]
+}
+
+/// Write one step's inputs into the host image of the one-upload block: each input's bytes at
+/// its offset. The rest of an input's capacity keeps what earlier steps wrote there, as the
+/// input's own buffer keeps it when a smaller bucket uploads a shorter prefix, so the block
+/// holds the bytes the eight buffers would hold.
+fn stage_inputs(image: &mut [u8], bytes: &[Vec<u8>; INPUTS]) -> Result<(), String> {
+    if image.len() != INPUT_BLOCK_BYTES {
+        return Err("The draft input image does not match the input block".into());
+    }
+    for (index, bytes) in bytes.iter().enumerate() {
+        if bytes.len() > INPUT_CAPACITY[index] {
+            return Err(format!("Draft input {index} holds {} bytes, more than its {}", bytes.len(), INPUT_CAPACITY[index]));
+        }
+        image[INPUT_OFFSETS[index]..INPUT_OFFSETS[index] + bytes.len()].copy_from_slice(bytes);
+    }
+    Ok(())
+}
+
 /// Read a step's drafts back at the next dispatch instead of right after the
 /// launch (`DS41F_R11_DEFER_DRAFT_READ=1`). Off: the readback follows the launch.
 pub(in crate::decode40) fn defer_draft_read() -> bool {
@@ -269,6 +336,9 @@ pub(super) struct DsparkDraft {
     logprobs: Buffer,
     /// D1's token IDs (`[golden, noise x 4]` per request), uploaded with the other inputs.
     embed_ids: Buffer,
+    /// `DS41F_HOSTGAP_DRAFT_ONE_UPLOAD`: the device block the eight input buffers above are views
+    /// of (`INPUT_OFFSETS`), and its host image, kept between steps.
+    input_block: Option<(Buffer, Vec<u8>)>,
     /// The captured draft graphs, by bucket.
     graphs: BTreeMap<usize, DraftGraph>,
     steps: u64,
@@ -299,6 +369,13 @@ impl DsparkDraft {
             &[geo.vocab, MARKOV_RANK], dtype::BF16)?
             .ok_or("The DSpark draft requires the resident markov_head.head")?;
         let i32s = |n: usize| Buffer::zeros(&[n], dtype::I32);
+        // One upload: the inputs are I32 views of one block at their offsets (the seeds' view is
+        // read as bytes); otherwise each is its own buffer, allocated where it always was.
+        let block = draft_one_upload()?.then(|| Buffer::zeros(&[INPUT_BLOCK_BYTES / 4], dtype::I32));
+        let input = |index: usize, own: &dyn Fn() -> Buffer| match &block {
+            Some(block) => Buffer::reinterpreted_at(block, INPUT_OFFSETS[index], &[INPUT_CAPACITY[index] / 4], &[1]),
+            None => own(),
+        };
         Ok(Self {
             get_input_module,
             get_input_fn,
@@ -309,10 +386,10 @@ impl DsparkDraft {
             rope_rows,
             markov_embed,
             markov_head,
-            ftp: i32s(REQUESTS),
-            last_valid_offset: i32s(REQUESTS),
-            in_positions: i32s(REQUESTS),
-            in_slots: i32s(REQUESTS),
+            ftp: input(0, &|| i32s(REQUESTS)),
+            last_valid_offset: input(1, &|| i32s(REQUESTS)),
+            in_positions: input(2, &|| i32s(REQUESTS)),
+            in_slots: input(3, &|| i32s(REQUESTS)),
             newx_slots: i32s(ROWS),
             positions: i32s(ROWS),
             input_ids: i32s(ROWS),
@@ -320,16 +397,18 @@ impl DsparkDraft {
             force_random: Buffer::zeros(&[ROWS, 1], dtype::U8),
             kv_index: Buffer::zeros(&[ROWS, KV_INDEX_WIDTH], dtype::I32),
             residual: Buffer::zeros(&[ROWS, geo.hidden], dtype::BF16),
-            golden: i32s(REQUESTS),
-            sample_positions: i32s(BLOCK * REQUESTS),
+            golden: input(5, &|| i32s(REQUESTS)),
+            sample_positions: input(6, &|| i32s(BLOCK * REQUESTS)),
             // The sampler reads aligned uint64_t seeds.
-            seeds: Buffer::zeros(&[REQUESTS, size_of::<u64>()], dtype::U8),
+            seeds: input(7, &|| Buffer::zeros(&[REQUESTS, size_of::<u64>()], dtype::U8)),
             tokens: i32s(BLOCK * REQUESTS),
             markov_rows: Buffer::zeros(&[REQUESTS, MARKOV_RANK], dtype::BF16),
             logits: Buffer::zeros(&[ROWS, geo.vocab], dtype::F32),
             lse: Buffer::zeros(&[REQUESTS, 2], dtype::F32),
             logprobs: Buffer::zeros(&[REQUESTS, geo.vocab], dtype::F32),
-            embed_ids: i32s(ROWS),
+            embed_ids: input(4, &|| i32s(ROWS)),
+            // The device block starts zeroed, as the eight buffers do.
+            input_block: block.map(|block| (block, vec![0; INPUT_BLOCK_BYTES])),
             graphs: BTreeMap::new(),
             geo,
             workspace: super::decode_batch_graph::next_workspace(),
@@ -338,10 +417,17 @@ impl DsparkDraft {
     }
 
     /// Every per-step input of D0, D1 and D4, as stream-ordered staged copies ahead of the
-    /// device walk (which then issues no host copy, eager or replayed).
+    /// device walk (which then issues no host copy, eager or replayed): one copy of the input
+    /// block (`DS41F_HOSTGAP_DRAFT_ONE_UPLOAD`, default), or one per input buffer.
     fn upload_inputs(&mut self, inputs: &DraftInputs) -> Result<(), String> {
         let ids = inputs.ids.iter().map(|&id| i32::try_from(id).ok().filter(|_| id < self.geo.vocab))
             .collect::<Option<Vec<i32>>>().ok_or("Draft input token is outside the vocabulary")?;
+        if let Some((block, image)) = self.input_block.as_mut() {
+            // One copy of the whole block: each input's bytes, and what the rest held already.
+            stage_inputs(image, &input_bytes(inputs, &ids))?;
+            let _copies = crate::copystage::StepRegion::begin();
+            return block.upload_at(0, image);
+        }
         let seeds: Vec<u8> = inputs.seeds.iter().flat_map(|seed| seed.to_le_bytes()).collect();
         let _copies = crate::copystage::StepRegion::begin();
         self.ftp.upload_at(0, &i32_le(&inputs.ftp))?;
@@ -887,6 +973,71 @@ mod tests {
         assert!(draft_inputs(&vec![request(0, 1, 0); REQUESTS + 1], ring, base, 100, REQUESTS).is_err());
         let empty = draft_inputs(&[], ring, base, 100, REQUESTS).unwrap();
         assert!(empty.ftp.iter().all(|&ftp| ftp == -1) && empty.ids.iter().step_by(BLOCK).all(|&id| id == 0));
+    }
+
+    /// The one-upload block: every input at a 256-byte boundary, in upload order, with its own
+    /// buffer's capacity, none overlapping; the seeds' view 8-byte aligned.
+    #[test]
+    fn draft_input_block_slices_hold_the_eight_buffers() {
+        assert_eq!(INPUT_CAPACITY, [128, 128, 128, 128, 640, 128, 640, 256]);
+        assert_eq!(INPUT_OFFSETS, [0, 256, 512, 768, 1024, 1792, 2048, 2816]);
+        assert_eq!(INPUT_BLOCK_BYTES, 3072);
+        for index in 0..INPUTS {
+            assert_eq!(INPUT_OFFSETS[index] % INPUT_ALIGN, 0);
+            assert_eq!(INPUT_CAPACITY[index] % 4, 0, "an I32 view");
+            assert!(INPUT_OFFSETS[index] + INPUT_CAPACITY[index] <= INPUT_BLOCK_BYTES);
+            if index > 0 {
+                assert!(INPUT_OFFSETS[index - 1] + INPUT_CAPACITY[index - 1] <= INPUT_OFFSETS[index]);
+            }
+        }
+        assert_eq!(INPUT_OFFSETS[7] % 8, 0);
+        // The views the engine reads: an I32 block, each view its input's bytes at its offset.
+        let block = Buffer::zeros(&[INPUT_BLOCK_BYTES / 4], dtype::I32);
+        for index in 0..INPUTS {
+            let view = Buffer::reinterpreted_at(&block, INPUT_OFFSETS[index], &[INPUT_CAPACITY[index] / 4], &[1]);
+            assert_eq!(view.address(), block.address() + INPUT_OFFSETS[index]);
+            assert_eq!((view.bytes_len(), view.dtype), (INPUT_CAPACITY[index], dtype::I32));
+        }
+    }
+
+    /// Staging a step into the block's image writes exactly what the eight per-buffer copies
+    /// write, at each input's offset: a smaller bucket after a larger one leaves the larger
+    /// one's tail as the input's own buffer keeps it, and the padding is never written.
+    #[test]
+    fn staging_draft_inputs_matches_the_eight_buffer_copies() {
+        let ring = 134;
+        let base = |slot: usize| Ok(slot * ring);
+        let mut image = vec![0xa5u8; INPUT_BLOCK_BYTES];
+        let mut buffers: Vec<Vec<u8>> = INPUT_CAPACITY.iter().map(|&bytes| vec![0xa5u8; bytes]).collect();
+        let wide: Vec<DraftRequest> = (0..20).map(|slot| request(slot, 8000 + 7 * slot, slot % 6)).collect();
+        for (requests, bucket) in [(&wide[..], 32), (&wide[..1], 1), (&wide[..3], 4), (&[][..], 32), (&wide[..17], 24)] {
+            let inputs = draft_inputs(requests, ring, base, 9300, bucket).unwrap();
+            let ids: Vec<i32> = inputs.ids.iter().map(|&id| id as i32).collect();
+            let bytes = input_bytes(&inputs, &ids);
+            stage_inputs(&mut image, &bytes).unwrap();
+            for (buffer, bytes) in buffers.iter_mut().zip(&bytes) {
+                buffer[..bytes.len()].copy_from_slice(bytes);
+            }
+            for (index, buffer) in buffers.iter().enumerate() {
+                let at = INPUT_OFFSETS[index];
+                assert_eq!(&image[at..at + buffer.len()], &buffer[..], "input {index} after bucket {bucket}");
+            }
+            for index in 0..INPUTS {
+                let end = INPUT_OFFSETS[index] + INPUT_CAPACITY[index];
+                let next = INPUT_OFFSETS.get(index + 1).copied().unwrap_or(INPUT_BLOCK_BYTES);
+                assert!(image[end..next].iter().all(|&b| b == 0xa5), "padding after input {index}");
+            }
+        }
+        // The bytes of one bucket-32 step in the eight buffers' upload order.
+        let inputs = draft_inputs(&wide[..2], ring, base, 9300, REQUESTS).unwrap();
+        let bytes = input_bytes(&inputs, &[7; ROWS]);
+        assert_eq!(bytes[0], i32_le(&inputs.ftp));
+        assert_eq!(bytes[4], i32_le(&[7; ROWS]));
+        assert_eq!(bytes[7][..8], inputs.seeds[0].to_le_bytes());
+        assert!(stage_inputs(&mut image[1..], &bytes).is_err());
+        let mut over = bytes.clone();
+        over[0] = vec![0; INPUT_CAPACITY[0] + 4];
+        assert!(stage_inputs(&mut image, &over).is_err());
     }
 
     #[test]

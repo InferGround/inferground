@@ -524,8 +524,9 @@ pub fn engine_host_tier(
     }
 }
 
-/// The engine's page copier: pinned host pools and batched copies on the engine's install and
-/// capture stream, so stream order alone puts a backup after the capture that filled its page
+/// The engine's page copier: pinned host pools and batched copies (`host_tier_io::hd_copy`) on the
+/// host tier's load and backup streams, each fenced on both ends against the engine's install and
+/// capture stream, so stream order there still puts a backup after the capture that filled its page
 /// and an install after the load-back that filled its page.
 #[cfg(feature = "engine")]
 pub struct EngineCopier {
@@ -570,7 +571,7 @@ fn device_failure(what: &str, reason: String) -> ! {
 impl PageCopier for EngineCopier {
     type Stream = ds41f_cli::host_tier_io::CudaStream;
     type Event = ds41f_cli::host_tier_io::HostTierEvent;
-    /// Every copy runs on the engine's install and capture stream (see the type).
+    /// Every copy is ordered on the engine's install and capture stream (see the type).
     fn new_stream(&self) -> Self::Stream {
         self.regions.stream
     }
@@ -599,8 +600,7 @@ impl PageCopier for EngineCopier {
         if let Some(&(_, h)) = pairs.iter().find(|&&(_, h)| (h as usize + 1) * item_bytes > host.len()) {
             return Err(format!("host item {h} of {pool:?} is outside the pinned pool"));
         }
-        let copies = self.regions.copies(pairs, pool == PoolName::Mamba, host.base(), to_host)?;
-        ds41f_cli::host_tier_io::hd_batch_async(&copies, to_host, *stream)
+        ds41f_cli::host_tier_io::hd_copy(&self.regions, pairs, pool == PoolName::Mamba, host.base(), to_host, *stream)
     }
 }
 

@@ -5,10 +5,12 @@
 
 # Regeneration: accepted against the measured build (SASS identical function by
 # function for code); the regenerate script reads internal source bundles and is published
-# after the first release (2026.12.7).
+# after the first release (2026.12.7). `reset.cubin` (the idle-SM status reset, on through
+# the manifest key `sm_status_reset`) is built from models/glm53/b200x8/native/r7_status_reset.cu
+# by scripts/glm53/r7-build-status-reset.py.
 [[asset]]
 name = "moe"
-version = "431024cf239a"
+version = "ffa1952f8f0d"
 license = "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA"
 files = ["**/*"]
 licenses = ["LICENSE", "NOTICE", "LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE", "LICENSES/DeepEP.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]

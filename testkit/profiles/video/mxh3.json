@@ -1,0 +1,983 @@
+{
+ "comment": "Video requests whose MP4s must be byte-identical to the reference engine's, and API calls whose replies must match. group: the server that serves it (the reference engine holds one model part per server). expect: the start of the reference's sha256 from an earlier run. same_as: must give the same bytes as that case (the last request of a server: its history must not have changed the output).",
+ "cases": [
+  {
+   "id": "t2va",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox walks through a snowy pine forest at dusk",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1000,
+    "quality": "lossless"
+   },
+   "expect": "db7268f9fd4a3681"
+  },
+  {
+   "id": "t2va_portrait",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox crosses a busy night market under paper lanterns",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "9:16",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1001,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "t2va_square_4s",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox rests beside a calm mountain lake at dawn",
+    "seconds": 4,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "1:1",
+     "duration_seconds": 4
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1002,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "t2va_two",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox crosses a busy night market under paper lanterns",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 2,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1001,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "fl2va_first",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox walks through a snowy pine forest at dusk",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "keyframe",
+      "frame_index": 0
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1000,
+    "quality": "lossless"
+   },
+   "expect": "9ee14e49a1649df4"
+  },
+  {
+   "id": "fl2va_last",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox crosses a busy night market under paper lanterns",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "keyframe",
+      "frame_index": -1
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1001,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "fl2va_first_last",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox rests beside a calm mountain lake at dawn",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "keyframe",
+      "frame_index": 0
+     },
+     {
+      "type": "image",
+      "uri": "{media}/m9_1344x768.png",
+      "role": "keyframe",
+      "frame_index": -1
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1002,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "fl2va_auto",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox crosses a busy night market under paper lanterns",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m2_1080x1920.jpg",
+      "role": "keyframe",
+      "frame_index": 0
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "auto",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1003,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "fl2va_two",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox rests beside a calm mountain lake at dawn",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "keyframe",
+      "frame_index": 0
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 2,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1004,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "t2va_again",
+   "group": "fl2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a red fox walks through a snowy pine forest at dusk",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1000,
+    "quality": "lossless"
+   },
+   "same_as": "t2va"
+  },
+  {
+   "id": "ref2va",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Follow the motion and appearance of <Video 1> while moving the scene to a quiet moonlit room, and use <Audio 1> as the sound reference with coherent timing. A red fox walks through a snowy pine forest at dusk.",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "video_audio",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1000,
+    "quality": "lossless"
+   },
+   "expect": "a04e6353927a46c8"
+  },
+  {
+   "id": "ref2va_portrait",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Follow the motion and appearance of <Video 1> while moving the scene to a quiet moonlit room, and use <Audio 1> as the sound reference with coherent timing. A red fox crosses a busy night market under paper lanterns.",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "video_audio",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "9:16",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1001,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_video",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Follow the motion of <Video 1>. a red fox crosses a busy night market under paper lanterns",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "video",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1002,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_image",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Keep the look of <Image 1>. a red fox rests beside a calm mountain lake at dawn",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1003,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_image_video",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Keep the look of <Image 1> and follow <Video 1>. a red fox walks through a snowy pine forest at dusk",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m9_1344x768.png",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1004,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_two",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Follow the motion and appearance of <Video 1> while moving the scene to a quiet moonlit room, and use <Audio 1> as the sound reference with coherent timing. A red fox rests beside a calm mountain lake at dawn.",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "video_audio",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 2,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1005,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_again",
+   "group": "ref2va",
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Follow the motion and appearance of <Video 1> while moving the scene to a quiet moonlit room, and use <Audio 1> as the sound reference with coherent timing. A red fox walks through a snowy pine forest at dusk.",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "video_audio",
+      "uri": "{media}/ref2va.mp4",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1000,
+    "quality": "lossless"
+   },
+   "same_as": "ref2va"
+  }
+ ],
+ "calls": [
+  {
+   "id": "health",
+   "method": "GET",
+   "path": "/health"
+  },
+  {
+   "id": "liveness",
+   "method": "GET",
+   "path": "/liveness"
+  },
+  {
+   "id": "models",
+   "method": "GET",
+   "path": "/v1/models"
+  },
+  {
+   "id": "model_unknown",
+   "method": "GET",
+   "path": "/v1/models/no-such-model"
+  },
+  {
+   "id": "server_info",
+   "method": "GET",
+   "path": "/server_info"
+  },
+  {
+   "id": "model_info",
+   "method": "GET",
+   "path": "/model_info"
+  },
+  {
+   "id": "no_route",
+   "method": "GET",
+   "path": "/no-such-route"
+  },
+  {
+   "id": "put_videos",
+   "method": "PUT",
+   "path": "/v1/videos",
+   "json": {}
+  },
+  {
+   "id": "get_unknown",
+   "method": "GET",
+   "path": "/v1/videos/no-such-id"
+  },
+  {
+   "id": "delete_unknown",
+   "method": "DELETE",
+   "path": "/v1/videos/no-such-id"
+  },
+  {
+   "id": "content_unknown",
+   "method": "GET",
+   "path": "/v1/videos/no-such-id/content"
+  },
+  {
+   "id": "list",
+   "method": "GET",
+   "path": "/v1/videos?limit=100&order=asc"
+  },
+  {
+   "id": "list_two",
+   "method": "GET",
+   "path": "/v1/videos?limit=2&order=asc"
+  },
+  {
+   "id": "list_default",
+   "method": "GET",
+   "path": "/v1/videos"
+  },
+  {
+   "id": "list_limit_0",
+   "method": "GET",
+   "path": "/v1/videos?limit=0"
+  },
+  {
+   "id": "list_limit_101",
+   "method": "GET",
+   "path": "/v1/videos?limit=101"
+  },
+  {
+   "id": "list_limit_text",
+   "method": "GET",
+   "path": "/v1/videos?limit=abc"
+  },
+  {
+   "id": "list_order",
+   "method": "GET",
+   "path": "/v1/videos?order=up"
+  },
+  {
+   "id": "list_after_unknown",
+   "method": "GET",
+   "path": "/v1/videos?after=no-such-id"
+  },
+  {
+   "id": "post_not_json",
+   "method": "POST",
+   "path": "/v1/videos",
+   "raw": "{",
+   "type": "application/json"
+  },
+  {
+   "id": "post_array",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": [
+    1
+   ]
+  },
+  {
+   "id": "post_no_prompt",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_no_task",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_task",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "i2v",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_short",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 3
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_long",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 16
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_aspect",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "2:1",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_short_edge",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 100,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_num_frames",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless",
+    "num_frames": 10
+   }
+  },
+  {
+   "id": "post_guidance",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless",
+    "guidance_scale": 3.0
+   }
+  },
+  {
+   "id": "post_negative",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless",
+    "negative_prompt": "x"
+   }
+  },
+  {
+   "id": "post_steps_0",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 0,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_seed_list",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": [
+     1,
+     2
+    ],
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_quality",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless",
+    "output_quality": "best"
+   }
+  },
+  {
+   "id": "post_keyframe_t2va",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "t2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/m1_1920x1080.png",
+      "role": "keyframe",
+      "frame_index": 0
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_no_media",
+   "method": "POST",
+   "path": "/v1/videos",
+   "json": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "a cat",
+    "seconds": 5,
+    "task": "fl2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/no-such-file.png",
+      "role": "keyframe",
+      "frame_index": 0
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 5
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "post_multipart_type",
+   "method": "POST",
+   "path": "/v1/videos",
+   "form": {
+    "prompt": "a cat",
+    "n": "x"
+   }
+  },
+  {
+   "id": "job",
+   "method": "GET",
+   "path": "/v1/videos/{first}"
+  },
+  {
+   "id": "content_variant_9",
+   "method": "GET",
+   "path": "/v1/videos/{first}/content?variant=9"
+  },
+  {
+   "id": "delete_done",
+   "method": "DELETE",
+   "path": "/v1/videos/{first}"
+  },
+  {
+   "id": "get_deleted",
+   "method": "GET",
+   "path": "/v1/videos/{first}"
+  },
+  {
+   "id": "content_deleted",
+   "method": "GET",
+   "path": "/v1/videos/{first}/content"
+  }
+ ]
+}

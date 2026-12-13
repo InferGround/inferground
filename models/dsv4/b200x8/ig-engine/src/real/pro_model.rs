@@ -514,6 +514,7 @@ impl ProModel {
             finish_load_stage(&mut edge, &mut load_stages.attention);
         }
         crate::real::pro_r3_mega::self_check()?;
+        crate::real::pro_r3_mega::verify_switch()?;
         crate::real::pro_r3_fp4_sim::report();
         // The NextN block was built by the same per-layer loaders as layer 61.
         let nextn = if blocks.len() > 61 {

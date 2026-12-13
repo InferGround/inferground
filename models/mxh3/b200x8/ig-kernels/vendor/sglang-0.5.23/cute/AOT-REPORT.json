@@ -1,0 +1,47 @@
+{
+ "max_len": 512,
+ "fingerprint_dirs": [
+  "1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0"
+ ],
+ "ranges": [
+  {
+   "L_from": 1,
+   "L_to": 16,
+   "hash": "907ca6ac97dc64f183f0ac059f33028cb183b50de068355663e749d439dfa8a4"
+  },
+  {
+   "L_from": 17,
+   "L_to": 512,
+   "hash": "c64cf2ab0279520aff538a63ff209ca2e18a63471dbcabddae02b194acc837a5"
+  }
+ ],
+ "objects": {
+  "907ca6ac97dc64f183f0ac059f33028cb183b50de068355663e749d439dfa8a4": {
+   "regen": "runs/S4c-fa4-regen-20261205-203947/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/907ca6ac97dc64f183f0ac059f33028cb183b50de068355663e749d439dfa8a4.o",
+   "regen_sha256": "36e33a799411d39c8b854ef3ecb6de20af789e55fbbe280d4de259bab3e13d7e",
+   "regen_size": 117752,
+   "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 8, True, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 1, 384, False, True, 100, None, None, False, False, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, False, True, None, None, None, False, True, 0)",
+   "ref": "cache/gpu/sglang/cute_aot/27ac62400d03794341d19765b69f25c6ecd642107fe2b21facda87d92e57161a/fwd/907ca6ac97dc64f183f0ac059f33028cb183b50de068355663e749d439dfa8a4.o",
+   "regen_cubin_sha256": "711f221704285e0b6f00fdead3290910f429bb6b0b8d070d09477d7af0993589",
+   "regen_cubin_size": 89192,
+   "ref_sha256": "36e33a799411d39c8b854ef3ecb6de20af789e55fbbe280d4de259bab3e13d7e",
+   "object_identical": true,
+   "ref_cubin_sha256": "711f221704285e0b6f00fdead3290910f429bb6b0b8d070d09477d7af0993589",
+   "cubin_identical": true
+  },
+  "c64cf2ab0279520aff538a63ff209ca2e18a63471dbcabddae02b194acc837a5": {
+   "regen": "runs/S4c-fa4-regen-20261205-203947/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/c64cf2ab0279520aff538a63ff209ca2e18a63471dbcabddae02b194acc837a5.o",
+   "regen_sha256": "053d58b2e2a0b5fbd5dd85676f2a08372ec930ef92a1a589136f06aeb5e676cf",
+   "regen_size": 136040,
+   "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 8, True, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 2, 384, False, True, 100, None, None, False, False, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, False, True, None, None, None, False, True, 0)",
+   "ref": "cache/gpu/sglang/cute_aot/27ac62400d03794341d19765b69f25c6ecd642107fe2b21facda87d92e57161a/fwd/c64cf2ab0279520aff538a63ff209ca2e18a63471dbcabddae02b194acc837a5.o",
+   "regen_cubin_sha256": "401abd4c4765c5dfbd4018e27b5074900abb177543fdee628647ca405abc89fa",
+   "regen_cubin_size": 107488,
+   "ref_sha256": "053d58b2e2a0b5fbd5dd85676f2a08372ec930ef92a1a589136f06aeb5e676cf",
+   "object_identical": true,
+   "ref_cubin_sha256": "401abd4c4765c5dfbd4018e27b5074900abb177543fdee628647ca405abc89fa",
+   "cubin_identical": true
+  }
+ },
+ "verdict": "PASS"
+}

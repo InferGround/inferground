@@ -194,6 +194,65 @@ impl RopeInput<'_> {
     }
 }
 
+/// Rows of another rank's prompt this rank computes in a pooled extend step (context-parallel
+/// prefill, `crate::cp_plan`). The prompt's KV lives in this rank's scratch region past the arena:
+/// position `p` at slot `arena tokens + region + p`; the region receives the prompt's earlier
+/// positions in every layer (`crate::cp_exchange`). Never in this rank's arena, ownership,
+/// ledgers or outputs.
+#[derive(Clone, Copy, Debug)]
+pub struct ForeignInput<'a> {
+    /// The owner's request id (machine-wide, so never one of this rank's).
+    pub request_id: u32,
+    pub owner: u8,
+    /// The prompt's slot and generation on its owner: carried along, never looked up here.
+    pub slot: u32,
+    pub epoch: u32,
+    /// The position of the first row.
+    pub start: u32,
+    pub token_ids: &'a [u32],
+    /// The scratch slot of the prompt's position 0 (whole blocks; `crate::cp_plan::Pooled::regions`).
+    pub region: u32,
+}
+
+/// Rows of this rank's own prompt that other ranks compute in a pooled extend step, at positions
+/// `from..from + rows` right after its committed prefix `from`: the rank receives their KV into the
+/// request's own pages in every layer and commits them with the step. With a chunk of the same
+/// request in the step, that chunk starts at `from + rows`.
+#[derive(Clone, Copy, Debug)]
+pub struct ReceivedInput<'a> {
+    pub request_id: u32,
+    pub handle: &'a BlockSet,
+    pub from: u32,
+    pub rows: u32,
+}
+
+/// A rank's part of a pooled extend step beyond its own chunks.
+#[derive(Clone, Copy, Debug)]
+pub struct PooledInputs<'a> {
+    pub foreign: &'a [ForeignInput<'a>],
+    pub received: &'a [ReceivedInput<'a>],
+    /// Slots of the scratch region past the arena (`capacity::Options::scratch_tokens`).
+    pub scratch_tokens: u32,
+}
+
+/// A foreign sequence's owner and scratch region (see [`ForeignInput`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Foreign {
+    pub owner: u8,
+    pub region: u32,
+}
+
+/// Rows of a local request received in a pooled step without a chunk of it (see [`ReceivedInput`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedSpan {
+    pub request_id: u32,
+    pub rank: u8,
+    pub slot: u32,
+    pub epoch: u32,
+    pub from: u32,
+    pub to: u32,
+}
+
 /// All ranks use one collective mode, including ranks without user rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollectiveMode {
@@ -239,8 +298,18 @@ pub struct SequenceRows {
     pub rows: Range<usize>,
     /// Speculative positions before `prefix_len` (see `SequenceInput::draft_offset`).
     pub draft_offset: u32,
+    /// Rows of another rank's prompt ([`ForeignInput`]): its owner and scratch region. `None` for
+    /// this rank's own requests.
+    pub foreign: Option<Foreign>,
+    /// Positions right before `prefix_len` other ranks computed in this pooled step
+    /// ([`ReceivedInput`]): the committed prefix is `prefix_len - received`. 0 otherwise.
+    pub received: u32,
 }
 impl SequenceRows {
+    /// The prefix committed before this step: what the ledgers and the request owner hold.
+    pub fn committed(&self) -> u32 {
+        self.prefix_len - self.received
+    }
     /// Rows a later step may roll back and overwrite, counted back from this sequence's
     /// last row: its own speculative rows and the speculative positions before it.
     pub fn speculative_rows(&self) -> u32 {
@@ -283,6 +352,8 @@ pub struct PackedBatch<'a, D> {
     rank_rows: [Range<usize>; RANKS],
     rank_sequences: [Range<usize>; RANKS],
     decode_buckets: [u32; RANKS],
+    /// Local requests that receive rows in a pooled step without a chunk of their own.
+    received_only: Vec<ReceivedSpan>,
 }
 
 impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
@@ -292,7 +363,7 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
         limits: BatchLimits,
         inputs: &[SequenceInput<'_>],
     ) -> Result<Self> {
-        Self::build_impl(ownership, ArenaSet::All(arenas), limits, inputs, None)
+        Self::build_impl(ownership, ArenaSet::All(arenas), limits, inputs, None, None)
     }
     /// Borrow only this worker's real pool; the coordinator supplies EP8 mode.
     /// This method neither owns foreign arenas nor proves group consensus.
@@ -302,6 +373,19 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
         limits: BatchLimits,
         inputs: &[SequenceInput<'_>],
         group_mode: CollectiveMode,
+    ) -> Result<Self> {
+        Self::build_rank_pooled(ownership, arena, limits, inputs, group_mode, None)
+    }
+    /// [`Self::build_rank`] with this rank's part of a pooled extend step (`None`: exactly
+    /// `build_rank`): the rows it computes of other ranks' prompts, after its own sequences, and its
+    /// prompts' rows other ranks compute.
+    pub fn build_rank_pooled(
+        ownership: &'a ReqOwnership,
+        arena: &'a RankArena<D>,
+        limits: BatchLimits,
+        inputs: &[SequenceInput<'_>],
+        group_mode: CollectiveMode,
+        pooled: Option<&PooledInputs<'_>>,
     ) -> Result<Self> {
         let rank = usize::from(arena.rank());
         if rank >= RANKS || inputs.iter().any(|input| usize::from(input.rank) != rank) {
@@ -315,6 +399,7 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
             limits,
             inputs,
             Some(group_mode),
+            pooled,
         )
     }
     fn build_impl(
@@ -323,6 +408,7 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
         limits: BatchLimits,
         inputs: &[SequenceInput<'_>],
         group_mode: Option<CollectiveMode>,
+        pooled: Option<&PooledInputs<'_>>,
     ) -> Result<Self> {
         limits.validate()?;
         if usize::from(ownership.cards()) != RANKS {
@@ -471,6 +557,27 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
         {
             return Err(error("packed extend exceeds the per-rank token budget"));
         }
+        // A pooled step's foreign rows and received rows, validated as a whole before any row.
+        let (foreign, received_only, received_rows) = match pooled {
+            None => (&[][..], Vec::new(), Vec::new()),
+            Some(p) => {
+                let ArenaSet::Local { rank, arena } = &arenas else {
+                    return Err(error("a pooled step's part is rank-local"));
+                };
+                let (rank, arena) = (*rank, *arena);
+                let checked = check_pooled(p, rank, arena, ownership, limits, mode, page_tokens, inputs, &requests)?;
+                token_counts[rank] = token_counts[rank]
+                    .checked_add(checked.foreign_rows)
+                    .ok_or_else(|| error("rank token count overflows"))?;
+                if token_counts[rank] > limits.prefill_tokens_per_rank {
+                    return Err(error("packed extend exceeds the per-rank token budget"));
+                }
+                if active[rank] as usize + p.foreign.len() > crate::cp_plan::CP_MAX_SEQUENCES {
+                    return Err(error("a pooled step exceeds the per-rank sequence limit"));
+                }
+                (p.foreign, checked.received_only, checked.received_rows)
+            }
+        };
         let mut sorted: Vec<_> = inputs.iter().collect();
         sorted.sort_by_key(|input| (input.rank, input.handle.req_slot));
         let mut rows = Vec::new();
@@ -536,7 +643,60 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
                     phase: input.phase,
                     rows: row_start..rows.len(),
                     draft_offset: input.draft_offset,
+                    foreign: None,
+                    received: received_rows
+                        .iter()
+                        .find(|&&(id, _)| id == input.request_id)
+                        .map_or(0, |&(_, n)| n),
                 });
+            }
+            // A pooled step's foreign sequences follow the rank's own (only a rank-local plan has
+            // any, so `rank` is the local rank here).
+            if !foreign.is_empty() && arenas.get(rank).is_some() {
+                let pool_tokens = arenas
+                    .get(rank)
+                    .expect("checked arena")
+                    .geometry()
+                    .blocks
+                    * page_tokens;
+                for f in foreign {
+                    let row_start = rows.len();
+                    for (offset, &token_id) in f.token_ids.iter().enumerate() {
+                        // Checked whole in `check_pooled`: within the region and the context.
+                        let position = f.start + offset as u32;
+                        let causal_len = position + 1;
+                        rows.push(TokenRow {
+                            request_id: f.request_id,
+                            rank: rank as u8,
+                            slot: f.slot,
+                            epoch: f.epoch,
+                            token_id,
+                            position,
+                            rope: [position; 3],
+                            causal_len,
+                            local_token_location: pool_tokens + f.region + position,
+                            // No arena block holds it.
+                            arena_token_location: u32::MAX,
+                            selection: if causal_len <= limits.index_topk {
+                                SparseSelection::AllSelected
+                            } else {
+                                SparseSelection::RequiresIndexer
+                            },
+                        });
+                    }
+                    sequences.push(SequenceRows {
+                        request_id: f.request_id,
+                        rank: rank as u8,
+                        slot: f.slot,
+                        epoch: f.epoch,
+                        prefix_len: f.start,
+                        phase: RequestPhase::Extend,
+                        rows: row_start..rows.len(),
+                        draft_offset: 0,
+                        foreign: Some(Foreign { owner: f.owner, region: f.region }),
+                        received: 0,
+                    });
+                }
             }
             rank_rows[rank] = start..rows.len();
             rank_sequences[rank] = sequence_start..sequences.len();
@@ -555,6 +715,7 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
             rank_rows,
             rank_sequences,
             decode_buckets,
+            received_only,
         })
     }
 
@@ -576,6 +737,11 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
     pub fn decode_buckets(&self) -> &[u32; RANKS] {
         &self.decode_buckets
     }
+    /// Local requests that receive rows in this pooled step without a chunk of their own (see
+    /// [`ReceivedInput`]); empty outside a pooled step.
+    pub fn received_only(&self) -> &[ReceivedSpan] {
+        &self.received_only
+    }
     /// All-rank compatibility view for the original build entry point.
     /// # Panics
     /// A rank-local plan has no foreign arenas; use the checked arena accessor instead.
@@ -593,6 +759,121 @@ impl<'a, D: ArenaDevice> PackedBatch<'a, D> {
     pub fn ownership(&self) -> &'a ReqOwnership {
         self.ownership
     }
+}
+
+/// What [`check_pooled`] found: the foreign rows, the received spans without a chunk, and the
+/// received rows of requests with a chunk.
+struct CheckedPooled {
+    foreign_rows: u32,
+    received_only: Vec<ReceivedSpan>,
+    received_rows: Vec<(u32, u32)>,
+}
+
+/// Validates a rank's part of a pooled extend step as a whole, before any row: foreign slices of
+/// other owners, within the context and the vocabulary, in whole-block scratch regions inside the
+/// scratch extent that do not overlap; received spans of live local requests, right after their
+/// committed prefix, in exclusively owned pages, ending where the request's chunk starts if it has
+/// one. `requests` holds the step's local request ids.
+#[allow(clippy::too_many_arguments)]
+fn check_pooled<D: ArenaDevice>(
+    p: &PooledInputs<'_>,
+    rank: usize,
+    arena: &RankArena<D>,
+    ownership: &ReqOwnership,
+    limits: BatchLimits,
+    mode: CollectiveMode,
+    page_tokens: u32,
+    inputs: &[SequenceInput<'_>],
+    requests: &BTreeSet<u32>,
+) -> Result<CheckedPooled> {
+    if mode != CollectiveMode::Extend {
+        return Err(error("a pooled step is an extend step"));
+    }
+    if page_tokens != 128 || !p.scratch_tokens.is_multiple_of(128) {
+        return Err(error("a pooled step needs 128-token pages and a whole-block scratch region"));
+    }
+    let mut ids = requests.clone();
+    let mut regions: Vec<(u32, u32)> = Vec::new();
+    let mut foreign_rows = 0_u32;
+    for f in p.foreign {
+        let count = u32::try_from(f.token_ids.len()).map_err(|_| error("input token count overflows u32"))?;
+        if usize::from(f.owner) >= RANKS || usize::from(f.owner) == rank || count == 0 {
+            return Err(error("a foreign slice needs another rank's prompt and rows"));
+        }
+        if !ids.insert(f.request_id) {
+            return Err(error(format!("duplicate request {}", f.request_id)));
+        }
+        let end = f.start.checked_add(count).ok_or_else(|| error("foreign slice position overflows"))?;
+        if end > limits.model_context {
+            return Err(error("a foreign slice exceeds the checkpoint context"));
+        }
+        if f.token_ids.iter().any(|&token| token >= limits.vocab_size) {
+            return Err(error("token id is outside the checkpoint vocabulary"));
+        }
+        let region_end = f
+            .region
+            .checked_add(end.next_multiple_of(128))
+            .filter(|_| f.region.is_multiple_of(128))
+            .ok_or_else(|| error("a foreign scratch region must start on a block"))?;
+        if region_end > p.scratch_tokens {
+            return Err(error("a foreign slice exceeds the scratch region"));
+        }
+        regions.push((f.region, region_end));
+        foreign_rows = foreign_rows.checked_add(count).ok_or_else(|| error("rank token count overflows"))?;
+    }
+    regions.sort_unstable();
+    if regions.windows(2).any(|w| w[1].0 < w[0].1) {
+        return Err(error("foreign scratch regions overlap"));
+    }
+    let mut received_only = Vec::new();
+    let mut received_rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    for r in p.received {
+        let slot = r.handle.req_slot;
+        let to = r.from.checked_add(r.rows).ok_or_else(|| error("received rows overflow"))?;
+        if r.rows == 0 || !seen.insert(r.request_id) {
+            return Err(error("a received span needs rows, once per request"));
+        }
+        if u64::from(r.from) < u64::from(arena.pool().borrowed_len(slot)) * 128 {
+            return Err(error("received rows would write a borrowed prefix-cache page"));
+        }
+        if let Some(input) = inputs.iter().find(|input| input.request_id == r.request_id) {
+            if input.phase != RequestPhase::Extend || input.prefix_len != to || input.handle != r.handle {
+                return Err(error("a received span must end where its request's chunk starts"));
+            }
+            received_rows.push((r.request_id, r.rows));
+            continue;
+        }
+        ownership.gate_read(r.request_id, rank as u8).map_err(error)?;
+        if arena.bridge().slot_of(r.request_id) != Some(slot) || arena.bridge().request_of(slot) != Some(r.request_id) {
+            return Err(error(format!("request {} does not own this local slot", r.request_id)));
+        }
+        let live = arena.pool().owned(slot).ok_or_else(|| error("slot is outside the rank pool"))?;
+        if live != r.handle || live.blocks.is_empty() {
+            return Err(error("handle does not match the live owned block set"));
+        }
+        if to > limits.model_context || to.div_ceil(page_tokens) as usize > live.blocks.len() {
+            return Err(error(format!("request {} needs more resident pages for its received rows", r.request_id)));
+        }
+        for &block in &live.blocks[(r.from / page_tokens) as usize..to.div_ceil(page_tokens) as usize] {
+            let global = arena.bridge().global_block(block).map_err(error)?;
+            if block >= arena.pool().blocks()
+                || arena.pool().ref_count(block) != 1
+                || arena.bridge().block_owner(global) != Some(r.request_id)
+            {
+                return Err(error("physical page is not exclusively owned by this request"));
+            }
+        }
+        received_only.push(ReceivedSpan {
+            request_id: r.request_id,
+            rank: rank as u8,
+            slot,
+            epoch: live.epoch,
+            from: r.from,
+            to,
+        });
+    }
+    Ok(CheckedPooled { foreign_rows, received_only, received_rows })
 }
 
 /// Host metadata for the SGLang DSA paged and ragged scoring contracts.
@@ -714,6 +995,16 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             let mut table = vec![-1_i32; elements];
             for (index, &(owner, last_row)) in spans.iter().enumerate() {
                 let sequence = &sequences[owner];
+                let seq_len = batch.rows[last_row].causal_len;
+                // A foreign sequence's pages are its scratch region's, consecutive from its first.
+                if let Some(f) = sequence.foreign {
+                    let first = (arena.geometry().blocks * 128 + f.region) / 64;
+                    for logical_page in 0..seq_len.div_ceil(64) {
+                        table[index * page_table_stride + logical_page as usize] = i32::try_from(first + logical_page)
+                            .map_err(|_| error("DSA physical page exceeds int32"))?;
+                    }
+                    continue;
+                }
                 let live = arena
                     .pool()
                     .owned(sequence.slot)
@@ -721,7 +1012,6 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
                 if live.epoch != sequence.epoch {
                     return Err(error("DSA generation changed"));
                 }
-                let seq_len = batch.rows[last_row].causal_len;
                 for logical_page in 0..seq_len.div_ceil(64) as usize {
                     let block = live.blocks[logical_page / 2];
                     let page = block
@@ -1550,6 +1840,83 @@ mod tests {
             .to_string()
             .contains("128-token owner blocks"));
     }
+    #[test]
+    fn a_pooled_step_puts_foreign_rows_in_the_scratch_region_and_counts_received_rows() {
+        let mut arenas = arenas(8, 1024);
+        let mut own = ReqOwnership::new(8).unwrap();
+        let a = attach(&mut arenas[3], &mut own, 3, 3, 4);
+        let b = attach(&mut arenas[3], &mut own, 11, 11, 2);
+        let pool = arenas[3].geometry().blocks * 128;
+        let ids: Vec<u32> = (0..128).collect();
+        // Request 3: rows 0..256 computed elsewhere, its own chunk 256..384. Request 11: rows
+        // 0..128 computed elsewhere, no chunk.
+        let inputs = [input(3, 3, &a, 256, &ids, RequestPhase::Extend)];
+        let received = [
+            ReceivedInput { request_id: 3, handle: &a, from: 0, rows: 256 },
+            ReceivedInput { request_id: 11, handle: &b, from: 0, rows: 128 },
+        ];
+        // Rank 5's prompts: request 5 rows 128..256 (region 0..256), request 13 rows 0..64
+        // (region 256..384).
+        let foreign = [
+            ForeignInput { request_id: 5, owner: 5, slot: 0, epoch: 0, start: 128, token_ids: &ids, region: 0 },
+            ForeignInput { request_id: 13, owner: 5, slot: 1, epoch: 0, start: 0, token_ids: &ids[..64], region: 256 },
+        ];
+        let pooled = PooledInputs { foreign: &foreign, received: &received, scratch_tokens: 512 };
+        let build = |inputs: &[SequenceInput<'_>], pooled: &PooledInputs<'_>, mode| {
+            PackedBatch::build_rank_pooled(&own, &arenas[3], limits(), inputs, mode, Some(pooled))
+        };
+        let batch = build(&inputs, &pooled, CollectiveMode::Extend).unwrap();
+        let seqs = batch.sequences();
+        assert_eq!(seqs.len(), 3);
+        assert_eq!((seqs[0].request_id, seqs[0].received, seqs[0].committed(), seqs[0].foreign), (3, 256, 0, None));
+        assert_eq!(seqs[1].foreign, Some(Foreign { owner: 5, region: 0 }));
+        assert_eq!((seqs[1].prefix_len, seqs[1].rank, seqs[1].received), (128, 3, 0));
+        let rows = batch.rows();
+        let foreign_rows = &rows[seqs[1].rows.clone()];
+        assert_eq!(foreign_rows.len(), 128);
+        assert!(foreign_rows.iter().enumerate().all(|(k, r)| {
+            let p = 128 + k as u32;
+            r.position == p && r.causal_len == p + 1 && r.rope == [p; 3] && r.local_token_location == pool + p
+        }));
+        assert!(rows[seqs[2].rows.clone()].iter().enumerate().all(|(k, r)| r.local_token_location == pool + 256 + k as u32));
+        assert_eq!(
+            batch.received_only(),
+            &[ReceivedSpan { request_id: 11, rank: 3, slot: b.req_slot, epoch: b.epoch, from: 0, to: 128 }]
+        );
+        // The DSA page tables: the local request's own pages, the foreign ones' consecutive scratch
+        // pages from the region's first.
+        let m = DsaMetadata::build(&batch, 3, 64 << 20).unwrap();
+        let stride = m.page_table_stride();
+        assert_eq!(stride, 6);
+        let pages = m.sequence_pages_64();
+        let first = pool / 64;
+        assert_eq!(&pages[stride..2 * stride], &[first as i32, first as i32 + 1, first as i32 + 2, first as i32 + 3, -1, -1]);
+        assert_eq!(&pages[2 * stride..3 * stride], &[first as i32 + 4, -1, -1, -1, -1, -1]);
+        assert_eq!(pages[0], (a.blocks[0] * 2) as i32);
+        assert_eq!(m.cu_key(), &[0, 384, 384 + 256, 384 + 256 + 64]);
+        // Without the pooled part the same inputs are refused (the chunk does not start at the
+        // committed prefix only because of the ledgers, so here only the foreign rows differ).
+        let plain = PackedBatch::build_rank(&own, &arenas[3], limits(), &inputs, CollectiveMode::Extend).unwrap();
+        assert_eq!(plain.sequences().len(), 1);
+        assert!(plain.received_only().is_empty() && plain.sequences()[0].received == 0);
+        // Refusals.
+        assert!(build(&inputs, &pooled, CollectiveMode::Decode).is_err(), "decode");
+        let overlap = [foreign[0], ForeignInput { region: 128, ..foreign[1] }];
+        assert!(build(&inputs, &PooledInputs { foreign: &overlap, ..pooled }, CollectiveMode::Extend).is_err(), "overlap");
+        let past = [ForeignInput { region: 512, ..foreign[1] }];
+        assert!(build(&inputs, &PooledInputs { foreign: &past, ..pooled }, CollectiveMode::Extend).is_err(), "past the region");
+        let own_rank = [ForeignInput { owner: 3, ..foreign[1] }];
+        assert!(build(&inputs, &PooledInputs { foreign: &own_rank, ..pooled }, CollectiveMode::Extend).is_err(), "own rank");
+        let duplicate = [ForeignInput { request_id: 3, ..foreign[1] }];
+        assert!(build(&inputs, &PooledInputs { foreign: &duplicate, ..pooled }, CollectiveMode::Extend).is_err(), "duplicate");
+        let unaligned = [ForeignInput { region: 64, ..foreign[1] }];
+        assert!(build(&inputs, &PooledInputs { foreign: &unaligned, ..pooled }, CollectiveMode::Extend).is_err(), "unaligned");
+        let short = [ReceivedInput { rows: 128, ..received[0] }];
+        assert!(build(&inputs, &PooledInputs { received: &short, ..pooled }, CollectiveMode::Extend).is_err(), "gap");
+        let long = [ReceivedInput { rows: 257, ..received[1] }];
+        assert!(build(&inputs, &PooledInputs { received: &long, ..pooled }, CollectiveMode::Extend).is_err(), "pages");
+    }
+
     #[test]
     fn local_plan_matches_full_metadata_and_borrows_only_the_actual_arena() {
         let mut arenas = arenas(6, 384);

@@ -1,0 +1,151 @@
+# MiniMax-H3 x b200x8: pinned build inputs and runtime components.
+#
+# Read by scripts/build/fetch-artifacts.py (./build.sh --model mxh3). The binary's kernel stamp is
+# the first 16 hex digits of this file's sha256 (mxh3-serve/build.rs); ./build.sh writes the same
+# value to inferground-kernels/STAMP.
+#
+# What the service loads: the mxh3 kernel asset (compiled into the binary), cuDNN 9.24, cuBLAS
+# 13.1.1.3, NVRTC 13.0.88 and NCCL 2.30.7 (the versions SGLang 0.5.23 loads), the CuTe DSL runtime and tvm-ffi of SGLang's FA4
+# objects, the Pillow wheel's libjpeg-turbo / libwebp (reference image decode, byte for byte as
+# SGLang), and the imageio-ffmpeg wheel's static ffmpeg 4.2.2 (SGLang's MP4 encoder).
+#
+# Checked 2026-12-10: every wheel's files are byte-identical to the SGLang 0.5.23 environment the
+# R3 / R4 gates loaded them from.
+#
+# `# lib:` lines: the runtime directories written into the binary's DT_RPATH
+# ($ORIGIN/inferground-kernels/runtime/<dir>, NCCL first); the launcher gives the ranks the same
+# directories as their library path.
+#
+# Licenses: NVIDIA wheels are fetched by the user from PyPI and never redistributed by
+# InferGround (libcute_dsl_runtime.so is NVIDIA proprietary). Pillow and imageio-ffmpeg are fetched
+# the same way; the ffmpeg binary (GPL, it includes libx264) runs as a separate process and is
+# never linked.
+
+# The kernels' CUDA architecture follows the default (100a) in every official build: a value left
+# in the caller's shell must not change it (build.sh unsets it).
+[build]
+off = ["IG_CUDA_ARCH"]
+
+# --- mxh3 kernel asset: TRT-LLM FMHA cubins and archives, SGLang and torch cubins, SGLang's FA4
+# objects (MANIFEST.json inside lists every file with its source and licence; scripts/mxh3/stage-prebuilt.py
+# stages it, scripts/oss/release-assets.py pack packs it and writes this entry). A build input: compiled into
+# the binary, not installed next to it.
+
+[[artifact]]
+# license: Apache-2.0 AND BSD-3-Clause AND MIT; InferGround release asset, see MANIFEST.json inside
+name = "kernels"
+kind = "source"
+version = "d9da2af19789"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mxh3-kernels-d9da2af19789.tar.gz"
+sha256 = "23b204e712a8b0743d041f963805204f8a23376445cd5c3799e61edde8e202dc"
+dest = "mxh3/prebuilt"
+unpack = "tar"
+strip_components = 1
+env = "IG_MXH3_PREBUILT"
+
+[[artifact]]
+name = "nccl"
+kind = "runtime"
+version = "2.30.7"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nccl-cu13/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl"
+sha256 = "cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50"
+dest = "nccl"
+unpack = "wheel"
+env = "NCCL_HOME"
+env_subdir = "nvidia/nccl"
+# lib: nccl/nvidia/nccl/lib  (BSD-3-Clause; first in the DT_RPATH)
+
+[[artifact]]
+name = "cudnn"
+kind = "runtime"
+version = "9.24.0.43"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cudnn-cu13/nvidia_cudnn_cu13-9.24.0.43-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "71f181cd810e90f9b6023b01186fe82d13d65f0ec098581ee201d39fad769e4b"
+dest = "cudnn"
+unpack = "wheel"
+env = "IG_MXH3_CUDNN_DIR"
+env_subdir = "nvidia/cudnn"
+# lib: cudnn/nvidia/cudnn/lib  (NVIDIA cuDNN license: obtained from PyPI at build time, never redistributed)
+
+# The cuBLAS / cuBLASLt and NVRTC the binary links, the versions SGLang 0.5.23 loads: without them
+# the loader would take the host's CUDA toolkit, if it has one, at whatever version that is.
+
+[[artifact]]
+name = "cublas"
+kind = "runtime"
+version = "13.1.1.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cublas/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "37936a16db8fe4ac1f065c2139360608a543a09275cb1a1af612e08cfa065436"
+dest = "cublas"
+unpack = "wheel"
+# lib: cublas/nvidia/cu13/lib  (NVIDIA CUDA EULA: obtained from PyPI at build time, never redistributed)
+
+[[artifact]]
+name = "nvrtc"
+kind = "runtime"
+version = "13.0.88"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-nvrtc/nvidia_cuda_nvrtc-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "ad9b6d2ead2435f11cbb6868809d2adeeee302e9bb94bcf0539c7a40d80e8575"
+dest = "nvrtc"
+unpack = "wheel"
+# lib: nvrtc/nvidia/cu13/lib  (NVIDIA CUDA EULA: obtained from PyPI at build time, never redistributed)
+
+[[artifact]]
+name = "tvm-ffi"
+kind = "runtime"
+version = "0.1.11"
+url = "https://files.pythonhosted.org/packages/cp312/a/apache-tvm-ffi/apache_tvm_ffi-0.1.11-cp312-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "2843f084cdc94dedacd8b257a395a2b71b8a3dc7fc99711b148bf1d161983128"
+dest = "tvm-ffi"
+unpack = "wheel"
+env = "IG_MXH3_TVM_FFI_SITE"
+# lib: tvm-ffi/tvm_ffi/lib  (Apache-2.0)
+
+[[artifact]]
+name = "cutlass-dsl-cu13"
+kind = "runtime"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/cp312/n/nvidia-cutlass-dsl-libs-cu13/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "463cd7f0c452ffeeecb530a15aeb1b10cbbd2c8da6c5aa2fecf65f836258a732"
+dest = "cutlass-dsl"
+unpack = "wheel"
+env = "IG_MXH3_CUTE_DSL_SITE"
+# lib: cutlass-dsl/nvidia_cutlass_dsl/cu13/lib  (NVIDIA proprietary: obtained from PyPI at build time only, never redistributed)
+
+# --- headers: cudnn-frontend 1.33.0, the graph API SGLang's torch uses for cuDNN SDPA ----------
+
+[[artifact]]
+name = "cudnn-frontend"
+kind = "source"
+version = "1.33.0"
+url = "https://files.pythonhosted.org/packages/eb/95/83d9d393f2864c5b20221870e2c7fb505ad8766034dc281bc0b2f08b63e9/nvidia_cudnn_frontend-1.33.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "06bff4a67334cf2cc0d0528f2a847bf0bcd256b923c48bc7445afc962fecba32"
+dest = "mxh3/cudnn-frontend"
+unpack = "wheel"
+env = "IG_MXH3_CUDNN_FE_INCLUDE"
+env_subdir = "include"
+
+# --- media: the reference image decoders and the MP4 encoder SGLang 0.5.23 runs ---------------
+
+[[artifact]]
+# license: HPND (Pillow) AND IJG AND BSD-3-Clause (libjpeg-turbo, libwebp) and the other
+# libraries Pillow bundles; the service opens only libjpeg, libwebp, libwebpdemux and libsharpyuv
+name = "pillow"
+kind = "runtime"
+version = "11.3.0"
+url = "https://files.pythonhosted.org/packages/e4/c9/06dd4a38974e24f932ff5f98ea3c546ce3f8c995d3f0985f8e5ba48bba19/pillow-11.3.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "676b2815362456b5b3216b4fd5bd89d362100dc6f4945154ff172e206a22c024"
+dest = "pillow"
+unpack = "wheel"
+
+[[artifact]]
+# license: BSD-2-Clause (imageio-ffmpeg); the ffmpeg 4.2.2 binary inside is GPL-3.0 (it includes
+# libx264) and runs as a separate process
+name = "imageio-ffmpeg"
+kind = "runtime"
+version = "0.5.1"
+url = "https://files.pythonhosted.org/packages/fe/44/c9e18a73dfd939b5b0ec843870ac72f1f6c17e31a03149b687a85465bff7/imageio_ffmpeg-0.5.1-py3-none-manylinux2010_x86_64.whl"
+sha256 = "5289f75c7f755b499653f3209fea4efd1430cba0e39831c381aad2d458f7a316"
+dest = "imageio-ffmpeg"
+unpack = "wheel"
+

@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -392,15 +393,69 @@ extern "C" int32_t d41f_gemm_nt_bf16_dynamic_m(const d41f_tensor *a, const d41f_
     return gemm_nt_bf16_dims(a, b, d, stream, true);
 }
 
-extern "C" int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_t num_inputs,
-                                     d41f_tensor* const* outputs, int32_t num_outputs,
-                                     float hc_norm_eps, float rmsnorm_eps, int32_t block_m,
-                                     void* stream) {
+namespace {
+
+static_assert(static_cast<uint32_t>(D41F_MEGA_MHC_BLOCK_K) == deep_gemm::layout::mega_mhc::BLOCK_K,
+              "d41f_abi.h's mega mHC K block must match the vendored layout");
+static_assert(static_cast<uint32_t>(D41F_MEGA_MHC_MAX_SPLITS) == deep_gemm::layout::mega_mhc::kNumMaxSplits,
+              "d41f_abi.h's mega mHC split bound must match the vendored layout");
+
+// The host half of deep_gemm::mega_mhc::mega_mhc (apis/mega_mhc.hpp) with the caller's split count in place of
+// get_num_splits(). The bridge has already validated every shape, dtype, stride and overlap
+// (d41f_mega_ffn::validate), and this boundary always passes the shifted state and both normalized outputs, so the
+// vendored path would take the same branches: no BF16 scratch tail, and the routed SF as the primary SF when present.
+// Scratch is sized for the chosen count; the per-stream split barriers are the vendored ones.
+void mega_mhc_fixed_splits(const std::vector<torch::Tensor>& in, const std::vector<torch::Tensor>& out,
+                           float hc_norm_eps, float rmsnorm_eps,
+                           const std::optional<torch::Tensor>& gemm_sf,
+                           const std::optional<torch::Tensor>& routed_sf,
+                           const std::optional<torch::Tensor>& shared_sf,
+                           int32_t block_m, int32_t num_splits) {
+    namespace mhc_layout = deep_gemm::layout::mega_mhc;
+    const auto num_tokens = static_cast<int>(in[0].size(0));
+    const auto hidden = static_cast<int>(in[0].size(1));
+    // The vendored function's own preconditions on these values (its DG_HOST_ASSERTs).
+    const auto require = [](bool condition, const char* what) {
+        if (!condition) throw std::runtime_error(std::string("fixed splits: ") + what);
+    };
+    require(deep_gemm::jit->device.get_arch_major() == 10, "requires SM100");
+    require(num_tokens > 0 and num_tokens <= static_cast<int>(mhc_layout::kNumMaxTokens), "token count out of range");
+    require(hidden > 0 and hidden % static_cast<int>(mhc_layout::kDefaultNumSplits * mhc_layout::BLOCK_K) == 0,
+            "hidden is not a multiple of the default split width");
+    require(num_splits >= 1 and num_splits <= static_cast<int>(mhc_layout::kNumMaxSplits) and
+            num_splits <= hidden / static_cast<int>(mhc_layout::BLOCK_K), "split count out of range");
+    const auto num_sms = deep_gemm::runtime->get_num_sms();
+    const auto num_m_blocks = mhc_layout::Workspace<>::get_num_m_blocks(static_cast<uint32_t>(num_tokens));
+    const auto num_scratch_bytes = mhc_layout::Workspace<>::get_num_scratch_bytes(
+        num_m_blocks, static_cast<uint32_t>(num_splits));
+    const auto scratch = torch::empty({static_cast<int64_t>(num_scratch_bytes)}, in[0].options().dtype(torch::kByte));
+    const auto& split_barriers = deep_gemm::mega_mhc::get_split_barriers(in[0].options());
+    const auto& primary_sf = routed_sf.has_value() ? routed_sf : gemm_sf;
+    deep_gemm::sm100_mega_mhc(
+        in[0], in[1], in[3], in[4], std::optional<torch::Tensor>(in[2]),
+        in[5], in[6], in[7],
+        hc_norm_eps, 1e-6f, 2.0f, 1e-6f, 20,
+        in[8], rmsnorm_eps,
+        out[0], std::optional<torch::Tensor>(out[1]), out[2], out[3],
+        out[4], true, scratch, split_barriers,
+        std::optional<torch::Tensor>(out[5]), primary_sf, shared_sf,
+        block_m, 1.0f, num_tokens, hidden, num_splits, num_sms);
+}
+
+// num_splits 0: DeepGEMM's own per-call choice (deep_gemm::mega_mhc::mega_mhc, unchanged); otherwise that fixed count.
+int32_t mega_mhc_bridge(const d41f_tensor* const* inputs, int32_t num_inputs,
+                        d41f_tensor* const* outputs, int32_t num_outputs,
+                        float hc_norm_eps, float rmsnorm_eps, int32_t block_m,
+                        int32_t num_splits, void* stream) {
     const auto valid = d41f_mega_mhc_bridge_validate(inputs, num_inputs, outputs, num_outputs,
                                                 hc_norm_eps, rmsnorm_eps, block_m);
     if (valid != D41F_OK) {
         set_error("mega mhc bridge: invalid shape, dtype, stride, scalar or overlapping output");
         return valid;
+    }
+    if (num_splits != 0) {
+        const auto splits = d41f_mega_mhc_splits_validate(num_splits, static_cast<int32_t>(inputs[0]->shape[1]));
+        if (splits != D41F_OK) return splits;
     }
     if (!g_backend_ready.load(std::memory_order_acquire)) {
         set_error("mega mhc bridge: backend is not initialized");
@@ -435,11 +490,16 @@ extern "C" int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_
         } else {
             gemm_sf = out[6].narrow(0, 0, in[0].size(0));
         }
-        deep_gemm::mega_mhc::mega_mhc(
-            in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
-            4, hc_norm_eps, 1e-6f, 2.0f, 1e-6f, 20, in[8], rmsnorm_eps, 1.0f,
-            out[0], out[1], out[2], out[3], out[4], out[5], gemm_sf,
-            routed_sf, shared_sf, block_m);
+        if (num_splits == 0) {
+            deep_gemm::mega_mhc::mega_mhc(
+                in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7],
+                4, hc_norm_eps, 1e-6f, 2.0f, 1e-6f, 20, in[8], rmsnorm_eps, 1.0f,
+                out[0], out[1], out[2], out[3], out[4], out[5], gemm_sf,
+                routed_sf, shared_sf, block_m);
+        } else {
+            mega_mhc_fixed_splits(in, out, hc_norm_eps, rmsnorm_eps, gemm_sf, routed_sf, shared_sf,
+                                  block_m, num_splits);
+        }
     } catch (const std::exception& error) {
         d41f_graph_probe_after_mhc(false);
         set_error(std::string("mega mhc bridge: ") + error.what());
@@ -451,6 +511,27 @@ extern "C" int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_
     }
     d41f_graph_probe_after_mhc(true);
     return D41F_OK;
+}
+
+}  // namespace
+
+extern "C" int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_t num_inputs,
+                                     d41f_tensor* const* outputs, int32_t num_outputs,
+                                     float hc_norm_eps, float rmsnorm_eps, int32_t block_m,
+                                     void* stream) {
+    return mega_mhc_bridge(inputs, num_inputs, outputs, num_outputs, hc_norm_eps, rmsnorm_eps, block_m, 0, stream);
+}
+
+extern "C" int32_t d41f_mega_mhc_bridge_fixed_splits(const d41f_tensor* const* inputs, int32_t num_inputs,
+                                                  d41f_tensor* const* outputs, int32_t num_outputs,
+                                                  float hc_norm_eps, float rmsnorm_eps, int32_t block_m,
+                                                  int32_t num_splits, void* stream) {
+    if (num_splits == 0) {
+        set_error("mega mhc bridge: a fixed split count must be at least 1");
+        return D41F_ERR_INVALID;
+    }
+    return mega_mhc_bridge(inputs, num_inputs, outputs, num_outputs, hc_norm_eps, rmsnorm_eps, block_m,
+                           num_splits, stream);
 }
 
 extern "C" int32_t d41f_native_head_load(const void *cubin, int32_t exemplar_rows, void **owner) {

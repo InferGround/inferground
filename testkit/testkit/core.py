@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 PASS, FAIL, ERROR, SKIP, TEST_BOUND = "PASS", "FAIL", "ERROR", "SKIP", "TEST_BOUND"
 VERDICTS = (PASS, FAIL, ERROR, SKIP, TEST_BOUND)
-SUITES = ("smoke", "api", "correctness", "accuracy", "cache", "stability", "perf")
+SUITES = ("smoke", "api", "correctness", "accuracy", "cache", "stability", "perf", "robust")
 # --set keys that override a release promise the profile states. A run that uses one records it in
 # result.json (config.promise_overrides) and round-summary marks the round: such a run is not
 # release evidence for that promise.
@@ -51,7 +51,14 @@ GENERIC_GATES: dict[str, tuple[str, float]] = {
     "perf_regression_max": ("<=", 0.02),
     "mix_pvalue_min": (">=", 0.001),            # perf.mix vs the competitor, one-sided, Bonferroni
     "mix_kind_pvalue_min": (">=", 0.001),       # perf.mix TTFT / latency p90 per request kind vs the competitor's
+    "agent_pvalue_min": (">=", 0.001),          # perf.agent vs every competitor, one-sided, Bonferroni
     "shutdown_seconds_max": ("<=", 60.0),
+    # robust.soak (release robustness gates, 2026-12-10): failure share of the agent load's own requests (the
+    # injected ones excluded), the last hour's output rate over the first's, a gauge's hourly minimum above
+    # 1.05 x the first hour's + 2
+    "robust_fail_share_max": ("<=", 0.001),
+    "robust_tput_last_first_min": (">=", 0.95),
+    "robust_gauge_excess_max": ("<=", 0.0),
 }
 
 _OPS: dict[str, Callable[[Any, Any], bool]] = {

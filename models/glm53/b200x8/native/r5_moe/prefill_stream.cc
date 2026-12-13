@@ -55,6 +55,23 @@ extern "C" int r10_moe_prefill_quantized_async_on_stream(
     });
 }
 
+extern "C" int r10_moe_prefill_interleaved(
+    const r5_moe_prefill_ops *ops, r5_ep_session *session, int rank, void *stream,
+    uint64_t ticket, int64_t rows, void *source, const r5_ep_matrix *ids,
+    const r5_ep_matrix *weights, void *const bank[4], void *const scratch[15], r5_ep_matrix *out,
+    r5_moe_prefill_error *error, int combine_sms);
+
+extern "C" int r10_moe_prefill_interleaved_on_stream(
+    const r5_moe_prefill_ops *ops, r5_ep_session *session, int rank, cudaStream_t stream,
+    uint64_t ticket, int64_t rows, void *source, const r5_ep_matrix *ids,
+    const r5_ep_matrix *weights, void *const bank[4], void *const scratch[15], r5_ep_matrix *out,
+    r5_moe_prefill_error *error, int combine_sms) {
+    return r5_with_c10_stream(rank, stream, [&] {
+        return r10_moe_prefill_interleaved(ops, session, rank, stream, ticket, rows, source, ids,
+                                           weights, bank, scratch, out, error, combine_sms);
+    });
+}
+
 // One dense DeepGEMM FP8 projection (libdense's r5_deepgemm_dense, operands
 // {fp8, scales, weight, weight scales, output}) on `stream`, set as both the C10 and the TVM
 // stream as r5_deepgemm_quant_dense_on_stream does.

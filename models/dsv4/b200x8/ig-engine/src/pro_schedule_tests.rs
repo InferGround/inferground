@@ -256,6 +256,7 @@ fn abandoning_unlaunched_work_preserves_cursors_and_retires_cancellations() {
     let events = scheduler.abandon_prepared(plan.id).unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].request, b);
+    assert_eq!(events[0].slot, None, "no step of it ran: nothing to retire");
     let retry = scheduler.prepare_step().unwrap().unwrap();
     assert_ne!(retry.id, plan.id);
     assert_eq!(retry.ranks[7].sequences.len(), 1);
@@ -1665,6 +1666,58 @@ fn lookup_drafts_stop_at_the_output_limit() {
 }
 
 #[test]
+fn a_request_builds_its_lookup_index_at_its_first_committed_token() {
+    let mut scheduler = ProScheduler::new(
+        Config { slots_per_owner: 1, max_waiting_per_owner: 2, max_context: 64, prefill_tokens_per_owner: 32 },
+        9,
+    )
+    .unwrap();
+    scheduler.enable_mtp().unwrap();
+    scheduler.enable_lookup_drafts(4).unwrap();
+    let prompt = vec![1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4];
+    let a = scheduler.submit(0, prompt.clone(), 16).unwrap();
+    scheduler.submit(0, vec![5, 6, 7, 8], 16).unwrap();
+    // Waiting requests hold no index.
+    assert!(scheduler.ranks[0].waiting.iter().all(|req| req.lookup.is_none()));
+    let running = |scheduler: &ProScheduler| -> Option<crate::pro_lookup_draft::LookupHistory> {
+        scheduler.ranks[0].slots.iter().find_map(|slot| slot.request.as_ref().filter(|req| req.id == a))
+            .expect("a holds the slot").lookup.clone()
+    };
+    let step = |scheduler: &mut ProScheduler| {
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+        scheduler.mark_dispatched(plan.id).unwrap();
+        plan
+    };
+    let done = |plan: &RankLocalStepPlan, accepted: Vec<i32>, token, draft| -> [RankCompletion; DP_OWNERS] {
+        std::array::from_fn(|owner| RankCompletion {
+            step: plan.id,
+            owner,
+            sequences: plan.ranks[owner].sequences.iter().map(|span| SequenceCompletion { logprobs: Vec::new(),
+                request: span.request, slot: span.slot, positions: span.positions.clone(),
+                sampled_token: Some(token), accepted: accepted.clone(), draft,
+            }).collect(),
+        })
+    };
+    // Nor does a's prefill.
+    let prefill = step(&mut scheduler);
+    assert!(running(&scheduler).is_none());
+    scheduler.complete_step(prefill.id, &done(&prefill, vec![], 1, Some(2))).unwrap();
+    // Its first committed token builds it: the submitted prompt, then that token.
+    let built = running(&scheduler).expect("the first commit builds the index");
+    let mut eager = crate::pro_lookup_draft::LookupHistory::new(&prompt);
+    eager.push(1);
+    assert_eq!(built.len(), eager.len());
+    for extra in [vec![2], vec![4], vec![3, 4], vec![9]] {
+        assert_eq!(built.drafts(&extra, 3), eager.drafts(&extra, 3));
+    }
+    // The request behind it still waits without one.
+    assert!(scheduler.ranks[0].waiting.iter().all(|req| req.lookup.is_none()));
+    // The verify span is the one an index built on submission gives: [bonus 1, NextN draft 2, lookup 3, 4].
+    let verify = step(&mut scheduler);
+    assert_eq!(verify.ranks[0].tokens, [1, 2, 3, 4]);
+}
+
+#[test]
 fn sampled_requests_carry_their_sampling_and_verify_no_drafts() {
     let mut scheduler = ProScheduler::new(
         Config { slots_per_owner: 2, max_waiting_per_owner: 2, max_context: 64, prefill_tokens_per_owner: 8 },
@@ -2113,6 +2166,31 @@ fn no_mix_kinds(scheduler: &mut ProScheduler, steps: usize) -> Vec<Arc<RankLocal
         plans.push(plan);
     }
     plans
+}
+
+/// A request admitted at a decode pass (no span in it) and cancelled while that step runs
+/// leaves after the step without a slot to retire, as no worker ran it; one cancelled after its
+/// chunk ran retires its slot.
+#[test]
+fn a_cancellation_after_a_step_retires_only_a_slot_that_ran() {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(71, 4).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    scheduler.enable_no_mixed_steps().unwrap();
+    let decoding = scheduler.submit(0, vec![101; 8], 50).unwrap();
+    no_mix_kinds(&mut scheduler, 1);
+    let late = scheduler.submit(0, vec![102; 8], 50).unwrap();
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+    assert_eq!(plan.mode, RankLocalMode::Decode);
+    assert_eq!(scheduler.resident_counts()[0], 2, "admitted at the decode pass");
+    scheduler.mark_dispatched(plan.id).unwrap();
+    assert_eq!(scheduler.cancel(late), Ok(Cancellation::AfterStep));
+    assert_eq!(scheduler.cancel(decoding), Ok(Cancellation::AfterStep));
+    let events = scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    let cancelled: Vec<_> = events.iter().filter(|event| event.finish == Some(Finish::Cancelled))
+        .map(|event| (event.request, event.slot)).collect();
+    assert_eq!(cancelled, [(decoding, Some(plan.ranks[0].sequences[0].slot)), (late, None)]);
+    assert_eq!(scheduler.resident_counts()[0], 0);
+    assert_eq!(scheduler.unstarted_cancellations(), 1, "only the request that never ran");
 }
 
 #[test]
@@ -3628,6 +3706,78 @@ fn a_request_outgrowing_the_long_region_retracts_the_cheapest_which_resumes_afte
     assert_eq!(scheduler.long_used_pages(), [0; DP_OWNERS]);
 }
 
+/// The long prefix cache: a request the planner retracts for the long region, which waited for
+/// its prefix match on submit, waits for one again at its queue's front; the serving layer
+/// matches it when the pass that admits it comes (`pending_admissions`), and its new prefill
+/// starts at the hit (its owner's tree kept the long pages) although it has output: the rest of
+/// its prompt, then its committed output. Every token arrives once. Without the switch it is
+/// never matched again, a hit for it is refused, and it prefills from 0.
+#[test]
+fn a_retracted_request_is_matched_again_with_the_long_prefix_cache() {
+    for rematch in [false, true] {
+        let mut scheduler = long_planner(10);
+        if rematch {
+            scheduler.enable_rematch_after_retract();
+        }
+        let a = scheduler.submit(0, vec![5; 9000], 2000).unwrap();
+        let b = scheduler.submit(0, vec![6; 9000], 2000).unwrap();
+        for request in [a, b] {
+            scheduler.defer_to_match(0, request).unwrap();
+            assert_eq!(scheduler.set_cached_prefix(0, request, 0), Ok(false), "a miss on submit");
+        }
+        let (mut events, mut plans, mut matches, mut checked) = (Vec::new(), Vec::new(), 0, false);
+        for _ in 0..20_000 {
+            if scheduler.pending_admissions([true; DP_OWNERS]).contains(&(0, b)) {
+                assert!(rematch, "matched again only with the switch");
+                // The tree's hit: the 35 whole pages of its prompt.
+                assert_eq!(scheduler.set_cached_prefix(0, b, 8960), Ok(true));
+                matches += 1;
+            }
+            let Some(plan) = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap() else { break };
+            scheduler.mark_dispatched(plan.id).unwrap();
+            events.extend(scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 50)).unwrap());
+            plans.push(plan);
+            if scheduler.retractions() > 0 && !checked {
+                checked = true;
+                // Right after the retraction `b` waits at its queue's front.
+                if !rematch {
+                    assert_eq!(scheduler.set_cached_prefix(0, b, 8960), Err(ScheduleError::InvalidRequest), "it has output");
+                }
+            }
+        }
+        assert!(checked, "rematch {rematch}: a retraction");
+        assert_eq!(scheduler.waiting_counts(), [0; DP_OWNERS], "rematch {rematch}");
+        for request in [a, b] {
+            let tokens: Vec<_> = events.iter().filter(|event| event.request == request && event.token.is_some()).collect();
+            assert_eq!(tokens.len(), 2000, "rematch {rematch}: every output token once");
+            assert_eq!(tokens.last().unwrap().finish, Some(Finish::Length));
+            assert!(tokens[..1999].iter().all(|event| event.finish.is_none()));
+        }
+        let retracted_at = events.iter().position(|event| event.release).unwrap();
+        let before = events[..retracted_at].iter().filter(|event| event.request == b && event.token.is_some()).count();
+        let spans: Vec<(&SequenceSpan, &[i32])> = plans.iter()
+            .flat_map(|plan| plan.ranks[0].sequences.iter().map(move |span| (span, &plan.ranks[0].tokens[span.tokens.clone()])))
+            .filter(|(span, _)| span.request == b)
+            .collect();
+        let from_zero = spans.iter().filter(|(span, _)| span.positions.start == 0).count();
+        let from_hit: Vec<usize> = (0..spans.len()).filter(|&i| spans[i].0.positions.start == 8960).collect();
+        let mut expected = vec![6; 9000];
+        expected.extend(std::iter::repeat_n(50 + spans[0].0.slot.index as i32, before));
+        if rematch {
+            assert!(matches >= 1);
+            assert_eq!((from_zero, from_hit.len()), (1, matches), "prefilled from 0 once, then from the hit");
+            let resumed: Vec<i32> = spans[from_hit[0]..].iter()
+                .take_while(|(span, _)| span.positions.end <= 9000 + before)
+                .flat_map(|(_, tokens)| tokens.iter().copied())
+                .collect();
+            assert!(resumed == expected[8960..], "the rest of its prompt and its committed output, once each");
+        } else {
+            assert_eq!((from_zero, from_hit.len(), matches), (2, 0, 0), "prefilled from 0 twice");
+        }
+        assert_eq!(scheduler.long_used_pages(), [0; DP_OWNERS]);
+    }
+}
+
 /// A request runs alone in the region whatever its length: the last long-page holder of an owner
 /// is never retracted, and a request that could not finish alone is refused at submit.
 #[test]
@@ -3692,4 +3842,335 @@ fn a_mixed_stream_on_a_small_region_finishes_every_request_inside_the_page_books
         eprintln!("mtp {mtp}: {} retractions", scheduler.retractions());
         assert!(scheduler.retractions() >= 8, "the region was contended");
     }
+}
+
+/// Long geometry under the release planner's shape (no mixed steps, MTP, verify continuations):
+/// every slot retirement the planner emits (a finish, a cancellation, a retraction) names a slot
+/// generation at which a span of that request ran, as the owner workers check against their slot
+/// cursors; a request admitted to a slot whose first prefill chunk has not run leaves it naming
+/// none. A mixed stream on every owner contends for a 12-page region, so requests are retracted,
+/// some of them admitted and not started yet.
+#[test]
+fn every_slot_retirement_names_a_generation_a_span_of_it_ran_at() {
+    let region = 12;
+    for mtp in [false, true] {
+        let mut scheduler = if mtp { long_interval_scheduler(region, 0) } else { long_planner(region) };
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % bound as u64) as usize
+        };
+        let mut expected = Vec::new();
+        for owner in 0..DP_OWNERS {
+            while expected.iter().filter(|(o, _, _)| *o == owner).count() < 8 {
+                let (prompt, output) = (7000 + next(4500), 500 + next(2500));
+                if let Ok(request) = scheduler.submit(owner, vec![(owner + 1) as i32; prompt], output) {
+                    expected.push((owner, request, output));
+                }
+            }
+        }
+        let (events, plans) = run_with_page_books_as(&mut scheduler, region, 400_000, mtp);
+        let key = |request: RequestId, slot: SlotId| (request.ordinal, slot.owner, slot.index, slot.generation);
+        let ran: std::collections::HashSet<_> = plans.iter()
+            .flat_map(|plan| plan.ranks.iter().flat_map(|rank| rank.sequences.iter().map(|span| key(span.request, span.slot))))
+            .collect();
+        let mut retracted_unstarted = 0;
+        for event in &events {
+            if let (Some(slot), Some(_)) = (event.slot, event.finish) {
+                if !ran.contains(&key(event.request, slot)) {
+                    retracted_unstarted += 1;
+                    eprintln!("mtp {mtp}: {:?} retires {slot:?} (release {}) where no span of it ran", event.request, event.release);
+                }
+            }
+        }
+        for (owner, request, output) in expected {
+            let tokens = events.iter().filter(|event| event.request == request && event.token.is_some()).count();
+            assert_eq!(tokens, output, "mtp {mtp} owner {owner} {request:?}");
+        }
+        eprintln!("mtp {mtp}: {} retractions", scheduler.retractions());
+        assert_eq!(retracted_unstarted, 0, "mtp {mtp}");
+    }
+}
+
+/// Long geometry under the release planner's shape: an owner's long region runs short while a
+/// long prompt it admitted at a decode pass has not had its first prefill chunk yet, and that
+/// request is the cheapest victim. Its workers never ran a step of it at that slot generation
+/// (a retirement naming it would fail their identity check), so it leaves its slot with an event
+/// that names no slot (it releases the request's prefix match) and waits at its queue's front;
+/// the decoding request goes on, and the
+/// requeued one is admitted again later at a higher generation and gets its whole output. Every
+/// slot retirement names a generation a span of its request ran at.
+#[test]
+fn an_unstarted_resident_is_requeued_not_retired_when_the_long_region_runs_short() {
+    let (mut requeued, mut retracted) = (0, 0);
+    // Passes at which the two long prompts arrive while the first request decodes past the short
+    // context; at some of them the region runs short before their first chunk runs.
+    for arrival in 1040..1080 {
+        let mut scheduler = long_interval_scheduler(5, 16);
+        let first = scheduler.submit(0, vec![5; 9000], 1500).unwrap();
+        let mut late = Vec::new();
+        let (mut events, mut ran, mut granted) = (Vec::new(), std::collections::HashSet::new(), false);
+        for pass in 0..8000 {
+            if pass == arrival {
+                late.push(scheduler.submit(0, vec![6; 9700], 16).unwrap());
+                late.push(scheduler.submit(0, vec![7; 9600], 16).unwrap());
+            }
+            let Some(plan) = scheduler.prepare_rank_local_step([!granted; DP_OWNERS]).unwrap() else { break };
+            for span in plan.ranks.iter().flat_map(|rank| &rank.sequences) {
+                ran.insert((span.request.ordinal, span.slot.owner, span.slot.index, span.slot.generation));
+            }
+            scheduler.mark_dispatched(plan.id).unwrap();
+            granted = scheduler.verify_continuation(plan.id).unwrap();
+            events.extend(scheduler.complete_step(plan.id, &mtp_completions(&plan)).unwrap());
+        }
+        for event in &events {
+            if let (Some(slot), Some(_)) = (event.slot, event.finish) {
+                assert!(ran.contains(&(event.request.ordinal, slot.owner, slot.index, slot.generation)),
+                        "arrival {arrival}: {:?} retires {slot:?} where no span of it ran", event.request);
+            }
+        }
+        for (request, output) in [(first, 1500), (late[0], 16), (late[1], 16)] {
+            let tokens: Vec<_> = events.iter().filter(|event| event.request == request && event.token.is_some()).collect();
+            assert_eq!(tokens.len(), output, "arrival {arrival}: {request:?} every output token once");
+            assert_eq!(tokens.last().unwrap().finish, Some(Finish::Length));
+        }
+        assert_eq!(scheduler.long_used_pages(), [0; DP_OWNERS]);
+        assert_eq!(scheduler.waiting_counts(), [0; DP_OWNERS]);
+        // Each requeue released its request's match: an event naming no slot.
+        let releases = events.iter()
+            .filter(|event| event.slot.is_none() && event.release && event.finish == Some(Finish::Cancelled)).count();
+        assert_eq!(releases as u64, scheduler.requeued_unstarted(), "arrival {arrival}");
+        requeued += scheduler.requeued_unstarted();
+        retracted += scheduler.retractions();
+    }
+    assert!(requeued > 0, "some arrival is caught before its first chunk ({retracted} retractions)");
+}
+
+/// `retirements_outside_step` reads the wire forms the batcher holds: a retirement counts when no
+/// span of the committed plan on the slot's owner names the same request at the same slot and
+/// generation; tokens without a finish and finishes without a slot retire nothing.
+#[test]
+fn retirements_outside_step_counts_slots_no_span_of_the_step_names() {
+    use serde_json::json;
+    let request = |ordinal: u64| json!({"epoch": 1, "ordinal": ordinal});
+    let slot = |owner: usize, index: usize, generation: u64| json!({"owner": owner, "index": index, "generation": generation});
+    let mut ranks = vec![json!({"tokens": [], "sequences": []}); DP_OWNERS];
+    ranks[2] = json!({"tokens": [1, 2], "sequences": [{"request": request(7), "slot": slot(2, 3, 4), "tokens": {"start": 0, "end": 2},
+                      "positions": {"start": 10, "end": 12}, "sample": true}]});
+    let plan = json!({"ranks": ranks});
+    let row = |ordinal: u64, slot: serde_json::Value, finish: Option<&str>| json!({"request": request(ordinal), "slot": slot, "finish": finish});
+    assert_eq!(retirements_outside_step(&plan, &[row(7, slot(2, 3, 4), Some("length"))]), 0);
+    assert_eq!(retirements_outside_step(&plan, &[row(7, slot(2, 3, 4), None), row(8, json!(null), Some("cancelled"))]), 0);
+    // Another generation of the slot, another slot, another owner, another request.
+    for outside in [row(7, slot(2, 3, 5), Some("cancelled")), row(7, slot(2, 1, 4), Some("stop")),
+                    row(7, slot(3, 3, 4), Some("length")), row(9, slot(2, 3, 4), Some("cancelled"))] {
+        assert_eq!(retirements_outside_step(&plan, &[row(7, slot(2, 3, 4), Some("length")), outside]), 1);
+    }
+}
+
+/// The release planner's shape (MTP, no mixed steps, verify continuations, a long prefill
+/// interval) on a 5-page region: while a request decodes past the short context, two long prompts
+/// arrive and prefill a chunk at a time, decode passes in between. A long-region retraction at
+/// the completion of a decode step can take one of them between its prefill chunks: it holds a
+/// slot and pages on its owner and ran prefill spans at that slot generation (so its retirement
+/// passes the workers' slot check outside an episode), but it ran no span of the decode step just
+/// committed, so a live verify episode's workers do not hold it in their cohort. The batcher ends
+/// the episode before such a retirement: `retirements_outside_step`, on the wire forms of the plan
+/// and events the batcher reads, counts exactly the retirements of residents that ran no span of
+/// the step. No retirement names a generation no span of its request ran at, and every request
+/// gets its whole output.
+#[test]
+fn a_retraction_at_a_decode_step_can_take_a_resident_between_its_prefill_chunks() {
+    use serde_json::json;
+    use std::collections::{HashMap, HashSet};
+    let (mut between_chunks, mut decoding_elsewhere, mut in_step, mut at_prefill_steps) = (0, 0, 0, 0);
+    let key = |request: RequestId, slot: SlotId| (request.ordinal, slot.owner, slot.index, slot.generation);
+    for arrival in 1000..1160 {
+        let mut scheduler = long_interval_scheduler(5, 16);
+        let first = scheduler.submit(0, vec![5; 9000], 1500).unwrap();
+        let mut late = Vec::new();
+        let mut events = Vec::new();
+        // Every (request, slot) a span ran at, and the phase of each request's last span.
+        let (mut ran, mut last) = (HashSet::new(), HashMap::new());
+        let mut granted = false;
+        for pass in 0..8000 {
+            if pass == arrival {
+                late.push(scheduler.submit(0, vec![6; 9700], 16).unwrap());
+                late.push(scheduler.submit(0, vec![7; 9600], 16).unwrap());
+            }
+            let Some(plan) = scheduler.prepare_rank_local_step([!granted; DP_OWNERS]).unwrap() else { break };
+            for (owner, rank) in plan.ranks.iter().enumerate() {
+                for span in &rank.sequences {
+                    ran.insert(key(span.request, span.slot));
+                    last.insert(span.request.ordinal, plan.rank_modes[owner]);
+                }
+            }
+            scheduler.mark_dispatched(plan.id).unwrap();
+            granted = scheduler.verify_continuation(plan.id).unwrap();
+            let step_events = scheduler.complete_step(plan.id, &mtp_completions(&plan)).unwrap();
+            let mut outside = 0;
+            for event in &step_events {
+                let (Some(slot), Some(_)) = (event.slot, event.finish) else { continue };
+                assert!(ran.contains(&key(event.request, slot)), "arrival {arrival}: {:?} retires {slot:?} where no span of it ran",
+                        event.request);
+                if plan.ranks[slot.owner].sequences.iter().any(|span| span.request == event.request && span.slot == slot) {
+                    in_step += 1;
+                    continue;
+                }
+                outside += 1;
+                if plan.mode != RankLocalMode::Decode {
+                    at_prefill_steps += 1;
+                } else if last[&event.request.ordinal] == Some(Phase::Prefill) {
+                    between_chunks += 1;
+                } else {
+                    decoding_elsewhere += 1;
+                }
+            }
+            let rows: Vec<serde_json::Value> = step_events.iter()
+                .map(|event| json!({"request": event.request, "slot": event.slot, "finish": event.finish.map(|_| "finished")}))
+                .collect();
+            assert_eq!(retirements_outside_step(&serde_json::to_value(&*plan).unwrap(), &rows), outside, "arrival {arrival}");
+            events.extend(step_events);
+        }
+        for (request, output) in [(first, 1500), (late[0], 16), (late[1], 16)] {
+            let tokens: Vec<_> = events.iter().filter(|event| event.request == request && event.token.is_some()).collect();
+            assert_eq!(tokens.len(), output, "arrival {arrival}: {request:?} every output token once");
+            assert_eq!(tokens.last().unwrap().finish, Some(Finish::Length));
+        }
+        assert_eq!(scheduler.long_used_pages(), [0; DP_OWNERS]);
+        assert_eq!(scheduler.waiting_counts(), [0; DP_OWNERS]);
+    }
+    eprintln!("retirements in the step {in_step}; outside it: between prefill chunks {between_chunks}, \
+               decoding elsewhere {decoding_elsewhere}, at prefill steps {at_prefill_steps}");
+    assert!(between_chunks > 0, "a decode step's retraction takes a resident between its prefill chunks");
+}
+
+/// Two long prompts on owner 0 (the newer matched, from a cached prefix) and a region the
+/// planner counts both in.
+fn long_room_pair() -> (ProScheduler, RequestId, RequestId) {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(71, 8).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    scheduler.enable_long_requests(100).unwrap();
+    scheduler.enable_rematch_after_retract();
+    let a = scheduler.submit(0, vec![1; 20_000], 2000).unwrap();
+    let b = scheduler.submit(0, vec![2; 20_000], 2000).unwrap();
+    scheduler.defer_to_match(0, b).unwrap();
+    assert!(scheduler.set_cached_prefix(0, b, 4096).unwrap());
+    (scheduler, a, b)
+}
+
+/// The long prefix cache's last line of defence (SGLang's `retract_decode`): an owner refused
+/// the dispatched step that admitted the newer prompt and planned its first chunk. The step is
+/// dropped as if never planned; the newer prompt, the cheapest to prefill again, is the victim,
+/// and as its first chunk never ran it holds no slot on the workers, only its match: its event
+/// names no slot and releases the match, and it waits at its queue's front to be matched again
+/// from 0. Then the owner runs short with one long-page holder left: that one is named to end.
+#[test]
+fn the_long_room_drops_a_refused_step_and_retracts_or_ends_a_long_holder() {
+    let (mut scheduler, a, b) = long_room_pair();
+    let refused = loop {
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().expect("a pass");
+        scheduler.mark_dispatched(plan.id).unwrap();
+        if plan.ranks[0].sequences.iter().any(|span| span.request == b) {
+            break plan;
+        }
+        scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    };
+    let wrong = StepId { ordinal: refused.id.ordinal + 1, ..refused.id };
+    assert_eq!(scheduler.retract_for_long_room(Some(wrong), &[0]), Err(ScheduleError::WrongStep));
+    let outcome = scheduler.retract_for_long_room(Some(refused.id), &[0, 0, 3]).unwrap();
+    assert_eq!(outcome, LongRoomRetraction { retracted: vec![b], aborts: Vec::new() });
+    assert_eq!(scheduler.take_long_room_events(), vec![RequestEvent {
+        request: b, slot: None, token: None, finish: Some(Finish::Cancelled), release: true,
+    }]);
+    assert!(scheduler.take_long_room_events().is_empty(), "reported once");
+    assert_eq!((scheduler.retractions(), scheduler.requeued_unstarted()), (0, 1));
+    let waiting = &scheduler.ranks[0].waiting;
+    let requeued = waiting.front().expect("at the queue's front");
+    assert_eq!((requeued.id, requeued.position, requeued.prefill_start, requeued.match_pending), (b, 0, 0, true));
+    assert_eq!(scheduler.pending_admissions([true; DP_OWNERS]), vec![(0, b)], "matched again first");
+    // The step is gone: the next pass plans afresh.
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().expect("a pass");
+    assert!(plan.id.ordinal > refused.id.ordinal);
+    assert!(plan.ranks[0].sequences.iter().all(|span| span.request == a));
+    scheduler.mark_dispatched(plan.id).unwrap();
+    assert_eq!(scheduler.retract_for_long_room(None, &[0]).unwrap(), LongRoomRetraction::default(), "a step in flight");
+    scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    let outcome = scheduler.retract_for_long_room(None, &[0]).unwrap();
+    assert_eq!(outcome, LongRoomRetraction { retracted: Vec::new(), aborts: vec![a] }, "the last holder ends");
+    assert!(scheduler.take_long_room_events().is_empty());
+    assert_eq!(scheduler.resident_counts()[0], 1, "until its cancellation");
+}
+
+/// A long holder that ran a step retires its slot when the long room retracts it, and comes
+/// back from 0 with its output so far in its prompt.
+#[test]
+fn the_long_room_retracts_a_started_holder_with_its_slot() {
+    let (mut scheduler, a, b) = long_room_pair();
+    run_until(&mut scheduler, 400, |scheduler| {
+        scheduler.ranks[0].slots.iter().filter_map(|slot| slot.request.as_ref())
+            .any(|request| request.id == b && request.generated > 0)
+    });
+    let outcome = scheduler.retract_for_long_room(None, &[0]).unwrap();
+    let victim = outcome.retracted[0];
+    assert_eq!((outcome.retracted.len(), outcome.aborts.len()), (1, 0));
+    assert!(victim == a || victim == b);
+    let events = scheduler.take_long_room_events();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].slot.is_some_and(|slot| slot.owner == 0) && events[0].release, "{events:?}");
+    assert_eq!((scheduler.retractions(), scheduler.requeued_unstarted()), (1, 0));
+    let requeued = scheduler.ranks[0].waiting.front().unwrap();
+    assert_eq!((requeued.id, requeued.position), (victim, 0));
+    assert!(requeued.prompt.len() > 20_000, "its output so far appended");
+}
+
+/// The prefix cache's last line of defence for the short region (no long region): an owner
+/// refused the dispatched step, its free lists short of the step's pages while host
+/// write-throughs kept tree pages locked. The step is dropped; one resident, the cheapest to
+/// prefill again, is retracted and waits at its queue's front. A lone resident is retracted
+/// too, never ended: once the tree gives its pages back a request alone always fits.
+#[test]
+fn the_short_room_drops_a_refused_step_and_retracts_without_ending_a_request() {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(71, 8).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    let a = scheduler.submit(0, vec![1; 3000], 200).unwrap();
+    let b = scheduler.submit(0, vec![2; 1000], 200).unwrap();
+    let refused = loop {
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().expect("a pass");
+        scheduler.mark_dispatched(plan.id).unwrap();
+        if plan.ranks[0].sequences.iter().any(|span| span.request == b) {
+            break plan;
+        }
+        scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    };
+    assert_eq!(scheduler.retract_for_room(Some(refused.id), &[0], &[]).unwrap(), LongRoomRetraction::default(),
+               "no long region: a long refusal does nothing");
+    let wrong = StepId { ordinal: refused.id.ordinal + 1, ..refused.id };
+    assert_eq!(scheduler.retract_for_room(Some(wrong), &[], &[0]), Err(ScheduleError::WrongStep));
+    let outcome = scheduler.retract_for_room(Some(refused.id), &[], &[0, 0, 3]).unwrap();
+    assert_eq!(outcome.aborts, Vec::new());
+    assert_eq!(outcome.retracted.len(), 1);
+    let victim = outcome.retracted[0];
+    assert!(victim == a || victim == b);
+    let events = scheduler.take_long_room_events();
+    assert!(events.len() == 1 && events[0].request == victim && events[0].release
+            && events[0].finish == Some(Finish::Cancelled), "{events:?}");
+    assert_eq!(scheduler.ranks[0].waiting.front().map(|request| request.id), Some(victim), "at the queue's front");
+    // The step is gone: the next pass plans afresh, and a lone resident is retracted too.
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().expect("a pass");
+    assert!(plan.id.ordinal > refused.id.ordinal);
+    scheduler.mark_dispatched(plan.id).unwrap();
+    assert_eq!(scheduler.retract_for_room(None, &[], &[0]).unwrap(), LongRoomRetraction::default(), "a step in flight");
+    scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    while scheduler.resident_counts()[0] > 1 {
+        let outcome = scheduler.retract_for_room(None, &[], &[0]).unwrap();
+        assert_eq!((outcome.retracted.len(), outcome.aborts.len()), (1, 0));
+        scheduler.take_long_room_events();
+    }
+    assert_eq!(scheduler.resident_counts()[0], 1);
+    let outcome = scheduler.retract_for_room(None, &[], &[0]).unwrap();
+    assert_eq!((outcome.retracted.len(), outcome.aborts.len()), (1, 0), "the lone resident is retracted, not ended");
+    assert_eq!(scheduler.resident_counts()[0], 0);
 }

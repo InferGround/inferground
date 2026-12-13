@@ -1,0 +1,361 @@
+{
+ "repo": "pytorch/pytorch",
+ "commit": "5c4886908584029761b579af026dcfb627c84070",
+ "torch": "2.14.1+cu130 (torch.version.git_version of the SGLang 0.5.23 venv)",
+ "license": "BSD-3-Clause (LICENSE, NOTICE at the same commit)",
+ "fetched": "2026-12-05 raw.githubusercontent.com; every file checked against the commit's git tree blob sha1",
+ "files": {
+  "LICENSE": {
+   "sha256": "bd018feef8825e88181c84eb7e3aa4eafb8f08a20d9fd6ef948569610c4a3e43",
+   "git_blob": "c23172f7aff0254e4f0f163fb2e6e355cbaec5f4"
+  },
+  "NOTICE": {
+   "sha256": "c2cc7bf0caec7652c2b460a8a470bea1677f241e4ab8e431df34cf17f5a9fec0",
+   "git_blob": "6effb8b5d70709f90835f2f5d646352fd77b6943"
+  },
+  "aten/src/ATen/OpMathType.h": {
+   "sha256": "068e92690194247cded582c6160a9f55b081d08b666ab1e7985dfabe60b8ecfa",
+   "git_blob": "aeae353e7f183d2f548f64da8d7d7c8718db7c3f"
+  },
+  "aten/src/ATen/native/Convolution.cpp": {
+   "sha256": "3a36b958fd9306e3d4427ed7ce514a3a7f61d6857df8474a5b01b10df8c7290d",
+   "git_blob": "64a82deabbb7df87cb536eba4233beeb915e5695"
+  },
+  "aten/src/ATen/native/ReplicationPadding.cpp": {
+   "sha256": "82b565000fb3484f6f627585718fc37fcd55fb2150a4b8a91c3f2bb50c12810e",
+   "git_blob": "4ff206eccee7da933e4d838dff15bfd819cdbab2"
+  },
+  "aten/src/ATen/native/WeightNorm.cpp": {
+   "sha256": "cf7e50ea1624f54005b96d8bbdb2a09e0a5a9fff5c18d46fdaa17c74bee4957e",
+   "git_blob": "e893b06658649d575085d107a4967615ce427a1c"
+  },
+  "aten/src/ATen/native/cuda/ActivationSiluKernel.cu": {
+   "sha256": "c34b18c7a72368a157eb6fddda2ca631cb57af10ca231a5da03bf47df194d8bc",
+   "git_blob": "f7ddfd8502a186de67412aec9882b2926b94ae35"
+  },
+  "aten/src/ATen/native/cuda/BinaryDivTrueKernel.cu": {
+   "sha256": "db07343723996d6b4d9931b19a93db9e5bdeacb96fca81538a496c5bf05b7bec",
+   "git_blob": "c7345633edd15ba66d59a84d9991fb77bf7c7944"
+  },
+  "aten/src/ATen/native/cuda/BinaryMiscOpsKernels.cu": {
+   "sha256": "a8b8ecfffcd4ac3d27d7d18983d6b5659aa55e492efe99aaf506082a8b0a3fd0",
+   "git_blob": "18556218b4b0efa696b85c9a483a1bbb9c62b96a"
+  },
+  "aten/src/ATen/native/cuda/BinaryMulKernel.cu": {
+   "sha256": "2a6325d254dc598ca00c1d359fbb01352b44afd2f803fb2cb761fdfeada8f1e0",
+   "git_blob": "26c4b15a7c6f73136e47ee8a1c921eca9f35a317"
+  },
+  "aten/src/ATen/native/cuda/CUDALoops.cuh": {
+   "sha256": "52bbc1f26fb70d4ff158703aef13e70a2a2d6cd11f69ddf968b8057cd3d03c6b",
+   "git_blob": "acb13ff49add0c3f089e81a3537759d0cba6416a"
+  },
+  "aten/src/ATen/native/cuda/Copy.cu": {
+   "sha256": "f8f153caa9de761cf40f5eb079ae61ef4b902f9b5436f8b13250ca3233065fd7",
+   "git_blob": "96f0e5ed71713942d139a62137ce79debe3d5753"
+  },
+  "aten/src/ATen/native/cuda/DepthwiseConv2d.cu": {
+   "sha256": "67f6692da405e0bc829b91c71d71b3638076dfb066cedd5b71068304cd42552f",
+   "git_blob": "92c0d170b03602ec8b3e44bcc8af1e448c457f74"
+  },
+  "aten/src/ATen/native/cuda/FillKernel.cu": {
+   "sha256": "629d5a87c62dd75595deae779e0fdab2d142d41ea6eb7591171daac5b7101b5a",
+   "git_blob": "1772892ac7c7b9faeb3f1c1e08589c8ea0a5d0f3"
+  },
+  "aten/src/ATen/native/cuda/IndexKernel.cu": {
+   "sha256": "c18cf041953dcb3035f6999293986bc9b85ebd5a02676cd31449fd3efddf683f",
+   "git_blob": "3a331825cfcfa3c880cb3764adaa009004151462"
+  },
+  "aten/src/ATen/native/cuda/IndexKernelUtils.cu": {
+   "sha256": "4c44748f0bbb4bab6445f19a9d84879662dd6720a72cf697f3bc7e67d1335f5e",
+   "git_blob": "6e1c562175ffa1e15ff7a9d5ddba48463c805d16"
+  },
+  "aten/src/ATen/native/cuda/IndexKernelUtils.h": {
+   "sha256": "5f9898840544872aeba424ae553b8346d5d3e6466b733ef503312571be21eef7",
+   "git_blob": "872921588df26cb5402270a9d8df01a23bc3980f"
+  },
+  "aten/src/ATen/native/cuda/Indexing.cu": {
+   "sha256": "a6e4dc4bb563e95e374376f5c3171459e0b50b6f6bbee271d0a0b77f9478b32e",
+   "git_blob": "0981615d19149628d093b52c576a7cc93c45cbe0"
+  },
+  "aten/src/ATen/native/cuda/KernelUtils.cuh": {
+   "sha256": "84e66bc1e78911450052351a8aff64f0b824ef652d9e45736b3a93244aa52eaf",
+   "git_blob": "0c145011ad7f945fa6984bd9c68fe05ba829866f"
+  },
+  "aten/src/ATen/native/cuda/Loops.cuh": {
+   "sha256": "322d9633e2cedaaf7f23aadfebbcf6cbff748bc936e435cf3eb13df650f7bf1b",
+   "git_blob": "063db29d382795208f718fb21cf12ecfd2db6593"
+  },
+  "aten/src/ATen/native/cuda/MemoryAccess.cuh": {
+   "sha256": "fdbfea15173bde5aa1289497a3ff4744ab64b1f6b807364964c9057370c16d45",
+   "git_blob": "66f871626e739041f894bed050a9304de896bf56"
+  },
+  "aten/src/ATen/native/cuda/ReplicationPadding.cu": {
+   "sha256": "93bd2a45794284d118901d33e83e32a59146af080d3dc75d5f535c8758abe317",
+   "git_blob": "33cfa39e81926133abce70eed62f22b80fa4c2ce"
+  },
+  "aten/src/ATen/native/cuda/Shape.cu": {
+   "sha256": "0b77347216fcec50c973fc281e970e99ea3c9a43b74b601eb4868bbeff02e34c",
+   "git_blob": "39211a4dfe779f4f7d64b81d721aeed67f367502"
+  },
+  "aten/src/ATen/native/cuda/TensorCompare.cu": {
+   "sha256": "219334407b796e2d8b7f4847e3bd11134c006b787d08af1aba8bab3d91be9847",
+   "git_blob": "c28b7c82d0646aa789853fdb2629bffe60528131"
+  },
+  "aten/src/ATen/native/cuda/UnaryGeometricCosKernel.cu": {
+   "sha256": "bfa6f966c733c88d1f13d70386cd25f7750dc8de071916abb5736ef64d78d233",
+   "git_blob": "5df095aae91df2e4113634b972ad1c62dbbdb4c4"
+  },
+  "aten/src/ATen/native/cuda/UnaryGeometricSinKernel.cu": {
+   "sha256": "6576b53f6a46ebdf90cce2165cb1b3422c6dd8f06c7811a1e9b5266e4d43a10d",
+   "git_blob": "351c5a714aa3ae8431a3f5b4e8b45c45c68338fb"
+  },
+  "aten/src/ATen/native/cuda/UnaryOpsKernel.cu": {
+   "sha256": "ae9e870121de229ffb5cac1cfccab0bde4184d1c6da91dcd2c10de3ddaa9a4e5",
+   "git_blob": "6a0e21dc93fe526c5a6e302fa240f610a2967250"
+  },
+  "aten/src/ATen/native/cuda/WeightNorm.cu": {
+   "sha256": "da9f1ea9dce8aa68b33e9a2ad8932c2092f0f6d8e3a0e93e9a21c0e33f6ea6d7",
+   "git_blob": "7ac9f8ffa7ebea1e473d74df84e5d30c0a1b0b71"
+  },
+  "aten/src/ATen/native/cuda/block_reduce.cuh": {
+   "sha256": "31ce6e510f68f23de06647114cf4eb4face8812778866b4d23e471b138c07bae",
+   "git_blob": "019e4613bd014e1750b0891ab86fca65503e32af"
+  },
+  "aten/src/ATen/native/cuda/layer_norm_kernel.cu": {
+   "sha256": "aca7054f068c01c4e7a3ba598764747e8cbdce2d06f4b6206b3b67eb3562eae4",
+   "git_blob": "c972db2feae3f4a0cc98392c4b919431a3a8a610"
+  },
+  "aten/src/ATen/native/cuda/thread_constants.h": {
+   "sha256": "cf53b44ad55ef33337d809ed67103d425790a7fe024a669543c8d8f35eb9982a",
+   "git_blob": "bcc797a26e1ce53032922d5654a4b771209ceca7"
+  },
+  "aten/src/ATen/native/cudnn/ConvShared.cpp": {
+   "sha256": "12b4a1c7ab7c510da8f23e48b477b81ee9984b0834d89788d1f591b12401637c",
+   "git_blob": "75ab1c9385d54f54fb76eb93ecaa0f1122d70e78"
+  },
+  "aten/src/ATen/native/cudnn/ConvShared.h": {
+   "sha256": "779101a5ccc62e7fca3fc16853650a7cfb102e6c1f40cd3031f6a68eb40660f9",
+   "git_blob": "ae68bfc7d20d6c0602a180217978f72f9e19eed9"
+  },
+  "aten/src/ATen/native/cudnn/Conv_v8.cpp": {
+   "sha256": "ec8213dda6218ec95244e0b4313d9af216851d5379d7ee1490b4b7b694abc4e8",
+   "git_blob": "08a10ad33b19c4ffa376b3a66f13b2193027d477"
+  },
+  "aten/src/ATen/native/layer_norm.cpp": {
+   "sha256": "30658907d8863565c331de5e58f26c023d898d502f8a2ed119763684112f0c90",
+   "git_blob": "a898050c91baf3bf19bf2d5bf34db56711984c3d"
+  },
+  "aten/src/ATen/native/ufunc/add.h": {
+   "sha256": "a277e74e7e35497127da9e24ae91b2be38e01e3d6f0e8c8b1834c10d72870f4c",
+   "git_blob": "cd8c33bd40c992480f5a62794e7f6af71d435bb2"
+  },
+  "c10/cuda/CUDAMathCompat.h": {
+   "sha256": "cd73fc8e5760c1798fdc8ee19e9e65ac41191986bbb6ba12ef872b130ba7d2df",
+   "git_blob": "58fcebf616f82162bf99877c33a68394c939f776"
+  },
+  "c10/util/BFloat16-inl.h": {
+   "sha256": "9550345b6b81b0d68d91ec9aa28225edece81d1a5843cc500366407cc9d9bdcd",
+   "git_blob": "6d3510cd5be83614320044338c10ab470eae13d4"
+  },
+  "c10/util/BFloat16.h": {
+   "sha256": "9550345b6b81b0d68d91ec9aa28225edece81d1a5843cc500366407cc9d9bdcd",
+   "git_blob": "6d3510cd5be83614320044338c10ab470eae13d4"
+  },
+  "c10/util/Half-inl.h": {
+   "sha256": "e5c0843ad286f4541f8385e92750bec7cf7b1a563bc58ff6ed221012a525754e",
+   "git_blob": "fe66779a0e51dde83a885fc35cb1a91b6e0a0556"
+  },
+  "c10/util/Half.h": {
+   "sha256": "7fc8b81c00edb79e28b93a6cf3cf50de5c107bb36362417ea94d65c89b1c5ba7",
+   "git_blob": "98480b22db334695960c93a4bf48ae5bbcc345f4"
+  },
+  "c10/util/TypeCast.h": {
+   "sha256": "839c13777dbd4d5c115eea3e0c78fea7ced5672a8abfee75a09f3ca5a382f5d9",
+   "git_blob": "451acf1ce593ee531b61c8eb9ec0e8e6e82fcd79"
+  },
+  "torch/csrc/jit/codegen/fuser/cuda/fused_kernel.cpp": {
+   "sha256": "d3c55de90898efd7ba8962d37118421595e5d73612c8d24df75ba78255fc3368",
+   "git_blob": "9e51b195914237eb9ba24897601918bc12203d51"
+  },
+  "torch/csrc/jit/tensorexpr/cuda_codegen.cpp": {
+   "sha256": "0000425e48a09ea2e95cfc9875a98416de926c8c8384ca1a061dd0742d2d58db",
+   "git_blob": "bff5f8f8ff3131c1f4be128b40c11a7ab9cded03"
+  },
+  "torch/headeronly/util/BFloat16.h": {
+   "sha256": "cd57705b38b05660840228071eb0ee6dac46f350d1bdfa11496eca643790be69",
+   "git_blob": "9aa08c265bd2c9e67c34fab9838f5bcf010ab912"
+  },
+  "torch/headeronly/util/Half.h": {
+   "sha256": "6c02317b90c2d1265b7d8d29d3f1f39e28abf41b6d94afce4d91c297623a90c6",
+   "git_blob": "401472357eca2d9a2411117661afa8a4ed4a20ba"
+  },
+  "aten/src/ATen/native/SharedReduceOps.h": {
+   "sha256": "582740ea0b91a3ef01387fc7aedec801310fd374f8d839419555d762e74be009",
+   "git_blob": "ec1eaa80f36fe62f1f8e8cc86e796664e0f41f4a"
+  },
+  "aten/src/ATen/native/cuda/BinaryInternal.h": {
+   "sha256": "1b2537bf34f3d420c6e55a253e95565cbd1fd2fb37917b753c0b7103e8829599",
+   "git_blob": "8efb8f98b1220e52077ab2d4bbcef62d7d91b3c2"
+  },
+  "aten/src/ATen/native/cuda/Embedding.cu": {
+   "sha256": "a0eb9829ce4a027c59943712a92dbf5d9d13154317a9689cdc708ee3e549cd86",
+   "git_blob": "2aa78017e7ef8746e23adc62f03fe36077741965"
+  },
+  "aten/src/ATen/native/cuda/Pow.cuh": {
+   "sha256": "e4c36ed39e648e42352bc592f47b732a6b6af6189883915613cf0fa695c318f6",
+   "git_blob": "fe249c1cdaef3c94cf7afbd92b8b42d91ecc3650"
+  },
+  "aten/src/ATen/native/cuda/PowKernel.cu": {
+   "sha256": "51497f62d1abcf9568419bd63290e0d6784f66d6b0dac9e6e9fa643c6edcb9fe",
+   "git_blob": "2698207c45ef5482c3dca5e966445803829413e7"
+  },
+  "aten/src/ATen/native/cuda/Reduce.cuh": {
+   "sha256": "5042ab10a27342625f5e3f469684ab446b9922e8ad16607e9ec673d27623e91c",
+   "git_blob": "ab51f76613fd138293aa0c63faa5a991f17c24e9"
+  },
+  "aten/src/ATen/native/cuda/ReduceMomentKernel.cu": {
+   "sha256": "f563fdfc101667cb7d637de622cceea7a8d0e40c29cac8c342c3439db3727f4c",
+   "git_blob": "4214435e0e3b116202fe5ff2203d4f1d637c6179"
+  },
+  "aten/src/ATen/native/cuda/UnaryFractionKernels.cu": {
+   "sha256": "7e5e29108431de8c8b3176395e2ce8ecd5c86adcd1929a3df2ec9e897e56387d",
+   "git_blob": "8a580e55d9230253bff07cd0de9cf008a88c05d7"
+  },
+  "aten/src/ATen/native/cuda/ActivationGeluKernel.cu": {
+   "sha256": "1a9977ab66af25d999c7ab54feb1afb1a44973ca9fce01b07707b117330bb5f8",
+   "git_blob": "cd5a0ae85e61c764d23a34d40356fe7b31ba5b9e"
+  },
+  "aten/src/ATen/native/cuda/UnarySignKernels.cu": {
+   "sha256": "47efdc91610b465587199c6f7a606ef4684ab6087d0e7aed46041e59e6a26b19",
+   "git_blob": "80f2805f0128e7fe3c35e1e27cdf7ce33e34946e"
+  },
+  "aten/src/ATen/native/cudnn/MHA.cpp": {
+   "sha256": "acdba08f0dafe6f55efd7ff09a1c1ccf4072d31553bf6f7ecc9413c1480b8722",
+   "git_blob": "7390a9a6ec53cd132f21eaea512a77958978aeb8"
+  },
+  "aten/src/ATen/native/cuda/group_norm_kernel.cu": {
+   "sha256": "55f15755b497aca70f7aa0cb94212aa408e7f342f20abf70e65dd8e4b78de24d",
+   "git_blob": "8498aebaec7b0e58dedd5bbca4046301569b2c34"
+  },
+  "aten/src/ATen/native/group_norm.cpp": {
+   "sha256": "eebd4cb3da0648743244619e56f6db0eca6c27a0c5b59531707adef72a0e434d",
+   "git_blob": "b00126f1b4ccfaab61341536e4830d5d0b2447e4"
+  },
+  "aten/src/ATen/native/cuda/ReflectionPad.cu": {
+   "sha256": "b581c2cdeb276de8ca5537032aca26a74a45b57f4c8da95db60269b02921bba7",
+   "git_blob": "7e07dee8e494bca87239bb8d6cc93ad4ef1e9adb"
+  },
+  "aten/src/ATen/native/ReflectionPad.cpp": {
+   "sha256": "2a4f6bb31b07380a5bc5bf05afe9a8232f19d35d7366fb560dcc6abb9d03cd0d",
+   "git_blob": "beecf6575e2091f69734b677499a52e78747c18e"
+  },
+  "aten/src/ATen/native/PadNd.cpp": {
+   "sha256": "657bf2d3e5e83ae2ecb0749237f1bcb9f6bbc083761d61756af8630c9522ef41",
+   "git_blob": "95f54dabb59f11fa65875120b6dbd0cfce89640b"
+  },
+  "aten/src/ATen/native/ConvolutionMM2d.cpp": {
+   "sha256": "a11989ff0a36d5f7d1b4cb10350e0677aa9aff9ba550e8679406b46c69b96304",
+   "git_blob": "a7b99aa23712ebeb8433c5896afcde9957b6e98d"
+  },
+  "aten/src/ATen/native/cuda/ConvolutionMM2d.cu": {
+   "sha256": "db681fcaf2fb532199a69f7d0d5f68ccb1768d2fddd796ecb34a8c298e9ade32",
+   "git_blob": "f7f1f8dbb8f896500ffa67c2e2a4f95119534fb4"
+  },
+  "aten/src/ATen/native/cuda/im2col.cuh": {
+   "sha256": "42d04bc7d17c092f22785d10b770d4778b7faceb44913721c04f6af7aefb946a",
+   "git_blob": "6b694cee3fbdf1a3bf9befb258e2cca8664f5eb3"
+  },
+  "aten/src/ATen/native/NaiveDilatedConvolution.cpp": {
+   "sha256": "43c6f321217ecf227ff7a37f68ce5ce6181a4660af336d2a9ee1002286df893f",
+   "git_blob": "a8012d42eaa7311b2e41380aea6d964d499308e3"
+  },
+  "aten/src/ATen/native/cuda/NaiveDilatedConvolution.cu": {
+   "sha256": "02e6a9417b01b5e0a07241e53bfa755d618ecef2ef8dc80508b43b35af8635c0",
+   "git_blob": "41874b7cf7ae11efcec1d2e30e6f5cf8df5d14e5"
+  },
+  "aten/src/ATen/native/cuda/vol2col.cuh": {
+   "sha256": "4ed08bd8bc460b1283ea2d7006a6f55494aab8ff08c86246beb8fd499dbec3fc",
+   "git_blob": "e69463fa42224c31abd4f2446f62bb16d81e4fb0"
+  },
+  "aten/src/ATen/native/cuda/Blas.cpp": {
+   "sha256": "237271bb965e49ac3f12f950609181f8c2d95a9afd646b4da362505e3044203a",
+   "git_blob": "a1d96b3e2ca2f816d109f64933e44603c8857742"
+  },
+  "aten/src/ATen/cuda/CUDABlas.cpp": {
+   "sha256": "1d81d9e5e68ba45636e8635cb8e7905f24044e1f4eb1449ed26be505be6bbcee",
+   "git_blob": "bd91a55fa9a027a6fab7784937cb88bb699ffc1f"
+  },
+  "aten/src/ATen/native/transformers/attention.cpp": {
+   "sha256": "5665540b150846e8cfb15f1f48600fbdc66b68493507ac08e75e7bb300000765",
+   "git_blob": "03f73d09544184456cb6121665146240d36732a7"
+  },
+  "aten/src/ATen/native/cuda/SoftMax.cu": {
+   "sha256": "17bf86e61f8c0f0bc2a37eed314bf412a1992826141bdcb6d9202c5066765b90",
+   "git_blob": "4f6841fde34a86329b05e78442659d86570d0654"
+  },
+  "aten/src/ATen/native/cuda/PersistentSoftmax.cuh": {
+   "sha256": "5abdcb3359480795f96d528d184dd98ecbe98d913061e63c764dcffe49906d4d",
+   "git_blob": "3eeb11acf1b07c4515bdae95de437c4ce4dfe523"
+  },
+  "aten/src/ATen/native/cuda/TriangularOps.cu": {
+   "sha256": "42518f4c5f57ea5b596ad3878d21f3f9dbca03b84ce16d8249bc60e34fbcda5e",
+   "git_blob": "024a55b56d3dcd72e54c450e8f5f30e82337ec2e"
+  },
+  "aten/src/ATen/native/cuda/ReduceLogicKernel.cu": {
+   "sha256": "2b2b7c345ab49c23f8d684686e9d5be8638827f7e835fb029962f4344ee11f7b",
+   "git_blob": "9724819fd681ed7b66eb96c6caa361a4d8411112"
+  },
+  "aten/src/ATen/native/cuda/AdaptiveAveragePooling.cu": {
+   "sha256": "2528a16deab1b1b503dca4b831cb96a7c3a723da037fa117c8ddcf792643627d",
+   "git_blob": "e006a7c2633807d4075dbbb1d712821cbed639a6"
+  },
+  "torchgen/api/ufunc.py": {
+   "sha256": "9648ec73dcc129858549c8f476557427a7d3ebb933fdda03ecf0dcda584410d9",
+   "git_blob": "0ced02fc6d11a5923ef6d0e0086142c34ee31b17"
+  },
+  "torchgen/dest/ufunc.py": {
+   "sha256": "1b21db3b7c4125883d7066614df00b7afba31b44713236dc9e7e240e3bbc4da9",
+   "git_blob": "82ba5352e586d509cd8a26fc6c63ed249e5e35c8"
+  },
+  "torch/_native/ops/bmm_outer_product/__init__.py": {
+   "sha256": "a334367d2d45a6ba7b2016efe245ee969227490738c09b7e2b12d6a0fecc359b",
+   "git_blob": "0b84de34061559cf33fe8322a6d23d7adcdf2221"
+  },
+  "torch/_native/ops/bmm_outer_product/triton_impl.py": {
+   "sha256": "767b4420208c8e53c9aae714c94c876b1bdee63c7700527525ffa5b4950a98ad",
+   "git_blob": "cb86365a823f21bd48ef304998de01997788f746"
+  },
+  "torch/_native/ops/bmm_outer_product/triton_kernels.py": {
+   "sha256": "134fbc66923ba5812b7019eb5eace251c10e7dd87313358ea897ab88919c3278",
+   "git_blob": "fbe236d1617b368a59e435cad151ca1da5ce42a1"
+  },
+  "aten/src/ATen/cuda/detail/OffsetCalculator.cuh": {
+   "sha256": "5d115380151ee3b40a1445047bcb418239277f7284def9ba6d9bac02458d5fb7",
+   "git_blob": "487e798bd80f6bd76e1ff71d22ba920577b0c034"
+  },
+  "aten/src/ATen/cuda/detail/IntegerDivider.cuh": {
+   "sha256": "a8f25f13f760d958eb33c96036ded8540ee5b5183e5f5aadf765c90925bec3fa",
+   "git_blob": "e8a26b5e06a6ffeeeaf5df26f09175a2c903aa01"
+  },
+  "aten/src/ATen/core/Array.h": {
+   "sha256": "39df7d55e660ead18a98bb73efe13b61350766d235d2b99520fa503d8ee91e5f",
+   "git_blob": "5f3f7bc9d48747c656ce3c9c60fccce86afafc6c"
+  },
+  "aten/src/ATen/TensorIterator.cpp": {
+   "sha256": "ec75b699e34e1dd6d4e4b282994bf75bdbaa35a83abac16fd6e50f7811eee5f2",
+   "git_blob": "08e87904c575418a3419229a4506ce72185a57b5"
+  },
+  "c10/macros/Macros.h": {
+   "sha256": "de4d808d8f961cce54acc12bda7628257aa7ddaabeb230fd15ee516605eafaa1",
+   "git_blob": "87ebc4f422c4c670c04e439777a720897f25c0f2"
+  },
+  "torch/headeronly/macros/Macros.h": {
+   "sha256": "01931f2ea0848f35f8701687dd7cf880266c7cd59320996d98c6c36ae50e5c50",
+   "git_blob": "08c4e9f1f84f8ad1c84e1605772f485a998247d7"
+  },
+  "aten/src/ATen/detail/FunctionTraits.h": {
+   "sha256": "1b9e2230038a36ae64aa1325714dd3aa428e0fee1c9914a844c320a0b7f19976",
+   "git_blob": "21a27f9773b8f71c86fcf52a90dcbf8f539b8945"
+  }
+ }
+}

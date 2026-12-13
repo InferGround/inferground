@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use crate::types::Event;
+use crate::types::{Event, TokenLogprob};
 
 /// Minimum event channel capacity a backend can rely on.
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
@@ -33,6 +33,8 @@ struct State {
     coalesced: u64,
     /// The DP rank that runs the request, when the backend moved it ([`EventSink::set_rank`]).
     rank: Option<u16>,
+    /// The stop token's logprob entry ([`EventSink::set_stop_logprob`]).
+    stop_logprob: Option<TokenLogprob>,
     waker: Option<Waker>,
 }
 
@@ -53,6 +55,7 @@ pub fn event_channel(capacity: usize) -> (EventSink, EventStream) {
             rx_dropped: false,
             coalesced: 0,
             rank: None,
+            stop_logprob: None,
             waker: None,
         }),
         cond: Condvar::new(),
@@ -114,6 +117,16 @@ impl EventSink {
     pub fn set_rank(&self, rank: u16) {
         if let Ok(mut st) = self.shared.state.lock() {
             st.rank = Some(rank);
+        }
+    }
+
+    /// Record the logprob entry of the stop token that ends the request. Call it
+    /// before `Event::End`, for a request with logprobs, when
+    /// [`ModelBackend::counts_stop_token`](crate::ModelBackend::counts_stop_token)
+    /// is on; otherwise the frontend ignores it.
+    pub fn set_stop_logprob(&self, entry: TokenLogprob) {
+        if let Ok(mut st) = self.shared.state.lock() {
+            st.stop_logprob = Some(entry);
         }
     }
 
@@ -244,6 +257,12 @@ impl EventStream {
     /// The rank the backend recorded with [`EventSink::set_rank`], if any.
     pub fn rank(&self) -> Option<u16> {
         self.shared.state.lock().map(|s| s.rank).unwrap_or(None)
+    }
+
+    /// The entry the backend recorded with [`EventSink::set_stop_logprob`], if
+    /// any; complete once `End` was received.
+    pub fn take_stop_logprob(&self) -> Option<TokenLogprob> {
+        self.shared.state.lock().ok().and_then(|mut s| s.stop_logprob.take())
     }
 
     /// Number of pushes merged because the channel was full.

@@ -79,6 +79,45 @@ impl fmt::Display for PagedKvError {
 
 impl std::error::Error for PagedKvError {}
 
+/// The long prefix cache: an owner refused an eager step whose long-region pages it cannot give
+/// even after its tree's eviction. Nothing of the step is staged there; the serving layer drops
+/// the step and retracts a request on `owner` (the last one left: ends it), as SGLang's
+/// `retract_decode` does when `check_decode_mem` fails, instead of the worker failing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LongRoomShort {
+    pub owner: usize,
+    /// The step's requests on `owner` that take long-region pages.
+    pub requests: Vec<RequestId>,
+}
+
+impl fmt::Display for LongRoomShort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "owner {}: the long region cannot hold the step of {} request(s)", self.owner, self.requests.len())
+    }
+}
+
+impl std::error::Error for LongRoomShort {}
+
+/// The prefix cache's last line of defence for the short region and the SWA pool: an eager step
+/// whose pages the free lists lack even after the tree's eviction, including waiting a bounded
+/// time for host write-throughs in flight to land (each locks its tree pages until then). The
+/// worker refuses the step before staging anything of it; the serving layer discards it and
+/// retracts a request on `owner`, as for [`LongRoomShort`], instead of the worker failing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortRoomShort {
+    pub owner: usize,
+    /// The step's requests on `owner` that take short-region or SWA pages.
+    pub requests: Vec<RequestId>,
+}
+
+impl fmt::Display for ShortRoomShort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "owner {}: the short region cannot hold the step of {} request(s)", self.owner, self.requests.len())
+    }
+}
+
+impl std::error::Error for ShortRoomShort {}
+
 type Result<T> = std::result::Result<T, PagedKvError>;
 
 #[derive(Clone, Copy, Debug)]
@@ -172,6 +211,11 @@ impl Pool {
 
     fn is_free(&self, page: u32) -> bool {
         self.free.contains(&page) || self.long_free.contains(&page)
+    }
+
+    /// The free list of the short or the long region.
+    fn region_free(&mut self, long: bool) -> &mut Vec<u32> {
+        if long { &mut self.long_free } else { &mut self.free }
     }
 
     /// As [`Self::candidate_pages`], from the long region.
@@ -576,6 +620,9 @@ pub struct PagedKv {
     extra_reclaims: u64,
     /// Book pages of the C4 / C128 long region (`crate::pro_geometry`); 0 admits no long request.
     long_pages: usize,
+    /// The long prefix cache ([`Self::with_long_prefix_cache`]): the tree takes long requests'
+    /// long-region pages too.
+    long_tree: bool,
 }
 
 impl PagedKv {
@@ -625,6 +672,7 @@ impl PagedKv {
             pins: Vec::new(),
             extra_reclaims: 0,
             long_pages: 0,
+            long_tree: false,
         })
     }
 
@@ -677,9 +725,17 @@ impl PagedKv {
         self.pools[pool as usize].layout.pages as usize
     }
 
-    /// Book pages a prefix-cache tree may hold of one request: the short region's share.
+    /// Book pages a prefix-cache tree may hold of one request: the short region's share with a long
+    /// region, unless the long prefix cache lets it hold the whole book.
     fn tree_book_pages(&self) -> usize {
-        if self.long_pages > 0 { SHORT_TABLE_PAGES } else { usize::MAX }
+        if self.long_pages > 0 && !self.long_tree { SHORT_TABLE_PAGES } else { usize::MAX }
+    }
+
+    /// The longest prefix [`Self::adopt`] takes (exclusive): the configured context, or with the
+    /// long prefix cache the long one. A tree match stays below it (the prefix cache's
+    /// `adoptable_hit`).
+    pub fn adopt_limit(&self) -> usize {
+        if self.long_tree { self.max_positions() } else { self.config.max_context }
     }
 
     /// The furthest position a span may reach: the short context, or the long one with a long region.
@@ -714,6 +770,26 @@ impl PagedKv {
         Ok(self)
     }
 
+    /// The long prefix cache: with the prefix cache and a long region, the tree keeps a long
+    /// request's whole page book (its long-region pages included) at its checkpoint and finish,
+    /// and a hit up to the long context is adopted, its pages past the short region's share
+    /// staying long-region pages of the adopting request's book. The tree's long-region pages
+    /// are evicted on demand ([`Self::long_shortfall`]). The pools and their layouts do not
+    /// change. Call after [`Self::with_long_region`] and [`Self::with_prefix_cache`], before
+    /// any step.
+    pub fn with_long_prefix_cache(mut self) -> Result<Self> {
+        if !self.prefix_cache || self.long_pages == 0 || self.long_tree || self.pending.is_some() || self.last_ordinal != 0 {
+            return Err(PagedKvError::Geometry);
+        }
+        self.long_tree = true;
+        Ok(self)
+    }
+
+    /// Whether the tree takes long-region pages ([`Self::with_long_prefix_cache`]).
+    pub fn long_prefix_cache(&self) -> bool {
+        self.long_tree
+    }
+
     /// Form B: take back every resident's SWA pages the decode window does not
     /// read (the extra page SGLang's rule keeps, and a pinned branch-point
     /// page). Neither a prepared nor an in-flight step reads or writes them:
@@ -746,7 +822,8 @@ impl PagedKv {
     /// plus `fresh` requests about to start, can grow to the full context and
     /// one bounded step fits, with nothing taken from a prefix-cache tree
     /// (the pool budget of [`Config::page_budget`], counted for the live
-    /// slots only). The tree evicts this much before a step is prepared.
+    /// slots only). The tree evicts this much before a step is prepared. These are the short
+    /// region's and the SWA pool's; the long region's is [`Self::long_shortfall`].
     pub fn reserve_shortfall(&self, fresh: usize) -> PageCounts {
         let residents: Vec<&Resident> = self.slots.iter().filter_map(|slot| slot.live.as_ref()).collect();
         let live = residents.len() + fresh;
@@ -763,6 +840,145 @@ impl PagedKv {
             swa: swa_budget.saturating_sub(swa_held).saturating_sub(free.swa),
             c4: full_need.saturating_sub(free.c4),
             c128: full_need.saturating_sub(free.c128),
+        }
+    }
+
+    /// The long prefix cache: the tree's long-region pages to evict before the step of `spans`
+    /// (this owner's) is prepared, so that neither it nor the steps of a live episode after it
+    /// (no eviction runs inside one) find the long region held by the tree. Every resident may
+    /// reach its next span's end or cursor plus the planner's in-flight margin and one
+    /// episode's rows ([`crate::pro_geometry::LONG_EPISODE_ROWS`]); a span that opens a slot
+    /// cold, its end plus the same. The free list's shortfall against that, at most the long
+    /// pages the tree holds ([`Self::long_tree_pages`]): the planner keeps the residents' own
+    /// pages within the region (by its own, request-capped reach), so the rest is never the
+    /// tree's to give and asks for no eviction. 0 without the long prefix cache.
+    pub fn long_shortfall(&self, spans: &[SequenceSpan]) -> usize {
+        if !self.long_tree {
+            return 0;
+        }
+        let horizon = crate::pro_geometry::LONG_LEDGER_MARGIN + crate::pro_geometry::LONG_EPISODE_ROWS;
+        let mut need = 0;
+        for (index, state) in self.slots.iter().enumerate() {
+            let Some(resident) = state.live.as_ref() else { continue };
+            let end = spans.iter()
+                .filter(|span| span.slot.index == index && span.request == resident.request)
+                .map(|span| span.positions.end)
+                .fold(resident.cursor, usize::max);
+            let held = resident.books[CachePool::C4 as usize].end().saturating_sub(SHORT_TABLE_PAGES);
+            need += crate::pro_geometry::long_pages_at(end.saturating_add(horizon)).saturating_sub(held);
+        }
+        for span in spans {
+            let resident = self.slots.get(span.slot.index).and_then(|state| state.live.as_ref());
+            if resident.is_none_or(|resident| resident.request != span.request) {
+                need += crate::pro_geometry::long_pages_at(span.positions.end.saturating_add(horizon));
+            }
+        }
+        match need.saturating_sub(self.long_available()) {
+            0 => 0,
+            short => short.min(self.long_tree_pages()),
+        }
+    }
+
+    /// The long prefix cache: long-region pages neither free nor in a resident's book nor taken by
+    /// the step in flight (a page an adopted prefix shares counts once), the tree's; 0 without the
+    /// long prefix cache.
+    pub fn long_tree_pages(&self) -> usize {
+        if !self.long_tree {
+            return 0;
+        }
+        let short = self.short_region_pages(CachePool::C4) as u32;
+        let pending = self.pending.iter().flat_map(|pending| &pending.spans)
+            .flat_map(|entry| entry.added[CachePool::C4 as usize].pages.iter().copied());
+        let held: std::collections::HashSet<u32> = self.slots.iter()
+            .filter_map(|state| state.live.as_ref())
+            .flat_map(|resident| resident.books[CachePool::C4 as usize].pages.iter().copied())
+            .chain(pending)
+            .filter(|&page| page >= short)
+            .collect();
+        (self.long_pages - self.long_available()).saturating_sub(held.len())
+    }
+
+    /// Long-region pages a C4 book of `held` pages takes to reach `required` pages (0 when it
+    /// holds them): the new pages past the short table.
+    fn long_share(&self, held: usize, required: usize) -> usize {
+        let count = required.saturating_sub(held);
+        count - self.short_share(CachePool::C4, held, count)
+    }
+
+    /// Long-region pages the step of `spans` (this owner's) takes from the long free list, as
+    /// `prepare` assigns them: a resident's span from its book's end, a span opening a slot from
+    /// the `adopted` pages its prefix-cache hit brings (0 for a cold one). 0 without a long region.
+    pub fn long_step_need(&self, spans: &[SequenceSpan], adopted: impl Fn(&SequenceSpan) -> usize) -> usize {
+        if self.long_pages == 0 {
+            return 0;
+        }
+        spans.iter().map(|span| {
+            let held = self.slots.get(span.slot.index)
+                .and_then(|state| state.live.as_ref())
+                .filter(|resident| resident.request == span.request)
+                .map_or_else(|| adopted(span), |resident| resident.books[CachePool::C4 as usize].end());
+            self.long_share(held, CachePool::C4.book_pages(span.positions.end))
+        }).sum()
+    }
+
+    /// Short-region and SWA pages the step of `spans` (this owner's) takes from the free lists,
+    /// as `prepare` assigns them: a resident's span from its books' ends, a span opening a slot
+    /// from the `adopted` pages its prefix-cache hit brings (0 for a cold one). C4 and C128 draw
+    /// the same count.
+    pub fn short_step_need(&self, spans: &[SequenceSpan], adopted: impl Fn(&SequenceSpan) -> usize) -> PageCounts {
+        let mut need = [0usize; 3];
+        for span in spans {
+            let resident = self.slots.get(span.slot.index)
+                .and_then(|state| state.live.as_ref())
+                .filter(|resident| resident.request == span.request);
+            for pool in POOLS {
+                let held = resident.map_or_else(|| adopted(span), |resident| resident.books[pool as usize].end());
+                let count = pool.book_pages(span.positions.end).saturating_sub(held);
+                need[pool as usize] += self.short_share(pool, held, count);
+            }
+        }
+        need.into()
+    }
+
+    /// Long-region pages every resident takes from the long free list when it advances `width`
+    /// more positions past its furthest one (its cursor, or its span's end in the step in flight,
+    /// whose pages it holds already). 0 without a long region.
+    pub fn long_growth_need(&self, width: usize) -> usize {
+        if self.long_pages == 0 {
+            return 0;
+        }
+        let c4 = CachePool::C4 as usize;
+        let limit = self.max_positions();
+        let in_flight = |index: usize, request: RequestId| self.pending.iter()
+            .flat_map(|pending| &pending.spans)
+            .find(|entry| entry.span.slot.index == index && entry.span.request == request);
+        let mut need = 0;
+        for (index, state) in self.slots.iter().enumerate() {
+            let Some(resident) = state.live.as_ref() else { continue };
+            let (end, held) = match in_flight(index, resident.request) {
+                Some(entry) => (entry.span.positions.end.max(resident.cursor), entry.added[c4].end()),
+                None => (resident.cursor, resident.books[c4].end()),
+            };
+            need += self.long_share(held, CachePool::C4.book_pages(end.saturating_add(width).min(limit)));
+        }
+        // A span of the step in flight that opens its slot holds its pages in that step only.
+        for entry in self.pending.iter().flat_map(|pending| &pending.spans) {
+            let opened = self.slots.get(entry.span.slot.index).and_then(|state| state.live.as_ref())
+                .is_none_or(|resident| resident.request != entry.span.request);
+            if opened {
+                let end = entry.span.positions.end.saturating_add(width).min(limit);
+                need += self.long_share(entry.added[c4].end(), CachePool::C4.book_pages(end));
+            }
+        }
+        need
+    }
+
+    /// The long prefix cache: what the tree must give for the long free list to hold `need`
+    /// pages, at most its long pages ([`Self::long_tree_pages`]); 0 without the long prefix cache.
+    pub fn long_tree_shortfall(&self, need: usize) -> usize {
+        match need.saturating_sub(self.long_available()) {
+            0 => 0,
+            short => short.min(self.long_tree_pages()),
         }
     }
 
@@ -840,6 +1056,16 @@ impl PagedKv {
         self.take_pin(request);
     }
 
+    /// Form B: the branch-point pins of requests not resident yet ([`Self::pin_swa_page`]).
+    pub fn waiting_pins(&self) -> usize {
+        self.pins.len()
+    }
+
+    /// Whether `request` is resident in one of the slots (a step of it was prepared here).
+    pub fn resident(&self, request: RequestId) -> bool {
+        self.slots.iter().any(|state| state.live.as_ref().is_some_and(|live| live.request == request))
+    }
+
     fn take_pin(&mut self, request: RequestId) -> Option<usize> {
         let index = self.pins.iter().position(|(pinned, _)| *pinned == request)?;
         Some(self.pins.swap_remove(index).1)
@@ -847,7 +1073,10 @@ impl PagedKv {
 
     /// Form B: install a tree prefix as a new generation's resident at
     /// cursor `prefix.length`, so its first prefill span starts there. The
-    /// tree keeps ownership of every adopted page.
+    /// tree keeps ownership of every adopted page. With the long prefix cache
+    /// a prefix may pass the short context: its first [`SHORT_TABLE_PAGES`]
+    /// pages are short-region pages and the rest long-region ones, as in the
+    /// book of the request that wrote them.
     pub fn adopt(&mut self, request: RequestId, slot: SlotId, prefix: &AdoptedPrefix) -> Result<()> {
         if !self.prefix_cache {
             return Err(PagedKvError::Geometry);
@@ -856,12 +1085,15 @@ impl PagedKv {
             return Err(PagedKvError::InFlight);
         }
         let pages = prefix.length / FULL_PAGE_TOKENS;
+        let short_pages = self.short_region_pages(CachePool::C4) as u32;
         if prefix.length == 0
             || !prefix.length.is_multiple_of(FULL_PAGE_TOKENS)
-            || prefix.length >= self.config.max_context
+            || prefix.length >= self.adopt_limit()
             || prefix.full.len() != pages
             || prefix.swa.is_empty()
             || prefix.swa_first + prefix.swa.len() != pages
+            || (self.long_tree && prefix.full.iter().enumerate()
+                .any(|(logical, &page)| (logical < SHORT_TABLE_PAGES) != (page < short_pages)))
         {
             return Err(PagedKvError::InvalidSpan);
         }
@@ -892,6 +1124,37 @@ impl PagedKv {
         Ok(())
     }
 
+    /// The generation slot `index` last took (0 before its first), `None` past the slots.
+    pub fn slot_generation(&self, index: usize) -> Option<u64> {
+        self.slots.get(index).map(|state| state.generation)
+    }
+
+    /// Form B: undo [`Self::adopt`] of `request` at `slot` when the step that adopted it is
+    /// discarded before it ran (nothing in flight): the slot goes back to `generation` with no
+    /// resident, the adopted pages stay the tree's and the request's branch-point pin waits for
+    /// its next adoption again. Whether it found that adoption, unmoved.
+    pub fn unadopt(&mut self, request: RequestId, slot: SlotId, generation: u64) -> Result<()> {
+        if self.pending.is_some() || self.decode_readback.is_some() {
+            return Err(PagedKvError::InFlight);
+        }
+        let state = self.slots.get_mut(slot.index).ok_or(PagedKvError::SlotIdentity)?;
+        let unmoved = state.live.as_ref().is_some_and(|live| live.request == request
+            && live.cursor == live.tree[CachePool::C4 as usize] * FULL_PAGE_TOKENS
+            && live.books[CachePool::C4 as usize].end() == live.tree[CachePool::C4 as usize]
+            && live.state_rows.is_empty());
+        if slot.owner != self.config.owner || state.generation != slot.generation || generation >= slot.generation
+            || !unmoved
+        {
+            return Err(PagedKvError::SlotIdentity);
+        }
+        let live = state.live.take().expect("checked resident");
+        state.generation = generation;
+        if let Some(pin) = live.pin {
+            self.pins.push((request, pin));
+        }
+        Ok(())
+    }
+
     /// Form B: retire an exact generation and hand all of its pages to the
     /// cache glue instead of the free lists (see [`RetiredPages`]).
     pub fn retire_to_tree(&mut self, request: RequestId, slot: SlotId) -> Result<RetiredPages> {
@@ -904,7 +1167,8 @@ impl PagedKv {
             return Err(PagedKvError::Geometry);
         }
         // Long geometry: the long-region pages go straight back to their free lists; the tree
-        // gets the short-region view (see `checkpoint_pages`).
+        // gets the short-region view (see `checkpoint_pages`). The long prefix cache hands the
+        // tree the whole book.
         if c4.pages.len() > self.tree_book_pages() {
             for page in c4.pages.split_off(self.tree_book_pages()).into_iter().rev() {
                 self.pools[CachePool::C4 as usize].release(page);
@@ -949,7 +1213,8 @@ impl PagedKv {
             request,
             cursor: resident.cursor,
             // Long geometry: the tree takes short-region pages only (its hits serve short
-            // requests too), so a long request's view stops at the short context.
+            // requests too), so a long request's view stops at the short context; with the long
+            // prefix cache it takes the whole book.
             full: c4.pages[..c4.pages.len().min(self.tree_book_pages())].to_vec(),
             tree_full: resident.tree[CachePool::C4 as usize],
             swa_first: swa.first,
@@ -1000,12 +1265,25 @@ impl PagedKv {
         if !self.prefix_cache {
             return Err(PagedKvError::Geometry);
         }
+        let pages: Vec<TreePage> = pages.into_iter().collect();
+        // Many Full pages at once (an eviction of a long path): check them against a set of the
+        // free pages rather than scanning both free lists once per page. Same checks, same order.
+        let mut free_sets: Option<[std::collections::HashSet<u32>; 2]> = (pages.len() > 16).then(|| {
+            std::array::from_fn(|k| {
+                let pool = &self.pools[[CachePool::C4, CachePool::C128][k] as usize];
+                pool.free.iter().chain(&pool.long_free).copied().collect()
+            })
+        });
         for page in pages {
             match page {
                 TreePage::Full(id) => {
-                    for pool in [CachePool::C4, CachePool::C128] {
+                    for (k, pool) in [CachePool::C4, CachePool::C128].into_iter().enumerate() {
                         let pool = &mut self.pools[pool as usize];
-                        if id >= pool.arena.pages || pool.is_free(id) {
+                        let free = match free_sets.as_mut() {
+                            Some(sets) => !sets[k].insert(id),
+                            None => pool.is_free(id),
+                        };
+                        if id >= pool.arena.pages || free {
                             return Err(PagedKvError::Geometry);
                         }
                         pool.release(id);
@@ -1054,6 +1332,76 @@ impl PagedKv {
         let take = swa.min(swa_free.len());
         let lent_swa = swa_free.split_off(swa_free.len() - take);
         Ok((lent_full, lent_swa))
+    }
+
+    /// Host tier with the long prefix cache: the Full pages a load-back of `pages` pages at
+    /// logical book pages `first_logical..` needs from the short and the long region, as
+    /// [`Self::adopt`] places them (the first [`SHORT_TABLE_PAGES`] logical pages short, the
+    /// rest long). Without the long prefix cache every page is a short one.
+    pub fn load_region_pages(&self, first_logical: usize, pages: usize) -> (usize, usize) {
+        if !self.long_tree {
+            return (pages, 0);
+        }
+        let short = SHORT_TABLE_PAGES.saturating_sub(first_logical).min(pages);
+        (short, pages - short)
+    }
+
+    /// Host tier with the long prefix cache: free pages for one load-back that the tree places
+    /// at logical book pages `first_logical..first_logical + pages`, in that order, each from
+    /// the region its position needs ([`Self::load_region_pages`]) and the same id in C4 and
+    /// C128; and at most `swa` SWA pages. Either every Full page is lent or nothing leaves the
+    /// free lists ([`PagedKvError::Exhausted`]: the caller evicts first). The tree owns the
+    /// pages its load-back takes and hands the rest back through [`Self::absorb_tree_frees`].
+    pub fn lend_for_load(&mut self, first_logical: usize, pages: usize, swa: usize) -> Result<(Vec<u32>, Vec<u32>)> {
+        if !self.prefix_cache {
+            return Err(PagedKvError::Geometry);
+        }
+        let (short, long) = self.load_region_pages(first_logical, pages);
+        let free = |pool: CachePool, long: bool| {
+            let pool = &self.pools[pool as usize];
+            if long { pool.long_free.len() } else { pool.free.len() }
+        };
+        if free(CachePool::C4, false).min(free(CachePool::C128, false)) < short
+            || free(CachePool::C4, true).min(free(CachePool::C128, true)) < long
+        {
+            return Err(PagedKvError::Exhausted(CachePool::C4));
+        }
+        let mut lent = Vec::with_capacity(pages);
+        for (count, long) in [(short, false), (long, true)] {
+            for _ in 0..count {
+                match self.take_paired_page(long) {
+                    Some(id) => lent.push(id),
+                    None => {
+                        // The two pools' free lists disagree: give everything back.
+                        for &id in lent.iter().rev() {
+                            self.pools[CachePool::C4 as usize].release(id);
+                            self.pools[CachePool::C128 as usize].release(id);
+                        }
+                        return Err(PagedKvError::Geometry);
+                    }
+                }
+            }
+        }
+        let swa_free = &mut self.pools[CachePool::Swa as usize].free;
+        let take = swa.min(swa_free.len());
+        let lent_swa = swa_free.split_off(swa_free.len() - take);
+        Ok((lent, lent_swa))
+    }
+
+    /// One free page id of the short (or long) region, taken from both C4 and C128.
+    fn take_paired_page(&mut self, long: bool) -> Option<u32> {
+        let id = self.pools[CachePool::C4 as usize].region_free(long).pop()?;
+        let c128 = self.pools[CachePool::C128 as usize].region_free(long);
+        match c128.iter().rposition(|&other| other == id) {
+            Some(at) => {
+                c128.swap_remove(at);
+                Some(id)
+            }
+            None => {
+                self.pools[CachePool::C4 as usize].release(id);
+                None
+            }
+        }
     }
 
     pub(crate) fn with_b32_padding(mut self) -> Result<Self> {
@@ -1414,15 +1762,19 @@ impl PagedKv {
         }
         for pool in POOLS {
             let index = pool as usize;
-            let needed = pending.spans.iter().zip(&future.ranks[owner]).try_fold(
-                0usize,
-                |count, (previous, next)| {
-                    let extra = pool.book_pages(next.positions.end).checked_sub(previous.added[index].end())
+            let (needed, long) = pending.spans.iter().zip(&future.ranks[owner]).try_fold(
+                (0usize, 0usize),
+                |(count, long), (previous, next)| {
+                    let existing = previous.added[index].end();
+                    let extra = pool.book_pages(next.positions.end).checked_sub(existing)
                         .ok_or(PagedKvError::InvalidSpan)?;
-                    count.checked_add(extra).ok_or(PagedKvError::InvalidSpan)
+                    // The long prefix cache: the tree may hold long-region pages, so a future's
+                    // long pages are counted against the long free list, as prepare takes them.
+                    let short = if self.long_tree { self.short_share(pool, existing, extra) } else { extra };
+                    Ok::<_, PagedKvError>((count.checked_add(short).ok_or(PagedKvError::InvalidSpan)?, long + (extra - short)))
                 },
             )?;
-            if needed > self.pools[index].free.len() {
+            if needed > self.pools[index].free.len() || long > self.pools[index].long_free.len() {
                 return Ok(false);
             }
         }
@@ -1599,6 +1951,11 @@ impl PagedKv {
     }
 }
 
+/// Tests: a resident Full page outside the region its position needs, as
+/// `(request ordinal, pool, logical, page)`.
+#[cfg(test)]
+pub(crate) type MisplacedPage = (u64, CachePool, usize, u32);
+
 #[cfg(test)]
 impl PagedKv {
     /// Tests elsewhere in the crate: prepare, dispatch and commit one owner
@@ -1633,6 +1990,32 @@ impl PagedKv {
                 .collect(),
         };
         self.commit_drained(&done)
+    }
+
+    /// Tests elsewhere in the crate: the Full (C4 = C128) and SWA pages the residents own, not
+    /// counting the ones they borrowed from the tree (a pinned SWA page counts), and every
+    /// resident Full page whose region does not match its logical position.
+    pub(crate) fn test_live_pages(&self) -> (usize, usize, Vec<MisplacedPage>) {
+        let (mut full, mut swa, mut misplaced) = (0, 0, Vec::new());
+        for live in self.slots.iter().filter_map(|slot| slot.live.as_ref()) {
+            let own = |pool: CachePool| {
+                let book = &live.books[pool as usize];
+                (book.first..book.end()).filter(|&logical| logical >= live.tree[pool as usize]).count()
+            };
+            assert_eq!(own(CachePool::C4), own(CachePool::C128), "C4 and C128 books move together");
+            full += own(CachePool::C4);
+            swa += own(CachePool::Swa) + usize::from(live.pinned.is_some());
+            for pool in [CachePool::C4, CachePool::C128] {
+                let short = self.pools[pool as usize].layout.pages;
+                let book = &live.books[pool as usize];
+                for (logical, &page) in (book.first..).zip(&book.pages) {
+                    if self.long_pages > 0 && (logical < SHORT_TABLE_PAGES) != (page < short) {
+                        misplaced.push((live.request.ordinal, pool, logical, page));
+                    }
+                }
+            }
+        }
+        (full, swa, misplaced)
     }
 }
 

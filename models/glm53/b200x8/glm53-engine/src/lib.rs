@@ -855,6 +855,8 @@ mod r7_bf16_chain;
 mod r7_shared_fork;
 mod r5_native_mla;
 pub mod r5_native_moe;
+pub(crate) mod debug_route_counts;
+pub(crate) mod debug_moe_layer_events;
 pub mod verify_graph;
 pub(crate) mod r4_device_library_ids;
 pub(crate) mod r4_device_atlas;

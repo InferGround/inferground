@@ -23,6 +23,26 @@ pub(super) fn enabled() -> bool {
     *ENABLED.get_or_init(|| diag_mode(std::env::var("DS41F_MHC_MEGA_FFN").ok().as_deref()))
 }
 
+/// The FFN-boundary call: today's entry with DeepGEMM's split choice, or the fixed count
+/// (`super::mega_mhc_attn::fixed_splits`).
+///
+/// # Safety
+/// The bridge contract with 8 outputs: live descriptors of caller-owned memory, outputs
+/// distinct and kept alive for the stream's work.
+#[track_caller]
+unsafe fn launch(inputs: &[*const Tensor; 9], outputs: &[*mut Tensor; 8], eps: f32, block_m: i32,
+    splits: Option<u32>) -> i32 {
+    match splits {
+        // SAFETY: forwarded caller contract.
+        None => unsafe { d41f_mega_mhc_ffn(inputs.as_ptr(),9,outputs.as_ptr(),8,eps,eps,block_m,
+            ds41f_shim::stream::entry_or_refuse("d41f_mega_mhc_ffn")) },
+        // SAFETY: forwarded caller contract.
+        Some(splits) => unsafe {
+            super::mega_mhc_attn::bridge_fixed_splits(inputs.as_ptr(),outputs.as_ptr(),8,eps,block_m,splits)
+        },
+    }
+}
+
 fn parameter(weights: &mut Weights, name: &str, shape: &[usize], kind: i32) -> Result<Buffer,String> {
     if let Some(buffer) = weights.resident_tensor(name,shape,kind)? { return Ok(buffer); }
     let weight = weights.get(name)?;
@@ -112,10 +132,10 @@ pub(super) fn execute_with_inputs(
         else { shared.view(&[shared_rows,h/128],&[1,shared_rows as i64]) }];
     let inputs = input_desc.each_ref().map(|t| t as *const Tensor);
     let outputs = output_desc.each_mut().map(|t| t as *mut Tensor);
+    let splits = super::mega_mhc_attn::fixed_splits()?;
     // SAFETY: validated descriptors name distinct caller-owned live output roles.
     // Scratch retains every kernel output; the native wrapper pins this stream.
-    let code = unsafe { d41f_mega_mhc_ffn(inputs.as_ptr(),9,outputs.as_ptr(),8,
-        geo.eps,geo.eps,block_m,ds41f_shim::stream::entry_or_refuse("d41f_mega_mhc_ffn")) };
+    let code = unsafe { launch(&inputs,&outputs,geo.eps,block_m,splits) };
     if code != status::OK { return Err(format!("d41f_mega_mhc_ffn: {code}: {}",last_error())); }
     if prefill_diag_enabled() {
         eprintln!("MEGA-MHC-FFN layer={} tokens={n} hidden={h} block_m={block_m} eager=true",weights.layer());
@@ -195,6 +215,61 @@ mod tests {
         outputs[7].stride[1] += 1;
         outputs[7].data = outputs[6].data;
         assert_eq!(check(&inputs, &outputs, 1e-20, 16), status::ERR_INVALID);
+    }
+    #[test]
+    fn fixed_split_setting_parses_and_refuses_out_of_range_values() {
+        use super::super::mega_mhc_attn::{parse_fixed_splits, DEFAULT_FIXED_SPLITS};
+        // Unset: the default count, the one DeepGEMM itself picks for calls of up to 192 rows.
+        assert_eq!(DEFAULT_FIXED_SPLITS, 40);
+        assert_eq!(parse_fixed_splits(None, 5120), Ok(Some(40)));
+        // off: DeepGEMM's per-call choice.
+        assert_eq!(parse_fixed_splits(Some("off"), 5120), Ok(None));
+        for (text, splits) in [("1", 1), ("16", 16), ("40", 40), ("64", 64)] {
+            assert_eq!(parse_fixed_splits(Some(text), 5120), Ok(Some(splits)));
+        }
+        for text in ["0", "65", "80", "81", "-1", "40.0", " 40", "", "forty", "OFF", "none"] {
+            let error = parse_fixed_splits(Some(text), 5120).unwrap_err();
+            assert!(error.contains("DS41F_MEGA_MHC_FIXED_SPLITS") && error.contains("off or an integer from 1 to 64"),
+                "{error}");
+        }
+        // hidden/64 binds below 64: a 2048-wide reduction has 32 K blocks, below the default.
+        assert_eq!(parse_fixed_splits(Some("32"), 2048), Ok(Some(32)));
+        assert!(parse_fixed_splits(Some("33"), 2048).unwrap_err().contains("1 to 32"));
+        assert!(parse_fixed_splits(None, 2048).unwrap_err().contains("set a count or off"));
+        assert_eq!(parse_fixed_splits(Some("off"), 2048), Ok(None));
+    }
+    #[test]
+    fn fixed_split_startup_line_names_the_count_and_its_source() {
+        use super::super::mega_mhc_attn::fixed_splits_line;
+        assert_eq!(fixed_splits_line(0, Some(40), false), "DS41F-MEGA-MHC-SPLITS rank=0 splits=40 source=default");
+        assert_eq!(fixed_splits_line(7, Some(16), true), "DS41F-MEGA-MHC-SPLITS rank=7 splits=16 source=env");
+        assert_eq!(fixed_splits_line(3, None, true), "DS41F-MEGA-MHC-SPLITS rank=3 splits=deepgemm source=env");
+    }
+    #[test]
+    fn fixed_split_setting_reaches_the_split_count_and_off_keeps_the_heuristic() {
+        use super::super::mega_mhc_attn::parse_fixed_splits;
+        let (_owners,inputs,outputs) = fixture();
+        let ins = inputs.each_ref().map(|t| t as *const Tensor);
+        let outs = outputs.each_ref().map(|t| t as *const Tensor as *mut Tensor);
+        if crate::layer0::backend_name() == "vendor" { return; }
+        // The mock shim validates the call and names the entry and count it would run.
+        // SAFETY: host descriptors; the mock backend validates and refuses without touching data.
+        let run = |splits| unsafe { launch(&ins,&outs,1e-20,16,splits) };
+        assert_eq!(run(parse_fixed_splits(Some("off"), 5120).unwrap()), status::ERR_BACKEND);
+        assert_eq!(last_error(), "mega mhc ffn requires the vendor backend");
+        // Unset: the default count reaches the fixed entry.
+        assert_eq!(run(parse_fixed_splits(None, 5120).unwrap()), status::ERR_BACKEND);
+        assert_eq!(last_error(), "mega mhc bridge with 40 fixed splits requires the vendor backend");
+        for splits in [1, 16, 40, 64] {
+            let setting = splits.to_string();
+            assert_eq!(run(parse_fixed_splits(Some(&setting), 5120).unwrap()), status::ERR_BACKEND);
+            assert_eq!(last_error(), format!("mega mhc bridge with {splits} fixed splits requires the vendor backend"));
+        }
+        // The shim refuses a count the parser would have refused, with the bounds in the message.
+        for splits in [0, 65, 81] {
+            assert_eq!(run(Some(splits)), status::ERR_INVALID);
+            assert!(last_error().contains("outside 1..64"), "{}", last_error());
+        }
     }
     #[test]
     fn native_boundary_refuses_missing_pointer_tables() {

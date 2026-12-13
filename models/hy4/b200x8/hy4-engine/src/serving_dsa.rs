@@ -1,6 +1,8 @@
 //! Native eager DSA chain over real packed request pages and exact upstream leaves.
 //! Projection and MLA attention remain caller-owned and need independent qualification.
 use crate::config::Hy4Config;
+use crate::cp_plan::CP_MAX_SEQUENCES;
+use crate::dsa_groups;
 use crate::forward_device::sync_kernel_writes;
 use crate::r4_qualified_library::{Identity, Module};
 use crate::rank_arena::ArenaDevice;
@@ -19,6 +21,9 @@ use std::thread::{self, ThreadId};
 type Raw = *mut c_void;
 const MAX_ROWS: usize = crate::serving_batch::MAX_STEP_ROWS;
 pub(crate) const MAX_DSA_SEQUENCES_PER_STEP: usize = 32;
+/// Request sequences a rank holds at most in one step: a pooled prefill step may hold more than
+/// one call takes, and runs its gather and selection per group (`dsa_groups`).
+const MAX_STEP_SEQUENCES: usize = CP_MAX_SEQUENCES;
 /// Scored units per step: a decode epoch scores each row as its own sequence, and a
 /// decode-mode step has at most `MAX_DECODE_ROWS` rows (a bonus row and three draft rows for
 /// 32 requests). An extend epoch scores a request's rows as one sequence.
@@ -95,6 +100,7 @@ struct QArgs {
     weights_f32: Buffer,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct GatherArgs {
     stream: Raw,
     sequences: u32,
@@ -125,6 +131,7 @@ struct ScoreArgs {
     logits: Buffer,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct SelectArgs {
     stream: Raw,
     rows: u32,
@@ -286,6 +293,10 @@ struct Workspace {
     /// Exact selection's row -> request sequence map and per-sequence pages.
     sequence_of_row: DeviceBuf,
     sequence_pages: DeviceBuf,
+    /// A step of more than one sequence group: each group's key offsets rebased to its first
+    /// sequence, and each row's sequence within its group (`dsa_groups`). Unused otherwise.
+    grouped_cu_key: DeviceBuf,
+    grouped_sequence_of_row: DeviceBuf,
     pages: DeviceBuf,
     query: DeviceBuf,
     weights: DeviceBuf,
@@ -310,6 +321,9 @@ pub struct Runtime {
     rank: u8,
     actor: ThreadId,
     cache_tokens: u32,
+    /// The allocation's last slots kept for a pooled prefill's foreign rows, outside the arena
+    /// (0 when pooling is off: the allocation is then exactly the arena's).
+    scratch_tokens: u32,
     budget: u64,
     schedule: Vec<Option<usize>>,
     layers: Vec<Layer>,
@@ -508,7 +522,9 @@ impl Runtime {
             zero: alloc(MAX_ROWS * 4)?,
             owners: alloc(MAX_ROWS * 4)?,
             sequence_of_row: alloc(MAX_ROWS * 4)?,
-            sequence_pages: alloc(MAX_DSA_SEQUENCES_PER_STEP * 16384 * 4)?,
+            sequence_pages: alloc(MAX_STEP_SEQUENCES * 16384 * 4)?,
+            grouped_cu_key: alloc((MAX_STEP_SEQUENCES + 1 + dsa_groups::groups(MAX_STEP_SEQUENCES).len()) * 4)?,
+            grouped_sequence_of_row: alloc(MAX_ROWS * 4)?,
             pages: alloc(MAX_DSA_UNITS_PER_STEP * 16384 * 4)?,
             query: alloc(MAX_ROWS * 32 * 128)?,
             weights: alloc(MAX_ROWS * 32 * 4)?,
@@ -533,6 +549,7 @@ impl Runtime {
             rank,
             actor: thread::current().id(),
             cache_tokens,
+            scratch_tokens: 0,
             budget,
             schedule,
             layers,
@@ -548,6 +565,16 @@ impl Runtime {
     /// Share the exact immutable table within the same actor and owning stream.
     pub fn full_rope(&self) -> Rc<FullCache> {
         Rc::clone(&self.rope)
+    }
+    /// Keeps the allocation's last `tokens` slots as the scratch region of a pooled prefill: the
+    /// arena then has the slots before them. Only before the first step; never called with
+    /// pooling off.
+    pub(crate) fn set_scratch_tokens(&mut self, tokens: u32) -> Result<()> {
+        if self.arena_identity.is_some() || !crate::cp_plan::scratch_fits(tokens, self.cache_tokens) {
+            return Err(error("the indexer cache's scratch region is refused"));
+        }
+        self.scratch_tokens = tokens;
+        Ok(())
     }
 
     fn check(&self, stream: &Stream) -> Result<()> {
@@ -641,7 +668,7 @@ impl Runtime {
         } else {
             self.arena_identity = Some(identity);
         }
-        if arena.geometry().blocks.checked_mul(128) != Some(self.cache_tokens) {
+        if !crate::cp_plan::cache_extent_matches(arena.geometry().blocks, self.scratch_tokens, self.cache_tokens) {
             return Err(error(
                 "actual arena and owned indexer cache have different physical extents",
             ));
@@ -650,6 +677,19 @@ impl Runtime {
         if metadata.cu_key().len() > MAX_DSA_UNITS_PER_STEP + 1 {
             return Err(error("step exceeds the qualified DSA sequence limit"));
         }
+        let rank_sequences = plan.rank_sequences()[usize::from(self.rank)].len();
+        if rank_sequences > MAX_STEP_SEQUENCES {
+            return Err(error("step exceeds the per-rank sequence limit"));
+        }
+        let units = metadata.cu_key().len() - 1;
+        // More than one call's sequences: the groups' rebased arrays (none otherwise, so a step
+        // within the limit stages exactly what it did without grouping).
+        let grouped = units > MAX_DSA_SEQUENCES_PER_STEP || rank_sequences > MAX_DSA_SEQUENCES_PER_STEP;
+        let (grouped_cu, grouped_rows) = if grouped {
+            (dsa_groups::rebased_cu(metadata.cu_key()), dsa_groups::local_sequence_of_row(metadata.sequence_of_row()))
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let keys = *metadata.cu_key().last().expect("initial key offset");
         // An extend epoch gathers every sequence's keys once, into buffers of the pool's
         // extent. A decode epoch scores each row from the paged cache without a gather,
@@ -691,6 +731,8 @@ impl Runtime {
             metadata.page_table_64(),
             metadata.sequence_of_row(),
             metadata.sequence_pages_64(),
+            grouped_cu.as_slice(),
+            grouped_rows.as_slice(),
         ];
         let encoded: Vec<Vec<u8>> = arrays
             .iter()
@@ -712,6 +754,8 @@ impl Runtime {
                 (&mut w.pages, encoded[5].as_slice()),
                 (&mut w.sequence_of_row, encoded[6].as_slice()),
                 (&mut w.sequence_pages, encoded[7].as_slice()),
+                (&mut w.grouped_cu_key, encoded[8].as_slice()),
+                (&mut w.grouped_sequence_of_row, encoded[9].as_slice()),
                 (&mut w.zero, zeros.as_slice()),
                 (&mut w.status, status.as_slice()),
             ] {
@@ -845,12 +889,23 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
         self.next_layer += 1;
         Ok(self.selection(layer))
     }
+    /// A view of the indexer cache allocation (not owning it) `layer` stores into, when `layer` is
+    /// a full layer; for the pooled exchange of that layer.
+    pub(crate) fn key_cache_view(&self, layer: u16) -> Option<DeviceBuf> {
+        let index = (*self.runtime.schedule.get(usize::from(layer))?)?;
+        let cache = &self.runtime.layers[index].cache;
+        Some(DeviceBuf::from_dev_ptr(cache.ptr().cast_mut(), cache.bytes()))
+    }
     pub fn idle(&mut self, layer: u16) -> Result<()> {
         self.check_layer(layer)?;
         if !self.metadata.causal_lengths().is_empty() {
             return Err(error("idle advance has real rows"));
         }
-        if self.runtime.schedule[self.next_layer].is_some() {
+        if let Some(index) = self.runtime.schedule[self.next_layer] {
+            // A rank without rows may still receive rows of its prompts in a pooled step.
+            for (slot, prefix, end, speculative) in self.checked_prefixes(index)? {
+                self.runtime.layers[index].ledger.commit_speculative(slot, prefix, end, speculative);
+            }
             self.last_full = Some(self.next_layer);
         }
         self.next_layer += 1;
@@ -865,7 +920,22 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
     /// stream; the method returns without waiting for them. This method does not
     /// qualify projections or downstream attention numerics.
     pub unsafe fn full(&mut self, layer: u16, input: Projection<'_>) -> Result<Selection<'_>> {
-        unsafe { self.full_observed(layer, input, None) }
+        unsafe { self.full_inner(layer, input, None, None) }
+    }
+
+    /// [`Self::full`] with `exchange` run on the stream right after the K store, before anything
+    /// reads the indexer cache (a pooled step's exchange, given the layer's indexer cache).
+    ///
+    /// # Safety
+    /// As [`Self::full`]; `exchange` enqueues only on this step's stream and writes the indexer
+    /// cache only at rows of this step's plan.
+    pub unsafe fn full_exchanged(
+        &mut self,
+        layer: u16,
+        input: Projection<'_>,
+        exchange: &mut dyn FnMut(&DeviceBuf) -> Result<()>,
+    ) -> Result<Selection<'_>> {
+        unsafe { self.full_inner(layer, input, None, Some(exchange)) }
     }
 
     /// The same eager operation with optional read-only qualification observation.
@@ -878,7 +948,17 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
         &mut self,
         layer: u16,
         input: Projection<'_>,
+        observer: Option<&mut ScoreObserver<'_>>,
+    ) -> Result<Selection<'_>> {
+        unsafe { self.full_inner(layer, input, observer, None) }
+    }
+
+    unsafe fn full_inner(
+        &mut self,
+        layer: u16,
+        input: Projection<'_>,
         mut observer: Option<&mut ScoreObserver<'_>>,
+        mut exchange: Option<&mut dyn FnMut(&DeviceBuf) -> Result<()>>,
     ) -> Result<Selection<'_>> {
         self.check_layer(layer)?;
         let index = self.runtime.schedule[self.next_layer]
@@ -938,12 +1018,13 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
             .map(|a| (a[1] - a[0]) as u32)
             .max()
             .expect("active sequence");
-        let gather = GatherArgs {
+        let page_stride = self.metadata.page_table_stride();
+        let gather_one = GatherArgs {
             stream,
             sequences: units,
             total_keys: keys,
             max_length,
-            page_stride: self.metadata.page_table_stride() as u32,
+            page_stride: page_stride as u32,
             cache_tokens: r.cache_tokens,
             reserved: 0,
             cache: buffer(&r.layers[index].cache),
@@ -951,6 +1032,29 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
             cu_key: buffer(&w.cu_key),
             keys: buffer(&w.keys),
             scales: buffer(&w.scales),
+        };
+        // More units than one call takes: one call per group, each with its rebased offsets, its
+        // rows of the page table and its keys' place in the output (`begin` staged the offsets).
+        let gathers: Vec<GatherArgs> = if units as usize <= MAX_DSA_SEQUENCES_PER_STEP {
+            vec![gather_one]
+        } else {
+            let cu = self.metadata.cu_key();
+            dsa_groups::groups(units as usize)
+                .into_iter()
+                .enumerate()
+                .map(|(g, range)| {
+                    let first = cu[range.start] as usize;
+                    GatherArgs {
+                        sequences: range.len() as u32,
+                        total_keys: (cu[range.end] - cu[range.start]) as u32,
+                        pages: slice(&w.pages, range.start * page_stride * 4),
+                        cu_key: slice(&w.grouped_cu_key, dsa_groups::rebased_cu_start(range.start, g) * 4),
+                        keys: slice(&w.keys, first * 128),
+                        scales: slice(&w.scales, first * 4),
+                        ..gather_one
+                    }
+                })
+                .collect()
         };
         // When every sequence has exactly one row and that row sees its whole history
         // (a decode step), score straight from the paged cache without gathering keys.
@@ -1004,8 +1108,14 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                 }
             };
             call(unsafe { (r.ops.k)(&k) }, "K store")?;
+            if let Some(exchange) = exchange.as_mut() {
+                exchange(&r.layers[index].cache)?;
+            }
             call(unsafe { (r.ops.q)(&q) }, "Q quantization")?;
             if let (Some(args), Some(ops)) = (&paged, &r.paged) {
+                if sequences.len() > MAX_DSA_SEQUENCES_PER_STEP {
+                    return Err(error("a paged decode step holds more sequences than one selection takes"));
+                }
                 call(unsafe { (ops.score)(args) }, "paged FP8 decode score")?;
                 let select = SelectArgs {
                     stream,
@@ -1032,10 +1142,12 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                     "deterministic exact selection",
                 );
             }
-            call(
-                unsafe { (r.ops.gather)(&gather) },
-                "same-stream historical K gather",
-            )?;
+            for gather in &gathers {
+                call(
+                    unsafe { (r.ops.gather)(gather) },
+                    "same-stream historical K gather",
+                )?;
+            }
             for chunk in self.metadata.logits_chunks() {
                 let score = ScoreArgs {
                     stream,
@@ -1065,7 +1177,7 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                     key_tokens: keys,
                     score_stride: self.metadata.logits_stride(),
                     sequences: sequences.len() as u32,
-                    page_stride: self.metadata.page_table_stride() as u32,
+                    page_stride: page_stride as u32,
                     cache_tokens: r.cache_tokens,
                     scores: buffer(&w.logits),
                     lengths: slice(&w.lengths, chunk.start * 4),
@@ -1077,10 +1189,36 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                     physical: slice(&w.physical, chunk.start * TOPK * 4),
                     status: buffer(&w.status),
                 };
-                call(
-                    unsafe { (r.ops.select)(&select) },
-                    "deterministic exact selection",
-                )?;
+                if sequences.len() <= MAX_DSA_SEQUENCES_PER_STEP {
+                    call(
+                        unsafe { (r.ops.select)(&select) },
+                        "deterministic exact selection",
+                    )?;
+                    continue;
+                }
+                // More sequences than one call takes: one call per run of rows of one group, its
+                // scores' rows, its rows' sequences within the group, the group's pages.
+                let stride = self.metadata.logits_stride() as usize;
+                for run in dsa_groups::row_runs(chunk.clone(), self.metadata.sequence_of_row(), sequences.len()) {
+                    let at = run.rows.start;
+                    let select = SelectArgs {
+                        rows: run.rows.len() as u32,
+                        sequences: run.sequences as u32,
+                        scores: slice(&w.logits, (at - chunk.start) * stride * 4),
+                        lengths: slice(&w.lengths, at * 4),
+                        starts: slice(&w.starts, at * 4),
+                        zero: slice(&w.zero, at * 4),
+                        row_to_sequence: slice(&w.grouped_sequence_of_row, at * 4),
+                        pages: slice(&w.sequence_pages, run.first_sequence * page_stride * 4),
+                        raw: slice(&w.raw, at * TOPK * 4),
+                        physical: slice(&w.physical, at * TOPK * 4),
+                        ..select
+                    };
+                    call(
+                        unsafe { (r.ops.select)(&select) },
+                        "deterministic exact selection",
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -1104,7 +1242,10 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
         let rank = usize::from(self.runtime.rank);
         let sequences = &self.plan.sequences()[self.plan.rank_sequences()[rank].clone()];
         let mut prefixes = Vec::new();
-        for sequence in sequences {
+        // A pooled step's foreign sequences hold no slot here (their keys go to the scratch region,
+        // which no ledger tracks); a local sequence that received rows starts from its committed
+        // prefix.
+        for sequence in sequences.iter().filter(|s| s.foreign.is_none()) {
             let live = self
                 .plan
                 .arena(rank)?
@@ -1115,7 +1256,7 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                 request: sequence.request_id,
                 epoch: sequence.epoch,
                 blocks: live.blocks.clone(),
-                length: sequence.prefix_len,
+                length: sequence.committed(),
             };
             self.runtime.layers[index]
                 .ledger
@@ -1123,6 +1264,18 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
             let end = self.plan.rows()[sequence.rows.end - 1].causal_len;
             let speculative = sequence.speculative_rows();
             prefixes.push((sequence.slot, incoming, end, speculative));
+        }
+        // Local requests that only received rows in a pooled step.
+        for span in self.plan.received_only() {
+            let live = self
+                .plan
+                .arena(rank)?
+                .pool()
+                .owned(span.slot)
+                .ok_or_else(|| error("missing live request slot"))?;
+            let incoming = Prefix { request: span.request_id, epoch: span.epoch, blocks: live.blocks.clone(), length: span.from };
+            self.runtime.layers[index].ledger.check(span.slot, &incoming)?;
+            prefixes.push((span.slot, incoming, span.to, 0));
         }
         Ok(prefixes)
     }

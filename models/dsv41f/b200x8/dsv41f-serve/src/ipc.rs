@@ -211,7 +211,16 @@ pub enum ToFrontend {
     /// token when it computes the masks.
     Drafts { step: u64, rows: Vec<(RequestId, Vec<u32>)> },
     /// The request ended and its resources are released.
-    End { rid: RequestId, finish: WireFinish, usage: Usage },
+    End {
+        rid: RequestId,
+        finish: WireFinish,
+        usage: Usage,
+        /// The logprob entry of the stop token that ended a request with logprobs
+        /// (the frontend counts that token as output). Absent otherwise, and in
+        /// frames of builds that do not send it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_logprob: Option<TokenLogprob>,
+    },
     /// Periodic load report.
     Load { rank: u16, load: RankLoad },
     /// Periodic prefix-cache counters (ranks with a prefix cache, with the load report).
@@ -327,11 +336,19 @@ mod tests {
                 MaskRow { rid: RequestId(6), row: 6, legal_draft: 0, accepted: false, terminated: true },
             ],
         };
+        let end = ToFrontend::End {
+            rid: RequestId(4),
+            finish: Finish::Stop(1).into(),
+            usage: Usage { prompt_tokens: 5, completion_tokens: 3, ..Usage::default() },
+            stop_logprob: Some(TokenLogprob { token: 1, logprob: -0.5, top: vec![(1, -0.5), (18, -1.0)] }),
+        };
         write_frame(&mut a, &tokens).unwrap();
         write_frame(&mut a, &drafts).unwrap();
+        write_frame(&mut a, &end).unwrap();
         write_frame(&mut b, &mask).unwrap();
         assert_eq!(read_frame::<_, ToFrontend>(&mut b).unwrap(), Some(tokens));
         assert_eq!(read_frame::<_, ToFrontend>(&mut b).unwrap(), Some(drafts));
+        assert_eq!(read_frame::<_, ToFrontend>(&mut b).unwrap(), Some(end));
         assert_eq!(read_frame::<_, ToWorker>(&mut a).unwrap(), Some(mask));
     }
 
@@ -349,6 +366,16 @@ mod tests {
         }});
         let ToWorker::Submit(request) = serde_json::from_value::<ToWorker>(submit).unwrap() else { panic!("not a submit") };
         assert!(!request.grammar);
+        // An `End` as builds before the stop token's logprob entry wrote it; without the
+        // entry the field is not written.
+        let finish = serde_json::to_value(WireFinish::from(Finish::Stop(1))).unwrap();
+        let usage = serde_json::to_value(Usage::default()).unwrap();
+        let old: ToFrontend =
+            serde_json::from_value(serde_json::json!({"End": {"rid": 3, "finish": finish, "usage": usage}})).unwrap();
+        let end = ToFrontend::End { rid: RequestId(3), finish: Finish::Stop(1).into(), usage: Usage::default(), stop_logprob: None };
+        assert_eq!(old, end);
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("stop_logprob"), "{text}");
     }
 
     #[test]

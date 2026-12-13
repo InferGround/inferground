@@ -11,6 +11,7 @@ tool_call_format = "deepseekv4"
 reasoning = { parser = "deepseek-v4", toggle = "chat_template_kwargs.thinking", default_on = false }
 vision = false
 spec_decode = "mtp"
+spec_config_key = "nextn_mtp"   # --print-config's: preflight compares what the binary says with spec_decode
 bitwise_deterministic = false     # decode is not bitwise reproducible (R2 handoff)
 
 [features]
@@ -115,6 +116,16 @@ long_doc_chars = 28000
 config = { scheduler = { prefix_cache = true } }
 
 [perf]
+# perf.agent (AgentX trace replay, see perf_agent.py): one fresh server per point, prefix cache on on both sides.
+# Points are concurrencies (sessions in flight). First round report-only (DRAFT, 2026-12-07): every
+# comparison is a known gap until the run-to-run noise of a first round is known.
+# c256 (2026-12-09): the C256 point of the "no worse than the competitors at C256" rule. The reference
+# runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
+# sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
+# Ours serves 1,048,576 tokens by default (perf.official runs its own 9,472); no corpus session peaks above it.
+agent_points = { interactive = 8, throughput = 32, c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" } }   # DRAFT
+agent_chat_template_kwargs = { thinking = true, reasoning_effort = "high" }
+agent_known_gaps = { "all@sglang" = "DRAFT: first round report-only (2026-12-07)" }
 # Confirmed on 2026-11-19 against the adopted official run
 # (bench_serving random over ShareGPT 35f0e213..., 8192/1024, n 512, seed 42, --tokenize-prompt,
 # SGLang 297e54fd client): 512 prompts, 4,194,304 input tokens; the corpus tokenizer
@@ -163,3 +174,104 @@ long_context_reference = "sglang"
 run = true
 # The served context the first release promises (1M - 32, as the longest length of GLM and HY4)
 required_max = 1048544
+
+# Release robustness gates (2026-12-10; draft read from the engine's code, the model line confirms).
+# robust.lifecycle: long prompts span several prefill chunks (variable rows of about 2,048, and the 9,473 -
+# 9,727 range of the cached-prefix assert); a point with a counter is judged by its counter.
+[lifecycle]
+long_prompt_tokens = 12000
+# 64 long decodes keep prefill and decode passes alternating and leave free slots on every DP rank; 40
+# prompts at once are 5 a rank, admitted together and prefilled one after another
+unstarted = { loaders = 64, loader_tokens = 8000, at_once = 40, prompt_tokens = 1800, within_s = 0.6, after_headers = true }
+# with the prefix cache on, a decode pass admits nothing and a request usually starts in the pass that admits it:
+# 8 at once on one rank do not fit one prefill pass, so the last of them wait, admitted. Nothing else runs: a
+# decode pass's verify continuation holds a cancel back a round, and the request starts meanwhile.
+unstarted_cached = { loaders = 0, loader_tokens = 0, ranks = 8, shared_tokens = 3000, at_once = 8, prompt_tokens = 1300, within_s = 0.4 }
+point_counters = { unstarted = "inferground:dsv4pro_unstarted_cancellations_total", verify = "inferground:dsv4pro_deferred_cancellations_total" }
+zero_gauges = ["inferground:dsv4pro_prefix_held_locks", "inferground:dsv4pro_prefix_waiting_pins"]
+fatal_log = ["identity differs", "cudaError ", "CUDA status", "CUDA launch status", "cuda kernel op failed:",
+             "CUDA driver:", "native Pro worker failed:", "readers stopped", "a cancellation arrived inside a verify continuation",
+             "Pro planner cancels", "a slot per cached token", "prefix release names a request",
+             "unstarted release names a resident request", "released other prefix matches"]
+
+# robust.pressure, on [robust.launches.pressure] (prefix cache on, a small long-context region):
+# - "distinct": twice the 256 slots in different short prompts. With 32 requests running, a GPU's pages are
+#   all reserved for them, so the second 256 can only start by evicting what the first left in the cache;
+# - "branch": the window pool holds three pages per request and a prefill step. A request that leaves a cached
+#   conversation part way past an earlier turn keeps two for decoding, the page at its branch point, and locks
+#   the earlier turn's page in the cache. With 32 of them running this is the heaviest load on the pool here,
+#   but it has not been seen to take the extra pages back (that counter stayed 0): probably the room check
+#   before every step has evicted enough cached pages first. The warm-up turns run 32 at once, few enough for
+#   their pages to stay in the cache;
+# - the last phase: at this context a GPU's long-context region is 92 pages of 256 tokens. Admission reserves
+#   at most 4,096 output tokens times a ratio that falls from 0.7, so about 8 requests per GPU that really
+#   write 6,144 outgrow the region and the scheduler retracts some. At the release context (a region of about
+#   1M tokens per GPU) the same path takes hours of agent load to hit once.
+[lifecycle.pressure]
+launch = "pressure"
+
+[lifecycle.pressure.counters]
+"inferground:dsv4pro_prefix_evictions_total" = 8
+"inferground:dsv4pro_retractions_total" = 8
+
+[[lifecycle.pressure.phases]]
+kind = "distinct"
+requests = 512
+prompt_tokens = 6000
+max_tokens = 128
+
+[[lifecycle.pressure.phases]]
+kind = "branch"
+families = 256
+requests = 384
+prompt_tokens = 4000
+max_tokens = 1024
+warm_at_once = 32
+
+[[lifecycle.pressure.phases]]
+kind = "distinct"
+requests = 64
+prompt_tokens = 12000
+max_tokens = 6144
+
+[robust.launches.pressure]
+config = { max-model-len = 32768 }
+cache_on = true
+
+# robust.pressure with the prefix cache off: the retraction path alone
+[robust.launches.pressure-cache-off]
+config = { max-model-len = 32768, scheduler = { prefix_cache = false } }
+cache_on = false
+pressure_counters = { "inferground:dsv4pro_retractions_total" = 8 }
+
+# Path coverage: every required counter above 0 over the release candidate's stages (testkit path-coverage,
+# round-summary). An exported series that never moved is absent here and reads as 0.
+[paths]
+required = [
+  { name = "client disconnect", metric = "inferground:client_disconnects_total", stage = "lifecycle" },
+  { name = "cancel through /abort_request", metric = "inferground:aborted_requests_total", stage = "lifecycle" },
+  { name = "cancel after admission before the first prefill chunk", metric = "inferground:dsv4pro_unstarted_cancellations_total", stage = "lifecycle" },
+  { name = "prefix match released by a cancel before the first prefill chunk", metric = "inferground:dsv4pro_prefix_unstarted_releases_total", stage = "lifecycle (agent launch)" },
+  { name = "cancel held through a verify continuation", metric = "inferground:dsv4pro_deferred_cancellations_total", stage = "lifecycle" },
+  { name = "verify continuation", metric = "inferground:dsv4pro_continued_steps_total", stage = "lifecycle" },
+  { name = "prefix cache hit", metric = "inferground:dsv4pro_prefix_hits_total", stage = "cache" },
+  { name = "retraction (long-context KV region short)", metric = "inferground:dsv4pro_retractions_total", stage = "lifecycle (robust.launch=pressure, robust.pressure)" },
+  { name = "prefix eviction", metric = "inferground:dsv4pro_prefix_evictions_total", stage = "lifecycle (robust.launch=pressure, robust.pressure)" },
+]
+gaps = [
+  { name = "extra SWA window reclaim", metric = "inferground:dsv4pro_prefix_extra_swa_reclaims_total", where = "pro_paged_kv.rs reclaim_extra_swa", note = "accepted as not covered on a live server: 0 in both pressure runs, one of which did not finish; probably because ensure_room frees pages before every step, so this is almost never needed; covered only by the unit test a_step_short_of_swa_pages_takes_back_the_extra_window_page" },
+  { name = "cancel while queued (no prefix match)", where = "pro_schedule.rs ProScheduler::cancel (waiting branch)", note = "no counter; the client side is recorded by robust.lifecycle" },
+  { name = "cancel mid prefill / mid decode", where = "pro_schedule.rs cancel -> Retired(Some(slot)); batcher retire", note = "only the phase-agnostic dsv4pro_aborted_requests_total" },
+  { name = "cancel of a prepared, unlaunched step", where = "pro_schedule.rs abandon_prepared / retire_cancelled", note = "no counter" },
+  { name = "chunked prefill across chunks, long prefill pacing", where = "pro_schedule.rs chunk_rows / long_prefill_rows / defer_continued_chunks", note = "no counter" },
+  { name = "prefix hit cut for long prompts", where = "pro_prefix_cache.rs adoptable_hit / match_window", note = "no counter" },
+  { name = "long-region accounting", where = "pro_schedule.rs long_used / long_held / reset_for_retract", note = "only the resulting retraction is counted" },
+  { name = "SWA window release in decode", where = "pro_paged_kv.rs release_aligned_swa", note = "no counter; no free-pages gauge (kv_used_pages is not reported: always 0)" },
+  { name = "pin acquire / release", where = "pro_paged_kv.rs pin_swa_page / drop_pin; pro_prefix_cache.rs decline_adoption", note = "only the waiting_pins gauge" },
+  { name = "MTP verify retirement", where = "real/pro_model_verify_live.rs (identity check)", note = "no counter" },
+  { name = "planner refusals", where = "batcher planner_queue_full / planner_refused", note = "counted, not exported" },
+  { name = "capacity fallback", where = "inferground:dsv4pro_capacity_fallbacks_total", note = "the C256 agent load does not reach it (0 over a full 2026-12-10 run)" },
+]
+not_applicable = [
+  { name = "preemption", note = "no preemption path; retraction is the only eviction of a running request" },
+]

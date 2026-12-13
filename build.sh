@@ -29,7 +29,7 @@ usage() {
   cat <<'USAGE'
 usage: ./build.sh --model MODEL --hw HW [options]
 
-  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | mock (CPU protocol tests only)
+  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | mxh3 | mock (CPU protocol tests only)
   --hw HW           b200x8
   --profile P       release (default; the only profile for timing) | release-fast | dev
   --mirror DIR      look for artifacts in DIR before the network
@@ -105,9 +105,12 @@ case "$MODEL" in
   dsv4pro) SERVE_DIR="models/dsv4/b200x8/dsv4pro-serve" ;;
   dsv41f) SERVE_DIR="models/dsv41f/b200x8/dsv41f-serve" ;;
   hy4) SERVE_DIR="models/hy4/b200x8/hy4-serve" ;;
+  # MiniMax-H3 (video): its binary comes from its own sub-workspace (SUBWS below), not from
+  # crates/inferground, because the video service does not run on the language-model backend.
+  mxh3) SERVE_DIR="models/mxh3/b200x8/mxh3-serve" ;;
   mock) SERVE_DIR="" ;;
-  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4 or mock)" ;;
-  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, mock)" ;;
+  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4, mxh3 or mock)" ;;
+  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, mxh3, mock)" ;;
 esac
 case "$HW" in
   b200x8) ;;
@@ -139,6 +142,14 @@ case "$PROFILE" in
   dev) PROFILE_DIR="debug" ;;
   *) die "unknown profile '$PROFILE' (valid: release, release-fast, dev)" ;;
 esac
+# A model built from its own sub-workspace: the cargo workspace, the package and the features of
+# its official binary. It builds into the same target directory, so the binary is
+# <target>/<profile>/inferground for every model.
+SUBWS="" SUBWS_PKG="" SUBWS_FEATURES=""
+if [[ "$MODEL" == mxh3 ]]; then
+  SUBWS="models/mxh3/b200x8" SUBWS_PKG="mxh3-serve" SUBWS_FEATURES="serve"
+  [[ "$PROFILE" == release-fast ]] && die "--profile release-fast is not defined for mxh3 (valid: release, dev)"
+fi
 
 # --- toolchain ---------------------------------------------------------------
 version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]; }
@@ -195,6 +206,7 @@ mkdir -p "$OUT"
 # <out>/inferground-sources/build.{env,off,features}, which are applied below with
 # or without --no-fetch, so `./build.sh` needs no extra environment.
 FEATURES="model-$MODEL,hw-$HW"
+[[ -n "$SUBWS" ]] && FEATURES="$SUBWS_FEATURES"
 MODEL_MANIFEST="${SERVE_DIR:+$(realpath "$ROOT/$SERVE_DIR/kernels.toml" 2>/dev/null)}"
 if [[ -n "$MODEL_MANIFEST" && -f "$MODEL_MANIFEST" ]]; then
   # A CPU-only build (IG_NO_CUDA) adds none of them either: they select device
@@ -211,14 +223,14 @@ if [[ -n "$MODEL_MANIFEST" && -f "$MODEL_MANIFEST" ]]; then
 fi
 FETCH_ARGS=(--out "$OUT" --hw "$HW")
 [[ -n "$MODEL_MANIFEST" && -f "$MODEL_MANIFEST" ]] && FETCH_ARGS+=(--manifest "$MODEL_MANIFEST")
-# Shared crates linked into this build (e.g. device sampling) bring their own
-# kernels.toml: every path package of the resolved dependency tree of the
+# Other crates linked into this build (e.g. the model's device sampling crate) bring
+# their own kernels.toml: every path package of the resolved dependency tree of the
 # selected features that has one, except the model crate itself. (`cargo
 # metadata` would also list inactive weak optional dependencies.)
 while IFS= read -r dir; do
   k="$(realpath "$dir/kernels.toml" 2>/dev/null || true)"
   [[ -n "$k" && -f "$k" && "$k" != "$MODEL_MANIFEST" ]] && FETCH_ARGS+=(--extra-manifest "$k")
-done < <(cargo tree -q -p inferground --features "$FEATURES" -e normal --prefix none 2>/dev/null \
+done < <([[ -z "$SUBWS" ]] && cargo tree -q -p inferground --features "$FEATURES" -e normal --prefix none 2>/dev/null \
   | sed -n 's/.*(\(\/[^)]*\)).*/\1/p' | sort -u)
 # FA4 (--fa4 on): the generator's pinned wheels are build inputs (kind "source", sha256
 # checked) of their own manifest; the kernel stamp is the model manifest's alone, so it and
@@ -631,6 +643,14 @@ if [[ -n "$NATIVE_MANIFEST" && -f "$NATIVE_MANIFEST" ]]; then
 fi
 
 CARGO_ARGS=(build --profile "$PROFILE" -p inferground --features "$FEATURES" -j "$JOBS")
+if [[ -n "$SUBWS" ]]; then
+  # The features stay on with IG_NO_CUDA: the kernel crate then compiles declarations
+  # only, so a CPU-only build still checks the whole service and runs info and
+  # serve --print-config.
+  export CARGO_TARGET_DIR="$TARGET_DIR"
+  CARGO_ARGS=(build --manifest-path "$ROOT/$SUBWS/Cargo.toml" --profile "$PROFILE" -p "$SUBWS_PKG" -j "$JOBS")
+  [[ -n "$FEATURES" ]] && CARGO_ARGS+=(--features "$FEATURES")
+fi
 say "cargo ${CARGO_ARGS[*]}"
 cargo "${CARGO_ARGS[@]}"
 

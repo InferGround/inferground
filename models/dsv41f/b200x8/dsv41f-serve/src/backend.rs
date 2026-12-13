@@ -274,9 +274,12 @@ impl Shared {
                     let _ = self.send(rank, &ToWorker::Mask { step, rows });
                 }
             }
-            ToFrontend::End { rid, finish, usage } => {
+            ToFrontend::End { rid, finish, usage, stop_logprob } => {
                 if let Some(route) = self.take_route(rid) {
                     self.release_grammar(rid, &route);
+                    if let Some(entry) = stop_logprob {
+                        route.sink.set_stop_logprob(entry);
+                    }
                     route.sink.push(Event::End { finish: finish.into(), usage });
                 }
             }
@@ -525,18 +528,22 @@ fn sched_defaults() -> ConfigTable {
 ///   router had sent prompts sharing a prefix to one rank until it was 32 requests ahead, and
 ///   under the mixed load that rank carried about twice the others' waiting queue (the slow tail
 ///   of a mixed-load sweep on 8x B200).
-/// - cache on: also 1.0 (affinity off), with balance 32 / 1.1 and a 30 s tree eviction. It was
-///   0.5 (not upstream's launcher values 0.3 / 64 / 1.5 / 120: an A/B of the two sets on 8x B200
-///   showed no measurable throughput difference, and the launcher values packed a group sharing a
-///   prefix onto one rank), until a mixed image + text load with the prefix cache on hung: the
-///   text prompts sharing a prefix went to one or two ranks, the others queued their image
-///   requests until a 100-step Any vote, and one producer dispatch then ran about twenty images
-///   through the vision tower on each of those ranks while the rest waited at DeepGEMM's 60 s
-///   barrier. Least-loaded routing served the same load (512 of 512, the text half still hitting
-///   the cache). `router_cache_threshold` in `--config` still sets affinity explicitly.
+/// - cache on: 0.5 (prefix affinity), with balance 32 / 1.1 and a 30 s tree eviction (not
+///   upstream's launcher values 0.3 / 64 / 1.5 / 120: an A/B of the two sets on 8x B200 showed no
+///   measurable throughput difference, and the launcher values packed a group sharing a prefix
+///   onto one rank). Each rank caches only the prefixes it served, so without affinity a prompt
+///   seen before hits only when it lands on that rank again, about one time in eight: testkit's
+///   cache-equivalence check (64 prompts, then the same 64 again) hit on 7 of 64 at 1.0 and on 64
+///   of 64 at 0.5. The cost is on a load where every request shares one prefix: there 1.0 spreads
+///   the prefix over all ranks and hits more (the serve README's Request routing). The default was
+///   1.0 for a while after a mixed image + text load with the prefix cache on hung at 0.5 (the
+///   ranks without the shared prefix queued their image requests and then encoded about twenty
+///   each in one producer dispatch while the rest waited at DeepGEMM's 60 s barrier); that hang is
+///   fixed and the cache-on, 0.5, mixed text-and-image case passes. `router_cache_threshold` in
+///   `--config` still sets affinity explicitly, with the cache on or off.
 static PINNED_ROUTER_DEFAULTS: std::sync::LazyLock<[(&str, serde_json::Value); 5]> = std::sync::LazyLock::new(|| [
     ("router_cache_threshold", serde_json::json!(1.0)),
-    ("router_cache_threshold_with_prefix_cache", serde_json::json!(1.0)),
+    ("router_cache_threshold_with_prefix_cache", serde_json::json!(0.5)),
     ("router_balance_abs_threshold", serde_json::json!(32)),
     ("router_balance_rel_threshold", serde_json::json!(1.1)),
     ("router_eviction_interval_secs", serde_json::json!(30)),
@@ -877,6 +884,22 @@ fn open_engine(_payload: &WorkerPayload, _rank: u16) -> Result<Box<dyn RankEngin
     Err("this build does not link the DSV41F engine (feature `engine` is off)".into())
 }
 
+/// The frontend's masks of a step by request id, each request's rows (legal drafts + 1) copied
+/// out of the mask region.
+#[cfg(feature = "engine")]
+fn request_masks(
+    masks: &crate::rank_loop::StepMasks<'_>,
+) -> Result<std::collections::HashMap<u64, ds41f_cli::serve_rank::RequestMask>, String> {
+    let mut by_rid = std::collections::HashMap::new();
+    for row in masks.rows {
+        let rows = (0..=row.legal_draft as usize)
+            .map(|i| masks.row(row.row as usize + i).map(<[u32]>::to_vec).ok_or("mask row outside the region"))
+            .collect::<Result<Vec<_>, _>>()?;
+        by_rid.insert(row.rid.0, ds41f_cli::serve_rank::RequestMask { rows, accepted: row.accepted });
+    }
+    Ok(by_rid)
+}
+
 /// [`RankEngine`] over the engine's serve adapter.
 #[cfg(feature = "engine")]
 struct EngineRank(ds41f_cli::serve_rank::ServeRank, u64);
@@ -948,14 +971,22 @@ impl RankEngine for EngineRank {
         }))
     }
     fn step_finish(&mut self, masks: &crate::rank_loop::StepMasks<'_>) -> Result<crate::rank_loop::StepOutput, String> {
-        let mut by_rid = std::collections::HashMap::new();
-        for row in masks.rows {
-            let rows = (0..=row.legal_draft as usize)
-                .map(|i| masks.row(row.row as usize + i).map(<[u32]>::to_vec).ok_or("mask row outside the region"))
-                .collect::<Result<Vec<_>, _>>()?;
-            by_rid.insert(row.rid.0, ds41f_cli::serve_rank::RequestMask { rows, accepted: row.accepted });
-        }
-        Ok(step_output(self.0.step_finish(&by_rid)?))
+        Ok(step_output(self.0.step_finish(&request_masks(masks)?)?))
+    }
+    fn note_mask_wait(&mut self, waited: std::time::Duration) {
+        self.0.note_mask_wait(waited)
+    }
+    fn masks_late(&self) -> bool {
+        self.0.masks_late()
+    }
+    fn step_finish_late(
+        &mut self,
+        wait: &mut dyn FnMut() -> Result<Vec<crate::ipc::MaskRow>, String>,
+        bitmap: &[u32],
+        words: usize,
+    ) -> Result<crate::rank_loop::StepOutput, String> {
+        let mut masks = || request_masks(&crate::rank_loop::StepMasks { rows: &wait()?, bitmap, words });
+        Ok(step_output(self.0.step_finish_late(&mut masks)?))
     }
     fn load(&self) -> RankLoad {
         let load = self.0.load();
@@ -972,6 +1003,9 @@ impl RankEngine for EngineRank {
     }
     fn cache_tick(&mut self) -> Result<usize, String> {
         self.0.prefix_cache_tick()
+    }
+    fn idle(&mut self) -> Result<(), String> {
+        self.0.idle()
     }
     fn cache_counters(&self) -> Option<crate::ipc::CacheTierCounters> {
         self.0.prefix_cache_counters().map(|c| crate::ipc::CacheTierCounters {
@@ -1038,6 +1072,9 @@ impl RankEngine for Box<dyn RankEngine> {
     fn cache_tick(&mut self) -> Result<usize, String> {
         (**self).cache_tick()
     }
+    fn idle(&mut self) -> Result<(), String> {
+        (**self).idle()
+    }
     fn cache_counters(&self) -> Option<crate::ipc::CacheTierCounters> {
         (**self).cache_counters()
     }
@@ -1046,6 +1083,20 @@ impl RankEngine for Box<dyn RankEngine> {
     }
     fn step_finish(&mut self, masks: &crate::rank_loop::StepMasks<'_>) -> Result<crate::rank_loop::StepOutput, String> {
         (**self).step_finish(masks)
+    }
+    fn note_mask_wait(&mut self, waited: std::time::Duration) {
+        (**self).note_mask_wait(waited)
+    }
+    fn masks_late(&self) -> bool {
+        (**self).masks_late()
+    }
+    fn step_finish_late(
+        &mut self,
+        wait: &mut dyn FnMut() -> Result<Vec<crate::ipc::MaskRow>, String>,
+        bitmap: &[u32],
+        words: usize,
+    ) -> Result<crate::rank_loop::StepOutput, String> {
+        (**self).step_finish_late(wait, bitmap, words)
     }
 }
 
@@ -1106,9 +1157,13 @@ impl ModelBackend for Backend {
         crate::tunables::validate(sched)
     }
 
-    /// The allocation pool `launch` picks (`alloc_pool_mb = 0` reads back as the value in effect).
+    /// The allocation pool `launch` picks (`alloc_pool_mb = 0` reads back as the value in effect)
+    /// and the hot-block reserve it sets for that pool.
     fn derived_config(sched: &ConfigTable, max_model_len: u32) -> ConfigTable {
-        launch_alloc_pool(sched, launch_model_len(max_model_len)).derived()
+        let pool = launch_alloc_pool(sched, launch_model_len(max_model_len));
+        let mut out = pool.derived();
+        out.extend(launch_keep_hot(&pool).derived());
+        out
     }
 
     /// The tiers `launch` builds ([`crate::host_tier::plan_tiers`]), the device prefix cache
@@ -1199,8 +1254,17 @@ impl ModelBackend for Backend {
                 .map(|(k, v)| (k.to_string(), v))
                 .collect();
         // The allocation pool picked for this length and prefix cache.
-        for line in launch_alloc_pool(&spec.sched, model_len).log_lines() {
+        let pool = launch_alloc_pool(&spec.sched, model_len);
+        for line in pool.log_lines() {
             eprintln!("{line}");
+        }
+        // The hot-block reserve follows the pool in effect (an exported pool size included); an
+        // exported value that is not a whole number of MiB is refused here before any worker starts.
+        let keep_hot = launch_keep_hot(&pool);
+        let keep_hot_mb = keep_hot.check().map_err(|e| anyhow!(e))?;
+        eprintln!("{}", keep_hot.log_line());
+        if let Some(entry) = tunable_env.iter_mut().find(|(k, _)| k.as_str() == crate::tunables::ALLOC_POOL_KEEP_HOT_ENV) {
+            entry.1 = keep_hot_mb.to_string();
         }
         tunable_env.push(("DS41F_OSS_MAX_MODEL_LEN".into(), model_len.to_string()));
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
@@ -1349,6 +1413,12 @@ impl ModelBackend for Backend {
 
     fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// The stop token counts as output, as SGLang and vLLM count it; the rank loop
+    /// sends its logprob entry with `End`.
+    fn counts_stop_token(&self) -> bool {
+        true
     }
 
     fn warmup_input_len(&self) -> Option<u32> {
@@ -1980,6 +2050,13 @@ fn launch_alloc_pool(sched: &ConfigTable, model_len: u32) -> crate::tunables::Al
     crate::tunables::alloc_pool(sched, model_len, env.as_deref())
 }
 
+/// The hot-block reserve of a launch's pool, with an exported `DS41F_ALLOC_POOL_KEEP_HOT_MB`
+/// (which wins in every worker, see `export_official_env`).
+fn launch_keep_hot(pool: &crate::tunables::AllocPool) -> crate::tunables::KeepHot {
+    let env = std::env::var(crate::tunables::ALLOC_POOL_KEEP_HOT_ENV).ok();
+    crate::tunables::keep_hot(pool, env.as_deref())
+}
+
 /// The answer of `/flush_cache` from the ranks' answers: a busy rank wins (`busy: rank N: ..`, which the
 /// frontend asks again), then any other refusal (`rank N: ..`, joined), else done. When the only refusals
 /// are ranks without a host tier (a flush of the host tier alone), the other ranks flushed theirs and the
@@ -2210,9 +2287,9 @@ mod tests {
     #[test]
     fn the_router_defaults_stay_at_their_previous_values_until_the_ab() {
         let table = sched_defaults();
-        // No prefix affinity, with the prefix cache off or on (on: it was 0.5 until the image hang).
+        // No prefix affinity with the prefix cache off; prefix affinity (0.5) with it on.
         assert_eq!(table["router_cache_threshold"], serde_json::json!(1.0));
-        assert_eq!(table["router_cache_threshold_with_prefix_cache"], serde_json::json!(1.0));
+        assert_eq!(table["router_cache_threshold_with_prefix_cache"], serde_json::json!(0.5));
         assert_eq!(table["router_balance_abs_threshold"], serde_json::json!(32));
         assert_eq!(table["router_balance_rel_threshold"], serde_json::json!(1.1));
         assert_eq!(table["router_eviction_interval_secs"], serde_json::json!(30));
@@ -2455,6 +2532,7 @@ mod tests {
     #[test]
     fn grammar_requests_follow_their_masks_across_ranks() {
         let (backend, workers) = start_with(None, ANY, MOCK);
+        assert!(backend.counts_stop_token());
         let mut streams = Vec::new();
         for rid in 0..24u64 {
             let (sink, stream) = event_channel(256);
@@ -2471,8 +2549,17 @@ mod tests {
         }
         for (rid, len, stream) in streams {
             let (ids, finish) = if rid % 4 == 1 {
-                let (ids, lps, finish) = drain_with_logprobs(&stream);
-                for (lp, &id) in lps.iter().zip(&ids) {
+                let (ids, mut lps, finish) = drain_with_logprobs(&stream);
+                // A stop token's entry comes with the end (the frontend counts the token).
+                let stop = stream.take_stop_logprob();
+                match finish {
+                    Finish::Stop(id) => assert_eq!(stop.as_ref().map(|lp| lp.token), Some(id), "rid {rid}"),
+                    _ => assert_eq!(stop, None, "rid {rid}"),
+                }
+                let all: Vec<u32> = ids.iter().copied().chain(stop.as_ref().map(|lp| lp.token)).collect();
+                lps.extend(stop);
+                assert_eq!(lps.len(), all.len(), "rid {rid}");
+                for (lp, &id) in lps.iter().zip(&all) {
                     assert_eq!(lp.token, id);
                     assert_eq!(lp.top.len(), 3);
                     assert_eq!(lp.top[0], (id, lp.logprob));
@@ -2480,7 +2567,9 @@ mod tests {
                 }
                 (ids, finish)
             } else {
-                drain(&stream)
+                let out = drain(&stream);
+                assert_eq!(stream.take_stop_logprob(), None, "rid {rid}: no logprobs, no entry");
+                out
             };
             if rid % 3 == 2 {
                 let expected: Vec<u32> = (0..64).map(|p| token(rid, p)).take_while(|&t| t != EOS).collect();

@@ -218,6 +218,64 @@ fn prefill_first_prefers_extend_and_chunks_first_come_first_served() {
     assert_ne!(shapes(&q2), shapes(&p2));
 }
 
+/// Two ranks whose prompts (two chunks each) arrive three steps apart, as in the official burst
+/// where one rank's first requests came early. In admission order the late rank runs out of phase
+/// for the whole burst: its cheap first chunks meet the other rank's dear second chunks and the
+/// other way round. Aligned, both start their prompts in the same steps from the next even step on,
+/// and every step keeps the rows it had.
+#[test]
+fn aligned_prefill_puts_the_ranks_prompt_starts_in_the_same_steps() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 1024, resident_tokens: 1 << 20 };
+    assert!(RankScheduler::new(limits).unwrap().set_aligned_prefill(true).is_err());
+    // Per step and rank: (prompt rows, rows at the first 1,024 positions of their prompt).
+    let run = |aligned: bool| -> Vec<[(usize, usize); 2]> {
+        let mut ranks: Vec<RankScheduler> = (0..2)
+            .map(|_| {
+                let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+                s.set_aligned_prefill(aligned).unwrap();
+                s
+            })
+            .collect();
+        let mut steps = Vec::new();
+        for step in 0..16 {
+            if step == 0 {
+                (0..6).for_each(|k| ranks[0].submit(k, prompt_of(k, 2048), 4));
+            }
+            if step == 3 {
+                (10..16).for_each(|k| ranks[1].submit(k, prompt_of(k, 2048), 4));
+            }
+            let mut row = [(0, 0); 2];
+            for (r, s) in ranks.iter_mut().enumerate() {
+                s.admit();
+                let before: HashMap<u64, usize> = s.active.iter().map(|a| (a.key, a.prefix)).collect();
+                let p = s.plan(Phase::Extend).unwrap();
+                for c in p.chunks.iter().filter(|c| c.phase == Phase::Extend) {
+                    let start = before[&c.key];
+                    row[r].0 += c.tokens.len();
+                    row[r].1 += (start..start + c.tokens.len()).filter(|&q| q < 1024).count();
+                }
+                s.complete(&p, &vec![1; p.outputs.len()]).unwrap();
+            }
+            steps.push(row);
+        }
+        steps
+    };
+    let fifo = run(false);
+    let aligned = run(true);
+    // The same rows in every step on both ranks.
+    let rows = |v: &[[(usize, usize); 2]]| v.iter().map(|r| [r[0].0, r[1].0]).collect::<Vec<_>>();
+    assert_eq!(rows(&fifo), rows(&aligned));
+    let both = |r: &[(usize, usize); 2]| r[0].0 == 1024 && r[1].0 == 1024;
+    // In admission order the ranks are out of phase in every shared step (3 to 11).
+    let shared: Vec<_> = fifo.iter().filter(|r| both(r)).collect();
+    assert_eq!(shared.len(), 9);
+    assert!(shared.iter().all(|r| r[0].1 != r[1].1));
+    // Aligned, the cheap rows meet from step 4 on.
+    assert!(aligned[3][0].1 != aligned[3][1].1);
+    assert!(aligned[4..].iter().filter(|r| both(r)).all(|r| r[0].1 == r[1].1));
+    assert_eq!(aligned[4..].iter().filter(|r| both(r)).count(), 8);
+}
+
 /// A request writes positions below `prompt + count + 2k - 2`: its last verify commits `k`
 /// rows past `prompt + count - 1` and the further drafts write `k - 1` rows after them.
 #[test]
@@ -653,4 +711,43 @@ fn a_request_cancelled_after_its_step_ran_gets_nothing_of_it_and_retires() {
     assert_eq!(s.retire_finished(), vec![3]);
     let next = s.plan(Phase::Decode).unwrap();
     assert_eq!(next.outputs, vec![4]);
+}
+
+/// A placement refusal (no room on the worker yet, e.g. cached pages a host write-through
+/// still locks) admits nothing from there on: the refused request and every later one stay
+/// pending in order, their reservations untaken, and a later boundary admits them in the
+/// same order. A request skipped for its reservation stays skippable before the refusal.
+#[test]
+fn a_placement_refusal_keeps_the_rest_of_the_queue_in_order() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 1024, resident_tokens: 8192 };
+    let mut s = RankScheduler::new(limits).unwrap();
+    s.submit(1, prompt_of(1, 1000), 4);
+    s.submit(2, prompt_of(2, 9000), 4);
+    s.submit(3, prompt_of(3, 1000), 4);
+    s.submit(4, prompt_of(4, 1000), 4);
+    let mut seen = Vec::new();
+    let admitted = s
+        .admit_placed(|key, prompt| {
+            assert_eq!(prompt, prompt_of(key, prompt.len()).as_slice());
+            seen.push(key);
+            Ok::<bool, ()>(key != 3)
+        })
+        .unwrap();
+    // 2 never fits the budget and is skipped; 3 is refused, so 4 is not even tried.
+    assert_eq!((admitted, seen), (vec![1], vec![1, 3]));
+    assert_eq!((s.active_len(), s.pending_len()), (1, 3));
+    assert_eq!(s.reserved(), reservation(1000, 4));
+    let mut again = Vec::new();
+    let admitted = s
+        .admit_placed(|key, _| {
+            again.push(key);
+            Ok::<bool, ()>(true)
+        })
+        .unwrap();
+    assert_eq!((admitted, again), (vec![3, 4], vec![3, 4]));
+    assert_eq!(s.reserved(), 3 * reservation(1000, 4));
+    // An error stops admission and admits nothing more.
+    s.submit(5, prompt_of(5, 1000), 4);
+    assert_eq!(s.admit_placed(|_, _| Err::<bool, &str>("boom")), Err("boom"));
+    assert_eq!(s.pending_len(), 2);
 }

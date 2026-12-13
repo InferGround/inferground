@@ -412,16 +412,30 @@ impl ProRouter {
             },
             ProRouteKind::Score(bias) => ProRouteParameters::Score { bias },
         };
-        let route = if wide_ffn { ig_kernels::pro_router_ops::route_packed_ffn } else { ig_kernels::pro_router_ops::route };
-        route(
-            &mut ids,
-            &mut weights,
-            &mut proof,
-            logits.buffer(),
-            parameters,
-            shape,
-            self.scale,
-        )?;
+        if super::pro_packed_attention::varlen::routing_flag_deferred()? {
+            ig_kernels::pro_router_ops::route_flag_deferred(
+                &mut ids,
+                &mut weights,
+                &mut proof,
+                logits.buffer(),
+                parameters,
+                shape,
+                self.scale,
+                wide_ffn,
+            )?;
+        } else {
+            let route =
+                if wide_ffn { ig_kernels::pro_router_ops::route_packed_ffn } else { ig_kernels::pro_router_ops::route };
+            route(
+                &mut ids,
+                &mut weights,
+                &mut proof,
+                logits.buffer(),
+                parameters,
+                shape,
+                self.scale,
+            )?;
+        }
         Ok(ProRouting {
             ids,
             weights: ProF32Activation {
@@ -460,6 +474,7 @@ impl ProRouter {
         } else {
             None
         };
+        let deferred = super::pro_packed_attention::varlen::routing_flag_deferred()?;
         for piece in &pieces {
             let shape = ProRoutingGeometry { rows: piece.len() as u32, hash: self.is_hash() };
             let tokens = token_buffer.as_ref().map(|buffer| row_bytes_view(buffer, piece, 4));
@@ -468,15 +483,21 @@ impl ProRouter {
                 (ProRouteKind::Score(bias), None) => ProRouteParameters::Score { bias },
                 _ => return Err("Pro hash token owner absent".into()),
             };
-            ig_kernels::pro_router_ops::route_packed_ffn(
-                &mut row_bytes_view(&ids, piece, route_row),
-                &mut row_bytes_view(&weights, piece, route_row),
-                &mut row_bytes_view(&proof, piece, proof_row),
-                &row_bytes_view(logits.buffer(), piece, 384 * 4),
-                parameters,
-                shape,
-                self.scale,
-            )?;
+            let (mut ids, mut weights, mut proof) = (
+                row_bytes_view(&ids, piece, route_row),
+                row_bytes_view(&weights, piece, route_row),
+                row_bytes_view(&proof, piece, proof_row),
+            );
+            let piece_logits = row_bytes_view(logits.buffer(), piece, 384 * 4);
+            if deferred {
+                ig_kernels::pro_router_ops::route_flag_deferred(
+                    &mut ids, &mut weights, &mut proof, &piece_logits, parameters, shape, self.scale, true,
+                )?;
+            } else {
+                ig_kernels::pro_router_ops::route_packed_ffn(
+                    &mut ids, &mut weights, &mut proof, &piece_logits, parameters, shape, self.scale,
+                )?;
+            }
         }
         Ok(ProRouting {
             ids,

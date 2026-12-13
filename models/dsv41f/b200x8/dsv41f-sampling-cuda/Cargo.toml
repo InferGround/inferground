@@ -1,0 +1,14 @@
+[package]
+name = "dsv41f-sampling-cuda"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.80"
+description = "Device-side sampling for InferGround backends: SGLang penalties, logit bias, token bitmasks, FlashInfer softmax / top-k / top-p / min-p sampling and SGLang target-only speculative sampling. Model-agnostic; raw device pointers on a caller stream."
+repository = "https://github.com/InferGround/inferground"
+
+[dependencies]
+
+# Own workspace, like dsv41f-serve (its only user): it stays out of the
+# models/dsv41f/b200x8 workspace's members.
+[workspace]

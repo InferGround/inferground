@@ -5,7 +5,10 @@ use crate::kv::{KvConfig, KvDtype};
 use crate::ownership::BlockSet;
 use crate::rank_arena::{ArenaDevice, RankArena, RankGeometry};
 use crate::mrope::MropePositions;
-use crate::serving_batch::{BatchLimits, CollectiveMode, PackedBatch, RANKS, RequestPhase, RopeInput, SequenceInput};
+use crate::serving_batch::{
+    BatchLimits, CollectiveMode, ForeignInput, PackedBatch, PooledInputs, ReceivedInput, RANKS, RequestPhase, RopeInput,
+    SequenceInput,
+};
 use crate::{Error, Result};
 use hy4_kernels::{Fp8Error, Fp8Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -293,16 +296,69 @@ impl Requests {
         if draft_offset != 0 && chunks.iter().any(|chunk| chunk.phase != RequestPhase::Draft) {
             return Err(error("only draft rows may start after the committed prefix"));
         }
-        let inputs = chunks
+        let inputs = self.inputs(chunks, draft_offset, &[])?;
+        PackedBatch::build_rank(&self.ownership, &self.arena, self.limits, &inputs, mode)
+    }
+    /// As `plan`, for this rank's part of a pooled extend step (context-parallel prefill): its
+    /// chunks, the rows it computes of other ranks' prompts (`foreign`, after its own sequences,
+    /// in the scratch region of `scratch_tokens` slots), and `received`, rows other ranks compute
+    /// of its prompts right after their committed prefixes, as (request, rows): a chunk of such a
+    /// request starts after them.
+    pub fn plan_pooled(
+        &self,
+        chunks: &[Chunk<'_>],
+        foreign: &[ForeignInput<'_>],
+        received: &[(u32, u32)],
+        scratch_tokens: u32,
+    ) -> Result<PackedBatch<'_, PlacementRows>> {
+        if self.poisoned {
+            return Err(error("request owner is poisoned"));
+        }
+        let inputs = self.inputs(chunks, 0, received)?;
+        let received = received
+            .iter()
+            .map(|&(request_id, rows)| {
+                let request = self.local.get(&request_id).ok_or_else(|| error("received rows have no actual local request"))?;
+                let to = request.prefix.checked_add(rows).ok_or_else(|| error("received rows overflow"))?;
+                if to > request.reserved {
+                    return Err(error("received rows exceed the explicitly reserved input plus output capacity"));
+                }
+                Ok(ReceivedInput { request_id, handle: &request.handle, from: request.prefix, rows })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let pooled = PooledInputs { foreign, received: &received, scratch_tokens };
+        PackedBatch::build_rank_pooled(
+            &self.ownership,
+            &self.arena,
+            self.limits,
+            &inputs,
+            CollectiveMode::Extend,
+            Some(&pooled),
+        )
+    }
+    /// The batch inputs of `chunks`: each from its request's committed prefix, plus `draft_offset`
+    /// for a draft and the rows `received` lists for it in a pooled step.
+    fn inputs<'s, 'c>(
+        &'s self,
+        chunks: &[Chunk<'c>],
+        draft_offset: u32,
+        received: &[(u32, u32)],
+    ) -> Result<Vec<SequenceInput<'c>>>
+    where
+        's: 'c,
+    {
+        chunks
             .iter()
             .map(|chunk| {
                 let request = self
                     .local
                     .get(&chunk.request_id)
                     .ok_or_else(|| error("chunk has no actual local request"))?;
+                let before = received.iter().find(|&&(id, _)| id == chunk.request_id).map_or(0, |&(_, n)| n);
                 let prefix = request
                     .prefix
                     .checked_add(draft_offset)
+                    .and_then(|p| p.checked_add(before))
                     .ok_or_else(|| error("chunk position overflow"))?;
                 // Rows are written from the committed prefix on; a borrowed (cache-held)
                 // block lies wholly before it and is only read.
@@ -329,8 +385,7 @@ impl Requests {
                     rope: request.rope.as_deref().map_or(RopeInput::Text, RopeInput::Mrope),
                 })
             })
-            .collect::<Result<Vec<_>>>()?;
-        PackedBatch::build_rank(&self.ownership, &self.arena, self.limits, &inputs, mode)
+            .collect()
     }
     pub(super) fn commit(&mut self, receipt: Commit) -> Result<()> {
         if self.poisoned
@@ -601,6 +656,60 @@ mod tests {
         assert_eq!(requests.limits.model_context(), 1048576);
         assert_eq!(requests.prefix(0).unwrap(), 0);
         assert!(requests.prefix(1).is_err());
+    }
+    /// The receipt of a pooled plan as the forward mints it: local sequences from their committed
+    /// prefix, foreign ones skipped, received-only requests from their committed prefix.
+    fn pooled_receipt(plan: &PackedBatch<'_, PlacementRows>, requests: &Requests, epoch: u64) -> Commit {
+        let prefixes = plan
+            .sequences()
+            .iter()
+            .filter(|s| s.foreign.is_none())
+            .map(|s| PrefixCommit {
+                request_id: s.request_id,
+                slot: s.slot,
+                generation: s.epoch,
+                start: s.committed(),
+                end: s.prefix_len + s.rows.len() as u32,
+            })
+            .chain(plan.received_only().iter().map(|r| PrefixCommit {
+                request_id: r.request_id,
+                slot: r.slot,
+                generation: r.epoch,
+                start: r.from,
+                end: r.to,
+            }))
+            .collect();
+        let (arena, ownership) = requests.identity();
+        Commit { owner: 9, epoch, arena, ownership, prefixes }
+    }
+    #[test]
+    fn a_pooled_plan_commits_received_rows_with_the_step_and_leaves_foreign_rows_alone() {
+        let mut requests = Requests::new(0, 1024, limits()).unwrap();
+        requests.bind_runtime(9).unwrap();
+        requests.admit(0, 0, 512).unwrap();
+        requests.admit(8, 8, 256).unwrap();
+        let tokens: Vec<u32> = (0..32).collect();
+        let chunks = [Chunk { request_id: 0, tokens: &tokens[..16], phase: RequestPhase::Extend }];
+        let foreign = [ForeignInput { request_id: 5, owner: 5, slot: 0, epoch: 0, start: 0, token_ids: &tokens, region: 0 }];
+        let received = [(0, 256), (8, 128)];
+        let plan = requests.plan_pooled(&chunks, &foreign, &received, 256).unwrap();
+        let seqs = plan.sequences();
+        assert_eq!(seqs.len(), 2);
+        assert_eq!((seqs[0].request_id, seqs[0].prefix_len, seqs[0].committed()), (0, 256, 0));
+        assert!(seqs[1].foreign.is_some());
+        assert_eq!(plan.received_only().len(), 1);
+        assert_eq!((plan.received_only()[0].from, plan.received_only()[0].to), (0, 128));
+        let receipt = pooled_receipt(&plan, &requests, 1);
+        drop(plan);
+        requests.commit(receipt).unwrap();
+        assert_eq!((requests.prefix(0).unwrap(), requests.prefix(8).unwrap()), (256 + 16, 128));
+        // Rows past the reservation, or for a request not local, are refused before any plan.
+        assert!(requests.plan_pooled(&[], &[], &[(8, 129)], 256).is_err());
+        assert!(requests.plan_pooled(&[], &[], &[(1, 128)], 256).is_err());
+        // Without a pooled part the plan is the plain one.
+        let plain = requests.plan_pooled(&chunks, &[], &[], 256).unwrap();
+        assert_eq!(plain.sequences()[0].prefix_len, 272);
+        assert!(plain.received_only().is_empty());
     }
     #[test]
     fn full_receipt_validation_precedes_all_prefix_mutation() {

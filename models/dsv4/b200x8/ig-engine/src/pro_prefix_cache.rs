@@ -30,7 +30,7 @@ use inferground_cache::page_key::Namespace;
 use inferground_cache::radix::tensor::Tensor;
 use inferground_cache::spec::{PrefixHit, TreeComponent};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const PAGE: usize = FULL_PAGE_TOKENS;
@@ -49,6 +49,13 @@ struct Queue {
     /// with the frees ([`TreeAllocator::return_stock`]).
     stock_full: Vec<u32>,
     stock_swa: Vec<u32>,
+    /// The Full stock is in logical order for one load-back of exactly its
+    /// size ([`TreeAllocator::lend_exact`]): a request of another size gets
+    /// nothing, so no page lands at a position its region does not serve.
+    exact: bool,
+    /// While probing ([`TreeAllocator::begin_probe`]): the Full tokens a
+    /// load-back asked for (0: only its SWA window).
+    probed: Option<usize>,
     full_to_swa: HashMap<u32, u32>,
     swa_to_full: HashMap<u32, u32>,
 }
@@ -61,7 +68,14 @@ pub struct TreeAllocator {
     queue: Mutex<Queue>,
     full_available: AtomicUsize,
     swa_available: AtomicUsize,
+    /// A probe match is running: device allocations are measured and refused,
+    /// and the free sizes read [`PROBE_ROOM`] so the match evicts nothing.
+    probing: AtomicBool,
 }
+
+/// The free size a probe match sees: more than any load-back asks for, so the framework never
+/// evicts on the probe's behalf (the real match evicts nothing either: the worker made the room).
+const PROBE_ROOM: usize = usize::MAX / 4;
 
 fn pages_of(slots: &[u32]) -> Vec<u32> {
     assert!(slots.len().is_multiple_of(PAGE), "{} cache slots are not whole 256-token pages", slots.len());
@@ -85,7 +99,12 @@ fn slots_of(pages: &[u32], tokens: usize) -> Tensor {
 
 impl TreeAllocator {
     fn new() -> Self {
-        Self { queue: Mutex::new(Queue::default()), full_available: AtomicUsize::new(0), swa_available: AtomicUsize::new(0) }
+        Self {
+            queue: Mutex::new(Queue::default()),
+            full_available: AtomicUsize::new(0),
+            swa_available: AtomicUsize::new(0),
+            probing: AtomicBool::new(false),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
@@ -115,25 +134,61 @@ impl TreeAllocator {
         self.swa_available.store(q.stock_swa.len() * PAGE, Ordering::Relaxed);
     }
 
-    /// Hand the unused stock back with the frees.
-    pub(crate) fn return_stock(&self) {
+    /// Lend free pool pages for one load-back of exactly `full.len()` pages
+    /// that the tree places in this order (see [`Queue::exact`]).
+    pub(crate) fn lend_exact(&self, full: Vec<u32>, swa: Vec<u32>) {
+        self.lend(full, swa);
+        self.lock().exact = true;
+    }
+
+    /// Start a probe match: the next load-back's Full request is recorded,
+    /// not served.
+    fn begin_probe(&self) {
+        self.lock().probed = None;
+        self.probing.store(true, Ordering::Relaxed);
+    }
+
+    /// End a probe match: the Full tokens its load-back asked for, if one did.
+    fn end_probe(&self) -> Option<usize> {
+        self.probing.store(false, Ordering::Relaxed);
+        self.lock().probed.take()
+    }
+
+    fn probing(&self) -> bool {
+        self.probing.load(Ordering::Relaxed)
+    }
+
+    /// Hand the unused stock back with the frees; returns the Full pages it held.
+    pub(crate) fn return_stock(&self) -> usize {
         let mut q = self.lock();
+        q.exact = false;
         let full = std::mem::take(&mut q.stock_full);
         let swa = std::mem::take(&mut q.stock_swa);
+        let unused = full.len();
         q.freed.extend(full.into_iter().map(TreePage::Full).chain(swa.into_iter().map(TreePage::Swa)));
         self.full_available.store(0, Ordering::Relaxed);
         self.swa_available.store(0, Ordering::Relaxed);
+        unused
     }
 
     /// `n` token slots (whole pages) out of one stock, or none.
     fn take_stock(&self, n: usize, swa: bool) -> Option<Vec<u32>> {
+        if self.probing() {
+            // A load-back with no Full part (only its SWA window is on the host) asks the SWA
+            // pool first: record it as a load of no Full pages.
+            if swa {
+                self.lock().probed.get_or_insert(0);
+            }
+            return None;
+        }
         if !n.is_multiple_of(PAGE) {
             return None;
         }
         let mut q = self.lock();
+        let exact = q.exact && !swa;
         let stock = if swa { &mut q.stock_swa } else { &mut q.stock_full };
         let pages = n / PAGE;
-        if stock.len() < pages {
+        if stock.len() < pages || (exact && stock.len() != pages) {
             return None;
         }
         let taken = stock.split_off(stock.len() - pages);
@@ -197,6 +252,9 @@ impl DeviceKvAllocator<WorkerL2> for TreeAllocator {
     }
 
     fn available_size(&self) -> usize {
+        if self.probing() {
+            return PROBE_ROOM;
+        }
         self.full_available.load(Ordering::Relaxed)
     }
 
@@ -209,6 +267,9 @@ impl DeviceKvAllocator<WorkerL2> for TreeAllocator {
 
 impl SwaKvOps for TreeAllocator {
     fn swa_available_size(&self) -> usize {
+        if self.probing() {
+            return PROBE_ROOM;
+        }
         self.swa_available.load(Ordering::Relaxed)
     }
 
@@ -261,7 +322,13 @@ impl SwaKvOps for TreeAllocator {
     }
 
     /// Upstream `alloc_full_only`: Full pages from the lent stock, unmapped.
+    /// While probing, only the request is recorded (a load-back's first
+    /// allocation: nothing else of it has happened yet).
     fn alloc_full_only(&self, n: usize) -> Option<Tensor> {
+        if self.probing() {
+            self.lock().probed = Some(n);
+            return None;
+        }
         self.take_stock(n, false).map(|pages| slots_of(&pages, n))
     }
 
@@ -293,9 +360,10 @@ pub struct HostTier {
     pub spec: ProCacheSpec,
     /// This rank's share of `--kv-host-cache-size`.
     pub host_bytes: u64,
-    /// Device page counts the host split scales (SGLang's host page ratio).
-    pub device_full_pages: u64,
-    pub device_swa_pages: u64,
+    /// The host split of `host_bytes` between the Full and SWA groups
+    /// ([`ProCacheSpec::host_pages`], or [`ProCacheSpec::host_pages_long`] for a
+    /// tree with long-region pages); the copier's host pools use the same.
+    pub pages: crate::pro_host_tier::cache_spec::HostPages,
     /// The device side of the copies.
     pub copier: AnyCopier,
     /// A disk tier (L3) behind the host tier.
@@ -321,6 +389,24 @@ pub const DISK_MIN_FREE_BYTES: u64 = 1 << 30;
 /// Most SWA pages a load-back takes: the window before a hit spans at most
 /// two pages.
 const LOAD_BACK_SWA_PAGES: usize = 2;
+
+/// The longest hit a request may adopt: whole pages strictly below `limit`, the pool's
+/// [`PagedKv::adopt_limit`], as far as [`PagedKv::adopt`] installs a prefix. Without the long
+/// prefix cache the limit is the short context (9,216 of 9,472): the tree can hold one page
+/// more there, since with a long region a prompt or a finish of exactly the short context
+/// inserts all of its 37 Full pages (token keys), and a longer prompt sharing them would match
+/// all 37, which adopt refuses and the worker fails on. A match is cut here instead. With the
+/// long prefix cache the limit is the whole context, so a hit takes the short context whole.
+fn adoptable_hit(limit: usize) -> usize {
+    limit.saturating_sub(1) / PAGE * PAGE
+}
+
+/// The part of `prompt` a match looks at, so that its hit stays within [`adoptable_hit`]: the
+/// library matches the first `len - 1` tokens, one atom fewer as bigrams (`shift` 1). A prompt
+/// whose hit could not reach the cap anyway keeps every token, so its key is unchanged.
+fn match_window(prompt: &[u32], limit: usize, shift: usize) -> &[u32] {
+    &prompt[..prompt.len().min(adoptable_hit(limit) + 1 + shift)]
+}
 
 struct Admitted {
     state: RequestCacheState,
@@ -391,12 +477,45 @@ pub struct CheckpointCounts {
     pub finish_ahead_inserts: u64,
 }
 
+/// One owner's host-tier load-backs (cumulative). Every host tier: the merged copies issued
+/// (one per wave of matches, [`ProPrefixCache::begin_match_wave`]) and the time spent issuing
+/// them and ordering the step after them, and the matches made while every load-back slot was
+/// busy (a host part then stays on the host). With the long prefix cache also: probe matches
+/// that found a host part to load, the pages lent for them by region, the Full tokens the tree
+/// evicted to make that room, the loads that then got no room (both regions evicted as far as
+/// the tree allows), and the real matches whose load was not the probed one (the request ran
+/// from its device hit; correct, only slower). Also the probes of a cut window that found where
+/// a load starts, and the loads that started past the device hit (the path's Full pages ran on
+/// past its last window).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadCounts {
+    pub load_starts: u64,
+    pub load_wait_ns: u64,
+    pub no_slot_matches: u64,
+    pub probes: u64,
+    pub lent_short_pages: u64,
+    pub lent_long_pages: u64,
+    pub room_evicted_full_tokens: u64,
+    pub no_room: u64,
+    pub probe_mismatches: u64,
+    pub start_probes: u64,
+    pub late_starts: u64,
+}
+
 /// MTP: a verify step writes the last token's row and its drafts; a request that stops on an
 /// accepted draft's token (max_tokens, or a stop token among the accepted) ends with the KV
 /// cursor up to the draft rows past its committed tokens (the prompt and every output but the
 /// last). Those rows hold the request's own next tokens, so the committed tokens' rows are
 /// exact and the finish inserts them; a larger gap is bookkeeping the cache cannot reconcile.
 const FINISH_DRAFT_ROWS: usize = crate::pro_schedule::MTP_VERIFY_LANES - 1;
+
+/// The longest a long-region eviction waits for host copies in flight to land and unlock the
+/// nodes it would evict ([`ProPrefixCache::long_room`]); copies of a few pages land in well under it.
+const LONG_ROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long the short region's room check waits for host write-throughs in flight to land
+/// before the step is refused ([`ProPrefixCache::short_room`]).
+const SHORT_ROOM_WAIT: std::time::Duration = LONG_ROOM_WAIT;
 
 /// `IG_PRO_PREFIX_CKPT_LOG=1` (diagnostic): one stderr line per checkpoint attempt and per
 /// tombstone-skipped finish.
@@ -443,6 +562,10 @@ macro_rules! owner_cache {
             finish_skips: u64,
             /// The insert-after-prefill and finish outcomes ([`CheckpointCounts`]).
             counts: CheckpointCounts,
+            /// Host-tier load-backs ([`LoadCounts`]).
+            loads: LoadCounts,
+            /// A wave of matches is open: load-backs queue until it closes.
+            defer_loads: bool,
             /// With a host tier: the last layer a load-back's forward waits
             /// for (the first version waits for every layer before the
             /// prefill; per-layer overlap is 3.1b).
@@ -466,12 +589,12 @@ macro_rules! owner_cache {
                         write_policy: None,
                     };
                     let cache = PrefixCache::new(config, Arc::clone(&alloc), None, LocalOnly).map_err(error)?;
-                    return Ok(Self { cache, alloc, requests: HashMap::new(), finish_skips: 0, counts: CheckpointCounts::default(), last_layer: None, storage: false });
+                    return Ok(Self { cache, alloc, requests: HashMap::new(), finish_skips: 0, counts: CheckpointCounts::default(), loads: LoadCounts::default(), defer_loads: false, last_layer: None, storage: false });
                 };
                 let decls = tier.spec.pools();
                 let layers = decls.iter().map(|decl| decl.layout.layers).max().unwrap_or(1).max(1);
                 let backend = Arc::new(ProL2Backend::new(tier.copier, decls.iter().map(|decl| (decl.name, decl.layout.layers))));
-                let pools = host_tier::host_pools(&tier.spec, alloc.swa_hooks(), tier.host_bytes, tier.device_full_pages, tier.device_swa_pages);
+                let pools = host_tier::host_pools(&tier.spec, alloc.swa_hooks(), tier.pages);
                 let controller = HiCacheController::new(backend, Arc::clone(&alloc), pools.group, PAGE, layers, WritePolicy::WriteThrough, false);
                 let config = host_tier::cache_config(&tier.spec, Some(WritePolicy::WriteThrough));
                 let mut cache = PrefixCache::new(config, Arc::clone(&alloc), Some(controller), LocalOnly).map_err(error)?;
@@ -502,7 +625,7 @@ macro_rules! owner_cache {
                         ),
                     }
                 }
-                Ok(Self { cache, alloc, requests: HashMap::new(), finish_skips: 0, counts: CheckpointCounts::default(), last_layer: Some(layers - 1), storage })
+                Ok(Self { cache, alloc, requests: HashMap::new(), finish_skips: 0, counts: CheckpointCounts::default(), loads: LoadCounts::default(), defer_loads: false, last_layer: Some(layers - 1), storage })
             }
 
             /// Hand the tree's queued frees to the pool and refresh its free sizes.
@@ -521,26 +644,37 @@ macro_rules! owner_cache {
                 if self.requests.contains_key(&key) {
                     return Err(error("a request is admitted to the cache twice"));
                 }
+                // A hit stays within what the pool adopts (`adoptable_hit` of its limit); the whole
+                // prompt is still kept below for the checkpoint.
+                let window = match_window(prompt, pages.adopt_limit(), $shift);
                 // Disk tier: pull the uncached part from the disk tier into
                 // the host tier first (upstream prefetch_from_storage before
                 // admission), so the match below hits it there. The first
                 // version waits for it here, within the cache's own timeout.
                 if self.storage {
-                    self.prefetch_from_storage(prompt, salt)?;
+                    self.prefetch_from_storage(window, salt)?;
                 }
                 // A host-tier load-back takes its device pages from free ones
                 // the pool lends for this match; the rest go straight back.
-                if self.last_layer.is_some() {
-                    let (full, swa) = pages.lend_to_tree(prompt.len() / PAGE, LOAD_BACK_SWA_PAGES).map_err(error)?;
-                    self.alloc.lend(full, swa);
+                // With the long prefix cache the pages are lent by position.
+                if self.last_layer.is_some() && !self.cache.has_free_load_back_slot() {
+                    self.loads.no_slot_matches += 1;
                 }
-                let matched = self.cache.match_prefix(prompt, namespace(salt));
-                self.alloc.return_stock();
-                let matched = matched.map_err(error)?;
+                let matched = if self.last_layer.is_some() && pages.long_prefix_cache() {
+                    self.match_by_position(window, salt, pages)?
+                } else {
+                    if self.last_layer.is_some() {
+                        let (full, swa) = pages.lend_to_tree(window.len() / PAGE, LOAD_BACK_SWA_PAGES).map_err(error)?;
+                        self.alloc.lend(full, swa);
+                    }
+                    let matched = self.cache.match_prefix(window, namespace(salt));
+                    self.alloc.return_stock();
+                    matched.map_err(error)?
+                };
                 if matched.hit.storage_len != 0 || (matched.hit.host_len != 0 && self.last_layer.is_none()) {
                     return Err(error("the cache matched a tier it does not have"));
                 }
-                if matched.hit.host_len != 0 {
+                if matched.hit.host_len != 0 && !self.defer_loads {
                     self.load_back()?;
                 }
                 let length = (matched.hit.device_len + matched.hit.host_len) as usize;
@@ -567,6 +701,128 @@ macro_rules! owner_cache {
                 });
                 self.settle(pages)?;
                 Ok(hit)
+            }
+
+            /// The long prefix cache: a load-back's pages must sit in the region
+            /// [`PagedKv::adopt`] wants at their logical position, and the framework
+            /// asks its allocator for them in one call that does not say where the
+            /// host part starts. A probe match measures the load (the device part
+            /// `d` and the Full tokens `h` of the host part) without loading or
+            /// evicting. With no load to make, or no room for it once the tree gave
+            /// what it could, the probe is the match: the request runs from its
+            /// device hit. Otherwise, holding the probe's lock (the device part
+            /// stays), the pool makes room and lends exactly `h / PAGE` pages in
+            /// logical order, the probe's lock goes, and the real match takes them
+            /// for a load of exactly that size (any other runs from its device hit).
+            fn match_by_position(
+                &mut self, window: &[u32], salt: Option<&str>, pages: &mut PagedKv,
+            ) -> Result<inferground_cache::cache::PrefixMatch> {
+                self.alloc.begin_probe();
+                let probe = self.cache.match_prefix(window, namespace(salt));
+                let requested = self.alloc.end_probe();
+                let probe = probe.map_err(error)?;
+                let Some(tokens) = requested else { return Ok(probe) };
+                let device = probe.hit.device_len as usize;
+                if probe.hit.host_len != 0 || !tokens.is_multiple_of(PAGE) || !device.is_multiple_of(PAGE) {
+                    return Err(error("a probe match loaded, or its parts are not whole pages"));
+                }
+                self.loads.probes += 1;
+                let count = tokens / PAGE;
+                let first = self.load_start(window, salt, pages, device / PAGE, count)?;
+                self.make_load_room(pages, first, count)?;
+                let (full, swa) = match pages.lend_for_load(first, count, LOAD_BACK_SWA_PAGES) {
+                    Ok(lent) => lent,
+                    Err(crate::pro_paged_kv::PagedKvError::Exhausted(_)) => {
+                        self.loads.no_room += 1;
+                        return Ok(probe);
+                    }
+                    Err(failure) => return Err(error(failure)),
+                };
+                let (short, long) = pages.load_region_pages(first, count);
+                self.loads.lent_short_pages += short as u64;
+                self.loads.lent_long_pages += long as u64;
+                self.alloc.lend_exact(full, swa);
+                if let Some(lock) = probe.hit.lock {
+                    if let Err(failure) = self.cache.release(lock) {
+                        self.alloc.return_stock();
+                        return Err(error(failure));
+                    }
+                }
+                let matched = self.cache.match_prefix(window, namespace(salt));
+                let unused = self.alloc.return_stock();
+                let matched = matched.map_err(error)?;
+                if unused != 0 || matched.hit.device_len as usize != device {
+                    self.loads.probe_mismatches += 1;
+                }
+                Ok(matched)
+            }
+
+            /// The logical page where the probe's load-back of `count` Full pages starts. The
+            /// library loads the Full pages the device lacks, which end where the hit ends; its
+            /// device hit `device` ends at the last node with a window, and the path's Full pages
+            /// may run on past it without one (a load-back through a shared prefix brings the
+            /// window at its own end only). The load then starts past `device`, and pages lent as
+            /// if it started there would sit in the wrong region. Only the start's region split
+            /// matters, so when every start the hit allows splits alike, `device` serves.
+            /// Otherwise: a probe of the window cut to end at `f + count` pages asks for `count`
+            /// pages exactly when `f` is the load's start or past it (the cut then still holds the
+            /// hit's end), and fewer below it, so the start is the least such `f`: `device` first
+            /// (the usual case), else a binary search.
+            fn load_start(
+                &mut self, window: &[u32], salt: Option<&str>, pages: &PagedKv, device: usize, count: usize,
+            ) -> Result<usize> {
+                let most = window.len().saturating_sub(1 + $shift) / PAGE;
+                if count == 0 || most < count || pages.load_region_pages(device, count) == pages.load_region_pages(most - count, count) {
+                    return Ok(device);
+                }
+                let mut asks_all = |f: usize| -> Result<bool> {
+                    let cut = &window[..((f + count) * PAGE + 1 + $shift).min(window.len())];
+                    self.alloc.begin_probe();
+                    let probe = self.cache.match_prefix(cut, namespace(salt));
+                    let requested = self.alloc.end_probe();
+                    let probe = probe.map_err(error)?;
+                    if let Some(lock) = probe.hit.lock {
+                        self.cache.release(lock).map_err(error)?;
+                    }
+                    self.loads.start_probes += 1;
+                    Ok(requested.is_some_and(|tokens| tokens >= count * PAGE))
+                };
+                if asks_all(device)? {
+                    return Ok(device);
+                }
+                let (mut low, mut high) = (device + 1, most - count);
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if asks_all(mid)? { high = mid } else { low = mid + 1 }
+                }
+                self.loads.late_starts += 1;
+                Ok(low)
+            }
+
+            /// Evict until each region has the free Full pages a load-back of `count`
+            /// pages at logical page `first` takes from it, or the tree has nothing
+            /// left to give (the lend then refuses and the request runs from its
+            /// device hit). Least recently used leaves go first and may free the
+            /// other region's pages, so this repeats as the long room check does.
+            fn make_load_room(&mut self, pages: &mut PagedKv, first: usize, count: usize) -> Result<()> {
+                self.settle(pages)?;
+                let (short, long) = pages.load_region_pages(first, count);
+                let shortfall = |pages: &PagedKv| {
+                    // `available` counts the short regions' free pages only.
+                    let free = pages.available();
+                    short.saturating_sub(free.c4.min(free.c128)) + long.saturating_sub(pages.long_available())
+                };
+                let mut missing = shortfall(pages);
+                while missing > 0 {
+                    let tokens = self.cache.evict_for_alloc(missing * PAGE).map_err(error)?;
+                    self.settle(pages)?;
+                    if tokens == 0 {
+                        break;
+                    }
+                    self.loads.room_evicted_full_tokens += tokens as u64;
+                    missing = shortfall(pages);
+                }
+                Ok(())
             }
 
             /// SGLang `checkpoint_kv_cache`: every admitted request whose
@@ -620,7 +876,13 @@ macro_rules! owner_cache {
                 if covered <= protected {
                     return Ok((CheckpointOutcome::Nothing, 0));
                 }
-                if view.full.len() * PAGE < covered {
+                // The insert needs a slot for every prompt token (the library asserts it). Only
+                // a long request's view, which stops at the short context, can hold fewer: a
+                // prompt just past it (9,473 to 9,727 tokens, up to 9,728 as bigrams) used to
+                // reach that assert and panic. Its live window then starts on the short
+                // context's last page, past any hit a match may end on (`adoptable_hit`), so
+                // the insert could serve none.
+                if view.full.len() * PAGE < prompt.len() {
                     return Ok((CheckpointOutcome::PagesShort, 0));
                 }
                 // Map the live run ending at the last covered page, as at
@@ -687,12 +949,23 @@ macro_rules! owner_cache {
             /// every layer of them (the first version: before the prefill).
             fn load_back(&mut self) -> Result<()> {
                 let Some(last) = self.last_layer else { return Ok(()) };
+                let started = std::time::Instant::now();
                 if let Some(index) = self.cache.start_loading().map_err(error)? {
                     let counter = self.cache.controller().ok_or_else(|| error("a load-back with no controller"))?.layer_done_counter();
                     counter.set_consumer(index);
                     counter.wait_until(last);
+                    self.loads.load_starts += 1;
+                    self.loads.load_wait_ns += started.elapsed().as_nanos() as u64;
                 }
                 Ok(())
+            }
+
+            /// Close a wave of matches: issue the load-backs its admits queued.
+            fn close_wave(&mut self) -> Result<()> {
+                if !std::mem::take(&mut self.defer_loads) {
+                    return Ok(());
+                }
+                self.load_back()
             }
 
             /// The request runs from 0 instead of its hit: release the lock
@@ -713,6 +986,15 @@ macro_rules! owner_cache {
                 self.requests.get_mut(&key).and_then(|admitted| admitted.adoption.take())
             }
 
+            fn restore_adoption(&mut self, key: u64, prefix: AdoptedPrefix) -> Result<()> {
+                let admitted = self.requests.get_mut(&key).ok_or_else(|| error("a restored adoption has no match"))?;
+                if admitted.adoption.is_some() {
+                    return Err(error("a restored adoption is still pending"));
+                }
+                admitted.adoption = Some(prefix);
+                Ok(())
+            }
+
             /// Join a retired request's SWA pages to their Full pages for the
             /// insert, and say where its window counts as evicted.
             ///
@@ -731,7 +1013,10 @@ macro_rules! owner_cache {
                     .chain(retired.pinned_swa)
                     .collect();
                 live.sort_unstable();
-                let valid = |logical: usize| retired.state_rows.contains(&logical) && (logical + 1) * PAGE <= tokens;
+                // Long geometry: the Full pages of a retired view stop at the short region while its SWA
+                // pages and state rows run on to the cursor; a page without a Full page is never mapped.
+                let valid = |logical: usize| logical < retired.full.len()
+                    && retired.state_rows.contains(&logical) && (logical + 1) * PAGE <= tokens;
                 let run: Vec<(usize, u32)> = match branching {
                     Some(branch) => {
                         let logical = branch / PAGE - 1;
@@ -948,21 +1233,108 @@ macro_rules! owner_cache {
                 self.settle(pages)
             }
 
-            fn ensure_room(&mut self, pages: &mut PagedKv, fresh: usize, stats: &mut CacheStats) -> Result<()> {
+            fn ensure_room(
+                &mut self, pages: &mut PagedKv, fresh: usize, spans: &[crate::pro_schedule::SequenceSpan],
+                stats: &mut CacheStats,
+            ) -> Result<()> {
                 let short = pages.reserve_shortfall(fresh);
                 let full = short.c4.max(short.c128) * PAGE;
                 let swa = short.swa * PAGE;
-                if full == 0 && swa == 0 {
+                if full != 0 || swa != 0 {
+                    let started = std::time::Instant::now();
+                    let (evicted_full, evicted_swa) = self.cache.evict_for_alloc_components(full, swa).map_err(error)?;
+                    self.settle(pages)?;
+                    stats.evictions += 1;
+                    stats.evicted_full_tokens += evicted_full as u64;
+                    stats.evicted_swa_tokens += evicted_swa as u64;
+                    stats.evict_ns += started.elapsed().as_nanos() as u64;
+                }
+                // The long prefix cache: the tree's long-region pages give way the same way.
+                self.evict_long(pages, &|pages: &PagedKv| pages.long_shortfall(spans), stats)
+            }
+
+            /// The long prefix cache: evict until `shortfall` (the tree's long pages the long
+            /// free list still lacks) is 0. An eviction frees least recently used leaves, which
+            /// may hold short-region pages only, so it repeats (SGLang's
+            /// `_evict_until_allocatable`) until the long region has the room or the tree has
+            /// nothing left to evict (whole paths go, a long path from its end). A host copy in
+            /// flight locks its node until it lands, which only the host tier's events see: with
+            /// nothing evictable and copies in flight, their events are taken (for at most
+            /// `LONG_ROOM_WAIT`) and the eviction tried again.
+            fn evict_long(
+                &mut self, pages: &mut PagedKv, shortfall: &dyn Fn(&PagedKv) -> usize, stats: &mut CacheStats,
+            ) -> Result<()> {
+                let mut long = shortfall(pages);
+                if long == 0 {
                     return Ok(());
                 }
                 let started = std::time::Instant::now();
-                let (evicted_full, evicted_swa) = self.cache.evict_for_alloc_components(full, swa).map_err(error)?;
-                self.settle(pages)?;
-                stats.evictions += 1;
-                stats.evicted_full_tokens += evicted_full as u64;
-                stats.evicted_swa_tokens += evicted_swa as u64;
+                let mut evicted = 0;
+                while long > 0 {
+                    let tokens = self.cache.evict_for_alloc(long * PAGE).map_err(error)?;
+                    self.settle(pages)?;
+                    if tokens == 0 {
+                        if self.cache.pending_write_throughs() == 0 || started.elapsed() >= LONG_ROOM_WAIT {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                        self.check_events(pages)?;
+                    }
+                    evicted += tokens;
+                    long = shortfall(pages);
+                }
+                stats.long_evictions += 1;
+                stats.long_evicted_full_tokens += evicted as u64;
+                stats.evicted_full_tokens += evicted as u64;
                 stats.evict_ns += started.elapsed().as_nanos() as u64;
                 Ok(())
+            }
+
+            /// The short region and the SWA pool: evict until the free lists hold `need(pages)`
+            /// (the step's own pages, not the residents' whole budget). With nothing evictable
+            /// and host copies in flight (each locks its node until it lands), their events are
+            /// taken (for at most `SHORT_ROOM_WAIT`) and the eviction tried again; SWA pages the
+            /// decode windows no longer read are taken back last, as `prepare` would.
+            fn short_room(
+                &mut self, pages: &mut PagedKv, need: &dyn Fn(&PagedKv) -> crate::pro_paged_kv::PageCounts, stats: &mut CacheStats,
+            ) -> Result<bool> {
+                let lack = |pages: &PagedKv| {
+                    let (need, free) = (need(pages), pages.available());
+                    (need.c4.saturating_sub(free.c4).max(need.c128.saturating_sub(free.c128)), need.swa.saturating_sub(free.swa))
+                };
+                let (mut full, mut swa) = lack(pages);
+                if full == 0 && swa == 0 {
+                    return Ok(true);
+                }
+                let started = std::time::Instant::now();
+                while full != 0 || swa != 0 {
+                    let (evicted_full, evicted_swa) = self.cache.evict_for_alloc_components(full * PAGE, swa * PAGE).map_err(error)?;
+                    self.settle(pages)?;
+                    stats.evictions += 1;
+                    stats.evicted_full_tokens += evicted_full as u64;
+                    stats.evicted_swa_tokens += evicted_swa as u64;
+                    if evicted_full == 0 && evicted_swa == 0 {
+                        if self.cache.pending_write_throughs() == 0 || started.elapsed() >= SHORT_ROOM_WAIT {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                        self.check_events(pages)?;
+                    }
+                    (full, swa) = lack(pages);
+                }
+                if swa != 0 {
+                    pages.reclaim_extra_swa();
+                    (full, swa) = lack(pages);
+                }
+                stats.evict_ns += started.elapsed().as_nanos() as u64;
+                Ok(full == 0 && swa == 0)
+            }
+
+            fn long_room(
+                &mut self, pages: &mut PagedKv, need: &dyn Fn(&PagedKv) -> usize, stats: &mut CacheStats,
+            ) -> Result<bool> {
+                self.evict_long(pages, &|pages: &PagedKv| pages.long_tree_shortfall(need(pages)), stats)?;
+                Ok(need(pages) <= pages.long_available())
             }
 
             fn finish_skips(&self) -> u64 {
@@ -973,6 +1345,10 @@ macro_rules! owner_cache {
                 self.counts
             }
 
+            fn load_counts(&self) -> LoadCounts {
+                self.loads
+            }
+
             fn tree_tokens(&self) -> (usize, usize) {
                 let (full, full_locked) = self.cache.device_sizes();
                 let (swa, swa_locked) = self.cache.swa_sizes();
@@ -981,6 +1357,10 @@ macro_rules! owner_cache {
 
             fn held_locks(&self) -> usize {
                 self.cache.held_locks()
+            }
+
+            fn pending_write_throughs(&self) -> usize {
+                self.cache.pending_write_throughs()
             }
         }
     };
@@ -997,10 +1377,16 @@ pub struct CacheStats {
     pub evicted_full_tokens: u64,
     pub evicted_swa_tokens: u64,
     pub evict_ns: u64,
+    /// The long prefix cache: room checks that evicted for the long region, and the Full tokens
+    /// they evicted (also in `evicted_full_tokens`).
+    pub long_evictions: u64,
+    pub long_evicted_full_tokens: u64,
     /// Finishes freed without an insert because tokens and pages disagreed.
     pub finish_skips: u64,
     /// How the inserts after prefill and at finish went ([`CheckpointCounts`]).
     pub checkpoints: CheckpointCounts,
+    /// Long-prefix-cache load-backs ([`LoadCounts`]).
+    pub loads: LoadCounts,
     /// Time in each tree operation (ns, cumulative): the match and lock at
     /// admission, the insert at finish, the unlock of a request retired
     /// unfinished, the insert after prefill, the per-step event check and
@@ -1067,10 +1453,24 @@ impl ProPrefixCache {
     }
 
     /// Match `prompt` for the request `key` (locks the hit) before it is
-    /// admitted, within the namespace of its `salt`. The hit is 256-aligned
-    /// and below `prompt.len()`; its pages are adopted at the first prefill.
+    /// admitted, within the namespace of its `salt`. The hit is 256-aligned,
+    /// below `prompt.len()` and below the pool's adopt limit (without the long
+    /// prefix cache, the short context's last page); its pages are adopted at
+    /// the first prefill.
     pub fn admit(&mut self, key: u64, salt: Option<&str>, prompt: &[u32], pages: &mut PagedKv) -> Result<PrefixHit> {
         timed!(self, admit_ns, c => c.admit(key, salt, prompt, pages))
+    }
+
+    /// Open a wave of matches: the admits until [`Self::finish_match_wave`] queue their
+    /// host-tier load-backs, and it issues them as one merged copy (one load-back slot of the
+    /// framework's few, one wait before the step). A step's room check closes a wave left open.
+    pub fn begin_match_wave(&mut self) {
+        each!(self, c => c.defer_loads = true)
+    }
+
+    /// Close the wave [`Self::begin_match_wave`] opened (nothing when none is open).
+    pub fn finish_match_wave(&mut self) -> Result<()> {
+        timed!(self, admit_ns, c => c.close_wave())
     }
 
     /// The length of the prefix `key` will adopt (0 when none is pending).
@@ -1093,6 +1493,12 @@ impl ProPrefixCache {
         each!(self, c => c.take_adoption(key))
     }
 
+    /// Give back the adoption [`Self::take_adoption`] took, when the step that adopted it is
+    /// discarded before it ran (its match and lock never left).
+    pub fn restore_adoption(&mut self, key: u64, prefix: AdoptedPrefix) -> Result<()> {
+        each!(self, c => c.restore_adoption(key, prefix))
+    }
+
     /// A request that committed `tokens` (`prompt ++ emitted`, its committed
     /// positions) retires: hand its pages to the tree, in the namespace it
     /// was admitted with.
@@ -1111,6 +1517,16 @@ impl ProPrefixCache {
     /// A matched request that retires without finishing.
     pub fn release(&mut self, key: u64, retired: Option<&RetiredPages>, pages: &mut PagedKv) -> Result<()> {
         timed!(self, release_ns, c => c.release(key, retired, pages))
+    }
+
+    /// A matched request cancelled before its first prefill step (never resident in `pages`):
+    /// release its match, the tree lock of its hit and its branch-point pin. A request that was
+    /// never matched here releases nothing.
+    pub fn release_unstarted(&mut self, key: u64, pages: &mut PagedKv) -> Result<()> {
+        if pages.resident(crate::pro_schedule::RequestId { epoch: pages.config().epoch, ordinal: key }) {
+            return Err(error("an unstarted release names a resident request"));
+        }
+        self.release(key, None, pages)
     }
 
     /// `/flush_cache` (no request live): `device` evicts the device tree
@@ -1152,13 +1568,22 @@ impl ProPrefixCache {
     /// ([`PagedKv::reserve_shortfall`]). A B32 episode admits nothing, so its
     /// steps then never find a pool exhausted by the tree.
     pub fn ensure_room(&mut self, pages: &mut PagedKv, fresh: usize) -> Result<()> {
+        self.ensure_room_for(pages, fresh, &[])
+    }
+
+    /// [`Self::ensure_room`] before the step of `spans` (this owner's): with the long prefix
+    /// cache it also evicts until the long region holds what the step and a live episode after
+    /// it may take ([`PagedKv::long_shortfall`]); without it, exactly [`Self::ensure_room`].
+    pub fn ensure_room_for(&mut self, pages: &mut PagedKv, fresh: usize, spans: &[crate::pro_schedule::SequenceSpan]) -> Result<()> {
         let started = std::time::Instant::now();
-        let result = self.ensure_room_untimed(pages, fresh);
+        let result = self.ensure_room_untimed(pages, fresh, spans);
         self.1.ensure_room_ns += started.elapsed().as_nanos() as u64;
         result
     }
 
-    fn ensure_room_untimed(&mut self, pages: &mut PagedKv, fresh: usize) -> Result<()> {
+    fn ensure_room_untimed(&mut self, pages: &mut PagedKv, fresh: usize, spans: &[crate::pro_schedule::SequenceSpan]) -> Result<()> {
+        // The step must not run before the load-backs of the matches it starts.
+        each!(self, c => c.close_wave())?;
         // Test only (IG_PRO_PREFIX_CACHE_DEVICE_PAGES): the tree keeps at most
         // this many Full pages on the device, so a host tier sees evictions.
         if let Some(cap) = self.2 {
@@ -1169,9 +1594,40 @@ impl ProPrefixCache {
         }
         let stats = &mut self.1;
         match &mut self.0 {
-            Inner::Token(c) => c.ensure_room(pages, fresh, stats),
-            Inner::Bigram(c) => c.ensure_room(pages, fresh, stats),
+            Inner::Token(c) => c.ensure_room(pages, fresh, spans, stats),
+            Inner::Bigram(c) => c.ensure_room(pages, fresh, spans, stats),
         }
+    }
+
+    /// The long prefix cache, before a step no eager stage precedes (a graph or verify episode's
+    /// next step, whose pages `prepare` takes from the free lists alone), or to report whether
+    /// the next ones fit: evict until the long free list holds `need(pages)` pages (SGLang
+    /// allocates after `evict_for_alloc`), taking the host copies in flight as
+    /// [`Self::ensure_room_for`] does. Whether the long free list holds them.
+    pub fn long_room(&mut self, pages: &mut PagedKv, need: &dyn Fn(&PagedKv) -> usize) -> Result<bool> {
+        let started = std::time::Instant::now();
+        let stats = &mut self.1;
+        let result = match &mut self.0 {
+            Inner::Token(c) => c.long_room(pages, need, stats),
+            Inner::Bigram(c) => c.long_room(pages, need, stats),
+        };
+        self.1.ensure_room_ns += started.elapsed().as_nanos() as u64;
+        result
+    }
+
+    /// Before an eager step: evict until the free lists hold the short-region and SWA pages
+    /// `need(pages)` the step takes, waiting a bounded time for host write-throughs in flight
+    /// (each locks its tree pages until it lands). Whether they hold them; when not, the caller
+    /// refuses the step instead of `prepare` running out ([`crate::pro_paged_kv::ShortRoomShort`]).
+    pub fn short_room(&mut self, pages: &mut PagedKv, need: &dyn Fn(&PagedKv) -> crate::pro_paged_kv::PageCounts) -> Result<bool> {
+        let started = std::time::Instant::now();
+        let stats = &mut self.1;
+        let result = match &mut self.0 {
+            Inner::Token(c) => c.short_room(pages, need, stats),
+            Inner::Bigram(c) => c.short_room(pages, need, stats),
+        };
+        self.1.ensure_room_ns += started.elapsed().as_nanos() as u64;
+        result
     }
 
     /// Test only: cap the tree's device Full pages (see [`Self::ensure_room`]).
@@ -1181,11 +1637,11 @@ impl ProPrefixCache {
     }
 
     pub fn stats(&self) -> CacheStats {
-        let (skips, counts) = match &self.0 {
-            Inner::Token(c) => (c.finish_skips(), c.checkpoint_counts()),
-            Inner::Bigram(c) => (c.finish_skips(), c.checkpoint_counts()),
+        let (skips, counts, loads) = match &self.0 {
+            Inner::Token(c) => (c.finish_skips(), c.checkpoint_counts(), c.load_counts()),
+            Inner::Bigram(c) => (c.finish_skips(), c.checkpoint_counts(), c.load_counts()),
         };
-        CacheStats { finish_skips: skips, checkpoints: counts, ..self.1 }
+        CacheStats { finish_skips: skips, checkpoints: counts, loads, ..self.1 }
     }
 
     /// Host-tier counters: prompt tokens hit on the host,
@@ -1247,6 +1703,11 @@ impl ProPrefixCache {
     /// Locks held by admitted requests (0 when every request has retired).
     pub fn held_locks(&mut self) -> usize {
         each!(self, c => c.held_locks())
+    }
+
+    /// Host tier: write-through copies not landed yet (each locks its node on the device).
+    pub fn pending_write_throughs(&mut self) -> usize {
+        each!(self, c => c.pending_write_throughs())
     }
 }
 

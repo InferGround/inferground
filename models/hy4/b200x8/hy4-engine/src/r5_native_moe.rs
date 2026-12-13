@@ -2,7 +2,8 @@
 use crate::forward_device::{HostBytes, fence_kernel_writes};
 use crate::r4_qualified_library::{Identity, Module};
 use crate::{Error, Result};
-use hy4_kernels::host::{DeviceBuf, Event, Stream, current_device_index};
+use hy4_kernels::host::{DeviceBuf, Event, Stream, current_device_index, d2d_async};
+use hy4_kernels::hy4::megamoe::interleave_async;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
@@ -47,6 +48,24 @@ pub(crate) fn bf16_input_requested() -> Result<bool> {
         _ => Err(error("HY4_R6_BF16_MLP_INPUT must be 0 or 1")),
     }
 }
+
+/// `HY4_MEGA_MOE=1` (unset: off; hy4-serve's launcher sets it for every worker while
+/// `[scheduler] mega_moe` is on; off by default): the routed experts of every MoE layer of every
+/// step run DeepGEMM's Mega MoE kernel (dispatch, both expert GEMMs, the clamped SwiGLU and the combine
+/// in one kernel). The banks take its layout at load (gate/up rows interleaved in place, one
+/// scale per 32 columns beside the release scales), so the release path cannot run in the same
+/// process. The shared expert stays outside the kernel and runs before it. Outputs are not
+/// bitwise equal to the release path's: the kernel quantizes activations per 32 columns.
+pub(crate) fn mega_requested() -> Result<bool> {
+    match std::env::var("HY4_MEGA_MOE").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(error("HY4_MEGA_MOE must be 0 or 1")),
+    }
+}
+
+/// Most rows of one Mega MoE call: a step's rows on one rank.
+pub(crate) const MEGA_ROWS: usize = mega::ROWS;
 
 fn error(message: impl std::fmt::Display) -> Error {
     Error::new(format!("r5-native-moe: {message}"))
@@ -318,6 +337,59 @@ struct Bank {
     gate_up_scales: DeviceBuf,
     down: DeviceBuf,
     down_scales: DeviceBuf,
+    /// The gate/up weight rows (and their release scales) are interleaved in runs of 8, the
+    /// layout of DeepGEMM's Mega MoE kernel: only Mega MoE reads such a bank.
+    interleaved: bool,
+    /// The Mega MoE scales of this bank's weights.
+    mega: Option<MegaScales>,
+}
+
+/// One UE8M0 exponent per row and 32 columns, four to an int32 word, in the UTCCP order the
+/// Mega MoE kernel reads (`mega::mega_scales`); the gate/up rows in the bank's interleaved
+/// order.
+struct MegaScales {
+    gate_up: DeviceBuf,
+    down: DeviceBuf,
+}
+
+/// Load-time scratch of the in-place interleave: one expert's gate/up weights and one
+/// layer's gate/up scales.
+struct InterleaveStage {
+    weights: DeviceBuf,
+    scales: DeviceBuf,
+    fence: Event,
+}
+
+impl InterleaveStage {
+    fn alloc() -> Result<Self> {
+        Ok(Self {
+            weights: alloc(2 * INTERMEDIATE * HIDDEN)?,
+            scales: alloc(Bank::BYTES[1])?,
+            fence: Event::new_disable_timing().map_err(error)?,
+        })
+    }
+}
+
+/// The Mega MoE scales (`mega::mega_scales`) of `groups` packed projections of `rows` x
+/// `columns` whose release scales are `release` (complete, not interleaved), in a new buffer.
+fn upload_mega_scales(
+    release: &DeviceBuf,
+    groups: usize,
+    rows: usize,
+    columns: usize,
+    interleave: bool,
+) -> Result<DeviceBuf> {
+    let mut bytes = vec![0u8; release.bytes()];
+    release.read(0, &mut bytes).map_err(error)?;
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect();
+    let mega = mega::mega_scales(&words, groups, rows, columns, interleave)?;
+    let bytes: Vec<u8> = mega.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let mut buffer = alloc(bytes.len())?;
+    buffer.write(0, &bytes).map_err(error)?;
+    Ok(buffer)
 }
 
 impl Bank {
@@ -337,13 +409,65 @@ impl Bank {
             gate_up_scales: alloc(gate_up_scales)?,
             down: alloc(down)?,
             down_scales: alloc(down_scales)?,
+            interleaved: false,
+            mega: None,
         })
     }
 
-    /// The allocated bytes: (weights, scales).
+    /// Bytes the Mega MoE scales of one layer's bank add: four times the release scales.
+    const MEGA_SCALE_BYTES: usize = 4 * (Self::BYTES[1] + Self::BYTES[3]);
+
+    /// Make this packed bank the Mega MoE layout: derive the Mega MoE scales from the
+    /// release scales, then interleave the gate/up weights (one expert at a time through
+    /// `stage`) and their release scales in place. Returns the bytes the Mega MoE scales add.
+    fn prepare_mega(&mut self, stream: &Stream, stage: &InterleaveStage) -> Result<usize> {
+        if self.interleaved || self.mega.is_some() {
+            return Err(error("a bank is made the Mega MoE layout once"));
+        }
+        let gate_up_rows = 2 * INTERMEDIATE;
+        let scales = MegaScales {
+            gate_up: upload_mega_scales(&self.gate_up_scales, LOCAL_EXPERTS, gate_up_rows, HIDDEN, true)?,
+            down: upload_mega_scales(&self.down_scales, LOCAL_EXPERTS, HIDDEN, INTERMEDIATE, false)?,
+        };
+        let expert = gate_up_rows * HIDDEN;
+        for local in 0..LOCAL_EXPERTS {
+            let slot = DeviceBuf::from_dev_ptr(self.gate_up.ptr_at(local * expert).cast_mut(), expert);
+            // Safety: the stage and the slot each hold one expert's weights; both stay alive
+            // until the fence below, and the stream orders the copy before the interleave.
+            unsafe { d2d_async(stream, stage.weights.ptr().cast_mut(), slot.ptr(), expert) }.map_err(error)?;
+            interleave_async(stream, &slot, &stage.weights, 1, gate_up_rows, HIDDEN).map_err(error)?;
+        }
+        let scale_bytes = self.gate_up_scales.bytes();
+        if stage.scales.bytes() < scale_bytes {
+            return Err(error("the interleave stage is smaller than a layer's gate/up scales"));
+        }
+        // Safety: as above, for the layer's gate/up scales.
+        unsafe { d2d_async(stream, stage.scales.ptr().cast_mut(), self.gate_up_scales.ptr(), scale_bytes) }
+            .map_err(error)?;
+        interleave_async(
+            stream,
+            &self.gate_up_scales,
+            &stage.scales,
+            LOCAL_EXPERTS * (HIDDEN / 512),
+            gate_up_rows,
+            4,
+        )
+        .map_err(error)?;
+        fence_kernel_writes(stream, &stage.fence, "Mega MoE bank interleave")?;
+        let added = scales.gate_up.bytes() + scales.down.bytes();
+        if added != Self::MEGA_SCALE_BYTES {
+            return Err(error("the Mega MoE scales are not four times the release scales"));
+        }
+        self.interleaved = true;
+        self.mega = Some(scales);
+        Ok(added)
+    }
+
+    /// The allocated bytes: (weights, scales), the Mega MoE scales included.
     fn bytes(&self) -> (u64, u64) {
         let size = |buffer: &DeviceBuf| buffer.bytes() as u64;
-        (size(&self.gate_up) + size(&self.down), size(&self.gate_up_scales) + size(&self.down_scales))
+        let mega = self.mega.as_ref().map_or(0, |scales| size(&scales.gate_up) + size(&scales.down));
+        (size(&self.gate_up) + size(&self.down), size(&self.gate_up_scales) + size(&self.down_scales) + mega)
     }
 
     fn abi(&self) -> [Raw; 4] {
@@ -554,6 +678,47 @@ pub struct Active<'a> {
 
 #[path = "r5_native_moe_prefill.rs"]
 mod prefill;
+#[path = "r5_native_moe_mega.rs"]
+mod mega;
+
+/// Mega MoE (`HY4_MEGA_MOE`): DeepGEMM's entries, the symmetric buffer every rank mapped, the
+/// C10/TVM stream scope, and the two masked rows an idle rank runs.
+struct Mega {
+    ffi: mega::Ffi,
+    buffer: mega::SymBuffer,
+    scope: mega::Scope,
+    /// `[IDLE_ROWS][TOP_K]` int32 expert ids, all -1 (no expert).
+    idle_ids: DeviceBuf,
+    /// `[IDLE_ROWS][TOP_K]` FP32 weights, all 0.
+    idle_weights: DeviceBuf,
+    /// `[IDLE_ROWS][HIDDEN]` BF16 zeros, the idle call's input.
+    idle_input: DeviceBuf,
+    /// `[IDLE_ROWS][HIDDEN]` BF16, the idle call's output (never read).
+    idle_output: DeviceBuf,
+}
+
+impl Mega {
+    /// Rows of an idle rank's call: every rank runs every layer, an idle one on masked rows.
+    const IDLE_ROWS: usize = 2;
+
+    fn open(ffi: mega::Ffi, buffer: mega::SymBuffer, scope: Raw) -> Result<Self> {
+        let mut idle_ids = alloc(Self::IDLE_ROWS * TOP_K * 4)?;
+        let mut idle_weights = alloc(Self::IDLE_ROWS * TOP_K * 4)?;
+        let mut idle_input = alloc(Self::IDLE_ROWS * HIDDEN * 2)?;
+        idle_ids.write(0, &[0xff; Self::IDLE_ROWS * TOP_K * 4]).map_err(error)?;
+        idle_weights.write(0, &[0; Self::IDLE_ROWS * TOP_K * 4]).map_err(error)?;
+        idle_input.write(0, &vec![0; Self::IDLE_ROWS * HIDDEN * 2]).map_err(error)?;
+        Ok(Self {
+            ffi,
+            buffer,
+            scope: unsafe { std::mem::transmute::<Raw, mega::Scope>(scope) },
+            idle_ids,
+            idle_weights,
+            idle_input,
+            idle_output: alloc(Self::IDLE_ROWS * HIDDEN * 2)?,
+        })
+    }
+}
 pub(crate) use prefill::UNUSED_SLOT_BYTES as PREFILL_UNUSED_SLOT_BYTES;
 
 /// Combine overlap: a submitted extend layer, its combine still running.
@@ -613,9 +778,16 @@ pub struct Runtime {
     /// One past the last routed layer of every pass: 78, or 79 with the MTP layer.
     end_layer: u16,
     failed: bool,
+    /// Every routed layer runs Mega MoE (`HY4_MEGA_MOE`); the banks are in its layout.
+    mega: Option<Mega>,
 }
 
 impl Runtime {
+    /// The live NCCL communicator of the eight ranks this session opened (a pooled prefill splits
+    /// its exchange communicator off it).
+    pub(crate) fn communicator(&self) -> usize {
+        self.session.comm
+    }
     pub fn new(
         dir: &Path,
         rank: i32,
@@ -938,8 +1110,18 @@ impl Runtime {
             )?,
         ]
         .map(|address| address as usize);
+        let mega_on = mega_requested()?;
+        if mega_on {
+            if !geometry.normal_only || prefill.is_none() {
+                return Err(error("HY4_MEGA_MOE serves the capacity owner with its prefill library only"));
+            }
+            let cache = std::env::var_os("DG_JIT_CACHE_DIR").map(std::path::PathBuf::from);
+            mega::check_entries(cache.as_deref())?;
+        }
         let banks = {
             let compute = stream.lock().map_err(error)?;
+            let stage = if mega_on { Some(InterleaveStage::alloc()?) } else { None };
+            let mut mega_bytes = 0;
             let mut pack = ColdPack {
                 rank,
                 stream: &compute,
@@ -953,7 +1135,7 @@ impl Runtime {
             const DOWN: (&[&str], (usize, usize)) = (&["down_proj"], (HIDDEN, INTERMEDIATE));
             let mut banks = Vec::with_capacity(usize::from(end_layer - FIRST_LAYER));
             for layer in FIRST_LAYER..end_layer {
-                let bank = Bank::alloc()?;
+                let mut bank = Bank::alloc()?;
                 // One batched (parallel, byte-preserving) read of the layer's local experts.
                 let prefixes: Vec<_> = (0..LOCAL_EXPERTS)
                     .map(|local| {
@@ -993,7 +1175,13 @@ impl Runtime {
                         (&bank.down, &bank.down_scales),
                     )?;
                 }
+                if let Some(stage) = &stage {
+                    mega_bytes += bank.prepare_mega(&compute, stage)?;
+                }
                 banks.push(bank);
+            }
+            if mega_on {
+                eprintln!("HY4_MEGA_MOE rank={rank} interleaved_layers={} scale_bytes={mega_bytes}", banks.len());
             }
             banks
         };
@@ -1039,6 +1227,30 @@ impl Runtime {
         )?;
         session.comm = comm as usize;
         crate::forward_device::capacity_worker::startup_mark("nccl_open");
+        // The symmetric buffer is exchanged on the communicator before DeepEP uses it.
+        let mega = if mega_on {
+            let scope = prefill
+                .as_ref()
+                .ok_or_else(|| error("Mega MoE needs the prefill library"))?
+                .stream_scope()?;
+            let ffi = mega::Ffi::open()?;
+            let buffer = {
+                let compute = stream.lock().map_err(error)?;
+                mega::SymBuffer::open(&ffi, &session, rank, &compute)?
+            };
+            let block_m: Vec<String> = buffer.block_m.iter().map(usize::to_string).collect();
+            eprintln!(
+                "HY4_MEGA_MOE rank={rank} symmetric_bytes={} rows={MEGA_ROWS} max_tokens={} block_m={}",
+                buffer.local.bytes(),
+                mega::MAX_TOKENS,
+                block_m.join(",")
+            );
+            let mega = Mega::open(ffi, buffer, scope)?;
+            crate::forward_device::capacity_worker::startup_mark("mega_moe_open");
+            Some(mega)
+        } else {
+            None
+        };
         let mut id = ptr::null_mut();
         let open = symbol!(transport, "r5_ep_open", Open);
         if unsafe {
@@ -1140,7 +1352,99 @@ impl Runtime {
             next_layer: FIRST_LAYER,
             end_layer,
             failed: false,
+            mega,
         })
+    }
+
+    /// Mega MoE is on for this process: callers use [`Self::run_mega`] and
+    /// [`Self::run_mega_idle`] for every routed layer instead of `run`.
+    pub(crate) fn mega_enabled(&self) -> bool {
+        self.mega.is_some()
+    }
+
+    /// Run layer `layer` through Mega MoE: `rows` rows (1..=`MEGA_ROWS`) of BF16 `input`, their
+    /// route (`ids` int32 `[rows][8]`, `weights` FP32 `[rows][8]`, not scaled by the routed
+    /// scaling factor), and `output`, `rows` BF16 rows that receive the routed experts' weighted
+    /// sum. `output` must not be `input`'s buffer when the caller still reads the input.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_mega(
+        &mut self,
+        stream: &Stream,
+        layer: u16,
+        rows: usize,
+        input: &DeviceBuf,
+        ids: &DeviceBuf,
+        weights: &DeviceBuf,
+        output: &DeviceBuf,
+    ) -> Result<()> {
+        let io = mega::LayerIo { rows, input: raw(input), ids: raw(ids), weights: raw(weights), output: raw(output) };
+        let sized = input.bytes() >= rows * HIDDEN * 2
+            && output.bytes() >= rows * HIDDEN * 2
+            && ids.bytes() >= rows * TOP_K * 4
+            && weights.bytes() >= rows * TOP_K * 4;
+        self.mega_checked(stream, layer, io, sized)
+    }
+
+    /// An idle rank's Mega MoE call of layer `layer`: masked rows, so that this rank's experts
+    /// serve the other ranks' rows.
+    pub(crate) fn run_mega_idle(&mut self, stream: &Stream, layer: u16) -> Result<()> {
+        let io = {
+            let mega = self.mega.as_ref().ok_or_else(|| error("Mega MoE is off"))?;
+            mega::LayerIo {
+                rows: Mega::IDLE_ROWS,
+                input: raw(&mega.idle_input),
+                ids: raw(&mega.idle_ids),
+                weights: raw(&mega.idle_weights),
+                output: raw(&mega.idle_output),
+            }
+        };
+        self.mega_checked(stream, layer, io, true)
+    }
+
+    fn mega_checked(&mut self, stream: &Stream, layer: u16, io: mega::LayerIo, sized: bool) -> Result<()> {
+        if self.failed
+            || self.owner != thread::current().id()
+            || current_device_index() != self.rank
+            || stream.as_raw() as usize != self.bound_stream
+            || layer != self.next_layer
+            || self.pending.is_some()
+            || self.mega.is_none()
+        {
+            return Err(error("failed owner, wrong actor, unexpected layer order or Mega MoE off"));
+        }
+        let result = if sized {
+            self.mega_call(stream, layer, &io)
+        } else {
+            Err(error(format!("a Mega MoE call of {} rows needs that many input, route and output rows", io.rows)))
+        };
+        match &result {
+            Ok(()) => self.next_layer = if layer + 1 == self.end_layer { FIRST_LAYER } else { layer + 1 },
+            Err(error) => {
+                eprintln!("r5-native-moe: rank={} layer={layer} Mega MoE: {error}", self.rank);
+                self.failed = true;
+            }
+        }
+        result
+    }
+
+    fn mega_call(&self, stream: &Stream, layer: u16, io: &mega::LayerIo) -> Result<()> {
+        let mega = self.mega.as_ref().ok_or_else(|| error("Mega MoE is off"))?;
+        let bank = self
+            .bank
+            .get(usize::from(layer.wrapping_sub(FIRST_LAYER)))
+            .ok_or_else(|| error(format!("layer {layer} has no routed bank")))?;
+        let scales = bank
+            .mega
+            .as_ref()
+            .filter(|_| bank.interleaved)
+            .ok_or_else(|| error(format!("layer {layer} bank is not in the Mega MoE layout")))?;
+        let weights = mega::LayerWeights {
+            gate_up: raw(&bank.gate_up),
+            gate_up_scales: raw(&scales.gate_up),
+            down: raw(&bank.down),
+            down_scales: raw(&scales.down),
+        };
+        mega::run_layer(mega.scope, &mega.ffi, &mega.buffer, self.rank, stream, &weights, io)
     }
 
     pub(super) fn set_extend(&mut self, extend: bool) -> Result<()> {
@@ -1228,6 +1532,9 @@ impl Runtime {
             return Err(error(
                 "failed owner, wrong actor, or unexpected layer order",
             ));
+        }
+        if self.mega.is_some() {
+            return Err(error("the banks are in the Mega MoE layout (HY4_MEGA_MOE); the release layer cannot read them"));
         }
         let result = self.run_layer(stream, layer, active, quantized);
         if result.is_ok() {
@@ -1622,7 +1929,7 @@ impl Runtime {
     /// The extend combine may run beside the caller's compute, with this many SMs.
     pub(crate) fn combine_overlap(&self) -> Option<i32> {
         self.combine_overlap_sms
-            .filter(|_| self.extend && self.accepts_quantized() && !self.dense_frame_only)
+            .filter(|_| self.mega.is_none() && self.extend && self.accepts_quantized() && !self.dense_frame_only)
     }
 
     /// `run_quantized` up to the combine, which is left running on DeepEP's

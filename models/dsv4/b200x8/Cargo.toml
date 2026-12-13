@@ -8,7 +8,7 @@
 # nvcc. Release builds of this workspace run on B200 hosts with nvcc.
 [workspace]
 resolver = "2"
-members = ["ig-kernels", "ig-engine", "dsv4pro-serve"]
+members = ["ig-kernels", "ig-engine", "dsv4pro-serve", "dsv4pro-kvio-cuda", "dsv4pro-sampling-cuda"]
 
 [workspace.package]
 edition = "2021"

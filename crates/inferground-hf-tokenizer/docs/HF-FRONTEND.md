@@ -44,6 +44,7 @@ Every ported file names its upstream path and commit in its header.
 | DeepSeek-V4-Pro | `dsv4` (the effort profile follows the checkpoint's `encoding/encoding_dsv4.py`; Pro uses the preview profile) | `deepseekv4` | `deepseek-v4` | checkpoint |
 | DeepSeek-V4.1-Flash | `dsv41`, with the two changes of the checkpoint's own encoder (see Known deviations) | `deepseekv41` (tags with a leading space) | `deepseek-v41` | the checkpoint's HF repository `deepseek-ai/DeepSeek-V4.1-Flash-1017` |
 | Hy4 | the checkpoint's `chat_template.jinja`, with SGLang 74c6c8e's request handling (`ChatFormat::Hy4`) | `hunyuan` | `hunyuan` (with the template's `hunyuan_effort` toggle) | checkpoint |
+| MiMo-V2.6-Flash | the checkpoint's `chat_template.jinja`, with SGLang 0.5.23's request handling | `mimo` | `mimo` | checkpoint |
 
 V4.1-Flash needs the tokenizer of that repository (sha256 `c90dfa01...`;
 the parity test `deepseek_v41_uses_the_hf_release_tokenizer` checks it). An earlier tokenizer
@@ -195,8 +196,44 @@ tokenizer round trips, and 11/11 tool-constraint walks against xgrammar 0.2.7
 (`gen_tool_constraints_hy4.py`). `gen_chat_hy4_vllm.py` records vLLM 5790aa8
 on the same requests as a secondary reference; it is not a test target.
 
+### MiMo: SGLang 0.5.23
+
+MiMo-V2.6-Flash's reference is SGLang 0.5.23, launched with
+`--reasoning-parser mimo --tool-call-parser mimo`. Its architecture matches no
+encoder, so it renders through the checkpoint's own template (`ChatFormat::Jinja`);
+the `mimo` reasoning parser selects 0.5.23's request handling for it:
+
+- tool schemas keep the client's key order, and `strict` appears only when
+  set; the tool's own `defer_loading: null` stays in the dump;
+- roles outside SGLang's request model are rejected;
+- the template thinks unless `chat_template_kwargs.enable_thinking` is false,
+  but the parser forces reasoning only when it is true
+  (`explicit_enable_thinking`); otherwise the model opens `<think>` itself and
+  the parser still separates it. A `<tool_call>` also ends the reasoning.
+- On `/v1/messages`, a `thinking` block sets only `enable_thinking` (true for
+  any type but disabled); without one nothing is set and the template's
+  default, thinking, applies.
+
+The `mimo` tool parser ports `MiMoDetector`: values are `html.unescape`d
+(`py_html`, CPython's tables) and typed by the parameter's schema `type`,
+never whitespace-stripped; streaming emits a call once its `</tool_call>`
+arrives. SGLang has no structural tag for it and constrains tool_choice
+required and named with a JSON-array schema instead (see Known deviations).
+Image, video and audio parts are refused for now.
+
+Parity, when `IG_PARITY_MIMO_DIR` names the checkpoint: 40/40 chat requests
+(`gen_chat_mimo.py`), 212/212 parser cases (`gen_parsers_mimo.py`) and
+1000/1000 tokenizer round trips. `gen_chat_mimo_vllm.py` records vLLM 0.32 on
+the same requests as a secondary reference; it is not a test target.
+
 ## Known deviations
 
+- MiMo, tool_choice required or named: SGLang 0.5.23's `MiMoDetector` has
+  no structural tag, so SGLang constrains the output to a JSON array of calls
+  (`get_json_schema_constraint`) and parses that array instead of the MiMo
+  format. InferGround offers no constraint for MiMo: the model answers in its
+  own format and the `mimo` parser reads it, for auto, required and named
+  alike.
 - V4.1-Flash follows the checkpoint's own encoder (HF
   `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `encoding/encoding.py`) where it
   differs from SGLang 0.5.22 and 297e54fd, which render as an earlier
@@ -268,6 +305,15 @@ on the same requests as a secondary reference; it is not a test target.
   (`</arg_valu>`) stays allowed, as in the whole-turn grammar. Parity clears
   such tokens from xgrammar's strict masks and checks the refusals against
   the whole-turn grammar (`value_marker_refusals`).
+- Added tokens in a regex or EBNF constraint: a token whose definition says
+  `"special": false` (`<tool_call>`, `<think>`) matches as its text, as with
+  xgrammar, the default backend of SGLang 0.5.23 and vLLM 0.34.0. One that
+  says `"special": true` is never allowed, as in vLLM: by default it is left
+  out of the output, whose text would then not match. SGLang allows it. The
+  text itself is always allowed, spelled with ordinary tokens. In the other
+  constraints no added token matches as text, as with llguidance; but
+  llguidance's Python package, for text it forces, allows only the added
+  token and then rejects it, where this crate forces the spelled text.
 - Strict tool parameters (`tool_tags`): JSON-typed values go through
   llguidance's JSON compiler, whose strings take neither the `\/` escape nor a
   raw U+007F (xgrammar's take both; the value can always be written without

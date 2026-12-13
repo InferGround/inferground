@@ -129,6 +129,23 @@ int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_t num_input
     d41f_tensor* const* outputs, int32_t num_outputs,
     float hc_norm_eps, float rmsnorm_eps, int32_t block_m, void* stream);
 
+/* The bridge's split-K bounds: DeepGEMM's mega mHC reduces the hidden dimension in
+ * BLOCK_K-wide K blocks and supports at most kNumMaxSplits splits (layout/mega_mhc.cuh);
+ * the vendor build checks both values against the vendored constants. */
+#define D41F_MEGA_MHC_BLOCK_K 64
+#define D41F_MEGA_MHC_MAX_SPLITS 64
+/* D41F_OK when num_splits is a usable fixed split count for this hidden size:
+ * 1 <= num_splits <= min(D41F_MEGA_MHC_MAX_SPLITS, hidden / D41F_MEGA_MHC_BLOCK_K).
+ * Otherwise an error code, with the reason in d41f_last_error(). */
+int32_t d41f_mega_mhc_splits_validate(int32_t num_splits, int32_t hidden);
+/* d41f_mega_mhc_bridge (7 or 8 outputs, same contract) with the split count fixed by
+ * the caller. d41f_mega_mhc_bridge lets DeepGEMM pick it per call from the row count,
+ * so a row's result depends on how many rows share the call; a fixed count gives every
+ * call the same reduction order. num_splits must pass d41f_mega_mhc_splits_validate. */
+int32_t d41f_mega_mhc_bridge_fixed_splits(const d41f_tensor* const* inputs, int32_t num_inputs,
+    d41f_tensor* const* outputs, int32_t num_outputs,
+    float hc_norm_eps, float rmsnorm_eps, int32_t block_m, int32_t num_splits, void* stream);
+
 /* Plain RoPE cache: CUDA F32 [rows,64], contiguous COS half then SIN half.
  * Pinned DeepInfer CUDA arange/pow/outer/polar producer, mscale=1.
  * Caller owns output. This experimental producer refuses graph capture. */

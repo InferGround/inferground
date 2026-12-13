@@ -4,7 +4,8 @@ declared by that model's kernels.toml (CPU, no compile).
 
 For `--model M`, the build scripts are the build.rs files of the path
 packages in `cargo tree -p inferground --features model-M,hw-HW,<[build]
-features>`, exactly the feature set build.sh passes. Each variable they read
+features>`, exactly the feature set build.sh passes (a model in OWN_BINARY:
+`cargo tree -p <its serve crate>` in its sub-workspace). Each variable they read
 (`rerun-if-env-changed=NAME`, `env::var("NAME")`, `env::var_os("NAME")`,
 `option_env!("NAME")`) must be one of:
 
@@ -43,6 +44,12 @@ SERVE_DIRS = {
     "dsv4pro": "models/dsv4/b200x8/dsv4pro-serve",
     "dsv41f": "models/dsv41f/b200x8/dsv41f-serve",
     "hy4": "models/hy4/b200x8/hy4-serve",
+    "mxh3": "models/mxh3/b200x8/mxh3-serve",
+}
+# Models whose inferground binary is built from their own sub-workspace:
+# the sub-workspace, its serve crate, and the features build.sh passes.
+OWN_BINARY = {
+    "mxh3": ("models/mxh3/b200x8", "mxh3-serve", ["serve"]),
 }
 READS = [
     re.compile(r"rerun-if-env-changed=([A-Za-z_][A-Za-z0-9_]*)"),
@@ -64,10 +71,10 @@ def manifest(path: Path) -> dict:
     return tomllib.loads(path.read_text("utf-8")) if path.is_file() else {}
 
 
-def tree_packages(features: str) -> list[Path]:
-    r = subprocess.run(["cargo", "tree", "-q", "-p", "inferground", "--features", features,
+def tree_packages(features: str, ws: str = ".", package: str = "inferground") -> list[Path]:
+    r = subprocess.run(["cargo", "tree", "-q", "-p", package, "--features", features,
                         "-e", "normal,build", "--prefix", "none"],
-                       cwd=ROOT, capture_output=True, text=True)
+                       cwd=ROOT / ws, capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(f"check-build-env: cargo tree failed for --features {features}:\n{r.stderr}")
     dirs = set()
@@ -99,8 +106,12 @@ def declared(docs: list[dict], hw: str) -> set[str]:
 def check(model: str, hw: str, allow: list[str], extra: list[str]) -> list[str]:
     serve = ROOT / SERVE_DIRS[model]
     doc = manifest(serve / "kernels.toml")
-    features = ",".join([f"model-{model}", f"hw-{hw}", *doc.get("build", {}).get("features", []), *extra])
-    pkgs = tree_packages(features)
+    more = [*doc.get("build", {}).get("features", []), *extra]
+    if model in OWN_BINARY:
+        ws, package, own = OWN_BINARY[model]
+        pkgs = tree_packages(",".join([*own, *more]), ws, package)
+    else:
+        pkgs = tree_packages(",".join([f"model-{model}", f"hw-{hw}", *more]))
     docs = [doc] + [manifest(p / "kernels.toml") for p in pkgs if p.resolve() != serve.resolve()]
     ok = declared(docs, hw)
     problems = []

@@ -645,6 +645,23 @@ impl RankCache {
     pub(crate) fn evict(&mut self, tokens: usize, requests: &mut Requests) -> Result<usize> {
         each!(self, c => c.evict(tokens, requests))
     }
+    /// Room for a request of `reserved` tokens whose prefix hit borrows `hit_blocks` pages:
+    /// evicts unlocked pages when the pool is short, then says whether the request's own pages
+    /// are free. Locked pages cannot be evicted: those active requests borrow (inside their
+    /// reservations) and those whose host copy is still being written (they unlock when the
+    /// copy lands, at a later step boundary). The scheduler counts a retired request's pages
+    /// free at once, so the pool can be short here although the reservations fit: `false`, and
+    /// the request waits in the queue (SGLang's prefill budget counts free and evictable pages
+    /// only, never locked ones).
+    pub(crate) fn make_room(&mut self, reserved: u32, hit_blocks: usize, requests: &mut Requests) -> Result<bool> {
+        let page = PAGE as u64;
+        let own = u64::from(reserved).div_ceil(page).saturating_sub(hit_blocks as u64);
+        let free = u64::from(requests.available_tokens()) / page;
+        if own > free {
+            self.evict(((own - free) * page) as usize, requests)?;
+        }
+        Ok(own <= u64::from(requests.available_tokens()) / page)
+    }
     /// `/flush_cache` of the device and/or host tier (see the inner `flush`).
     pub(crate) fn flush(&mut self, device: bool, host: bool, requests: &mut Requests, wait: Duration) -> Result<FlushOutcome> {
         each!(self, c => c.flush(device, host, requests, wait))
@@ -1280,6 +1297,55 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(100));
         cache.release(3, &mut r).unwrap();
         r.check_cache_counts().unwrap();
+    }
+
+    /// A retired request's pages with their host copy in flight stay locked: a request that needs
+    /// the whole pool cannot be placed until the copy lands. The unchecked eviction before
+    /// 2026-12-11 allocated anyway and failed with NOT_RESIDENT, which the service took for a
+    /// fatal error (the worker exited); `make_room` says so instead, and once the copy lands the
+    /// same request fits. With the device tier only, nothing is locked and it fits at once.
+    #[test]
+    fn a_request_waits_for_pages_whose_host_copy_is_in_flight() {
+        for bigram in [false, true] {
+            for host in [true, false] {
+                let copier = Arc::new(MemoryCopier::default());
+                copier.hold.store(true, Ordering::Relaxed);
+                let mut r = requests(1024); // 8 pages
+                let mut cache = RankCache::new(bigram, host.then(|| tier(&copier, 64, None))).unwrap();
+                let first: Vec<u32> = (0..300).collect();
+                run(&mut cache, &mut r, 1, &first, &[5]);
+                // Two full pages went to the tree; their host copy is held, so they are locked.
+                assert_eq!(r.available_tokens(), 1024 - 256, "bigram={bigram} host={host}");
+                assert_eq!(cache.pending() > 0, host);
+                let big: Vec<u32> = (10_000..10_900).collect();
+                let a = cache.admit(2, None, &big, &mut r).unwrap();
+                assert!(a.blocks.is_empty());
+                if !host {
+                    assert!(cache.make_room(1024, 0, &mut r).unwrap(), "bigram={bigram}: device pages evict");
+                    r.admit_with_prefix(2, 16, 1024, &a.blocks).unwrap();
+                    r.check_cache_counts().unwrap();
+                    continue;
+                }
+                assert!(!cache.make_room(1024, 0, &mut r).unwrap(), "bigram={bigram}: locked pages counted free");
+                // What the service did before: allocate anyway.
+                let e = r.admit_with_prefix(2, 16, 1024, &a.blocks).unwrap_err();
+                assert!(e.to_string().contains("NOT_RESIDENT"), "bigram={bigram}: {e}");
+                // The request waits: its match is released, and the copy lands meanwhile.
+                cache.release(2, &mut r).unwrap();
+                copier.hold.store(false, Ordering::Relaxed);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while cache.pending() > 0 {
+                    assert!(Instant::now() < deadline, "bigram={bigram}: the copy did not land");
+                    cache.check_events(&mut r).unwrap();
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let a = cache.admit(2, None, &big, &mut r).unwrap();
+                assert!(cache.make_room(1024, a.blocks.len(), &mut r).unwrap(), "bigram={bigram}");
+                r.admit_with_prefix(2, 16, 1024, &a.blocks).unwrap();
+                assert_eq!(r.available_tokens(), 0);
+                r.check_cache_counts().unwrap();
+            }
+        }
     }
 
     /// `/flush_cache` with a copy that does not land: busy, nothing evicted; once it lands

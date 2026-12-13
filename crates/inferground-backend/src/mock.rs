@@ -31,7 +31,8 @@
 //! are accepted, emulating a backend with fixed shapes) and
 //! `report_warmup_len` (true: `warmup_input_len` names the first accepted
 //! length) and `report_in_flight_limit` (true: `max_in_flight_requests` is
-//! `max_running` + `max_queued_requests`; false: the mock does not say).
+//! `max_running` + `max_queued_requests`; false: the mock does not say) and
+//! `counts_stop_token` (false: the stop token is not output).
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -60,6 +61,7 @@ pub struct MockBackend {
     accepted_lens: Vec<u32>,
     report_warmup_len: bool,
     report_in_flight_limit: bool,
+    counts_stop_token: bool,
     inner: Arc<Inner>,
     sched: Option<std::thread::JoinHandle<()>>,
     monitor: Option<std::thread::JoinHandle<()>>,
@@ -207,6 +209,12 @@ impl ModelBackend for MockBackend {
         )
     }
 
+    /// Test hook: `IG_MOCK_SERVED_MAX_MODEL_LEN`, when set, is the served length, as for a
+    /// backend whose configuration serves less than the resolved length.
+    fn served_max_model_len(_sched: &ConfigTable, max_model_len: u32) -> u32 {
+        std::env::var("IG_MOCK_SERVED_MAX_MODEL_LEN").ok().and_then(|v| v.parse().ok()).unwrap_or(max_model_len)
+    }
+
     fn launch(spec: LaunchSpec) -> Result<Self> {
         let s = &spec.sched;
         let n_workers = cfg_u64(s, "workers", 2) as u16;
@@ -287,7 +295,17 @@ impl ModelBackend for MockBackend {
             .unwrap_or_default();
         let report_warmup_len = s.get("report_warmup_len").and_then(|v| v.as_bool()).unwrap_or(true);
         let report_in_flight_limit = s.get("report_in_flight_limit").and_then(|v| v.as_bool()).unwrap_or(true);
-        Ok(Self { caps, accepted_lens, report_warmup_len, report_in_flight_limit, inner, sched: Some(sched), monitor: Some(monitor) })
+        let counts_stop_token = s.get("counts_stop_token").and_then(|v| v.as_bool()).unwrap_or(false);
+        Ok(Self {
+            caps,
+            accepted_lens,
+            report_warmup_len,
+            report_in_flight_limit,
+            counts_stop_token,
+            inner,
+            sched: Some(sched),
+            monitor: Some(monitor),
+        })
     }
 
     fn worker_main(args: WorkerArgs) -> ! {
@@ -303,6 +321,10 @@ impl ModelBackend for MockBackend {
 
     fn capabilities(&self) -> &Capabilities {
         &self.caps
+    }
+
+    fn counts_stop_token(&self) -> bool {
+        self.counts_stop_token
     }
 
     fn max_in_flight_requests(&self) -> Option<u32> {
@@ -701,6 +723,13 @@ fn sched_loop(inner: Arc<Inner>) {
 }
 
 /// Generate up to `per_step` tokens; returns the finish reason when done.
+/// The logprob entry of `token` at output position `pos`, with `k` alternatives.
+fn mock_logprob(inner: &Inner, token: u32, pos: u64, k: u8) -> TokenLogprob {
+    let logprob = -0.01 - 0.1 * (pos % 5) as f32;
+    let top = (0..k as u32).map(|i| ((token + i) % inner.vocab, logprob - 0.5 * i as f32)).collect();
+    TokenLogprob { token, logprob, top }
+}
+
 fn step(inner: &Inner, r: &mut Req) -> Option<Finish> {
     let mut ids: SmallVec<[u32; 8]> = SmallVec::new();
     let mut lps: Vec<TokenLogprob> = Vec::new();
@@ -733,6 +762,9 @@ fn step(inner: &Inner, r: &mut Req) -> Option<Finish> {
         }
         let is_stop = r.stop.contains(&cand) && r.generated >= r.min_new;
         if is_stop {
+            if let Some(k) = r.logprobs {
+                r.sink.set_stop_logprob(mock_logprob(inner, cand, pos, k));
+            }
             fin = Some(Finish::Stop(cand));
             break;
         }
@@ -748,9 +780,7 @@ fn step(inner: &Inner, r: &mut Req) -> Option<Finish> {
         }
         ids.push(cand);
         if let Some(k) = r.logprobs {
-            let lp = -0.01 - 0.1 * (pos % 5) as f32;
-            let top = (0..k as u32).map(|i| ((cand + i) % inner.vocab, lp - 0.5 * i as f32)).collect();
-            lps.push(TokenLogprob { token: cand, logprob: lp, top });
+            lps.push(mock_logprob(inner, cand, pos, k));
         }
         r.generated += 1;
         if r.generated >= r.max_new {
@@ -758,7 +788,11 @@ fn step(inner: &Inner, r: &mut Req) -> Option<Finish> {
             break;
         }
         if r.grammar.as_ref().is_some_and(|g| g.is_terminated()) {
-            fin = Some(Finish::Stop(r.stop.first().copied().unwrap_or(0)));
+            let stop = r.stop.first().copied().unwrap_or(0);
+            if let Some(k) = r.logprobs {
+                r.sink.set_stop_logprob(mock_logprob(inner, stop, r.generated as u64, k));
+            }
+            fin = Some(Finish::Stop(stop));
             break;
         }
     }

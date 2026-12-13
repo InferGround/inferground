@@ -1,0 +1,39 @@
+[package]
+name = "mxh3-kernels"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Host-side surface for the MiniMax-H3 CUDA kernels (build.rs compiles and links this line's FMHA closure; the attention wiring lands later)."
+build = "build.rs"
+
+# Leaf crate: no runtime dependencies. `build.rs` compiles and links this line's
+# FMHA closure under `cuda/fmha-kernels/` when a CUDA toolchain is present, and
+# degrades to declarations-only (no compilation input, no link directive) when
+# `IG_NO_CUDA` is set or `nvcc` is unreachable, so a CUDA-free host can still
+# `cargo check` / `cargo test` this crate. The build script owns the CUDA side.
+repository.workspace = true
+[dependencies]
+
+[build-dependencies]
+# Same dependency and feature set as the sibling kernel crate's build script
+# (a different model line): `parallel` compiles one independent process per TU, with the
+# concurrency quota coordinated through the jobserver and `cargo -j`. cc resolves
+# nvcc itself and rewrites host flags such as `-fPIC` into the `-Xcompiler` form
+# nvcc accepts.
+cc = { version = "1", features = ["parallel"] }
+
+[features]
+# Opt-in: adds the H3 Ulysses all-to-all glue (`cuda/h3-a2a-glue.cpp`) to the host TU set
+# and links `nccl`. Off by default so a host without libnccl (including this sandbox) still
+# builds and tests the crate; with it off, `a2a::Exchange::open` reports the reason instead
+# of failing to link.
+nccl-a2a = []
+# Opt-in: adds the P6.1 device primitives + bf16 GEMM glue (`cuda/h3-ops-glue.cpp`) to
+# the host TU set and links `cublasLt`. Off by default so a CUDA-free host still builds
+# and tests the crate; with it off, `ops::Ops::open` reports the reason instead of
+# failing to link. The device work itself is judged on the B200 machine (broker, job id).
+cuda-ops = []
+# Opt-in (R1 S1): the SGLang 0.5.23 device kernels of the H3 DiT block, vendored as the cubins
+# SGLang's runtime builds (vendor/sglang-0.5.23/), launched by `cuda/h3-sgl-glue.cpp`, plus the
+# two GEMM forms through cuBLAS / cuBLASLt the way torch calls them. Links cublas + cublasLt.
+sgl-kernels = []

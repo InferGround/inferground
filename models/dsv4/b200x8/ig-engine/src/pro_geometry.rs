@@ -110,6 +110,23 @@ pub fn position_cap(cap: usize) -> usize {
     if long_region_enabled() { cap.max(LONG_MAX_CONTEXT) } else { cap }
 }
 
+/// The long prefix cache's switch (`[scheduler] long_prefix_cache`, off unless `1`): with the
+/// prefix cache and a long region, the prefix-cache tree keeps long requests' long-region pages
+/// too (their whole prompt and output), evicted on demand when the long region runs short, and a
+/// request the planner retracts is matched again before it prefills anew. Off, the tree keeps the
+/// short region's share of a request only, as before.
+pub const LONG_PREFIX_CACHE_SWITCH: &str = "IG_PRO_LONG_PREFIX_CACHE";
+
+/// Whether [`LONG_PREFIX_CACHE_SWITCH`] is on (it acts only with the prefix cache and a long region).
+pub fn long_prefix_cache() -> bool {
+    crate::pro_host::settings::on(LONG_PREFIX_CACHE_SWITCH)
+}
+
+/// Positions a resident may advance between two eager steps of its worker (where the prefix
+/// cache evicts for room): a live graph or verify episode stays within the workers' C4 journal
+/// window, the live replay limit (the short context past the full 8192-row prompt).
+pub const LONG_EPISODE_ROWS: usize = SHORT_MAX_CONTEXT - crate::pro_schedule::FULL_PREFILL_PROMPT;
+
 /// Rows of a long prefill block: with [`LONG_BLOCK_SWITCH`] on, a 2048-row varlen deployment with
 /// a long region gives an owner step that prefills a long request past the short context up to
 /// this many rows (SGLang's 8,192-token extend chunk), so the step's fixed cost is paid once per
@@ -170,6 +187,15 @@ mod tests {
         assert_eq!((long_pages_at(0), long_pages_at(SHORT_MAX_CONTEXT), long_pages_at(SHORT_MAX_CONTEXT + 1)), (0, 0, 1));
         assert_eq!(long_pages_at(usize::MAX), LONG_TABLE_PAGES - 37);
         assert!(LONG_LEDGER_MARGIN >= 8 * lanes && LONG_LEDGER_MARGIN < FULL_PAGE_TOKENS);
+    }
+
+    /// The prefix cache's long-region reserve covers one live episode of a resident: the workers'
+    /// journal window, the live replay limit.
+    #[test]
+    fn a_live_episode_advances_a_resident_at_most_the_journal_window() {
+        assert_eq!(LONG_EPISODE_ROWS, 1280);
+        #[cfg(target_os = "linux")]
+        assert_eq!(LONG_EPISODE_ROWS, crate::B32_LIVE_MAX_REPLAYS);
     }
 
     /// The long block switch is on unless it is `0`.

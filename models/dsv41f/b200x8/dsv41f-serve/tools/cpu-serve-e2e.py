@@ -183,9 +183,8 @@ def main():
          and off == {"refill_slots": 0, "producer_slot_reserve": False, "prefill_gemm_dynamic_m": False},
          default=default, off=off)
 
-    # Prefix affinity: off (threshold 1.0) at the default prefix_cache_mb = 0, and also with the cache
-    # on (the declared default: 0.5 hung a mixed image + text load), and an
-    # explicit threshold wins.
+    # Prefix affinity: off (threshold 1.0) at the default prefix_cache_mb = 0, on (0.5, derived from
+    # the prefix cache) with the cache on, and an explicit threshold wins.
     def router(*extra):
         text = subprocess.run([str(binary), "serve", "--model-path", WEIGHTS_VIEW, "--print-config", *extra],
                               capture_output=True, text=True, timeout=60, env=dict(os.environ, CUDA_VISIBLE_DEVICES="")).stdout
@@ -196,11 +195,12 @@ def main():
     user_set.write_text("[scheduler]\nprefix_cache_mb = 1024\nrouter_cache_threshold = 0.7\n")
     routes = dict(off=router(), on=router("--config", str(cache_on)), user=router("--config", str(user_set)))
     case("router_affinity_follows_the_prefix_cache",
-         routes == {"off": (1.0, "default"), "on": (1.0, "derived"), "user": (0.7, "user")}, routes=routes)
+         routes == {"off": (1.0, "default"), "on": (0.5, "derived"), "user": (0.7, "user")}, routes=routes)
 
     # The main server runs with the prefix cache on (prefix_cache_mb > 0) and prefix affinity set
-    # explicitly (0.5): the mock engine always keeps its prefix cache, and the hit cases below rely on
-    # a repeat reaching the rank that holds it (least-loaded routing, the default, sends it anywhere).
+    # explicitly (0.5, also the cache-on default): the mock engine always keeps its prefix cache, and
+    # the hit cases below rely on a repeat reaching the rank that holds it (least-loaded routing would
+    # send it anywhere), so they keep that routing whatever the default.
     # Text only (vision = false): the image-refusal case below needs it.
     main_config = out / "main-server.toml"
     main_config.write_text("[scheduler]\nprefix_cache_mb = 1024\nvision = false\nrouter_cache_threshold = 0.5\n")
@@ -399,8 +399,8 @@ def main():
                                dict(model=model, prompt=prompt, max_tokens=6, temperature=0, logprobs=3))
         reply = json.loads(body) if status == 200 else {}
         lp = reply["choices"][0].get("logprobs") if status == 200 else None
-        good = (lp is not None and len(lp["tokens"]) == reply["usage"]["completion_tokens"] - (
-            1 if reply["choices"][0]["finish_reason"] == "stop" else 0) and len(lp["tokens"]) > 0
+        # A stop token counts as output and has its own entry, so the two counts agree on either finish.
+        good = (lp is not None and len(lp["tokens"]) == reply["usage"]["completion_tokens"] and len(lp["tokens"]) > 0
             and all(len(top) == 3 and all(v <= 0 for v in top.values()) for top in lp["top_logprobs"])
             and all(v <= 0 for v in lp["token_logprobs"]))
         case("logprobs_top3", status == 200 and good, status=status, logprobs=lp if lp is not None else body.decode(errors="replace")[:200])
@@ -413,9 +413,13 @@ def main():
         reply = json.loads(body) if status == 200 else {}
         text = reply["choices"][0]["text"] if status == 200 else body.decode(errors="replace")
         lp = reply["choices"][0].get("logprobs") if status == 200 else None
+        # The last entry belongs to the stop token when one ended the request; its text is not shown.
+        stopped = status == 200 and reply["choices"][0]["finish_reason"] == "stop"
+        shown = lp["tokens"][:-1] if lp is not None and stopped else (lp or {}).get("tokens", [])
         case("regex_with_logprobs", status == 200 and re.fullmatch(pattern, text) is not None and lp is not None
-             and "".join(lp["tokens"]) == text and all(len(top) <= 2 for top in lp["top_logprobs"]),
-             status=status, text=text[:200])
+             and "".join(shown) == text and len(lp["tokens"]) == reply["usage"]["completion_tokens"]
+             and all(len(top) <= 2 for top in lp["top_logprobs"]),
+             status=status, text=text[:200], logprobs=lp)
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         conn.request("POST", "/v1/completions", json.dumps(dict(model=model, prompt=prompt, max_tokens=1000, temperature=0,
@@ -576,7 +580,9 @@ def main():
     # the value in effect under "derived", and the start-up line names the value, the length and
     # prefix cache and vision it was picked from, and its source: 46080 on the 32K tier (an
     # explicit --max-model-len 32768) with the cache and vision off, 40960 otherwise (the default
-    # is the 1M tier, and vision is on by default).
+    # is the 1M tier, and vision is on by default). The hot-block reserve beside it: 20480 only on
+    # the measured launch (the 1M tier, the cache off, vision on, a 40960 pool from any source), 0
+    # on every other; an exported DS41F_ALLOC_POOL_KEEP_HOT_MB wins.
     def derived(extra=(), extra_env=None, config=None):
         args = [str(binary), "serve", "--model-path", WEIGHTS_VIEW, "--print-config", *extra]
         if config is not None:
@@ -587,8 +593,12 @@ def main():
         if r.returncode != 0:
             return {"exit": r.returncode, "stderr": r.stderr[-400:]}
         return json.loads(r.stdout).get("derived")
-    def pool(mb, source, basis):
-        return {"alloc_pool_mb": mb, "alloc_pool_mb_source": source, "alloc_pool_mb_basis": basis}
+    def pool(mb, source, basis, hot=0, hot_source="auto"):
+        # The reserve's basis: the same launch values without the tier comparison, and the pool.
+        hot_basis = basis.replace(" <= 32768", "").replace(" > 32768", "") + f", alloc_pool_mb {mb}"
+        return {"alloc_pool_mb": mb, "alloc_pool_mb_source": source, "alloc_pool_mb_basis": basis,
+                "alloc_pool_keep_hot_mb": hot, "alloc_pool_keep_hot_mb_source": hot_source,
+                "alloc_pool_keep_hot_mb_basis": hot_basis}
     cache_on = "[scheduler]\nprefix_cache_mb = 1024\n"
     vision = "[scheduler]\nvision = true\n"
     shown = {
@@ -603,29 +613,42 @@ def main():
         "vision_32k": derived(("--max-model-len", "32768"), config=vision),
         "vision_128k": derived(("--max-model-len", "131072"), config=vision),
         "vision_prefix_cache_on": derived(config=vision + "prefix_cache_mb = 1024\n"),
+        "user_40960": derived(config="[scheduler]\nalloc_pool_mb = 40960\n"),
+        "env_40960": derived(extra_env={"DS41F_ALLOC_POOL_MB": "40960"}),
+        "keep_hot_env_off": derived(extra_env={"DS41F_ALLOC_POOL_KEEP_HOT_MB": "0"}),
+        "keep_hot_env_32k": derived(("--max-model-len", "32768"), extra_env={"DS41F_ALLOC_POOL_KEEP_HOT_MB": "8192"}),
     }
     want = {
-        "no_arguments": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true"),
+        "no_arguments": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true", hot=20480),
         "text_only": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision false"),
         "text_only_32k": pool(46080, "auto", "max_model_len 32768 <= 32768, prefix_cache_mb 0, vision false"),
         "128k": pool(40960, "auto", "max_model_len 131072 > 32768, prefix_cache_mb 0, vision true"),
-        "1m": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true"),
+        "1m": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true", hot=20480),
         "prefix_cache_on": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision true"),
         "user": pool(61440, "user", "max_model_len 1048576, prefix_cache_mb 0, vision true"),
         "env": pool(50000, "env", "max_model_len 1048576, prefix_cache_mb 0, vision true"),
         "vision_32k": pool(40960, "auto", "max_model_len 32768 <= 32768, prefix_cache_mb 0, vision true"),
         "vision_128k": pool(40960, "auto", "max_model_len 131072 > 32768, prefix_cache_mb 0, vision true"),
         "vision_prefix_cache_on": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision true"),
+        "user_40960": pool(40960, "user", "max_model_len 1048576, prefix_cache_mb 0, vision true", hot=20480),
+        "env_40960": pool(40960, "env", "max_model_len 1048576, prefix_cache_mb 0, vision true", hot=20480),
+        "keep_hot_env_off": pool(40960, "auto", "max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true", hot=0, hot_source="env"),
+        "keep_hot_env_32k": pool(40960, "auto", "max_model_len 32768 <= 32768, prefix_cache_mb 0, vision true", hot=8192, hot_source="env"),
     }
     # The launches above: the main server with the prefix cache on, the persistent_jit ones with
     # the default configuration.
     def pool_lines(tag):
-        return [l for l in (out / f"{tag}.log").read_text().splitlines() if "dsv41f alloc_pool_mb" in l]
+        return [l for l in (out / f"{tag}.log").read_text().splitlines()
+                if "dsv41f alloc_pool_mb" in l or "dsv41f alloc_pool_keep_hot_mb" in l]
     lines = {"cache_on": pool_lines("serve"), "default": pool_lines("serve-pjit-0"), "vision": pool_lines("serve-vision")}
+    hot_off = "inferground: dsv41f alloc_pool_keep_hot_mb = 0 (auto: off, measured only at max_model_len 1048576, prefix_cache_mb 0, vision true, alloc_pool_mb 40960; "
     want_lines = {
-        "cache_on": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision false)"],
-        "default": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true)"],
-        "vision": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision true)"],
+        "cache_on": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision false)",
+                     hot_off + "max_model_len 1048576, prefix_cache_mb 1024, vision false, alloc_pool_mb 40960)"],
+        "default": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 0, vision true)",
+                    "inferground: dsv41f alloc_pool_keep_hot_mb = 20480 (auto: the measured launch, max_model_len 1048576, prefix_cache_mb 0, vision true, alloc_pool_mb 40960; kept beyond alloc_pool_mb)"],
+        "vision": ["inferground: dsv41f alloc_pool_mb = 40960 (auto: max_model_len 1048576 > 32768, prefix_cache_mb 1024, vision true)",
+                   hot_off + "max_model_len 1048576, prefix_cache_mb 1024, vision true, alloc_pool_mb 40960)"],
     }
     case("alloc_pool_follows_tier_and_cache", shown == want and lines == want_lines, derived=shown, log_lines=lines)
 

@@ -23,6 +23,11 @@ impl StopStrings {
         Self { stops: stops.into_iter().filter(|s| !s.is_empty()).collect(), no_stop_trim, pending: String::new() }
     }
 
+    /// No stop strings at all.
+    pub fn is_empty(&self) -> bool {
+        self.stops.is_empty()
+    }
+
     /// Feed a text delta.
     pub fn push(&mut self, text: &str) -> StopOut {
         self.pending.push_str(text);

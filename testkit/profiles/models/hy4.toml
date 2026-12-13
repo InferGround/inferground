@@ -18,10 +18,11 @@ tool_call_format = "hy_v4"        # vLLM --tool-call-parser hy_v4; SGLang auto r
 reasoning = { parser = "hy_v4", toggle = "chat_template_kwargs.reasoning_effort", toggle_on = "high", toggle_off = "no_think", default_on = true }
 vision = true                     # image input; the official vLLM recipe allows 1 image per prompt
 video = false                     # not in the first release; images are
-# The checkpoint carries a DFly2 drafter (model.dfly_layers.*), but the first release runs without
-# speculation: correctness.spec_decode_equiv does not run. The vLLM reference keeps its recipe.
-spec_decode = "none"
-bitwise_deterministic = false     # DP attention + EP mixed steps change batch composition
+# The checkpoint carries a DFly2 drafter (model.dfly_layers.*), five tokens a step, on by default;
+# --disable-speculative-decoding turns it off. The vLLM reference keeps its recipe.
+spec_decode = "dfly2"
+spec_config_key = "speculative"   # --print-config's: preflight compares what the binary says with spec_decode
+bitwise_deterministic = false     # one pair of runs measured with batch_invariant on, identical; not enough to claim it
 
 [features]
 # The server sends a request to the DP rank in its body's routed_dp_rank (as SGLang does): cases that
@@ -100,9 +101,10 @@ cross_engine_runs = ["a", "b"]
 # spec_decode_equiv and cache_equiv.* keep their cap at the value before the raw-path backfill: min(own
 # Wilson lower bound, 0.96): only the three raw-path gates are loosened.
 equiv_agreement_cap = 0.96
+spec_off_args = ["--disable-speculative-decoding"]
 
 # The vLLM reference starts with speculation off by removing its speculative options (vLLM has no
-# switch to turn it off). Unused while spec_decode is "none"; kept for the references' records.
+# switch to turn it off).
 [correctness.spec_off.vllm]
 drop = ["--speculative-config"]
 
@@ -151,6 +153,16 @@ dp_ranks = 8                      # DP8: batch_invariance's unpinned fillers for
 config = { scheduler = { prefix_cache = true } }
 
 [perf]
+# perf.agent (AgentX trace replay, see perf_agent.py): one fresh server per point, prefix cache on on both sides.
+# Points are concurrencies (sessions in flight). First round report-only (DRAFT, 2026-12-07): every
+# comparison is a known gap until the run-to-run noise of a first round is known.
+# c256 (2026-12-09): the C256 point of the "no worse than the competitors at C256" rule. The reference
+# runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
+# sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
+agent_points = { interactive = 8, throughput = 32, c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" } }   # DRAFT
+agent_max_context = 900086   # long_context.required_max: 12 of the 393 corpus sessions peak above it and are dropped (both sides)
+agent_chat_template_kwargs = { reasoning_effort = "high" }
+agent_known_gaps = { "all@sglang" = "DRAFT: first round report-only (2026-12-07)" }
 official_corpus = "official-c256-sharegpt-hy4"     # Hy4 tokenizer (rev d063b585); data/MANIFEST
 official_concurrency = 256
 official_warmup = 64
@@ -170,11 +182,11 @@ sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8
 # and a prefix-cache flush before each; raw_cache_state records it). The references re-recorded that way
 # (the jobs are named in the commit), 503 prompts each: SGLang run-to-run 115/503 (0.229, Wilson lower
 # bound 0.194), vLLM 110/503 (0.219, 0.185); SGLang vs vLLM, runs a and b paired, 227/1006 (0.226,
-# lower bound 0.201, the cross-engine bound below). Both floors stay at 0.18, under the lowest
+# lower bound 0.201, the cross-engine bound below). greedy_agreement_min stays at 0.18, under the lowest
 # single-pair lower bound (vLLM, 0.185). With the forward's content fixed (one forward, fresh salts,
 # nothing cached) SGLang's two passes are bitwise identical.
 greedy_agreement_min = 0.18           # engine vs reference at the reference's own level: cold re-records SGLang a-b 0.229, vs vLLM 0.221 / 0.231 (runs a / b)
-self_agreement_floor = 0.18           # run-to-run, cold re-records: SGLang 115/503 (lower bound 0.194), vLLM 110/503 (0.185)
+self_agreement_floor = 0.99           # run-to-run with batch_invariant on (the default): 503/503 with speculation on (Wilson lower bound 0.992)
 accuracy_tolerance_sigma = 2.0        # as for the other models
 perf_regression_max = 0.02            # as for the other models; needs the engine's own perf.official baseline
 # correctness.cache_equiv.device_logprobs bitwise: a prefix-cache hit must
@@ -200,5 +212,61 @@ check = { "scheduler.prefix_cache" = false }
 # api.long_context: single requests from 16K to 1M - 32, cut at the served context
 run = true
 # The served context the first release promises (/v1/models max_model_len; the KV pool holds one such
-# request per GPU); the last length sent is 917110 - 32.
-required_max = 917110
+# request per GPU; pooled prefill on, its default; with it or speculative decoding off the engine serves
+# 917110); the last length sent is 900086 - 32.
+required_max = 900086
+
+# Release robustness gates (2026-12-10; draft read from the engine's code, the model line confirms).
+# robust.lifecycle: long prompts above the 4,096-row prefill chunk.
+[lifecycle]
+# Above 16,384 tokens a prompt is not pooled over the ranks: it prefills in chunks of 2,240 rows on its own rank
+# (and sends the whole step back to per-rank plans), so a cancel lands between chunks. The unstarted point keeps
+# prompts that pool.
+long_prompt_tokens = 24000
+unstarted = { at_once = 8, prompt_tokens = 10000, within_s = 1.0 }
+queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+fatal_log = ["HY4_CAPACITY_FRONT_FAILURE", "CAPACITY_WORKER_FATAL", "identity changed", "identities differ from the plan",
+             "completed prefix identity, generation, extent or actual pool disagrees", "ranks disagree on the step epoch",
+             "step sync region", "step sync: generation", "declared the group failed",
+             "a chunk reaches an image that is not encoded", "a planned request was still pending",
+             "a request is admitted to the cache twice", "the cache matched a tier it does not have", "failed alone:",
+             "worker closed its output", "hy4 kernel op failed:", "PREPARED_FAIL", "dense failure drain failed:",
+             "owners live", "owners alive", "drain failed", "poisoned actual stream owner",
+             "aborting to protect borrowed GPU storage", "retiring the exchange communicator failed"]
+# printed at start, reported by every robust case: pooled prefill, a rank's host tier or the disk tier off
+startup_log = ["HY4_POOLED_PREFILL_FALLBACK", "HOST_TIER_PIN_FAILED", "HY4_DISK_TIER_OFF"]
+
+# Path coverage: every required counter above 0 over the release candidate's stages (testkit path-coverage,
+# round-summary). The backend exports the cache tiers' counters only; the rest are gaps.
+[paths]
+required = [
+  { name = "client disconnect", metric = "inferground:client_disconnects_total", stage = "lifecycle" },
+  { name = "cancel through /abort_request", metric = "inferground:aborted_requests_total", stage = "lifecycle" },
+  { name = "host tier load-back", metric = "inferground:hy4_prefix_host_hit_tokens_total", stage = "cache (host tier)" },
+  { name = "host tier backup", metric = "inferground:hy4_prefix_host_backup_tokens_total", stage = "cache (host tier)" },
+  { name = "disk tier write", metric = "inferground:hy4_prefix_disk_backup_pages_total", stage = "cache (cache.disk_restart), correctness (cache_equiv.disk)" },
+  { name = "disk tier read-back after a restart", metric = "inferground:hy4_prefix_disk_prefetched_tokens_total", stage = "cache (cache.disk_restart), correctness (cache_equiv.disk)" },
+]
+gaps = [
+  { name = "cancel while waiting on the worker", where = "serve_scheduler.rs cancel -> Cancelled::Retired", note = "no counter; num_queue_reqs is always 0 on this model" },
+  { name = "cancel after admission before the first prefill chunk", where = "serve_scheduler.rs cancel (Deferred); capacity_cache.rs finish (covered < protected)", note = "no counter" },
+  { name = "cancel of an image request waiting for its encode", where = "capacity_service.rs set_held; serve_vision.rs forget", note = "no counter" },
+  { name = "cancel mid prefill / mid decode", where = "serve_scheduler.rs retire_finished_with_tokens", note = "no counter" },
+  { name = "cancel of a constrained request waiting for its mask", where = "capacity_service.rs mask_wait.forget", note = "no counter" },
+  { name = "prefix lock taken / released, device eviction", where = "capacity_cache.rs admit / finish / release / evict", note = "held_locks not exported" },
+  { name = "chunked prefill across chunks, MoE overflow block", where = "serve_scheduler.rs plan_rows / overflow_rows", note = "no counter" },
+  { name = "image encode, chunk into an image's pad tokens, encode slot release", where = "serve_vision.rs encode_next / chunk_ready / release_passed", note = "no counter (the workers' actor-RANK.jsonl events record them)" },
+  { name = "cancel mid speculative verify (DFly2, 5 drafts, on by default)", where = "serve_scheduler.rs cancel (Deferred) at the step boundary; capacity_service.rs DFly draft pass after the verify", note = "no counter" },
+  { name = "pooled prefill step (a prompt's rows on other ranks' scratch regions) and cancel of a pooled prompt", where = "cp_plan.rs plan / pooled; serve_scheduler.rs plan_pooled; capacity_service.rs", note = "no counter (pooled step records are in the workers' actor-RANK.jsonl)" },
+  { name = "non-poolable prompt sends the whole step back to per-rank plans", where = "cp_plan.rs plan (any ready prompt over 16,384 tokens or with an image)", note = "no counter" },
+  { name = "pooled prefill startup fallback", where = "capacity_forward.rs startup_fit / agree_after_retire; log HY4_POOLED_PREFILL_FALLBACK", note = "startup only, needs a GPU without about 0.62 GB room: no stage reaches it" },
+  { name = "DFly2 prefill backlog (more than 4,096 queued prompt tokens: decoders verify only their last token)", where = "serve_launch.rs DFLY_DEFAULT_BACKLOG_TOKENS; serve_scheduler.rs", note = "no counter; lifecycle overload with long prompts reaches it" },
+  { name = "host tier load-back in flight: page locked until its load-back / write-through / disk backup lands; cancel while a load-back is pending; flush refused while copies are in flight", where = "capacity_cache.rs admit / check_events / flush (Busy)", note = "no counter" },
+  { name = "host tier load-back slots full (at most three per step: a host hit becomes a device miss)", where = "capacity_cache.rs", note = "counter inferground:hy4_prefix_host_load_slot_full_total exists; no stage drives enough concurrent load-backs" },
+  { name = "host tier eviction (working set over the host tier)", where = "capacity_cache.rs evict_host; cache.eviction_pressure reaches it", note = "no counter (disk_backup_pages counts only with the disk tier on)" },
+  { name = "disk prefetch that cannot load", where = "capacity_cache.rs", note = "counter inferground:hy4_prefix_disk_prefetch_unfulfilled_tokens_total exists; no stage drives it" },
+  { name = "rank-side release after a cancel (blocks, prefix locks)", where = "serve_front.rs load; hy4-serve lib.rs load", note = "inferground:kv_used_pages on HY4 is the front end's reservation count (reserved tokens / 128), back to 0 once the rank reports the retirement; blocks and prefix locks a rank still holds are not exported, so the drain check covers the front end only" },
+]
+not_applicable = [
+  { name = "requeue / preemption", note = "no such path" },
+]

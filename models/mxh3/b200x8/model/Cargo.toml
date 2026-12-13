@@ -1,0 +1,59 @@
+[package]
+name = "mxh3-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "MiniMax-H3 forward engine (deterministic input generator port; Phase 3 skeleton)."
+
+# The host-side pipeline of the first phases (prompt tokenizer, seam
+# composition, image runners) lives in the internal `mxh3-legacy` crate next to this one.
+repository.workspace = true
+[dependencies]
+# Optional, off by default: this is what keeps `mxh3-engine` buildable without
+# CUDA. The H3 FMHA closure binding lives in the `mxh3-kernels` sub-crate, whose
+# build script compiles the closure only when a CUDA toolchain is reachable (and
+# otherwise degrades to declarations-only). Leaving the feature off means a plain
+# `cargo check` / `cargo test` / `cargo build` never touches nvcc, cudart or the
+# prebuilt closure archives; enabling `fmha-closure` adds the dependency.
+mxh3-kernels = { path = "../ig-kernels", optional = true }
+# R1 S4a: the request path tokenizes the prompt the way SGLang does (HF `tokenizer.json`, the
+# `tokenizers` crate SGLang's Python wheel wraps) through the shared front-end crate; use-only.
+inferground-hf-tokenizer = { path = "../../../../crates/inferground-hf-tokenizer", optional = true }
+# R1 S4b: the resident server reads the request / seed-manifest JSON (already in the lock via the tokenizer).
+# Not optional since the serve configuration (`serve::Config`, CUDA-free) is serialized with it.
+# preserve_order: dict keys in request order, as Python prints them in SGLang's error texts
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+# R3 G8b: memfd / mmap for the shared reference-video decode (sgl_video_share; SGLang shares the decode the same
+# way). Already in the lock.
+libc = "0.2.189"
+
+[features]
+# Opt-in selection of the FMHA closure attention backend (P3.2-p swap step 2).
+# Off by default so the reference SDPA seam is the default in every build and a
+# host that cannot link the prebuilt closure archives can still build the crate.
+# Even when enabled, the closure only runs when `MXH3_ATTN_BACKEND=fmha` is set,
+# and a declarations-only build of `mxh3-kernels` makes the switch a no-op.
+fmha-closure = ["dep:mxh3-kernels"]
+# Opt-in Ulysses transport (P5.3-b): the H3 NCCL all-to-all glue behind
+# `mxh3-kernels/nccl-a2a`. Off by default for the same reason -- a host without libnccl
+# must still build the engine, and with the feature off the arm reports the reason rather
+# than failing to link. Independent of `fmha-closure`: the exchange is judged with the
+# reference SDPA seam first, then with the closure.
+nccl-a2a = ["dep:mxh3-kernels", "mxh3-kernels/nccl-a2a"]
+# Opt-in CUDA execution of the DiT forward (P6.1 step 4b/4c). Enabling
+# it adds the `mxh3-kernels` dependency AND its `cuda-ops` surface, so `dit/weights_device.rs`
+# and `dit/forward_device.rs` compile. Off by default for the same reason as the two features
+# above: a CUDA-free host must still build and test the engine, and with the feature off the
+# device arm of `dit::forward::forward_auto` is a NAMED panic ("built without feature
+# cuda-exec"), never a silent host fallback. Even with the feature on, `mxh3-kernels` degrades
+# to declarations-only when `IG_NO_CUDA` is set or CUDA is unreachable, so the modules still
+# compile and their pure tables still test; only `Ops::open` then refuses by name.
+cuda-exec = ["dep:mxh3-kernels", "mxh3-kernels/cuda-ops"]
+# R1 S1: the SGLang 0.5.23 kernel surface (`mxh3-kernels/sgl-kernels`) plus the device buffers of
+# `cuda-ops`, for the bitwise kernel gate (`s1_kernel_gate`) and the S2 forward that follows.
+sgl-gate = ["dep:mxh3-kernels", "mxh3-kernels/cuda-ops", "mxh3-kernels/sgl-kernels", "dep:inferground-hf-tokenizer"]
+
+# The video service library entry (`serve::run_rank`, called by the mxh3-serve launcher).
+serve = ["sgl-gate", "nccl-a2a"]
+

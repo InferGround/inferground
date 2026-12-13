@@ -13,7 +13,7 @@
 //!
 //! [`GlmL2Backend`] turns a transfer into `(device page, host page)` pairs and asks its
 //! [`PageCopier`] to copy them: the CUDA copier ([`cuda::CudaCopier`]) issues
-//! `inferground-kvio-cuda::transfer_items` on the controller's side streams; the tests copy
+//! `glm53-kvio-cuda::transfer_items` on the controller's side streams; the tests copy
 //! in memory.
 
 use inferground_cache::hicache::{BackendError, L2Backend, L2Transfer};
@@ -346,7 +346,7 @@ pub mod cuda {
 
     use glm53_kernels::{DeviceBuf, Event as XEvent, Stream as XStream};
     use inferground_cache::PoolName;
-    use inferground_kvio_cuda::{transfer_items, ItemAddr, Items};
+    use glm53_kvio_cuda::{transfer_items, ItemAddr, Items};
 
     use super::{PageCopier, PAGE};
 

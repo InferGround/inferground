@@ -34,6 +34,7 @@ pub mod moe;
 pub mod indexer_k;
 pub mod kv_dev;
 pub mod lm_head;
+pub mod megamoe;
 pub mod r5_greedy;
 pub mod norm;
 pub mod rope;

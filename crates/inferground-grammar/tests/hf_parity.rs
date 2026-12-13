@@ -3,6 +3,10 @@
 //! `tests/parity/gen_grammar.py` writes from Python llguidance 1.9.1 as SGLang
 //! 0.5.22 drives it. Checkpoint directories as in inferground-hf-tokenizer's parity
 //! tests; a missing or different tokenizer skips that family.
+//!
+//! A regex or EBNF mask may also allow added tokens by their text, which
+//! llguidance never does: exactly `GrammarCompiler::text_tokens`, left out of
+//! the comparison (tests/added_token_text.rs covers them).
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +33,14 @@ fn checkpoint_dir(family: &str, var: &str) -> Option<PathBuf> {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn without(words: &[u32], tokens: &[u32]) -> Vec<u32> {
+    let mut words = words.to_vec();
+    for &t in tokens {
+        words[t as usize / 32] &= !(1 << (t % 32));
+    }
+    words
 }
 
 fn digest(words: &[u32]) -> Value {
@@ -90,6 +102,10 @@ fn masks_match_llguidance() {
                 "ebnf" => GrammarSpec::Ebnf(case["spec"].as_str().unwrap().to_owned()),
                 _ => GrammarSpec::Regex(case["spec"].as_str().unwrap().to_owned()),
             };
+            let text_tokens = match &spec {
+                GrammarSpec::Regex(_) | GrammarSpec::Ebnf(_) => compiler.text_tokens(),
+                _ => &[],
+            };
             let ids: Vec<u32> = serde_json::from_value(case["ids"].clone()).unwrap();
             let handle = compiler.compile(&spec).unwrap();
             let mut row = vec![0u32; words];
@@ -97,7 +113,7 @@ fn masks_match_llguidance() {
                 handle.fill_mask(0, &mut row).unwrap();
                 let allowed = row[t as usize / 32] >> (t % 32) & 1 == 1;
                 // `[popcount, sha256, token t allowed]`, the fixture's shape.
-                let mut got = digest(&row);
+                let mut got = digest(&without(&row, text_tokens));
                 got.as_array_mut().unwrap().push(Value::Bool(allowed));
                 if got != *want {
                     failures.push(format!("{family} case#{i} step {s}: {got} != {want}"));
@@ -106,8 +122,9 @@ fn masks_match_llguidance() {
                 handle.accept_token(t).unwrap();
             }
             handle.fill_mask(0, &mut row).unwrap();
-            if digest(&row) != case["final"] {
-                failures.push(format!("{family} case#{i}: final mask {}", digest(&row)));
+            let last = digest(&without(&row, text_tokens));
+            if last != case["final"] {
+                failures.push(format!("{family} case#{i}: final mask {last}"));
             }
             if Value::Bool(handle.is_accepting().unwrap()) != case["accepting"] {
                 failures.push(format!("{family} case#{i}: accepting"));
@@ -122,7 +139,11 @@ fn masks_match_llguidance() {
             let mut bitmap = vec![u32::MAX; rows * words];
             // `allocate_token_bitmask` fills every word with -1 (all-allow).
             let accepted = handle.fill_draft_masks(0, &tokens, &mut bitmap).unwrap();
-            let got: Vec<Value> = bitmap.chunks(words).map(digest).collect();
+            let got: Vec<Value> = bitmap
+                .chunks(words)
+                // Rows past the first illegal draft token stay all-allow.
+                .map(|row| if row.iter().all(|&w| w == u32::MAX) { digest(row) } else { digest(&without(row, text_tokens)) })
+                .collect();
             if Value::Array(got.clone()) != draft["rows"] {
                 failures.push(format!("{family} case#{i}: draft rows {got:?}"));
             }

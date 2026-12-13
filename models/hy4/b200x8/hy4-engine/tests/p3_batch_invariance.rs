@@ -111,6 +111,12 @@ fn the_decoder_opens_off_and_the_serving_runtime_sets_it_before_any_launch() {
         .expect("the runtime must hand the decoder the rank's switch");
     let built = open.find("Ok(Self {").expect("the runtime returns itself");
     assert!(opened < set && set < built, "the switch is set right after open, before the runtime exists");
+    // The single launch the same way: off at open, the rank's switch right after.
+    assert!(body(PACKED, "unsafe fn open_profile(").contains("static_sparse: false,"));
+    let single = open
+        .find("decoder.set_static_sparse(options.static_sparse_decode)?;")
+        .expect("the runtime must hand the decoder the single-launch switch");
+    assert!(set < single && single < built, "before any launch or graph capture");
 }
 
 #[test]
@@ -424,8 +430,15 @@ fn the_revert_tables_projections_run_at_checkpoint_bf16_through_deepgemms_bf16_g
     assert!(mlp.contains("if gate_up_quant.is_some() && up.scales.is_none() {")
             && mlp.contains("self.launch_bank(stream, quant, up, m, &bf16, &scratch.output)?;"),
             "the fused gate/up dispatches, and a BF16 one refuses the MoE frame");
-    // The quantizing launch has one caller left: the dispatch.
-    assert_eq!(DENSE.matches("self.launch_bf16_quantizing(").count(), 1);
+    // The quantizing launch has two callers: the dispatch, and the shared q_a / gate quantization
+    // (off by default), which takes it only when both banks are FP8 packs of the same K.
+    assert_eq!(DENSE.matches("self.launch_bf16_quantizing(").count(), 2);
+    let pair = body(DENSE, "    pub(super) fn project_capacity_pair_bf16_to(");
+    let guard = pair.find("share && a.scales.is_some() && b.scales.is_some() && a.k == b.k").expect("the pair's FP8 guard");
+    let unshared = pair.find("self.launch_bf16_to(stream, &self.scratch, a, rows, input, first.1)?;").expect("the pair's dispatch");
+    let quantizing = pair.find("self.launch_bf16_quantizing(").expect("the pair's shared quantization");
+    assert!(guard < unshared && unshared < quantizing,
+            "a BF16 bank, another K or the switch off takes the dispatch before any shared quantization");
     assert!(BF16.contains("pub(crate) const BF16_OUT_SHAPES: [(usize, usize); 10]")
             && BF16.contains("if !bf16_out_shape_known(n, k) {"), "the BF16-out GEMM refuses a shape its cache has no kernel for");
 }

@@ -4,7 +4,7 @@
 //! `gathered_logits`, rank-major by vocabulary shard: shard `s` of global row
 //! `g` starts at element `(s * global + g) * SHARD`. Rows a request samples
 //! with parameters are drawn here with the shared kernels of
-//! `inferground-sampling-cuda` (FlashInfer 0.7.1), in SGLang `Sampler.forward`
+//! `dsv4pro-sampling-cuda` (FlashInfer 0.7.1), in SGLang `Sampler.forward`
 //! order for the flashinfer backend: softmax with the row's temperature, then
 //! joint top-k/top-p sampling, or top-k renorm -> top-p renorm -> min-p
 //! sampling when a row of the window needs min-p. Every other row keeps the
@@ -191,7 +191,7 @@ impl WindowParams {
     }
 }
 
-/// `inferground_sampling_cuda::position_offset`, kept here for builds without
+/// `dsv4pro_sampling_cuda::position_offset`, kept here for builds without
 /// the kernels (the CPU tests).
 fn inferground_sampling_offset(position: u64) -> u64 {
     position << 32
@@ -255,7 +255,61 @@ pub(super) struct DeviceSampler {
     mask_rows: DeviceBuf,
     masks: DeviceBuf,
     masks_host: DeviceBuf,
+    /// The per-row draws' side streams (`IG_PRO_SAMPLING_FANOUT`; `None`: off).
+    fanout: Option<DrawFanout>,
     pub(super) draws: u64,
+}
+
+/// Where a sampling window's logits come from.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+pub(super) enum WindowSource<'a> {
+    /// The TP head's gathered BF16 logits: `global` rows per vocabulary shard,
+    /// the window's first row at `first_global`.
+    Gathered { gathered: &'a DeviceBuf, global: usize, first_global: usize },
+    /// FP32 logits of this rank's head rows (row `r` at `r * VOCAB`), the
+    /// window's first row at `first`.
+    F32Rows { logits: &'a DeviceBuf, first: usize },
+}
+
+/// A window's `width` rows from `source` as contiguous FP32 vocabulary rows
+/// in `logits` (on `stream`; `staging` holds the BF16 rows of a gathered source).
+#[cfg(feature = "device-sampling")]
+fn stage_window(
+    staging: &mut DeviceBuf, logits: &mut DeviceBuf, stream: &ig_kernels::SideStream, source: WindowSource<'_>,
+    width: usize,
+) -> Result<()> {
+    use dsv4pro_sampling_cuda as kernels;
+    if width > WINDOW {
+        return Err("Pro device sampling window exceeds its rows".into());
+    }
+    match source {
+        WindowSource::Gathered { gathered, global, first_global } => {
+            // Rows `first_global .. + width` of every shard into contiguous vocabulary rows.
+            for shard in 0..DP_OWNERS {
+                ig_kernels::copy_2d_async_on(
+                    staging, shard * SHARD * 2, VOCAB * 2,
+                    gathered, (shard * global + first_global) * SHARD * 2, SHARD * 2,
+                    SHARD * 2, width, stream,
+                )?;
+            }
+            let rows = width as u32;
+            let vocab = VOCAB as u32;
+            let staged = kernels::Logits { data: staging.ptr_mut(), dtype: kernels::Dtype::Bf16, rows, vocab, row_stride: vocab };
+            let wide = kernels::Probs { data: logits.ptr_mut().cast(), rows, vocab };
+            unsafe { kernels::bf16_to_f32(stream.raw(), staged, wide) }
+                .map_err(|error| -> Box<dyn std::error::Error> { format!("Pro device sampling: {error}").into() })?;
+        }
+        WindowSource::F32Rows { logits: rows, first } => {
+            ig_kernels::copy_2d_async_on(logits, 0, VOCAB * 4, rows, first * VOCAB * 4, VOCAB * 4, VOCAB * 4, width, stream)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "device-sampling"))]
+fn stage_window(_: &mut DeviceBuf, _: &mut DeviceBuf, _: &ig_kernels::SideStream, _: WindowSource<'_>, _: usize) -> Result<()> {
+    Err("this build has no device sampling (ig-engine feature `device-sampling`)".into())
 }
 
 const SLOTS: usize = MAX_PLANNER_SLOTS_PER_OWNER;
@@ -292,8 +346,8 @@ impl PenaltyState {
 }
 
 #[cfg(feature = "device-sampling")]
-fn penalty_kernels(buffers: &[DeviceBuf; 3]) -> inferground_sampling_cuda::Penalties {
-    inferground_sampling_cuda::Penalties {
+fn penalty_kernels(buffers: &[DeviceBuf; 3]) -> dsv4pro_sampling_cuda::Penalties {
+    dsv4pro_sampling_cuda::Penalties {
         frequency: buffers[0].ptr_at(0).cast_mut().cast(), presence: buffers[1].ptr_at(0).cast_mut().cast(),
         repetition: buffers[2].ptr_at(0).cast_mut().cast(), slots: PENALTY_SLOTS as u32, vocab: VOCAB as u32,
     }
@@ -414,6 +468,257 @@ fn edited_row_report(logits: &DeviceBuf, index: usize, member: &SampledRow, edit
     report
 }
 
+/// Lanes of `IG_PRO_SAMPLING_FANOUT=1`.
+const FANOUT_LANES: usize = 16;
+
+/// `IG_PRO_SAMPLING_FANOUT` (off when unset; `inferground serve` sets it from `[scheduler]
+/// sampling_fanout`, on by default): the per-row draws of a sampling pass
+/// run on side streams in parallel instead of one after another on the pass's
+/// stream. Unset, empty or `0`: off. `1`: [`FANOUT_LANES`] lanes. `2` up to
+/// [`GRAPH_ROWS`]: that many lanes. Anything else is refused.
+fn parse_fanout(value: Option<&str>) -> std::result::Result<usize, String> {
+    match value {
+        None | Some("") | Some("0") => Ok(0),
+        Some("1") => Ok(FANOUT_LANES),
+        Some(text) => match text.parse::<usize>() {
+            Ok(lanes) if (2..=GRAPH_ROWS).contains(&lanes) => Ok(lanes),
+            _ => Err(format!("IG_PRO_SAMPLING_FANOUT={text}: expected 0, 1 or a lane count from 2 to {GRAPH_ROWS}")),
+        },
+    }
+}
+
+/// The rows lane `lane` of `lanes` draws: `lane`, `lane + lanes`, ... below `rows`.
+#[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+fn lane_rows(rows: usize, lanes: usize, lane: usize) -> impl Iterator<Item = usize> {
+    (lane..rows).step_by(lanes.max(1))
+}
+
+/// `IG_PRO_SAMPLING_FANOUT_CHECK` (diagnostic, default off; with the fan-out
+/// only): unset, empty or `0`: off; `N` >= 1: every Nth pass is checked.
+fn parse_fanout_check(value: Option<&str>) -> std::result::Result<u64, String> {
+    match value {
+        None | Some("") => Ok(0),
+        Some(text) => text.parse::<u64>().map_err(|_| format!("IG_PRO_SAMPLING_FANOUT_CHECK={text}: expected 0 or N >= 1")),
+    }
+}
+
+/// Host stage bytes of one side of a check: samples (`i32`) then validity (`u8`) of up to `GRAPH_ROWS` rows.
+const CHECK_HALF: usize = GRAPH_ROWS * 5;
+
+/// Side streams of the per-row draws (`IG_PRO_SAMPLING_FANOUT`) and the events
+/// that fork them from, and join them back to, the sampling pass's stream.
+#[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+pub(super) struct DrawFanout {
+    lanes: Vec<ig_kernels::SideStream>,
+    fork: ig_kernels::XEvent,
+    joins: Vec<ig_kernels::XEvent>,
+    check: Option<FanoutCheck>,
+}
+
+/// `IG_PRO_SAMPLING_FANOUT_CHECK=N`: every Nth fanned-out pass also draws its
+/// rows the switch-off way (one library call, rows one after another) into a
+/// shadow; once the pass has drained, the fanned-out tokens and validity are
+/// compared with the shadow's bit for bit. The fanned-out outputs are copied
+/// right after the join, where the pass's next work reads them. A
+/// `PRO_SAMPLING_FANOUT_CHECK` line with the running counts goes to stderr every
+/// 32 checks and after a mismatch; each of the first 8 mismatched rows gets a
+/// `PRO_SAMPLING_FANOUT_MISMATCH` line.
+#[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+struct FanoutCheck {
+    every: u64,
+    passes: u64,
+    /// The shadow draw's samples then validity.
+    shadow: DeviceBuf,
+    /// Pinned: the fanned-out half, then the shadow half ([`CHECK_HALF`] each).
+    host: DeviceBuf,
+    /// Rows of a checked pass not compared yet (0: none).
+    pending: usize,
+    checked: u64,
+    rows: u64,
+    mismatched: u64,
+}
+
+#[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+impl FanoutCheck {
+    /// Compare the pending pass (its stream has drained); no-op without one.
+    fn settle(&mut self) -> Result<()> {
+        if self.pending == 0 {
+            return Ok(());
+        }
+        let rows = std::mem::take(&mut self.pending);
+        let bytes = self.host.host_bytes(2 * CHECK_HALF).ok_or("Pro sampling fan-out check stage is not pinned")?;
+        let (fanned, shadow) = bytes.split_at(CHECK_HALF);
+        let token = |half: &[u8], row: usize| i32::from_ne_bytes(half[row * 4..row * 4 + 4].try_into().expect("four bytes"));
+        let valid = |half: &[u8], row: usize| half[GRAPH_ROWS * 4 + row];
+        let mut bad = 0;
+        for row in 0..rows {
+            if token(fanned, row) != token(shadow, row) || valid(fanned, row) != valid(shadow, row) {
+                if self.mismatched + bad < 8 {
+                    eprintln!("PRO_SAMPLING_FANOUT_MISMATCH pass {} row {row}: fanned ({}, {}) serial ({}, {})",
+                              self.passes, token(fanned, row), valid(fanned, row), token(shadow, row), valid(shadow, row));
+                }
+                bad += 1;
+            }
+        }
+        self.checked += 1;
+        self.rows += rows as u64;
+        self.mismatched += bad;
+        if bad > 0 || self.checked % 32 == 0 {
+            eprintln!("PRO_SAMPLING_FANOUT_CHECK {{\"passes\":{},\"checked\":{},\"rows\":{},\"mismatched_rows\":{}}}",
+                      self.passes, self.checked, self.rows, self.mismatched);
+        }
+        Ok(())
+    }
+}
+
+impl DrawFanout {
+    /// The fan-out the switch asks for (`None`: off).
+    pub(super) fn from_env(owner: &ProOperatorOwner) -> Result<Option<Self>> {
+        let lanes = parse_fanout(std::env::var("IG_PRO_SAMPLING_FANOUT").ok().as_deref())?;
+        if lanes == 0 {
+            return Ok(None);
+        }
+        let every = parse_fanout_check(std::env::var("IG_PRO_SAMPLING_FANOUT_CHECK").ok().as_deref())?;
+        let check = if every == 0 {
+            None
+        } else {
+            Some(FanoutCheck {
+                every, passes: 0, shadow: allocate(owner, CHECK_HALF)?, host: DeviceBuf::alloc_pinned(2 * CHECK_HALF)?,
+                pending: 0, checked: 0, rows: 0, mismatched: 0,
+            })
+        };
+        let streams = (0..lanes).map(|_| ig_kernels::SideStream::new()).collect::<std::result::Result<Vec<_>, _>>()?;
+        let joins = (0..lanes).map(|_| ig_kernels::XEvent::new()).collect::<std::result::Result<Vec<_>, _>>()?;
+        // One line per sampler, so that a run's logs show the switch reached the worker.
+        eprintln!("PRO_SAMPLING_FANOUT lanes={lanes} check_every={every}");
+        Ok(Some(Self { lanes: streams, fork: ig_kernels::XEvent::new()?, joins, check }))
+    }
+
+    /// The check's comparison of the last checked pass, once its stream has drained.
+    pub(super) fn settle(&mut self) -> Result<()> {
+        self.check.as_mut().map_or(Ok(()), FanoutCheck::settle)
+    }
+}
+
+/// The draw kernel of a sampling pass and its per-row arguments (device arrays
+/// of `probs.rows` entries).
+#[cfg(feature = "device-sampling")]
+#[derive(Clone, Copy)]
+enum Draw {
+    /// Joint top-k/top-p sampling: `top_k` (`i32`) and `top_p` (`f32`) per row.
+    TopKTopP(*const i32, *const f32),
+    /// Min-p sampling: `min_p` (`f32`) per row.
+    MinP(*const f32),
+}
+
+/// One library call for all rows of `probs` on `stream`: the library launches
+/// each row on its own, one after another, so that a row's random stream
+/// depends on its seed and offset only (FlashInfer 0.7.1 reads the first seed
+/// of a launch and takes the row index as the Philox subsequence).
+///
+/// # Safety
+/// As [`draw_rows`].
+#[cfg(feature = "device-sampling")]
+unsafe fn draw_serial(
+    stream: &ig_kernels::SideStream, probs: dsv4pro_sampling_cuda::Probs, draw: Draw,
+    random: dsv4pro_sampling_cuda::RowRandom, samples: *mut i32, valid: *mut u8,
+) -> Result<()> {
+    use dsv4pro_sampling_cuda as kernels;
+    let result = unsafe {
+        match draw {
+            Draw::TopKTopP(top_k, top_p) => kernels::top_k_top_p_sampling_from_probs(
+                stream.raw(), probs, top_k, top_p, random, samples, valid),
+            Draw::MinP(min_p) => kernels::min_p_sampling_from_probs(stream.raw(), probs, min_p, random, samples, valid),
+        }
+    };
+    result.map_err(|error| format!("Pro device sampling draw: {error}").into())
+}
+
+/// One token per row of `probs` with the shared kernels, on `stream`.
+///
+/// Without a fan-out: [`draw_serial`]. With one: the same single-row calls the
+/// library makes, row `r` on lane `r % lanes`, forked from `stream` after the
+/// probabilities and joined back to it before anything later on `stream`. Each
+/// row's launch is the one the library makes for it (same kernel, same
+/// pointers, a batch of one), so its token and validity do not depend on the lane.
+///
+/// # Safety
+/// Per-row arrays have `probs.rows` entries; `samples` and `valid` are device
+/// outputs; every pointer outlives the enqueued work.
+#[cfg(feature = "device-sampling")]
+unsafe fn draw_rows(
+    fanout: Option<&mut DrawFanout>, stream: &ig_kernels::SideStream, probs: dsv4pro_sampling_cuda::Probs,
+    draw: Draw, random: dsv4pro_sampling_cuda::RowRandom, samples: *mut i32, valid: *mut u8,
+) -> Result<()> {
+    use dsv4pro_sampling_cuda as kernels;
+    let Some(fanout) = fanout else {
+        return unsafe { draw_serial(stream, probs, draw, random, samples, valid) };
+    };
+    let rows = probs.rows as usize;
+    let vocab = probs.vocab as usize;
+    if rows > GRAPH_ROWS {
+        return Err("Pro device sampling fan-out draws at most 64 rows".into());
+    }
+    let launch = |on: &ig_kernels::SideStream, row: usize| -> Result<()> {
+        let result = unsafe {
+            let one = kernels::Probs { data: probs.data.add(row * vocab), rows: 1, vocab: probs.vocab };
+            let random = kernels::RowRandom { seed: random.seed.add(row), offset: random.offset.add(row) };
+            match draw {
+                Draw::TopKTopP(top_k, top_p) => kernels::top_k_top_p_sampling_from_probs(
+                    on.raw(), one, top_k.add(row), top_p.add(row), random, samples.add(row), valid.add(row)),
+                Draw::MinP(min_p) => kernels::min_p_sampling_from_probs(
+                    on.raw(), one, min_p.add(row), random, samples.add(row), valid.add(row)),
+            }
+        };
+        result.map_err(|error| format!("Pro device sampling draw: {error}").into())
+    };
+    let lanes = fanout.lanes.len().min(rows);
+    fanout.fork.record_on(stream)?;
+    let mut forked = 0;
+    let enqueued = (|| -> Result<()> {
+        for (lane, (side, join)) in fanout.lanes.iter().zip(&fanout.joins).take(lanes).enumerate() {
+            fanout.fork.wait_on(side)?;
+            forked += 1;
+            for row in lane_rows(rows, lanes, lane) {
+                launch(side, row)?;
+            }
+            join.record_on(side)?;
+            join.wait_on(stream)?;
+        }
+        Ok(())
+    })();
+    if enqueued.is_err() {
+        // Leave no draw of this pass running on a lane the stream no longer waits for.
+        for side in &fanout.lanes[..forked] {
+            if let Err(error) = side.synchronize() {
+                eprintln!("Pro device sampling could not drain a draw lane: {error}");
+                std::process::abort();
+            }
+        }
+        return enqueued;
+    }
+    let Some(check) = fanout.check.as_mut() else {
+        return Ok(());
+    };
+    check.passes += 1;
+    if check.pending != 0 || check.passes % check.every != 0 {
+        return Ok(());
+    }
+    // The fanned-out outputs as the pass's later work sees them, then the shadow draw.
+    let fanned_samples = DeviceBuf::from_dev_ptr(samples.cast(), rows * 4);
+    let fanned_valid = DeviceBuf::from_dev_ptr(valid.cast(), rows);
+    unsafe {
+        ig_kernels::d2h_async_on(&check.host, 0, &fanned_samples, 0, rows * 4, stream)?;
+        ig_kernels::d2h_async_on(&check.host, GRAPH_ROWS * 4, &fanned_valid, 0, rows, stream)?;
+        let shadow_samples = check.shadow.ptr_mut().cast::<i32>();
+        let shadow_valid = check.shadow.ptr_mut().cast::<u8>().add(GRAPH_ROWS * 4);
+        draw_serial(stream, probs, draw, random, shadow_samples, shadow_valid)?;
+        ig_kernels::d2h_async_on(&check.host, CHECK_HALF, &check.shadow, 0, CHECK_HALF, stream)?;
+    }
+    check.pending = rows;
+    Ok(())
+}
+
 
 /// FlashInfer's softmax workspace (16 vocabulary slices per row; generous).
 const WORKSPACE_BYTES: usize = 1 << 20;
@@ -461,6 +766,7 @@ impl DeviceSampler {
             mask_rows: allocate(owner, WINDOW * 4)?,
             masks: allocate(owner, WINDOW * MASK_WORDS * 4)?,
             masks_host: DeviceBuf::alloc_pinned(WINDOW * 4 + WINDOW * MASK_WORDS * 4)?,
+            fanout: DrawFanout::from_env(owner)?,
             draws: 0,
         };
         // FlashInfer's radix kernels take zeroed row states and reset them after use.
@@ -480,7 +786,7 @@ impl DeviceSampler {
     /// their slots' state; returns once applied.
     #[cfg(feature = "device-sampling")]
     pub(super) fn commit_penalties(&mut self, commits: &[(i32, i32, f32, f32, f32)]) -> Result<()> {
-        use inferground_sampling_cuda as kernels;
+        use dsv4pro_sampling_cuda as kernels;
         if commits.iter().any(|&(slot, ..)| !(0..SLOTS as i32).contains(&slot)) {
             return Err("Pro device sampling penalty commits exceed the rank's slots".into());
         }
@@ -516,37 +822,84 @@ impl DeviceSampler {
         }
         let mut drawn = Vec::with_capacity(rows.len());
         for (first, width, members) in windows(rows, local)? {
-            drawn.extend(self.sample_window(gathered, global, offset + first, width, first, &rows[members])?);
+            let source = WindowSource::Gathered { gathered, global, first_global: offset + first };
+            drawn.extend(self.sample_window(source, width, first, &rows[members])?);
         }
         self.draws += rows.len() as u64;
         Ok(drawn)
     }
 
+    /// Draw `rows` from FP32 logits of this rank's `local` head rows (row `r`
+    /// at `r * VOCAB`), as [`Self::sample`] draws them after its BF16 to FP32
+    /// conversion: same windows, edits and draws.
+    pub(super) fn sample_f32_rows(&mut self, logits: &DeviceBuf, local: usize, rows: &[SampledRow]) -> Result<Vec<DrawnRow>> {
+        if logits.bytes() < local * VOCAB * 4 {
+            return Err("Pro device sampling needs the head pass's FP32 rows".into());
+        }
+        let mut drawn = Vec::with_capacity(rows.len());
+        for (first, width, members) in windows(rows, local)? {
+            drawn.extend(self.sample_window(WindowSource::F32Rows { logits, first }, width, first, &rows[members])?);
+        }
+        self.draws += rows.len() as u64;
+        Ok(drawn)
+    }
+
+    /// Check of the bonus draw from the head pass: per window of `rows`, the
+    /// FP32 logits [`Self::sample`] stages from the gathered BF16 logits
+    /// (`global` rows, this rank's at `offset`) and those
+    /// [`Self::sample_f32_rows`] stages from `logits` (this rank's `local`
+    /// FP32 head rows), read back. Returns the rows (local head rows) whose
+    /// staged logits differ in any byte. Only `rows` are compared: the verify
+    /// graph's stage edits its own rows in place.
+    pub(super) fn compare_rows(
+        &mut self, gathered: &DeviceBuf, global: usize, offset: usize, logits: &DeviceBuf, local: usize,
+        rows: &[SampledRow],
+    ) -> Result<Vec<usize>> {
+        if offset + local > global || gathered.bytes() < global * VOCAB * 2 || logits.bytes() < local * VOCAB * 4 {
+            return Err("Pro device sampling check needs the gathered logits and the head pass's FP32 rows".into());
+        }
+        let row_bytes = VOCAB * 4;
+        let mut differ = Vec::new();
+        for (first, width, members) in windows(rows, local)? {
+            let mut staged = |source: WindowSource<'_>| -> Result<Vec<u8>> {
+                let done = stage_window(&mut self.staging, &mut self.logits, &self.stream, source, width)
+                    .and_then(|()| Ok(self.stream.synchronize()?));
+                if let Err(error) = done {
+                    // Leave no launch of this window behind on the buffers.
+                    let _ = self.stream.synchronize();
+                    return Err(error);
+                }
+                let mut out = vec![0u8; width * row_bytes];
+                self.logits.read(0, &mut out)?;
+                Ok(out)
+            };
+            let projected = staged(WindowSource::Gathered { gathered, global, first_global: offset + first })?;
+            let graph = staged(WindowSource::F32Rows { logits, first })?;
+            for member in &rows[members] {
+                let at = (member.row - first) * row_bytes;
+                if projected[at..at + row_bytes] != graph[at..at + row_bytes] {
+                    differ.push(member.row);
+                }
+            }
+        }
+        Ok(differ)
+    }
+
     #[cfg(feature = "device-sampling")]
     fn sample_window(
-        &mut self, gathered: &DeviceBuf, global: usize, first_global: usize, width: usize, first: usize,
-        members: &[SampledRow],
+        &mut self, source: WindowSource<'_>, width: usize, first: usize, members: &[SampledRow],
     ) -> Result<Vec<DrawnRow>> {
-        use inferground_sampling_cuda as kernels;
+        use dsv4pro_sampling_cuda as kernels;
         let params = WindowParams::new(first, members);
         let stream = &self.stream;
         let raw = stream.raw();
         let fail = |error: kernels::Error| -> Box<dyn std::error::Error> { format!("Pro device sampling: {error}").into() };
         let drained = (|| -> Result<Vec<DrawnRow>> {
-            // Rows `first_global .. + width` of every shard into contiguous vocabulary rows.
-            for shard in 0..DP_OWNERS {
-                ig_kernels::copy_2d_async_on(
-                    &mut self.staging, shard * SHARD * 2, VOCAB * 2,
-                    gathered, (shard * global + first_global) * SHARD * 2, SHARD * 2,
-                    SHARD * 2, width, stream,
-                )?;
-            }
+            // The window's rows as contiguous FP32 vocabulary rows in `logits`.
+            stage_window(&mut self.staging, &mut self.logits, stream, source, width)?;
             unsafe { ig_kernels::h2d_async_on(&mut self.params, 0, &params.bytes(), &self.host, HOST_PARAMS, stream)? };
             let rows = width as u32;
             let vocab = VOCAB as u32;
-            let staged = kernels::Logits {
-                data: self.staging.ptr_mut(), dtype: kernels::Dtype::Bf16, rows, vocab, row_stride: vocab,
-            };
             let logits = kernels::Probs { data: self.logits.ptr_mut().cast(), rows, vocab };
             let probs = kernels::Probs { data: self.probs.ptr_mut().cast(), rows, vocab };
             let at = |offset: usize| unsafe { self.params.ptr().cast::<u8>().add(offset) };
@@ -561,7 +914,6 @@ impl DeviceSampler {
             let args_base = self.penalty_args.ptr().cast::<u8>();
             let args = |block: usize| unsafe { args_base.add(block * WINDOW * 4) };
             unsafe {
-                kernels::bf16_to_f32(raw, staged, logits).map_err(fail)?;
                 let wide = kernels::Logits {
                     data: logits.data.cast(), dtype: kernels::Dtype::F32, rows, vocab, row_stride: vocab,
                 };
@@ -616,16 +968,19 @@ impl DeviceSampler {
                     kernels::top_k_renorm_probs(raw, probs, at(WindowParams::TOP_K).cast(), logits,
                                                 self.row_states.ptr_mut()).map_err(fail)?;
                     kernels::top_p_renorm_probs(raw, logits, at(WindowParams::TOP_P).cast(), probs).map_err(fail)?;
-                    kernels::min_p_sampling_from_probs(raw, probs, at(WindowParams::MIN_P).cast(), random,
-                                                       samples, valid).map_err(fail)?;
+                    draw_rows(self.fanout.as_mut(), stream, probs, Draw::MinP(at(WindowParams::MIN_P).cast()), random,
+                              samples, valid)?;
                 } else {
-                    kernels::top_k_top_p_sampling_from_probs(raw, probs, at(WindowParams::TOP_K).cast(),
-                                                             at(WindowParams::TOP_P).cast(), random,
-                                                             samples, valid).map_err(fail)?;
+                    draw_rows(self.fanout.as_mut(), stream, probs,
+                              Draw::TopKTopP(at(WindowParams::TOP_K).cast(), at(WindowParams::TOP_P).cast()), random,
+                              samples, valid)?;
                 }
                 ig_kernels::d2h_async_on(&self.host, HOST_OUTPUTS, &self.outputs, 0, OUTPUT_BYTES, stream)?;
             }
             stream.synchronize()?;
+            if let Some(fanout) = self.fanout.as_mut() {
+                fanout.settle()?;
+            }
             let bytes = &self.host.host_bytes(HOST_BYTES).ok_or("Pro device sampling stage is not pinned")?
                 [HOST_OUTPUTS..HOST_OUTPUTS + OUTPUT_BYTES];
             let mut drawn: Vec<DrawnRow> = Vec::with_capacity(members.len());
@@ -710,12 +1065,10 @@ impl DeviceSampler {
     }
 
     #[cfg(not(feature = "device-sampling"))]
-    fn sample_window(
-        &mut self, _: &DeviceBuf, _: usize, _: usize, _: usize, _: usize, _: &[SampledRow],
-    ) -> Result<Vec<DrawnRow>> {
+    fn sample_window(&mut self, _: WindowSource<'_>, _: usize, _: usize, _: &[SampledRow]) -> Result<Vec<DrawnRow>> {
         let _ = (&self.staging, &self.logits, &self.probs, &self.params, &self.outputs, &self.chosen, &self.logprobs,
                  &self.row_states, &self.workspace, &self.host, &self.penalty.buffers, &self.penalty.owners, &self.penalty_args,
-                 &self.edits, &self.edits_host, &self.argmax, &self.mask_rows, &self.masks, &self.masks_host);
+                 &self.edits, &self.edits_host, &self.argmax, &self.mask_rows, &self.masks, &self.masks_host, &self.fanout);
         Err("this build has no device sampling (ig-engine feature `device-sampling`)".into())
     }
 }
@@ -869,7 +1222,7 @@ const GRAPH_EDITS_HOST_BYTES: usize = GRAPH_EDITS_HOST_BIAS + GRAPH_MAX_EDITS * 
 /// Penalties and the logit bias edit the FP32 logits first (SGLang's order);
 /// a draft row's penalties read its scratch slot (the slot's state plus the
 /// draft), and a greedy row with edited logits gathers their argmax.
-/// Kernels: inferground-sampling-cuda (FlashInfer softmax and joint top-k/top-p
+/// Kernels: dsv4pro-sampling-cuda (FlashInfer softmax and joint top-k/top-p
 /// sampling, SGLang's penalizers and logit bias), the finite argmax of
 /// ig-kernels, the 2D copies of the CUDA runtime and the NextN row select.
 pub(super) struct VerifyGraphSampler {
@@ -903,6 +1256,9 @@ pub(super) struct VerifyGraphSampler {
     staged: Vec<GraphRow>,
     /// The staged step needs the min-p chain.
     min_p_chain: bool,
+    /// The per-row draws' side streams (`IG_PRO_SAMPLING_FANOUT`; `None`: off).
+    #[cfg_attr(not(feature = "device-sampling"), allow(dead_code))]
+    fanout: Option<DrawFanout>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1014,6 +1370,7 @@ impl VerifyGraphSampler {
             host: DeviceBuf::alloc_pinned(GRAPH_HOST_BYTES)?,
             staged: Vec::new(),
             min_p_chain: false,
+            fanout: DrawFanout::from_env(owner)?,
         };
         let bytes = sampler.row_states.bytes();
         ig_kernels::zero_async(&mut sampler.row_states, bytes)?;
@@ -1033,6 +1390,10 @@ impl VerifyGraphSampler {
     pub(super) unsafe fn stage(
         &mut self, rows: &[GraphRow], penalty: Option<&mut PenaltyState>, stream: &ig_kernels::SideStream,
     ) -> Result<()> {
+        // The previous replay has drained: compare its checked draw, if any.
+        if let Some(fanout) = self.fanout.as_mut() {
+            fanout.settle()?;
+        }
         let params = GraphParams::new(rows)?;
         let (edits, views) = match penalty {
             Some(state) => (GraphEdits::new(rows, &mut state.owners)?, Some(state.views())),
@@ -1059,6 +1420,19 @@ impl VerifyGraphSampler {
         Ok(())
     }
 
+    /// After a drained sampling replay: the head pass's FP32 logits of this
+    /// rank's [`GRAPH_ROWS`] rows (row `r` at `r * VOCAB`), the BF16 to FP32
+    /// conversion of the same gathered rows the TP head would project again.
+    /// Rows the stage handles carry its penalty and bias edits; rows it leaves
+    /// alone (grammar rows) are as converted. A step that took the min-p chain
+    /// used the buffer as scratch and has none.
+    pub(super) fn head_logits(&self) -> Result<&DeviceBuf> {
+        if self.min_p_chain {
+            return Err("Pro verify graph head logits were overwritten by the min-p chain".into());
+        }
+        Ok(&self.logits)
+    }
+
     /// P2.1d after the replay: the committed tokens of the staged step's
     /// penalized spans, `(slot, token, frequency, presence, repetition)` in
     /// commit order, join their slots' state; returns once applied.
@@ -1066,7 +1440,7 @@ impl VerifyGraphSampler {
     pub(super) fn commit_penalties(
         &mut self, commits: &[(i32, i32, f32, f32, f32)], stream: &ig_kernels::SideStream,
     ) -> Result<()> {
-        use inferground_sampling_cuda as kernels;
+        use dsv4pro_sampling_cuda as kernels;
         if commits.is_empty() {
             return Ok(());
         }
@@ -1104,7 +1478,7 @@ impl VerifyGraphSampler {
         &mut self, gathered: &DeviceBuf, global: usize, offset: usize, pairs: &mut DeviceBuf,
         stream: &ig_kernels::SideStream,
     ) -> Result<()> {
-        use inferground_sampling_cuda as kernels;
+        use dsv4pro_sampling_cuda as kernels;
         let fail = |error: kernels::Error| -> Box<dyn std::error::Error> { format!("Pro verify graph sampling: {error}").into() };
         if offset + GRAPH_ROWS > global || gathered.bytes() < global * VOCAB * 2 || pairs.bytes() != GRAPH_ROWS * 8 {
             return Err("Pro verify graph sampling needs the 64-row head pass".into());
@@ -1164,12 +1538,12 @@ impl VerifyGraphSampler {
                 kernels::top_k_renorm_probs(raw, probs, at(GraphParams::TOP_K).cast(), logits,
                                             self.row_states.ptr_mut()).map_err(fail)?;
                 kernels::top_p_renorm_probs(raw, logits, at(GraphParams::TOP_P).cast(), probs).map_err(fail)?;
-                kernels::min_p_sampling_from_probs(raw, probs, at(GraphParams::MIN_P).cast(), random,
-                                                   samples, valid).map_err(fail)?;
+                draw_rows(self.fanout.as_mut(), stream, probs, Draw::MinP(at(GraphParams::MIN_P).cast()), random,
+                          samples, valid)?;
             } else {
-                kernels::top_k_top_p_sampling_from_probs(raw, probs, at(GraphParams::TOP_K).cast(),
-                                                         at(GraphParams::TOP_P).cast(), random, samples, valid)
-                    .map_err(fail)?;
+                draw_rows(self.fanout.as_mut(), stream, probs,
+                          Draw::TopKTopP(at(GraphParams::TOP_K).cast(), at(GraphParams::TOP_P).cast()), random,
+                          samples, valid)?;
             }
         }
         // [argmax | argmax with the drawn tokens | edited argmax] as 16-byte
@@ -1213,7 +1587,7 @@ impl VerifyGraphSampler {
     pub(super) fn after_replay(
         &mut self, wanted: &[(usize, i32, u8)], stream: &ig_kernels::SideStream,
     ) -> Result<Vec<TokenLogprob>> {
-        use inferground_sampling_cuda as kernels;
+        use dsv4pro_sampling_cuda as kernels;
         let fail = |error: kernels::Error| -> Box<dyn std::error::Error> { format!("Pro verify graph logprobs: {error}").into() };
         unsafe { ig_kernels::d2h_async_on(&self.host, GRAPH_HOST_OUTPUTS, &self.outputs, 0, GRAPH_OUTPUT_BYTES, stream)? };
         stream.synchronize()?;
@@ -1276,14 +1650,14 @@ pub(super) fn check_kernels() -> Result<()> {
     #[cfg(feature = "device-sampling")]
     {
         for rows in [WINDOW, GRAPH_ROWS] {
-            let bytes = inferground_sampling_cuda::row_states_bytes(rows as u32)
+            let bytes = dsv4pro_sampling_cuda::row_states_bytes(rows as u32)
                 .map_err(|error| format!("Pro device sampling: {error}"))?;
             if bytes > RADIX_STATE_BYTES * rows {
                 return Err(format!("Pro device sampling row states of {rows} rows need {bytes} bytes (> {})",
                     RADIX_STATE_BYTES * rows).into());
             }
         }
-        if inferground_sampling_cuda::position_offset(3) != inferground_sampling_offset(3) {
+        if dsv4pro_sampling_cuda::position_offset(3) != inferground_sampling_offset(3) {
             return Err("Pro device sampling position offsets differ from the kernels'".into());
         }
     }
@@ -1299,6 +1673,43 @@ mod tests {
             row, span: row, position: 9, argmax: 5, slot: row, request: RequestId { epoch: 1, ordinal: row as u64 + 1 },
             sampling: SpanSampling { temperature, top_k, top_p: 0.9, min_p, seed: 11, top_logprobs: None, ..SpanSampling::default() },
             commit: true,
+        }
+    }
+
+    #[test]
+    fn sampling_fanout_switch_is_off_by_default_and_refuses_unknown_values() {
+        for off in [None, Some(""), Some("0")] {
+            assert_eq!(parse_fanout(off), Ok(0));
+        }
+        assert_eq!(parse_fanout(Some("1")), Ok(FANOUT_LANES));
+        assert_eq!(parse_fanout(Some("2")), Ok(2));
+        assert_eq!(parse_fanout(Some("64")), Ok(GRAPH_ROWS));
+        for refused in ["65", "-1", "on", "16 ", "1.0"] {
+            assert!(parse_fanout(Some(refused)).is_err(), "{refused}");
+        }
+        assert_eq!(parse_fanout_check(None), Ok(0));
+        assert_eq!(parse_fanout_check(Some("")), Ok(0));
+        assert_eq!(parse_fanout_check(Some("0")), Ok(0));
+        assert_eq!(parse_fanout_check(Some("32")), Ok(32));
+        assert!(parse_fanout_check(Some("x")).is_err());
+    }
+
+    #[test]
+    fn fanout_lanes_draw_every_row_exactly_once() {
+        assert_eq!(lane_rows(GRAPH_ROWS, FANOUT_LANES, 3).collect::<Vec<_>>(), [3, 19, 35, 51]);
+        for rows in [1, 5, WINDOW, 17, GRAPH_ROWS] {
+            for lanes in [2, FANOUT_LANES, GRAPH_ROWS] {
+                // `draw_rows` uses no more lanes than rows.
+                let lanes = lanes.min(rows);
+                let mut seen = vec![0u32; rows];
+                for lane in 0..lanes {
+                    for row in lane_rows(rows, lanes, lane) {
+                        assert_eq!(row % lanes, lane);
+                        seen[row] += 1;
+                    }
+                }
+                assert!(seen.iter().all(|&count| count == 1), "rows {rows} lanes {lanes}");
+            }
         }
     }
 

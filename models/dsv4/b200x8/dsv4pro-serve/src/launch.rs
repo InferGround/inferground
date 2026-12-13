@@ -601,8 +601,11 @@ pub fn launch(spec: LaunchSpec, plan: LaunchPlan) -> Result<Backend> {
     // cache-aware router picked (the rank whose tree holds its prefix) while that
     // rank has a free slot; least-loaded placement would scatter a conversation's
     // turns over the eight trees (CK-cache 11-23: cache_equiv.device 36/64 hit).
+    // `--max-queued-requests` bounds the requests waiting past the running slots, as SGLang's
+    // `max_queued_requests` and the other backends' queues.
     let cfg_backend = BackendConfig {
         honor_routed_rank: ig_engine::pro_host::settings::on("IG_PRO_PREFIX_CACHE"),
+        max_queued: spec.max_queued_requests as usize,
         ..BackendConfig::default()
     };
     let started = Backend::start_with(plan.caps, cfg_backend, move |intake| {

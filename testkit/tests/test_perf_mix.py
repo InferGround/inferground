@@ -10,7 +10,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from testkit.suites.perf_mix import compare, kind_tail_p, length_band, one_sided_p, summarise, tokens_in
+from testkit.core import InfraError
+from testkit.suites.perf_mix import (compare, kind_tail_p, known_gaps, known_key, length_band, one_sided_p,
+                                     summarise, tokens_in)
 
 ROOT = Path(__file__).resolve().parents[1]
 PHASES = "greedy,t07,schema10,disconnect5,soak_mix"
@@ -31,6 +33,17 @@ def test_window_accounting():
                   0.0, 8.0, 4)
     assert s["output_tok_per_s"] == 1.0 and s["batches"]["output_tok_per_s"] == [1.0] * 4, s
     assert s["batches"]["ttft_p50_s"] == [0.5, None, None, None] and s["ttft_p50_s"] == 0.5, s
+
+
+def test_input_and_total_rates_count_prompts_by_first_token():
+    """input / total tok/s (report only): a prompt counts in the window its first token came in;
+    a request without usage prompt tokens is counted apart, a request before the window not at all."""
+    recs = [{"ok": True, "n_out": 8, "n_in": 100, "t0": 0.0, "ttft": 0.5, "itl": [1.0] * 7, "latency": 8.0},
+            {"ok": True, "n_out": 8, "t0": 1.0, "ttft": 0.5, "itl": [1.0] * 7, "latency": 8.0},
+            {"ok": True, "n_out": 2, "n_in": 1000, "t0": -10.0, "ttft": 0.5, "itl": [1.0], "latency": 2.0}]
+    s = summarise(recs, 0.0, 10.0, 2)
+    assert s["input_tok_per_s"] == 10.0 and s["input_unknown_requests"] == 1, s
+    assert s["total_tok_per_s"] == round(10.0 + s["output_tok_per_s"], 1), s
 
 
 def test_batch_means_test():
@@ -135,10 +148,12 @@ def test_mix_gate(tmp_path):
     c = res["clean"]
     assert c["verdict"] in ("PASS", "FAIL"), c
     assert set(c["metrics"]["vs_reference"]) == set(PHASES.split(",")) and c["baseline_ref"] == "sglang", c
+    assert all(set(v) == {"sglang"} for v in c["metrics"]["vs_reference_all"].values()), c
+    assert c["metrics"]["comparisons"] == 15 and "known_gap" not in c["metrics"], c
     assert isinstance(c["metrics"]["behind_not_significant"], list), c
     assert all("mean_behind_pct" in v["output_tok_per_s"] for v in c["metrics"]["vs_reference"].values()), c
     kt = c["metrics"]["vs_reference_kind_p90"]
-    assert kt["soak_mix.sharegpt.ttft"]["n"] > 0 and kt["soak_mix.long.latency"]["n"] > 0, kt   # long: not streamed
+    assert kt["soak_mix.sharegpt.ttft@sglang"]["n"] > 0 and kt["soak_mix.long.latency@sglang"]["n"] > 0, kt   # long: not streamed
     assert any(g["key"] == "mix_kind_pvalue_min" for g in c["gates"]), c["gates"]
     bands = c["metrics"]["phases"]["soak_mix"]["by_prompt_len"]
     assert set(bands) <= {"le2048", "gt2048", "unknown"} and sum(b["requests"] for b in bands.values()) \
@@ -147,7 +162,7 @@ def test_mix_gate(tmp_path):
     assert res["slow_first"]["verdict"] == "FAIL", res["slow_first"]
     c = res["long_starved"]
     assert c["verdict"] == "FAIL", c
-    kt = c["metrics"]["vs_reference_kind_p90"]["soak_mix.long.latency"]
+    kt = c["metrics"]["vs_reference_kind_p90"]["soak_mix.long.latency@sglang"]
     assert kt["p"] < 0.001 and kt["above"] >= 0.8 * kt["n"], kt   # a few documents are under 2048 tokens
     assert next(g for g in c["gates"] if g["key"] == "mix_kind_pvalue_min")["pass"] is False, c["gates"]
     # a baseline of another concurrency is never compared with
@@ -207,3 +222,55 @@ def test_mix_cache_on_arm(tmp_path):
     assert any("measured only" in n for n in m.get("notes", [])), m
     c = _run(tmp_path, "bad", "run", sets=["perf.mix_phases=greedy", "perf.mix_prefix_cache=maybe"])
     assert c["verdict"] == "ERROR" and "on or off" in c["reason"], c
+
+
+def test_known_gaps_keys():
+    from types import SimpleNamespace
+
+    def ctx(model=None, options=None):
+        return SimpleNamespace(model=model or {}, options=options or {})
+
+    assert known_gaps(ctx()) == {}
+    k = known_gaps(ctx({"perf.mix_known_gaps": {"soak_mix@deepinfer": "why"}}))
+    assert k == {"soak_mix@deepinfer": "why"}
+    assert known_key("soak_mix.output_tok_per_s@deepinfer", k) == "soak_mix@deepinfer"
+    assert known_key("soak_mix.long.latency@deepinfer", k) == "soak_mix@deepinfer"   # its kinds too
+    assert known_key("soak_mix.output_tok_per_s@sglang", k) is None
+    assert known_key("greedy.output_tok_per_s@deepinfer", k) is None
+    k = known_gaps(ctx(options={"perf.mix_known_gaps": "t07.ttft_p90_s@sglang, greedy@vllm"}))
+    assert set(k) == {"t07.ttft_p90_s@sglang", "greedy@vllm"}
+    assert known_key("t07.ttft_p90_s@sglang", k) and not known_key("t07.ttft_p50_s@sglang", k)
+    for bad in ("soak_mix", "soak_mix@inferground", "warp@sglang", "soak_mix.a.b@sglang"):
+        try:
+            known_gaps(ctx({"perf.mix_known_gaps": {bad: "x"}}))
+        except InfraError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_mix_every_reference(tmp_path):
+    """Two competitors with matching baselines: each phase is compared with both, the Bonferroni
+    factor counts both, the stronger one decides; a known gap is reported, not gated."""
+    ph = "perf.mix_phases=greedy,t07"
+    # SGLang recorded slow on sampled requests, DeepInfer clean
+    a = _run(tmp_path, "ref_sg", "baseline", ["mix_sampled_slow"], [ph], engine="sglang")
+    b = _run(tmp_path, "ref_di", "baseline", (), [ph], engine="deepinfer")
+    assert a["verdict"] == "PASS" and b["verdict"] == "PASS", (a, b)
+    sets = [ph, "perf.mix_tok_s_tolerance=0.2"]
+    with ThreadPoolExecutor(2) as ex:
+        f1 = ex.submit(_run, tmp_path, "slow", "run", ["mix_sampled_slow"], sets)
+        f2 = ex.submit(_run, tmp_path, "slow_known", "run", ["mix_sampled_slow"],
+                       sets + ["perf.mix_known_gaps=t07.output_tok_per_s@deepinfer"])
+        c, k = f1.result(), f2.result()
+    m = c["metrics"]
+    assert c["baseline_ref"] == "deepinfer,sglang" and m["comparisons"] == 12, c
+    assert all(set(v) == {"sglang", "deepinfer"} for v in m["vs_reference_all"].values()), m["vs_reference_all"]
+    # the sampled phase is slow against the clean DeepInfer, not against the equally slow SGLang
+    assert m["vs_reference_all"]["t07"]["deepinfer"]["output_tok_per_s"]["p"] < 1e-4, m["vs_reference_all"]
+    assert m["vs_reference"]["t07"]["engine"] == "deepinfer", m["vs_reference"]
+    assert c["verdict"] == "FAIL" and m["worst"].endswith("@deepinfer"), (c["verdict"], m["worst"])
+    m = k["metrics"]
+    g = m["known_gap"]["t07.output_tok_per_s@deepinfer"]
+    assert g["known_gap"] == "t07.output_tok_per_s@deepinfer" and g["significant"] is True, g
+    assert m["worst"] != "t07.output_tok_per_s@deepinfer" and m["comparisons"] == 12, m
+    assert not any("did not reproduce" in n for n in m.get("notes", [])), m.get("notes")

@@ -1,5 +1,5 @@
 //! The device side of the logit processors (`serve_rank::LogitDevice`) on
-//! the shared sampling kernels (`inferground-sampling-cuda`): SGLang 0.5.22's penalties and
+//! the shared sampling kernels (`dsv41f-sampling-cuda`): SGLang 0.5.22's penalties and
 //! logit bias, and FlashInfer's min-p sampling for the rows that ask for it. The plan of each
 //! launch comes from serve_rank; this module only uploads it and enqueues the kernels on the
 //! sampler's stream, around the DeepInfer target launch (`decode_native_sampler::LaunchStage`).
@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::rc::Rc;
 
-use inferground_sampling_cuda as ds;
+use dsv41f_sampling_cuda as ds;
 use ds41f_cli::serve_rank::{LaunchPlan, LaunchStage, LogitDevice};
 
 /// Vocabulary of the DSV4.1-Flash head.

@@ -322,6 +322,57 @@ pub(crate) fn layer_drain(enqueue_failed: bool) -> ig_kernels::Result {
     ig_kernels::sync_per_thread()
 }
 
+/// The switch for the drains still left inside a queued varlen layer: the routing kernel's
+/// invalid-input flag read, the MegaMoE boundary and the multi-span row join. They guard only
+/// owners of queued work and that flag. With `IG_PRO_VARLEN_LAYER_NO_SYNC=1` (off when unset;
+/// `inferground serve` sets it from `[scheduler] varlen_layer_no_sync`, on by default)
+/// they follow the [`layer_drain`] rule too: the boundary and the join go through
+/// [`layer_drain`], and the routing flag moves to the relaxed scope's deferred flags, which
+/// `RelaxedScope::finish` checks once before the step's results are read. The kernels and
+/// their order on the stream do not change; only the host stops waiting for the device.
+pub(crate) fn layer_no_sync_requested() -> ig_kernels::Result<bool> {
+    static SWITCH: std::sync::OnceLock<Result<bool, &'static str>> = std::sync::OnceLock::new();
+    let parsed = SWITCH.get_or_init(|| {
+        let parsed = parse_layer_no_sync(std::env::var("IG_PRO_VARLEN_LAYER_NO_SYNC").ok().as_deref());
+        if parsed == Ok(true) {
+            // One line per process, so a run can confirm the switch reached every worker.
+            eprintln!("PRO_VARLEN_LAYER_NO_SYNC on");
+        }
+        parsed
+    });
+    parsed.map_err(ig_kernels::Error)
+}
+
+fn parse_layer_no_sync(value: Option<&str>) -> Result<bool, &'static str> {
+    match value {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(_) => Err("IG_PRO_VARLEN_LAYER_NO_SYNC must be 0 or 1"),
+    }
+}
+
+/// Whether this enqueue may leave its routing flag to the scope's final check: the switch is
+/// on, and the layer runs inside a [`QueuedLayers`] loop under a relaxed scope.
+pub(crate) fn routing_flag_deferred() -> ig_kernels::Result<bool> {
+    let queued = QUEUED_LAYERS.with(|depth| depth.get() > 0);
+    Ok(layer_no_sync_requested()? && queued && ig_kernels::device_pool::is_relaxed())
+}
+
+/// The drain at a layer's MegaMoE boundary or after its multi-span row join: [`layer_drain`]
+/// under the switch, the unconditional drain otherwise.
+#[track_caller]
+pub(crate) fn boundary_drain(enqueue_failed: bool) -> ig_kernels::Result {
+    match layer_no_sync_requested() {
+        Ok(true) => layer_drain(enqueue_failed),
+        Ok(false) => ig_kernels::sync_per_thread(),
+        Err(error) => {
+            // The queued work still owns its buffers: drain before reporting the bad switch.
+            let _ = ig_kernels::sync_per_thread();
+            Err(error)
+        }
+    }
+}
+
 /// Why a step's spans do not form a varlen block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VarlenRefusal {
@@ -1467,6 +1518,25 @@ mod queued_layer_tests {
                     assert_eq!(layer_drain_skipped(queued, relaxed, failed), queued && relaxed && !failed);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_layer_no_sync_switch_is_off_unless_one_and_rejects_other_values() {
+        for off in [None, Some(""), Some("0")] {
+            assert_eq!(parse_layer_no_sync(off), Ok(false), "{off:?}");
+        }
+        assert_eq!(parse_layer_no_sync(Some("1")), Ok(true));
+        for bad in ["2", "true", "on", " 1", "1 ", "01"] {
+            assert!(parse_layer_no_sync(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// Outside a queued layer the routing flag stays eager whatever the switch says.
+    #[test]
+    fn the_routing_flag_is_never_deferred_outside_a_queued_layer() {
+        if layer_no_sync_requested().is_ok() {
+            assert_eq!(routing_flag_deferred().ok(), Some(false));
         }
     }
 

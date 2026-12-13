@@ -5,7 +5,9 @@
 //! (MIT, Copyright (c) Microsoft Corporation), crate sha256
 //! 85f28cf347c69f33cf394747720896be7685e332971e92cabe65f9b5c97f5c20. Changes:
 //! built against tokenizers 0.23 instead of 0.21, `hf_model` dropped, tests
-//! trimmed to the decoder cases.
+//! trimmed to the decoder cases; text is never tokenized into a special token
+//! ([`ByteTokenizerEnv::encode_text`]), and added tokens that decode to their
+//! text can be matched as that text ([`ByteTokenizer::added_tokens_as_text`]).
 
 use anyhow::{anyhow, bail, Result};
 use std::{
@@ -26,6 +28,7 @@ use llguidance::toktrie::{TokEnv, TokRxInfo, TokTrie, TokenId, TokenizerEnv};
 /// - Sets Metaspace pre-tokenizer `prepend_scheme` to `Never`
 /// - Detects whether the decoder is `ByteLevel` or `ByteFallback`
 /// - Identifies special tokens (EOS, end-of-turn, UNK, PAD) from added tokens
+#[derive(Clone)]
 pub struct ByteTokenizer {
     /// The underlying HuggingFace [`Tokenizer`] instance.
     pub hf_tokenizer: Tokenizer,
@@ -290,6 +293,25 @@ impl ByteTokenizer {
         self.eos_tokens_extra = tokens[1..].to_vec();
     }
 
+    /// Makes the added tokens that are not special (`"special": false`, so they
+    /// stay in the decoded output) ordinary tokens spelling their text; the EOS
+    /// tokens keep their marker. Returns their ids. Upstream marks every
+    /// `<...>` added token special, so a grammar never matches its id by text.
+    pub fn added_tokens_as_text(&mut self) -> Vec<TokenId> {
+        let eos = self.eos_tokens();
+        let mut ids = Vec::new();
+        for (id, info) in self.hf_tokenizer.get_added_tokens_decoder() {
+            let bytes = &mut self.token_bytes[id as usize];
+            if info.special || eos.contains(&id) || bytes.first() != Some(&TokTrie::SPECIAL_TOKEN_MARKER) {
+                continue;
+            }
+            *bytes = info.content.into_bytes();
+            ids.push(id);
+        }
+        ids.sort_unstable();
+        ids
+    }
+
     /// Returns all end-of-sequence token IDs (primary plus extras).
     pub fn eos_tokens(&self) -> Vec<TokenId> {
         let mut r = vec![self.info.tok_eos];
@@ -345,6 +367,41 @@ impl ByteTokenizerEnv {
     pub fn to_env(self) -> TokEnv {
         Arc::new(self)
     }
+
+    /// The tokens of text, none of them special. The HF tokenizer turns the
+    /// text of an added token into its id, and llguidance forces the tokens it
+    /// gets here for text the grammar leaves no choice about; a special token
+    /// never matches text, so the parser would reject the one token its own
+    /// mask allows. Such text is spelled with ordinary tokens instead.
+    fn encode_text(&self, text: &str) -> Vec<TokenId> {
+        let mut tokens = Vec::new();
+        let mut rest = text;
+        loop {
+            let encoding = self
+                .tokenizer
+                .hf_tokenizer
+                .encode(rest, false)
+                .expect("tokenizer error");
+            let ids = encoding.get_ids();
+            let Some(i) = ids.iter().position(|&t| self.tok_trie.is_special_token(t)) else {
+                tokens.extend_from_slice(ids);
+                return tokens;
+            };
+            // Without its first character the text is no longer that added token.
+            let start = encoding.get_offsets()[i].0;
+            let Some(first) = rest.get(start..).and_then(|s| s.chars().next()) else {
+                tokens.extend(self.tok_trie.greedy_tokenize(rest.as_bytes()));
+                return tokens;
+            };
+            let end = start + first.len_utf8();
+            tokens.extend_from_slice(&ids[..i]);
+            tokens.extend(self.tok_trie.greedy_tokenize(&rest.as_bytes()[start..end]));
+            rest = &rest[end..];
+            if rest.is_empty() {
+                return tokens;
+            }
+        }
+    }
 }
 
 impl TokenizerEnv for ByteTokenizerEnv {
@@ -353,15 +410,9 @@ impl TokenizerEnv for ByteTokenizerEnv {
     }
 
     /// Tokenizes raw bytes using trie-based greedy fallback to HuggingFace encoding.
+    /// Never a special token: see [`ByteTokenizerEnv::encode_text`].
     fn tokenize_bytes(&self, s: &[u8]) -> Vec<TokenId> {
-        self.tok_trie.tokenize_with_greedy_fallback(s, |s| {
-            self.tokenizer
-                .hf_tokenizer
-                .encode(s, false)
-                .expect("tokenizer error")
-                .get_ids()
-                .to_vec()
-        })
+        self.tok_trie.tokenize_with_greedy_fallback(s, |s| self.encode_text(s))
     }
 
     /// Like [`tokenize_bytes`](Self::tokenize_bytes), but also recognizes special tokens registered in the trie.

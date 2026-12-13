@@ -3,7 +3,7 @@
 # sha256(this file)[:16]; any edit here changes it.
 #
 # The sampling kernels and their pinned FlashInfer / SGLang headers come from
-# crates/inferground-sampling-cuda, whose own kernels.toml build.sh follows
+# models/dsv4/b200x8/dsv4pro-sampling-cuda, whose own kernels.toml build.sh follows
 # through the dependency tree.
 #
 # `# lib:` lines: the runtime directories crates/inferground/build.rs writes into the

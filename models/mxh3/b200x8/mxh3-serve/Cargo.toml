@@ -1,0 +1,31 @@
+[package]
+name = "mxh3-serve"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The inferground launcher for MiniMax-H3: info, serve and --print-config, the eight ranks of the video service."
+build = "build.rs"
+
+# The binary is named like every other model's, so `./build.sh --model mxh3` installs
+# `inferground` next to `inferground-kernels/` and the commands read the same.
+repository.workspace = true
+[[bin]]
+name = "inferground"
+path = "src/main.rs"
+
+[dependencies]
+mxh3-engine = { path = "../model" }
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2.189"
+serde_json = "1"
+toml = "0.8"
+
+[build-dependencies]
+sha2 = "0.10"
+
+[features]
+# The service itself: the ranks need the device build of the engine (SGLang kernels, NCCL
+# all-to-all, the DiT device forward, the FMHA closure). Without it the binary still has `info`
+# and `serve --print-config`, and `serve` refuses by name: that is what the CPU gates build.
+serve = ["mxh3-engine/serve", "mxh3-engine/cuda-exec", "mxh3-engine/fmha-closure"]

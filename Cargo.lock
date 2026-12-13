@@ -561,14 +561,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsv4pro-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "dsv4pro-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
 name = "dsv4pro-serve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dsv4pro-sampling-cuda",
  "ig-engine",
  "inferground-backend",
  "inferground-cache",
- "inferground-sampling-cuda",
  "libc",
  "ring",
  "serde",
@@ -775,9 +786,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "glm53-kernels",
+ "glm53-kvio-cuda",
+ "glm53-sampling-cuda",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "serde_json",
 ]
 
@@ -787,6 +798,17 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "glm53-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "glm53-sampling-cuda"
+version = "0.1.0"
 
 [[package]]
 name = "glm53-serve"
@@ -895,10 +917,10 @@ dependencies = [
  "base64 0.22.1",
  "hy4-image",
  "hy4-kernels",
+ "hy4-kvio-cuda",
+ "hy4-sampling-cuda",
  "hy4-vit",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "serde_json",
 ]
 
@@ -920,6 +942,17 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "hy4-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "hy4-sampling-cuda"
+version = "0.1.0"
 
 [[package]]
 name = "hy4-serve"
@@ -1122,10 +1155,10 @@ dependencies = [
 name = "ig-engine"
 version = "0.1.0"
 dependencies = [
+ "dsv4pro-kvio-cuda",
+ "dsv4pro-sampling-cuda",
  "ig-kernels",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "libc",
  "ring",
  "serde",
@@ -1151,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "inferground"
-version = "2026.12.7"
+version = "2026.12.14"
 dependencies = [
  "anyhow",
  "clap",
@@ -1245,17 +1278,6 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
-
-[[package]]
-name = "inferground-kvio-cuda"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "inferground-sampling-cuda"
-version = "0.1.0"
 
 [[package]]
 name = "inferground-server"

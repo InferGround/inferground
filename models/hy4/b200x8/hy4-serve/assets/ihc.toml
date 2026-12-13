@@ -1,0 +1,15 @@
+# Hy4 kernel group ihc as a release asset (scripts/oss/release-assets.py pack): libhy4_ihc_hpc.so, hpc-ops'
+# CUDA iHC (src/iHC/iHC.cu of Tencent/hpc-ops 4c3b3c9891d8f53d5d9c6b884006a8817cc69fec, unchanged) behind
+# the host shell of models/hy4/b200x8/native/r5_ihc_hpc, and its manifest.json; used only with
+# [scheduler] ihc_hpc on. The version is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files (2 files).
+[[asset]]
+name = "ihc"
+version = "e31c763a38ad"
+license = "Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["libhy4_ihc_hpc.so", "manifest.json"]
+licenses = ["LICENSE", "NOTICE", "models/hy4/b200x8/hy4-serve/LICENSES/hpc-ops.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "scripts/hy4/build-ihc-hpc.py"
+dest = "hy4/ihc"
+kind = "kernel"
+toolchain = {"hpc-ops" = "4c3b3c9891d8f53d5d9c6b884006a8817cc69fec", "nvcc" = "13.0.88"}

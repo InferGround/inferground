@@ -52,7 +52,7 @@ pub const LAYOUT_VERSION: u32 = 1;
 /// token's data and scale are not adjacent: transfers move whole pages. Each
 /// pool is therefore declared with one physical row per tree page whose
 /// width is the page stride. Pages above the 32 KiB TMA stage (SWA, C4) go
-/// through `inferground-kvio-cuda::transfer_items`, one warp per item, as
+/// through `dsv4pro-kvio-cuda::transfer_items`, one warp per item, as
 /// SGLang's `DeepSeekV4PagedHostPool` does (`can_use_jit = False`); item sizes
 /// must be multiples of 8 bytes, and every stride here is a multiple of 16.
 /// The state pools move one 16-row page per item (kv and score share each
@@ -231,6 +231,12 @@ impl ModelCacheSpec for ProCacheSpec {
 /// tokens (the official prompt length).
 pub const FULL_PAGES_PER_SWA_HOST_PAGE: u64 = 32;
 
+/// Full pages per guaranteed SWA host page when the tree also holds long-region pages: a
+/// window per 32768 cached tokens. A host prefix needs a window only at its end, and the long
+/// prompts the long tree serves are far longer than 8192, so the official ratio would spend the
+/// host budget on windows (one SWA page is ten Full pages).
+pub const FULL_PAGES_PER_SWA_HOST_PAGE_LONG: u64 = 128;
+
 /// Host-tier page counts of the two tree components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostPages {
@@ -258,9 +264,23 @@ impl ProCacheSpec {
         if swa * FULL_PAGES_PER_SWA_HOST_PAGE >= full {
             return HostPages { full, swa };
         }
-        let group = bf * FULL_PAGES_PER_SWA_HOST_PAGE + bs;
-        let swa = host_bytes / group;
-        HostPages { full: swa * FULL_PAGES_PER_SWA_HOST_PAGE, swa }
+        self.host_pages_fixed(host_bytes, FULL_PAGES_PER_SWA_HOST_PAGE)
+    }
+
+    /// The split for a tree that also holds long-region pages: one SWA page per
+    /// [`FULL_PAGES_PER_SWA_HOST_PAGE_LONG`] Full pages, whatever the device
+    /// ratio. The device SWA pool is sized for live slots, not for cached
+    /// prefixes, so the ratio rule would give the windows several times the
+    /// share the long prefixes need.
+    pub fn host_pages_long(&self, host_bytes: u64) -> HostPages {
+        self.host_pages_fixed(host_bytes, FULL_PAGES_PER_SWA_HOST_PAGE_LONG)
+    }
+
+    /// `full_per_swa` Full pages per SWA page, as many groups as `host_bytes` holds.
+    fn host_pages_fixed(&self, host_bytes: u64, full_per_swa: u64) -> HostPages {
+        let (bf, bs) = (self.full_bytes_per_page().max(1), self.swa_bytes_per_page().max(1));
+        let swa = host_bytes / (bf * full_per_swa + bs);
+        HostPages { full: swa * full_per_swa, swa }
     }
 }
 
@@ -671,6 +691,23 @@ mod tests {
         assert_eq!(pages.full, pages.swa * FULL_PAGES_PER_SWA_HOST_PAGE);
         assert!(pages.full * bf + pages.swa * bs <= budget);
         assert_eq!(s.host_pages(0, 1184, 128), HostPages { full: 0, swa: 0 });
+    }
+
+    #[test]
+    fn the_long_tree_split_keeps_one_window_per_128_pages_within_the_budget() {
+        let s = spec(true);
+        let (bf, bs) = (s.full_bytes_per_page(), s.swa_bytes_per_page());
+        for (gib, want) in [(64u64, HostPages { full: 44_544, swa: 348 }), (96, HostPages { full: 66_816, swa: 522 })] {
+            let budget = gib << 30;
+            let pages = s.host_pages_long(budget);
+            assert_eq!(pages, want, "{gib} GiB");
+            assert_eq!(pages.full, pages.swa * FULL_PAGES_PER_SWA_HOST_PAGE_LONG);
+            assert!(pages.full * bf + pages.swa * bs <= budget, "{gib} GiB");
+            assert!((pages.swa + 1) * (FULL_PAGES_PER_SWA_HOST_PAGE_LONG * bf + bs) > budget, "{gib} GiB: one more group would not fit");
+            // The short-region rule at the same budget leaves far fewer Full pages.
+            assert!(s.host_pages(budget, 1184, 128).full < pages.full * 3 / 4, "{gib} GiB");
+        }
+        assert_eq!(s.host_pages_long(0), HostPages { full: 0, swa: 0 });
     }
 
     #[test]

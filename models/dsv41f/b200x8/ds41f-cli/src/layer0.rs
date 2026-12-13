@@ -108,6 +108,12 @@ pub(crate) fn try_owned_native_yarn_rope(
 }
 
 pub(crate) fn mega_mhc_attn_enabled() -> bool { mega_mhc_attn::enabled() }
+/// The fixed Mega mHC split count (`DS41F_MEGA_MHC_FIXED_SPLITS`, default 40), `None` for DeepGEMM's choice.
+pub(crate) fn mega_mhc_fixed_splits() -> Result<Option<u32>, String> { mega_mhc_attn::fixed_splits() }
+/// The startup line naming the resolved Mega mHC split setting of this rank.
+pub(crate) fn mega_mhc_fixed_splits_line(rank: u16, splits: Option<u32>) -> String {
+    mega_mhc_attn::fixed_splits_line(rank, splits, std::env::var_os(mega_mhc_attn::FIXED_SPLITS_ENV).is_some())
+}
 pub(crate) fn mega_mhc_attn_execute(geo: &Geo, n: usize, weights: &mut Weights,
     scratch: &mut Scratch, write_input_tap: bool) -> Result<(), String> {
     mega_mhc_attn::execute(geo,n,weights,scratch,write_input_tap)

@@ -321,6 +321,72 @@ impl Runtime {
         })
     }
 
+    /// The route of DeepGEMM's Mega MoE: `padded_rows` rows of int32 ids and FP32 weights
+    /// already multiplied by the routed scaling factor, of which the first `rows` route the
+    /// BF16 rows of `input` and the rest have id -1 and weight 0. `live` is a device int32
+    /// equal to `rows` (16-byte aligned): the padded top-k variant reads the row count from
+    /// it, so a captured graph serves one `rows` per `live` address. With no live rows (an idle
+    /// rank) only the top-k runs, over stale logits that it masks.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn route_padded_scaled(
+        &self,
+        stream: &Stream,
+        input: &DeviceBuf,
+        weight: &DeviceBuf,
+        bias: &DeviceBuf,
+        weights: &mut DeviceBuf,
+        ids: &mut DeviceBuf,
+        rows: usize,
+        padded_rows: usize,
+        live: &DeviceBuf,
+    ) -> Result<()> {
+        if !self.owns(stream)
+            || rows > padded_rows
+            || padded_rows < 2
+            || padded_rows > self.max_rows
+            || self.logits.bytes() < padded_rows * EXPERTS * 4
+            || weight.bytes() != EXPERTS * HIDDEN * 2
+            || bias.bytes() != EXPERTS * 4
+            || input.bytes() != rows * HIDDEN * 2
+            || weights.bytes() != padded_rows * TOP_K * 4
+            || ids.bytes() != padded_rows * TOP_K * 4
+            || live.bytes() < 4
+        {
+            return Err(error("foreign stream or invalid padded GLM-5.3 router geometry"));
+        }
+        if rows > 0 {
+            let launch = if rows <= TINY_LIMIT {
+                unsafe {
+                    (self.tiny)(
+                        stream.as_raw(),
+                        raw(weight),
+                        raw(input),
+                        raw(&self.logits),
+                        rows as i32,
+                        HIDDEN as i32,
+                    )
+                }
+            } else {
+                unsafe { (self.wide)(self.wide_handle, raw(weight), raw(input), raw(&self.logits), rows as i32) }
+            };
+            status("router projection", launch)?;
+        }
+        status("padded sigmoid top-k", unsafe {
+            (self.topk)(
+                self.topk_handle,
+                stream.as_raw(),
+                raw(&self.logits),
+                raw(bias),
+                raw(live),
+                raw(weights),
+                raw(ids),
+                padded_rows as i32,
+                1,
+                SCALE,
+            )
+        })
+    }
+
     pub(super) fn merge(
         &self,
         stream: &Stream,

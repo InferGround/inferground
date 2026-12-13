@@ -5,18 +5,27 @@ performance page. This page describes what the pages have in common: how through
 engines are compared, and how to prepare the official corpora. It holds no numbers of its own; every
 number is on a model page.
 
+MiniMax-H3 generates video and is measured by a method of its own, described on
+[its performance pages](../../models/mxh3/b200x8/PERFORMANCE.md). The rest of this page is about the
+language models.
+
 ## Model pages
 
 | Model | Performance page | Official corpus |
 |---|---|---|
-| GLM-5.3 | [models/glm53/b200x8/PERFORMANCE.md](../../models/glm53/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-glm53` |
-| DeepSeek-V4-Pro | [models/dsv4/b200x8/PERFORMANCE.md](../../models/dsv4/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-dsv4` |
-| DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE.md](../../models/dsv41f/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-dsv41f` |
-| Hy4 | [models/hy4/b200x8/PERFORMANCE.md](../../models/hy4/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-hy4` |
+| GLM-5.3 | [models/glm53/b200x8/PERFORMANCE-v2026.12.7.md](../../models/glm53/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-glm53` |
+| DeepSeek-V4-Pro | [models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md](../../models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-dsv4` |
+| DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md](../../models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-dsv41f` |
+| Hy4 | [models/hy4/b200x8/PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-hy4` |
 
 Each page has the same sections: version and setup, results of this release, competitors (with the
 cases where a competitor is better or equal), how to reproduce, distance to the hardware limit, and
 next optimizations.
+
+Each release has its own page, `PERFORMANCE-v<release>.md`, and a page is frozen once its release is
+out: later measurements, changed defaults and corrections go into the page of the next release. The
+table above links the latest release's pages; `PERFORMANCE.md` in each model directory lists every
+release's page, including the next release's while it is being written.
 
 ## How throughput is measured
 

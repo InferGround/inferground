@@ -60,10 +60,15 @@ pub struct CudaOps {
     /// `cudaMemcpyAsync` D2D: both sides are device allocations. The KV store's
     /// sixteen-byte scale-plane interleave is this copy, not a host round trip.
     pub d2d_async: fn(*mut c_void, *const c_void, usize, *mut c_void) -> Result<(), String>,
-    /// `cudaMemcpyBatchAsync` D2D: `dsts[i] <- srcs[i]` for `sizes[i]` bytes in one call. The
-    /// batch is stream ordered as a whole, but the copies inside it run in no particular
-    /// order, so it only ever receives independent copies ([`d2d_batch_async`] checks).
-    pub d2d_batch_async: fn(&[*mut c_void], &[*const c_void], &[usize], *mut c_void) -> Result<(), String>,
+    /// `cudaMemcpyBatchAsync`: `dsts[i] <- srcs[i]` for `sizes[i]` bytes in one call, the direction
+    /// of each copy taken from its addresses (device and page-locked host memory share one address
+    /// space), with the location hints `BatchHint` names. The batch is stream ordered as a whole,
+    /// but the copies inside it run in no particular order, so it only ever receives independent
+    /// copies ([`d2d_batch_async`] and the host tier check).
+    pub batch_async: fn(&[*mut c_void], &[*const c_void], &[usize], *mut c_void, BatchHint) -> Result<(), String>,
+    /// `cudaStreamCreateWithFlags(cudaStreamNonBlocking)`: a stream on the calling thread's device
+    /// (the host tier's load and backup streams).
+    pub stream_new: fn() -> Result<*mut c_void, String>,
     /// `cudaMemcpy2DAsync` D2D: `height` rows of `width` bytes, `src` rows
     /// `spitch` apart and `dst` rows `dpitch` apart. The compressor's
     /// 128-wide slice output lands in a 512-wide row block with one call instead
@@ -162,6 +167,16 @@ fn fail(what: &str, code: i32) -> String {
     format!("{what} failed with CUDA error {code}")
 }
 
+/// `cudaErrorMemoryAllocation`: the device has not enough free memory for the request.
+const MEMORY_ALLOCATION: i32 = 2;
+
+/// True when an allocation error is the device running out of memory: the runtime's
+/// `cudaErrorMemoryAllocation` as [`fail`] words it, or a stand-in backend's "out of memory".
+/// The allocation pool's out-of-memory retry keys on it.
+pub fn is_out_of_memory(error: &str) -> bool {
+    error.ends_with(&format!("failed with CUDA error {MEMORY_ALLOCATION}")) || error.contains("out of memory")
+}
+
 /// The default table: the build has no CUDA runtime, and every device buffer
 /// allocation says exactly that instead of dereferencing a host pointer.
 mod missing {
@@ -229,13 +244,18 @@ mod missing {
         Err("no CUDA memory backend".to_string())
     }
 
-    fn d2d_batch_async(
+    fn batch_async(
         _dsts: &[*mut c_void],
         _srcs: &[*const c_void],
         _sizes: &[usize],
         _stream: *mut c_void,
+        _hint: super::BatchHint,
     ) -> Result<(), String> {
         Err("no CUDA memory backend".to_string())
+    }
+
+    fn stream_new() -> Result<*mut c_void, String> {
+        Err("no CUDA stream backend".to_string())
     }
 
     fn d2d_2d_async(
@@ -294,7 +314,8 @@ mod missing {
         h2d_async,
         d2h_async,
         d2d_async,
-        d2d_batch_async,
+        batch_async,
+        stream_new,
         d2d_2d_async,
         graph_nodes,
         event_new,
@@ -509,12 +530,16 @@ mod real {
     /// `cudaMemcpySrcAccessOrderStream`: the source is read in stream order, as by
     /// `cudaMemcpyAsync`.
     const SRC_ACCESS_ORDER_STREAM: i32 = 1;
+    /// `cudaMemLocationTypeDevice` and `cudaMemLocationTypeHost` (`driver_types.h`).
+    const MEM_LOCATION_DEVICE: i32 = 1;
+    const MEM_LOCATION_HOST: i32 = 2;
 
-    fn d2d_batch_async(
+    fn batch_async(
         dsts: &[*mut c_void],
         srcs: &[*const c_void],
         sizes: &[usize],
         stream: *mut c_void,
+        hint: super::BatchHint,
     ) -> Result<(), String> {
         if dsts.len() != srcs.len() || dsts.len() != sizes.len() {
             return Err("cudaMemcpyBatchAsync: destination, source and size lists differ in length".into());
@@ -522,23 +547,32 @@ mod real {
         if dsts.is_empty() {
             return Ok(());
         }
+        // The location hints name page-locked host memory (id 0) and this device on the two sides
+        // when the caller knows the direction, as SGLang's host-tier copies do; otherwise both stay
+        // `cudaMemLocationTypeInvalid`.
         let none = || MemLocation { kind: 0, id: 0 };
+        let host = || MemLocation { kind: MEM_LOCATION_HOST, id: 0 };
+        let (src_loc_hint, dst_loc_hint) = match hint {
+            super::BatchHint::None => (none(), none()),
+            super::BatchHint::HostToDevice => (host(), MemLocation { kind: MEM_LOCATION_DEVICE, id: current_device()? }),
+            super::BatchHint::DeviceToHost => (MemLocation { kind: MEM_LOCATION_DEVICE, id: current_device()? }, host()),
+        };
         let mut attrs = [MemcpyAttributes {
             src_access_order: SRC_ACCESS_ORDER_STREAM,
-            src_loc_hint: none(),
-            dst_loc_hint: none(),
+            src_loc_hint,
+            dst_loc_hint,
             flags: 0,
         }];
         let mut attrs_idxs = [0usize];
-        // SAFETY: the three lists have `dsts.len()` entries, every pair names live device
-        // allocations of at least its size, one attribute applies from copy 0 on, and the
-        // stream is the caller's (never the legacy default stream, which the call refuses).
+        // SAFETY: the three lists have `dsts.len()` entries, every pair names live device or
+        // page-locked host memory of at least its size, one attribute applies from copy 0 on, and
+        // the stream is the caller's (never the legacy default stream, which the call refuses).
         let code = unsafe {
             cudaMemcpyBatchAsync(dsts.as_ptr(), srcs.as_ptr(), sizes.as_ptr(), dsts.len(), attrs.as_mut_ptr(),
                                  attrs_idxs.as_mut_ptr(), 1, stream)
         };
         if code != 0 {
-            return Err(fail("cudaMemcpyBatchAsync(D2D)", code));
+            return Err(fail("cudaMemcpyBatchAsync", code));
         }
         Ok(())
     }
@@ -1026,7 +1060,8 @@ mod real {
         h2d_async,
         d2h_async,
         d2d_async,
-        d2d_batch_async,
+        batch_async,
+        stream_new: stream_create,
         d2d_2d_async,
         graph_nodes,
         event_new: ev_new,
@@ -1374,7 +1409,7 @@ pub fn alloc_at(
     // pointer, which `#[track_caller]` does not cross, so the requesting line is
     // passed explicitly and the stream audit keeps it instead of the primitive's
     // own definition line.
-    let out = crate::allocpool::alloc(bytes, at, alloc_from_driver, memset_at);
+    let out = crate::allocpool::alloc(bytes, at, alloc_from_driver, memset_at, free_to_driver);
     // One record per successful request, not per driver call: the census this
     // histogram is compared with counts the request, and a pool or slot hit is
     // still an allocation from the caller's side. A failed request allocated
@@ -1712,20 +1747,74 @@ pub fn d2d_batch_async(copies: &[(usize, usize, usize)], stream: *mut c_void) ->
         }
         return Ok(());
     }
-    let dsts: Vec<*mut c_void> = copies.iter().map(|&(dst, _, _)| dst as *mut c_void).collect();
-    let srcs: Vec<*const c_void> = copies.iter().map(|&(_, src, _)| src as *const c_void).collect();
-    let sizes: Vec<usize> = copies.iter().map(|&(_, _, len)| len).collect();
-    (ops().d2d_batch_async)(&dsts, &srcs, &sizes, stream)
+    batch_async_hinted(&copies, stream, BatchHint::None)
+}
+
+/// The location hints a batch passes in its `cudaMemcpyAttributes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchHint {
+    /// Both hints `cudaMemLocationTypeInvalid`: the device-to-device batches.
+    None,
+    /// Source page-locked host memory, destination this device: the host tier's load-back.
+    HostToDevice,
+    /// Source this device, destination page-locked host memory: the host tier's backup.
+    DeviceToHost,
 }
 
 /// One `cudaMemcpyBatchAsync` of independent copies whose direction the addresses give (device and
-/// page-locked host memory in one address space): the host tier's page and snapshot copies
-/// (`host_tier_io::hd_batch_async`), which checks independence first.
-pub(crate) fn batch_async_any(copies: &[(usize, usize, usize)], stream: *mut c_void) -> Result<(), String> {
+/// page-locked host memory in one address space), with the location hints `hint`. The host tier
+/// (`host_tier_io`) checks independence first.
+pub(crate) fn batch_async_hinted(
+    copies: &[(usize, usize, usize)], stream: *mut c_void, hint: BatchHint,
+) -> Result<(), String> {
     let dsts: Vec<*mut c_void> = copies.iter().map(|&(dst, _, _)| dst as *mut c_void).collect();
     let srcs: Vec<*const c_void> = copies.iter().map(|&(_, src, _)| src as *const c_void).collect();
     let sizes: Vec<usize> = copies.iter().map(|&(_, _, len)| len).collect();
-    (ops().d2d_batch_async)(&dsts, &srcs, &sizes, stream)
+    (ops().batch_async)(&dsts, &srcs, &sizes, stream, hint)
+}
+
+/// Which side stream [`on_side_stream`] runs on: the host tier's load stream or its backup stream,
+/// as SGLang's host-tier controller keeps a host-to-device and a device-to-host stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SideStream {
+    Load,
+    Backup,
+}
+
+/// Runs `submit` on a side stream of this thread, fenced on both ends against `main`: the side
+/// stream waits for everything enqueued on `main` so far, and `main` waits for everything `submit`
+/// enqueued, so the order on `main` is as if `submit` had run on it. The two streams and their two
+/// events are created on first use and live as long as the thread. The calls go to the backend
+/// directly, as the host tier's copies do: they are outside the forward, so the stream audit's
+/// lanes do not apply.
+pub(crate) fn on_side_stream(
+    main: *mut c_void, which: SideStream, submit: impl FnOnce(*mut c_void) -> Result<(), String>,
+) -> Result<(), String> {
+    struct Side {
+        streams: [*mut c_void; 2],
+        before: *mut c_void,
+        after: *mut c_void,
+    }
+    thread_local! {
+        static SIDE: core::cell::RefCell<Option<Side>> = const { core::cell::RefCell::new(None) };
+    }
+    let (side, before, after) = SIDE.with(|cell| -> Result<_, String> {
+        let mut cell = cell.borrow_mut();
+        if cell.is_none() {
+            *cell = Some(Side {
+                streams: [(ops().stream_new)()?, (ops().stream_new)()?],
+                before: (ops().event_new)(false)?,
+                after: (ops().event_new)(false)?,
+            });
+        }
+        let side = cell.as_ref().expect("created above");
+        Ok((side.streams[which as usize], side.before, side.after))
+    })?;
+    (ops().event_record)(before, main)?;
+    (ops().stream_wait_event)(side, before, 0)?;
+    submit(side)?;
+    (ops().event_record)(after, side)?;
+    (ops().stream_wait_event)(main, after, 0)
 }
 
 /// No copy's destination range overlaps another copy's destination or source range (zero-length
@@ -2473,6 +2562,9 @@ pub mod fake {
     static D2H_BYTES: AtomicUsize = AtomicUsize::new(0);
     static BATCH_CALLS: AtomicUsize = AtomicUsize::new(0);
     static BATCH_COPIES: AtomicUsize = AtomicUsize::new(0);
+    /// Fake stream handles: never reset, like event handles, so no two streams share one.
+    static STREAM_NEXT: AtomicUsize = AtomicUsize::new(0);
+    const STREAM_BASE: usize = 0x7e00_0000_0000;
     static LIVE: AtomicUsize = AtomicUsize::new(0);
     static FAIL_MALLOC: AtomicUsize = AtomicUsize::new(0);
     /// Page-locked host blocks the fake hands out.
@@ -2725,12 +2817,14 @@ pub mod fake {
     }
 
     /// One batch call: every copy resolves the allocation that holds its address (an offset
-    /// into a buffer, unlike `d2d_async`, which takes base addresses only), in list order.
-    fn d2d_batch_async(
+    /// into a buffer, unlike `d2d_async`, which takes base addresses only), in list order. The
+    /// call's stream, hint and copy count go to [`batch_log`].
+    fn batch_async(
         dsts: &[*mut c_void],
         srcs: &[*const c_void],
         sizes: &[usize],
-        _stream: *mut c_void,
+        stream: *mut c_void,
+        hint: super::BatchHint,
     ) -> Result<(), String> {
         if dsts.len() != srcs.len() || dsts.len() != sizes.len() {
             return Err("fake batch D2D: list lengths differ".into());
@@ -2753,12 +2847,36 @@ pub mod fake {
         }
         BATCH_CALLS.fetch_add(1, Ordering::SeqCst);
         BATCH_COPIES.fetch_add(dsts.len(), Ordering::SeqCst);
+        batch_calls().lock().map_err(|e| e.to_string())?.push(BatchCall { stream: stream as usize, hint, copies: dsts.len() });
         Ok(())
     }
 
-    /// `(calls, copies)` of the batch D2D since the last reset.
+    /// `(calls, copies)` of the batch copies since the last reset.
     pub fn batch_counts() -> (usize, usize) {
         (BATCH_CALLS.load(Ordering::SeqCst), BATCH_COPIES.load(Ordering::SeqCst))
+    }
+
+    /// One batch call the fake served.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct BatchCall {
+        pub stream: usize,
+        pub hint: super::BatchHint,
+        pub copies: usize,
+    }
+
+    fn batch_calls() -> &'static Mutex<Vec<BatchCall>> {
+        static CALLS: OnceLock<Mutex<Vec<BatchCall>>> = OnceLock::new();
+        CALLS.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    /// The batch calls since the last reset, in call order.
+    pub fn batch_log() -> Vec<BatchCall> {
+        batch_calls().lock().map(|calls| calls.clone()).unwrap_or_default()
+    }
+
+    /// A fake stream handle: a fresh address, distinct from every allocation and event.
+    fn stream_new() -> Result<*mut c_void, String> {
+        Ok((STREAM_BASE + STREAM_NEXT.fetch_add(1, Ordering::SeqCst) * 64) as *mut c_void)
     }
 
     fn d2d_2d_async(
@@ -2931,6 +3049,7 @@ pub mod fake {
         ASYNC_D2H_BYTES.store(0, Ordering::SeqCst);
         BATCH_CALLS.store(0, Ordering::SeqCst);
         BATCH_COPIES.store(0, Ordering::SeqCst);
+        batch_calls().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
         // Event handles are process-wide identities as the device addresses are (`NEXT` is never
         // reset either): a handle an earlier test still holds - a cached slot, a value captured
         // before its reset - must not name the first event the next test creates, or its free or
@@ -3074,7 +3193,8 @@ pub mod fake {
         h2d_async,
         d2h_async,
         d2d_async,
-        d2d_batch_async,
+        batch_async,
+        stream_new,
         d2d_2d_async,
         graph_nodes,
         event_new: ev_new,
@@ -3187,6 +3307,17 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The allocation pool's out-of-memory retry keys on this: the runtime's
+    /// cudaErrorMemoryAllocation as `fail` words it, and nothing else of that shape.
+    #[test]
+    fn out_of_memory_is_the_memory_allocation_error_only() {
+        assert!(is_out_of_memory(&fail("cudaMalloc(5368709120)", 2)));
+        assert!(is_out_of_memory("fake cudaMalloc: out of memory"));
+        for other in [1, 20, 12, 700, 900] {
+            assert!(!is_out_of_memory(&fail("cudaMalloc(64)", other)), "error {other}");
+        }
+    }
 
     /// A fake event handle created before a backend reset never names an event created after it:
     /// freeing or recording the stale handle leaves the new event alone.
@@ -3307,7 +3438,7 @@ mod tests {
         d2d_batch_async(&[], stream).unwrap();
         assert_eq!(fake::batch_counts(), (0, 0), "none of these went through the batch call");
         // The no-CUDA table names the missing runtime.
-        let error = (missing::OPS.d2d_batch_async)(&[x as *mut c_void], &[y as *const c_void], &[32], stream).unwrap_err();
+        let error = (missing::OPS.batch_async)(&[x as *mut c_void], &[y as *const c_void], &[32], stream, BatchHint::None).unwrap_err();
         assert!(error.contains("no CUDA"), "{error}");
     }
 

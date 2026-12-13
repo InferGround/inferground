@@ -193,8 +193,11 @@ impl Bridge {
                     }
                 };
                 let entry = self.out.entry(live.rid).or_insert_with(|| EngineEvent::new(live.rid));
-                // A stop token ends the request without reaching the client.
-                if !matches!(finish, Some(Finish::Stop(_))) {
+                // A stop token ends the request without reaching the client's text; it counts
+                // as output (`counts_stop_token`), so its logprob entry goes with the end.
+                if matches!(finish, Some(Finish::Stop(_))) {
+                    entry.stop_logprob = logprob;
+                } else {
                     if self.streamer.is_some() {
                         match self.pending.last_mut() {
                             Some((rid, ids, logprobs)) if *rid == live.rid => {
@@ -662,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn logprobs_follow_their_tokens_and_skip_the_stop_token() {
+    fn logprobs_follow_their_tokens_and_the_stop_token_goes_with_the_end() {
         use ig_engine::pro_schedule::TokenLogprob as Worker;
         let (mut engine, send) = bridge_only();
         let (key, _) = submit(&engine, request(1, 16, 0, &[9]));
@@ -677,10 +680,71 @@ mod tests {
         let [out] = round.events.as_slice() else { panic!("one event") };
         assert_eq!(out.tokens.as_slice(), [4]);
         assert_eq!(out.logprobs, Some(vec![TokenLogprob { token: 4, logprob: -0.5, top: vec![(4, -0.5), (3, -1.5)] }]));
+        // The stop token's entry, with its top, goes with the end (not in the tokens).
+        assert_eq!(out.stop_logprob, Some(TokenLogprob { token: 9, logprob: -0.5, top: vec![(9, -0.5), (3, -1.5)] }));
         // A logprob of another token ends the round with an error.
         let (key, _) = submit(&engine, request(2, 16, 0, &[]));
         send(key, Event::Token { rank: 2, token: 5, done: false, finish: None, logprob: logprob(6) });
         assert!(engine.collect(&mut Round::default()).is_err());
+    }
+
+    /// The stop token counts as output (`counts_stop_token`): for a request with logprobs its
+    /// entry goes with the end, whether the stop is the EOS id or a request's stop id, the last of
+    /// several tokens one step commits (accepted drafts), or a grammar's last allowed token. The
+    /// entries then number the frontend's `completion_tokens` (the tokens plus the stop token).
+    /// No entry for a length end or a request without logprobs.
+    #[test]
+    fn the_stop_tokens_logprob_goes_with_the_end_for_every_kind_of_stop() {
+        use ig_engine::pro_schedule::TokenLogprob as Worker;
+        let (mut engine, send) = bridge_only();
+        let event = |token: i64, finish: Option<&str>, logprobs: bool| Event::Token {
+            rank: 0, token, done: finish.is_some(), finish: finish.map(str::to_string),
+            logprob: logprobs.then(|| Worker { token: token as i32, logprob: -0.25, top: vec![(token as i32, -0.25), (2, -2.0)] }),
+        };
+        let with_logprobs = |rid: u64, stops: &[u32]| {
+            let mut request = request(rid, 16, 0, stops);
+            request.logprobs = Some(1);
+            request
+        };
+        // EOS (1) after a step that commits three tokens and the stop.
+        let (eos, _) = submit(&engine, with_logprobs(1, &[1, 9]));
+        for (token, finish) in [(4, None), (5, None), (6, None), (1, Some("stop"))] {
+            send(eos, event(token, finish, true));
+        }
+        // A request's own stop id.
+        let (stop_id, _) = submit(&engine, with_logprobs(2, &[1, 9]));
+        for (token, finish) in [(4, None), (9, Some("stop"))] {
+            send(stop_id, event(token, finish, true));
+        }
+        // Stopped on its first token.
+        let (first, _) = submit(&engine, with_logprobs(3, &[1]));
+        send(first, event(1, Some("stop"), true));
+        // A length end, and a stop without logprobs.
+        let (length, _) = submit(&engine, with_logprobs(4, &[1]));
+        send(length, event(4, Some("length"), true));
+        let (plain, _) = submit(&engine, request(5, 16, 0, &[1]));
+        send(plain, event(1, Some("stop"), false));
+        // Constrained output: the grammar's last allowed token is the stop token.
+        let mut constrained = with_logprobs(6, &[1]);
+        constrained.grammar = Some(inferground_backend::GrammarHandle::new(TwoTokens(0)));
+        let (grammar, _) = submit(&engine, constrained);
+        for (token, finish) in [(3, None), (5, None), (1, Some("stop"))] {
+            send(grammar, event(token, finish, true));
+        }
+        let mut round = Round::default();
+        engine.collect(&mut round).unwrap();
+        let by: HashMap<RequestId, &EngineEvent> = round.events.iter().map(|e| (e.rid, e)).collect();
+        let entry = |token: u32| Some(TokenLogprob { token, logprob: -0.25, top: vec![(token, -0.25), (2, -2.0)] });
+        for (rid, tokens, stop) in [(1, &[4, 5, 6][..], 1), (2, &[4][..], 9), (3, &[][..], 1), (6, &[3, 5][..], 1)] {
+            let out = by[&RequestId(rid)];
+            assert_eq!((out.tokens.as_slice(), &out.finish), (tokens, &Some(Finish::Stop(stop))), "request {rid}");
+            assert_eq!(out.stop_logprob, entry(stop), "request {rid}");
+            // The entries (the tokens' and the stop token's) number the counted output.
+            let entries = out.logprobs.as_ref().map_or(0, Vec::len) + usize::from(out.stop_logprob.is_some());
+            assert_eq!(entries, out.tokens.len() + 1, "request {rid}");
+        }
+        assert_eq!((by[&RequestId(4)].tokens.as_slice(), &by[&RequestId(4)].stop_logprob), (&[4][..], &None));
+        assert_eq!((by[&RequestId(5)].finish.clone(), &by[&RequestId(5)].stop_logprob), (Some(Finish::Stop(1)), &None));
     }
 
     #[test]

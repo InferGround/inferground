@@ -78,6 +78,9 @@ pub(super) struct SlotProtocol {
     active: bool,
     prepared: Option<(StepId, String)>,
     completed: Option<(StepId, String)>,
+    /// The long prefix cache: the prepared step this rank refused (nothing of it staged); only
+    /// its discard follows.
+    refused: Option<StepId>,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +462,9 @@ impl SlotProtocol {
         let prior_capture = model.resident_b32_capture_step();
         // Form B: in-episode retirements note their finished tokens here.
         let finished_sink = model.prefix_finished_sink();
+        // The long prefix cache: each completion reports whether the long region holds every
+        // resident's next steps (`None`, and no field, without it).
+        let long_room = model.long_room_flag();
         // Form B: a retirement's finished tokens go to the owner's prefix-cache tree
         // (as `retire_slots` does); returns the (request, slot) pairs to retire.
         let note_retire = |slots: Vec<Retirement>| -> R<Vec<(RequestId, SlotId)>> {
@@ -568,6 +574,9 @@ impl SlotProtocol {
                     }
                     if let Event::CompletedWithOverlap { wait, .. } = event {
                         reply["overlap_wait"] = serde_json::to_value(wait)?;
+                    }
+                    if let Some(flag) = &long_room {
+                        reply["long_room"] = json!(flag.load(std::sync::atomic::Ordering::SeqCst));
                     }
                     reply
                 }
@@ -850,7 +859,27 @@ impl SlotProtocol {
                     if let Some(clock) = timed {
                         prepare_timing::mark_prefill(plan.mode != ig_engine::pro_schedule::RankLocalMode::Decode, clock.elapsed());
                     }
-                    model.prepare_rank_local_slot_step(plan)?;
+                    if let Err(error) = model.prepare_rank_local_slot_step(plan) {
+                        // The long prefix cache: this owner's long region cannot hold the step
+                        // even after eviction; nothing of it is staged. The coordinator discards
+                        // it everywhere and retracts a request here instead of this worker failing.
+                        // The same for the short region (host write-throughs in flight keep tree
+                        // pages locked): `short_room` names the requests instead.
+                        let refusal = if let Some(short) = error.downcast_ref::<ig_engine::pro_paged_kv::LongRoomShort>() {
+                            ("long_short", &short.requests)
+                        } else if let Some(short) = error.downcast_ref::<ig_engine::pro_paged_kv::ShortRoomShort>() {
+                            ("short_room", &short.requests)
+                        } else {
+                            return Err(error);
+                        };
+                        let mut reply = json!({"type":"slots_prepared","id":id,"rank":rank,"owner":rank,
+                            "step":step,"plan_sha256":digest});
+                        reply[refusal.0] = json!(refusal.1);
+                        emit(&reply)?;
+                        self.prepared = Some((step, digest));
+                        self.refused = Some(step);
+                        return Ok(());
+                    }
                     if let Some(clock) = timed {
                         prepare_timing::mark_model(clock.elapsed());
                     }
@@ -963,7 +992,10 @@ impl SlotProtocol {
             }
             "discard_prepared_slots" => {
                 let (step, digest) = self.bound_step(packet)?;
-                model.discard_prepared_slot_step(step)?;
+                let digest = digest.to_owned();
+                if self.refused.take() != Some(step) {
+                    model.discard_prepared_slot_step(step)?;
+                }
                 emit(
                     &json!({"type":"slots_discarded","id":id,"rank":rank,"owner":rank,
                     "step":step,"plan_sha256":digest}),
@@ -1007,12 +1039,27 @@ impl SlotProtocol {
                 }
                 let queries: Vec<PrefixQuery> = field(packet, "requests")?;
                 let mut hits = Vec::new();
+                // One wave: the host-tier load-backs of these matches go as one copy.
+                model.begin_prefix_match_wave();
                 for query in queries.iter().filter(|query| query.owner == rank) {
                     let cached = model.match_prefix(query.request, query.cache_salt.as_deref(), &query.prompt)?;
                     hits.push(json!({"request": query.request, "cached_tokens": cached}));
                 }
+                model.finish_prefix_match_wave()?;
                 emit(&json!({"type":"prefix_matched","id":id,"rank":rank,"owner":rank,"hits":hits,
                              "cache_stats":model.prefix_cache_stats()}))?;
+            }
+            "release_prefix_matches" => {
+                // Prefix cache: this owner's matches of requests cancelled before their first
+                // prefill step ran here (no slot retirement comes for them), released between
+                // steps as they were matched.
+                if !self.active || self.prepared.is_some() {
+                    return Err("Pro prefix release needs an idle slot epoch".into());
+                }
+                let requests: Vec<RequestId> = field(packet, "requests")?;
+                model.release_prefix_matches(&requests)?;
+                emit(&json!({"type":"prefix_matches_released","id":id,"rank":rank,"owner":rank,
+                             "requests":packet["requests"],"cache_stats":model.prefix_cache_stats()}))?;
             }
             "retire_slots" => {
                 let step: StepId = field(packet, "step")?;

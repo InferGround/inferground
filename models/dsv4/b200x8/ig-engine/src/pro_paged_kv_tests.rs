@@ -1055,22 +1055,102 @@ fn an_exhausted_long_region_refuses_the_whole_step_and_discard_returns_its_pages
     assert_eq!((pool.available(), pool.long_available()), free);
 }
 
+/// Without the long prefix cache the tree gets a long request's short-region pages only (its
+/// checkpoint view stops at the short context, its long pages go straight back at retirement);
+/// with it, the tree gets the whole book and keeps the long pages until it frees them.
 #[test]
-fn the_tree_gets_a_long_requests_short_region_pages_only() {
-    let mut pool = PagedKv::new(short_geometry()).unwrap().with_long_region(64).unwrap().with_prefix_cache().unwrap();
+fn the_tree_gets_a_long_requests_short_region_pages_unless_the_long_prefix_cache_is_on() {
+    for long_tree in [false, true] {
+        let pool = PagedKv::new(short_geometry()).unwrap().with_long_region(64).unwrap().with_prefix_cache().unwrap();
+        let mut pool = if long_tree { pool.with_long_prefix_cache().unwrap() } else { pool };
+        assert_eq!(pool.long_prefix_cache(), long_tree);
+        let mut ordinal = 0;
+        let (request, slot) = (rid(1), sid(0, 1));
+        prefill_to(&mut pool, &mut ordinal, request, slot, 16_384, 8192);
+        let (_, view, _) = pool.checkpoint_pages(request).unwrap().unwrap();
+        assert_eq!(pool.long_available(), 64 - 27);
+        let retired = pool.retire_to_tree(request, slot).unwrap();
+        if long_tree {
+            assert_eq!(view.full.len(), 64, "the checkpoint view is the whole book");
+            assert!(view.full[..37].iter().all(|&page| page < 1184) && view.full[37..].iter().all(|&page| page >= 1184));
+            assert_eq!(retired.full, view.full);
+            assert_eq!(pool.long_available(), 64 - 27, "the tree holds the long pages");
+            assert_eq!(pool.long_tree_pages(), 27);
+        } else {
+            assert_eq!(view.full.len(), 37, "the checkpoint view stops at the short context");
+            assert!(view.full.iter().all(|&page| page < 1184));
+            assert_eq!(retired.full.len(), 37);
+            assert_eq!(pool.long_available(), 64, "long pages go straight back");
+            assert_eq!(pool.long_tree_pages(), 0);
+        }
+        // The tree hands the pages back as it would for any request it does not insert.
+        pool.absorb_tree_frees(retired.full.iter().map(|&page| TreePage::Full(page))).unwrap();
+        assert_eq!((pool.available().c4, pool.available().c128, pool.long_available()), (1184, 1184, 64), "long_tree {long_tree}");
+    }
+}
+
+#[test]
+fn the_long_prefix_cache_needs_the_prefix_cache_and_a_long_region() {
+    let long = || PagedKv::new(short_geometry()).unwrap().with_long_region(64).unwrap();
+    assert_eq!(long().with_long_prefix_cache().err(), Some(PagedKvError::Geometry));
+    let short = PagedKv::new(short_geometry()).unwrap().with_prefix_cache().unwrap();
+    assert_eq!(short.with_long_prefix_cache().err(), Some(PagedKvError::Geometry));
+    let cached = long().with_prefix_cache().unwrap();
+    assert_eq!(cached.adopt_limit(), crate::pro_geometry::SHORT_MAX_CONTEXT);
+    assert_eq!(cached.long_shortfall(&[]), 0);
+    let tree = cached.with_long_prefix_cache().unwrap();
+    assert_eq!(tree.adopt_limit(), crate::pro_geometry::LONG_MAX_CONTEXT);
+    assert_eq!(tree.with_long_prefix_cache().err(), Some(PagedKvError::Geometry), "once");
+}
+
+/// The long prefix cache: a new slot adopts a long prefix (short-region pages for its first 37
+/// book pages, long-region ones after, as written; any other order is refused) and grows into
+/// the long region from its end. The long shortfall asks the tree for the room a resident's
+/// next span and one live episode after it may take, never more than the tree's long pages.
+#[test]
+fn a_new_slot_adopts_a_long_prefix_and_the_long_shortfall_asks_the_tree_for_room() {
+    let mut pool = PagedKv::new(short_geometry()).unwrap().with_long_region(64).unwrap()
+        .with_prefix_cache().unwrap().with_long_prefix_cache().unwrap();
     let mut ordinal = 0;
-    let (request, slot) = (rid(1), sid(0, 1));
-    prefill_to(&mut pool, &mut ordinal, request, slot, 16_384, 8192);
-    let (_, view, _) = pool.checkpoint_pages(request).unwrap().unwrap();
-    assert_eq!(view.full.len(), 37, "the checkpoint view stops at the short context");
-    assert!(view.full.iter().all(|&page| page < 1184));
-    assert_eq!(pool.long_available(), 64 - 27);
-    let retired = pool.retire_to_tree(request, slot).unwrap();
-    assert_eq!(retired.full.len(), 37);
-    assert_eq!(pool.long_available(), 64, "long pages go straight back");
-    // The tree hands the short pages back as it would for any request it does not insert.
-    pool.absorb_tree_frees(retired.full.iter().map(|&page| TreePage::Full(page))).unwrap();
-    assert_eq!(pool.available().c4, 1184);
+    prefill_to(&mut pool, &mut ordinal, rid(1), sid(0, 1), 16_384, 8192);
+    let first = pool.retire_to_tree(rid(1), sid(0, 1)).unwrap();
+    assert_eq!((first.full.len(), first.swa_first, first.swa.len()), (64, 62, 2));
+    assert_eq!((pool.long_available(), pool.long_tree_pages()), (37, 27));
+
+    // A second long request in slot 2: 27 more long pages, 10 left.
+    prefill_to(&mut pool, &mut ordinal, rid(3), sid(2, 1), 16_384, 8192);
+    assert_eq!((pool.long_available(), pool.long_tree_pages()), (10, 27));
+    let span = |request: RequestId, slot: SlotId, positions: Range<usize>| SequenceSpan {
+        request, slot, tokens: 0..positions.len(), positions, sample: true,
+    };
+    // Its next 2,048 rows plus the margin and an episode reach 19,840 positions: 41 long pages,
+    // 14 more than its 27; 4 short of the free 10, which the tree's 27 cover.
+    assert_eq!(pool.long_shortfall(&[span(rid(3), sid(2, 1), 16_384..18_432)]), 4);
+    // A cold span next to it asks for its own reach too (2,048 rows: none past the short region).
+    assert_eq!(pool.long_shortfall(&[span(rid(3), sid(2, 1), 16_384..18_432), span(rid(4), sid(3, 1), 0..2048)]), 4);
+    // The tree frees the end of its path: four long pages, and the shortfall is gone.
+    pool.absorb_tree_frees(first.full[60..].iter().rev().map(|&page| TreePage::Full(page))).unwrap();
+    assert_eq!((pool.long_available(), pool.long_tree_pages()), (14, 23));
+    assert_eq!(pool.long_shortfall(&[span(rid(3), sid(2, 1), 16_384..18_432)]), 0);
+    // More than the tree holds is never asked: the planner keeps the residents' own pages.
+    assert_eq!(pool.long_shortfall(&[span(rid(3), sid(2, 1), 16_384..30_000)]), 23);
+
+    // The tree's first 60 pages (15,360 positions) as an adopted prefix in slot 1 (its window
+    // page: any SWA page the tree holds; the book only records it).
+    let prefix = AdoptedPrefix { length: 15_360, full: first.full[..60].to_vec(), swa_first: 59, swa: vec![first.swa[0]] };
+    let mut swapped = prefix.clone();
+    swapped.full.swap(36, 37);
+    assert_eq!(pool.adopt(rid(2), sid(1, 1), &swapped), Err(PagedKvError::InvalidSpan), "a long page in the short share");
+    pool.adopt(rid(2), sid(1, 1), &prefix).unwrap();
+    assert_eq!(pool.long_tree_pages(), 0, "every tree page is in a book now");
+    let free = pool.long_available();
+    ordinal += 1;
+    run(&mut pool, ordinal, Phase::Prefill, &[(rid(2), sid(1, 1), 15_360..16_000)]);
+    let book = book(&pool, 1, CachePool::C4);
+    assert_eq!(book.len(), 63);
+    assert_eq!(book[..60], prefix.full[..]);
+    assert!(book[60..].iter().all(|&page| page >= 1184), "it grows into the long region");
+    assert_eq!(pool.long_available(), free - 3);
 }
 
 #[test]

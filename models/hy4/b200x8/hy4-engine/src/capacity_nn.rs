@@ -172,6 +172,10 @@ pub struct Bundles {
     /// The P3 stage A kernels (`r5_native_stage_a`): the output gate's sigmoid-mul and,
     /// once its runtime is wired, the iHC.
     pub stage_a: Bundle,
+    /// The hpc iHC kernel group (`r5_ihc_hpc`, `[scheduler] ihc_hpc`): with a directory, the iHC
+    /// runs on hpc-ops' pre, fused post_pre and head instead of the stage A pre and post (another
+    /// reduction order: the outputs change); `None` (the default), the stage A kernels.
+    pub ihc_hpc: Option<std::path::PathBuf>,
 }
 struct IndexWeight {
     merged: DeviceBuf,
@@ -945,6 +949,8 @@ pub(super) struct Layers {
     stage_a: crate::r5_native_stage_a::StageA,
     /// Hy4's 4-channel residual stream and iHC weights (the iHC runtime).
     ihc: Ihc,
+    /// The hpc iHC (`Bundles::ihc_hpc`): opened only when its group is given.
+    ihc_hpc: Option<crate::r5_ihc_hpc::IhcHpc>,
     scratch: Scratch,
     weights: retained_weights::Weights,
     owner: Arc<Mutex<Stream>>,
@@ -979,6 +985,10 @@ pub(super) struct Layers {
     index_dump_layer: bool,
     /// Verify passes fork the shared MLP onto the dense owner's shared stream.
     verify_shared_overlap: bool,
+    /// [`Self::set_share_qkv_gate_quant`]: the output gate's projection reuses q_a's quantization.
+    share_qkv_gate_quant: bool,
+    /// The prefill bundle's directory (its `libprefill.so` holds the GEMM-only entry).
+    prefill_directory: std::path::PathBuf,
     /// A shared expert the revert table serves at BF16 runs beside the MoE combine on extend
     /// passes when the bundles admit the combine overlap: on unless [`SHARED_BF16_SERIAL`] is 1 or
     /// the BF16 GEMM's wrapper refuses the lowered SM count.
@@ -994,12 +1004,28 @@ impl Layers {
     /// `batch_invariant` for the head and the router: on, both take DeepGEMM's
     /// deterministic BF16 GEMM for every row count; off, both stay as derived. Before any launch
     /// or graph capture, like the decoder's switch.
+    /// The output gate's projection as the GEMM alone on the FP8 rows and scales q_a's projection
+    /// quantized from the same normed rows (`Options::share_qkv_gate_quant`): one quantization fewer
+    /// per trunk and draft layer, the same bits. Once, before any launch or graph capture; off
+    /// leaves the two quantizing projections and loads nothing.
+    pub(super) fn set_share_qkv_gate_quant(&mut self, on: bool) -> Result<()> {
+        if on && !self.share_qkv_gate_quant {
+            self.dense.configure_gemm_only(&self.prefill_directory)?;
+            self.share_qkv_gate_quant = true;
+        }
+        Ok(())
+    }
+
     pub(super) fn set_batch_invariant(&mut self, on: bool) -> Result<()> {
         self.head.set_batch_invariant(on)?;
         self.router.set_batch_invariant(on)?;
         // The indexer projection: the head group's libhy4_bf16.so, BF16 out.
         self.index.bf16 = if on { Some(self.head.open_bf16(self.index.max_rows)?) } else { None };
         Ok(())
+    }
+    /// The MoE transport's NCCL communicator of the eight ranks.
+    pub(super) fn moe_communicator(&self) -> usize {
+        self.moe.communicator()
     }
 
     /// The end of weight loading, once, before the KV pool's startup bound is checked: the libtorch
@@ -1248,6 +1274,16 @@ impl Layers {
         super::capacity_worker::startup_mark("head_router_open");
         let stage_a = crate::r5_native_stage_a::StageA::open(&bundles.stage_a.directory)?;
         let ihc = Ihc::open(source, max_rows)?;
+        let ihc_hpc = bundles.ihc_hpc.as_deref().map(crate::r5_ihc_hpc::IhcHpc::open).transpose()?;
+        eprintln!("HY4_IHC_HPC rank={rank} on={}", u8::from(ihc_hpc.is_some()));
+        // One Mega MoE call takes at most MEGA_ROWS rows; a larger chunk is refused before the
+        // owner allocates the symmetric buffer.
+        if max_rows > crate::r5_native_moe::MEGA_ROWS && crate::r5_native_moe::mega_requested()? {
+            return Err(error(format!(
+                "HY4_MEGA_MOE takes at most {} rows of a step on a rank; chunk_rows is {max_rows}",
+                crate::r5_native_moe::MEGA_ROWS
+            )));
+        }
         let moe = if max_rows > 64 {
             // The combine source shares slots 2 and 6 unless the layer dump reads them after a layer.
             Moe::new_normal_capacity(
@@ -1270,6 +1306,8 @@ impl Layers {
         };
         super::capacity_worker::startup_mark("moe_open");
         super::capacity_worker::startup_detail::report("moe_open");
+        // Every rank's Mega MoE line, on or off, after the owner's own lines (c256ab's switch check reads the last).
+        eprintln!("HY4_MEGA_MOE rank={rank} on={}", u8::from(moe.mega_enabled()));
         // The dense layer has no MoE: its SwiGLU input rows live in the MoE's gate/up workspace.
         let shared_swiglu = dense.adopt_dense_gate_up(moe.gate_up_slot())?;
         eprintln!(
@@ -1427,6 +1465,7 @@ impl Layers {
             router,
             stage_a,
             ihc,
+            ihc_hpc,
             scratch,
             weights: retained,
             owner,
@@ -1451,6 +1490,8 @@ impl Layers {
             index_dump_epoch: false,
             index_dump_layer: false,
             verify_shared_overlap: false,
+            share_qkv_gate_quant: false,
+            prefill_directory: bundles.prefill.directory.clone(),
             shared_bf16_overlap,
             cold_retirement: (retired, gain),
             compact_retirement,
@@ -1523,6 +1564,38 @@ impl Layers {
         let mut y = view(&self.ihc.x, rows * HC * HIDDEN * 2);
         let post = view(&self.ihc.post[which as usize], rows * HC * 4);
         self.stage_a.ihc_post(stream, &output, &residual, &post, &mut y, rows)
+    }
+
+    /// The iHC on the hpc group (`[scheduler] ihc_hpc`): with `prev`, hpc-ops' fused post_pre (the
+    /// sublayer output in the contribution buffer joins the residual streams in place with `prev`'s
+    /// post weights, then `layer`'s `next` pre reduces them); without (layer 0's attention), its pre
+    /// alone. The pre's outputs land where the stage A pre's do: the carried buffer and `next`'s post
+    /// weights. post_pre's scratch ([rows, 3, 9] F32) is the stage A pre's partial-sum buffer.
+    fn ihc_hpc_step(&mut self, stream: &Stream, layer: u16, prev: Option<IhcSet>, next: IhcSet, rows: usize) -> Result<()> {
+        let hpc = self.ihc_hpc.as_ref().ok_or_else(|| error("the hpc iHC group is not open"))?;
+        let (hc_fn, hc_scale, hc_base) = self.ihc.set(layer, next);
+        let mut z = self.norm.carried_bf16(stream, rows)?;
+        let mut post_out = view(&self.ihc.post[next as usize], rows * HC * 4);
+        let mut x = view(&self.ihc.x, rows * HC * HIDDEN * 2);
+        match prev {
+            None => hpc.pre(stream, &x, (&hc_fn, &hc_scale, &hc_base), &mut z, &mut post_out, rows),
+            Some(prev) => {
+                let xa = self.norm.contribution_bf16(stream, rows)?;
+                let post_in = view(&self.ihc.post[prev as usize], rows * HC * 4);
+                let mut scratch = view(&self.ihc.part, rows * crate::r5_ihc_hpc::SCRATCH_ROW_FLOATS * 4);
+                hpc.post_pre(
+                    stream,
+                    &xa,
+                    &mut x,
+                    &post_in,
+                    (&hc_fn, &hc_scale, &hc_base),
+                    &mut scratch,
+                    &mut z,
+                    &mut post_out,
+                    rows,
+                )
+            }
+        }
     }
 
     /// [`HeadRows::Gather`]: step row `last_rows[i]` of the residual streams, of the last MLP
@@ -1799,13 +1872,21 @@ impl Layers {
         } else {
             // iHC: the previous layer's MLP output joins the residual streams, the
             // attention pre reduces them to one row, then input_layernorm.
-            if layer > 0 {
-                self.ihc_post(stream, IhcSet::Mlp, n)?;
+            if self.ihc_hpc.is_some() {
+                // One fused call (the streams dump reads them after the post all the same).
+                self.ihc_hpc_step(stream, layer, (layer > 0).then_some(IhcSet::Mlp), IhcSet::Attn, n)?;
+                if self.dump_layer {
+                    self.dump_streams(stream, Some(layer), layer_dump::Point::XIn)?;
+                }
+            } else {
+                if layer > 0 {
+                    self.ihc_post(stream, IhcSet::Mlp, n)?;
+                }
+                if self.dump_layer {
+                    self.dump_streams(stream, Some(layer), layer_dump::Point::XIn)?;
+                }
+                self.ihc_pre(stream, layer, IhcSet::Attn, n)?;
             }
-            if self.dump_layer {
-                self.dump_streams(stream, Some(layer), layer_dump::Point::XIn)?;
-            }
-            self.ihc_pre(stream, layer, IhcSet::Attn, n)?;
             if self.dump_layer {
                 self.dump_pre(stream, layer, IhcSet::Attn)?;
             }
@@ -1817,14 +1898,20 @@ impl Layers {
         }
         super::capacity::host_mark(13, &mut since);
         let packed = view(&self.scratch.packed, n * PACKED * 2);
-        self.dense
-            .project_capacity_bf16_to(stream, layer, Role::QkvA, n, &input, &packed)?;
-        capacity_digest!(stream, layer, "qkv_a", &packed, n * PACKED * 2, n);
         // The attention output gate's logits from the same normed hidden q_a takes:
-        // here, because finish_layer's o_proj later writes this input's buffer.
+        // here, because finish_layer's o_proj later writes this input's buffer. With
+        // share_qkv_gate_quant the gate's GEMM reads the FP8 rows q_a's projection quantized.
         let gate = view(&self.scratch.gate, n * crate::hy4_contract::OUTPUT_GATE_WIDTH * 2);
-        self.dense
-            .project_capacity_bf16_to(stream, layer, Role::AttentionGate, n, &input, &gate)?;
+        self.dense.project_capacity_pair_bf16_to(
+            stream,
+            layer,
+            n,
+            &input,
+            (Role::QkvA, &packed),
+            (Role::AttentionGate, &gate),
+            self.share_qkv_gate_quant,
+        )?;
+        capacity_digest!(stream, layer, "qkv_a", &packed, n * PACKED * 2, n);
         capacity_digest!(stream, layer, "attention_gate", &gate, n * crate::hy4_contract::OUTPUT_GATE_WIDTH * 2, n);
         if self.dump_layer {
             self.dump_point(stream, Some(layer), layer_dump::Point::Gate, &gate)?;
@@ -1912,7 +1999,10 @@ impl Layers {
         }
         let n = self.rows;
         if n == 0 {
-            if layer >= crate::hy4_contract::FIRST_DENSE {
+            if layer >= crate::hy4_contract::FIRST_DENSE && self.moe.mega_enabled() {
+                // An idle rank's experts still serve the other ranks' rows.
+                self.moe.run_mega_idle(stream, layer)?;
+            } else if layer >= crate::hy4_contract::FIRST_DENSE {
                 // An idle rank's experts still serve the other ranks' rows (format 4).
                 self.arm_expert_rows(stream)?;
                 self.moe.run(stream, layer, None)?;
@@ -1951,11 +2041,18 @@ impl Layers {
             }
             // iHC: the attention output joins the residual streams, the MLP pre reduces them,
             // then post_attention_layernorm.
-            self.ihc_post(stream, IhcSet::Attn, n)?;
-            if self.dump_layer {
-                self.dump_streams(stream, Some(layer), layer_dump::Point::XMid)?;
+            if self.ihc_hpc.is_some() {
+                self.ihc_hpc_step(stream, layer, Some(IhcSet::Attn), IhcSet::Mlp, n)?;
+                if self.dump_layer {
+                    self.dump_streams(stream, Some(layer), layer_dump::Point::XMid)?;
+                }
+            } else {
+                self.ihc_post(stream, IhcSet::Attn, n)?;
+                if self.dump_layer {
+                    self.dump_streams(stream, Some(layer), layer_dump::Point::XMid)?;
+                }
+                self.ihc_pre(stream, layer, IhcSet::Mlp, n)?;
             }
-            self.ihc_pre(stream, layer, IhcSet::Mlp, n)?;
             if self.dump_layer {
                 self.dump_pre(stream, layer, IhcSet::Mlp)?;
             }
@@ -1966,6 +2063,9 @@ impl Layers {
                 self.dump_point(stream, Some(layer), layer_dump::Point::MlpIn, &mlp)?;
             }
             if self.observe_moe_boundary {
+                if self.moe.mega_enabled() {
+                    return Err(error("the MoE boundary observation runs the release MoE layer; not with HY4_MEGA_MOE"));
+                }
                 // The MoE boundary observation captures the F32 operands of the merge.
                 let mut shared = view(&self.scratch.shared, n * HIDDEN * 4);
                 self.dense
@@ -2059,6 +2159,9 @@ impl Layers {
             capacity_digest!(stream, layer, "merged_bf16", &contribution, n * HIDDEN * 2, n);
             super::capacity::host_mark(12, since);
             return Ok(());
+        }
+        if self.moe.mega_enabled() {
+            return self.mega_layer(stream, layer, n, mlp, since);
         }
         let mut shared = view(&self.scratch.shared, n * HIDDEN * 2);
         // Combine overlap: quantize the rows into the MoE frame, route, submit the MoE with its
@@ -2262,6 +2365,53 @@ impl Layers {
         super::capacity::host_mark(12, since);
         Ok(())
     }
+    /// The MoE half of a layer with Mega MoE (`HY4_MEGA_MOE`): the shared expert alone on the
+    /// stream, the router, then DeepGEMM's fused kernel (dispatch, the routed experts, combine)
+    /// and the release merge, `bf16(fma(routed, routed_scaling, shared))`. The shared expert
+    /// cannot run beside the fused kernel's combine as it does beside the release combine: the
+    /// kernel holds every SM from its dispatch to its combine.
+    fn mega_layer(
+        &mut self,
+        stream: &Stream,
+        layer: u16,
+        n: usize,
+        mlp: &DeviceBuf,
+        since: &mut std::time::Instant,
+    ) -> Result<()> {
+        if self.dump_layer {
+            return Err(error("the layer dump reads the release MoE layer's workspace; not with HY4_MEGA_MOE"));
+        }
+        // `mlp` is the contribution buffer: the shared MLP, the router and the fused kernel's
+        // pre-dispatch read it, in stream order, before the merge writes it.
+        let mut contribution = self.norm.contribution_bf16(stream, n)?;
+        let mut shared = view(&self.scratch.shared, n * HIDDEN * 2);
+        self.dense
+            .project_bf16_mlp_to_bf16(stream, layer, n as u32, mlp, &mut shared, true)?;
+        super::capacity::host_mark(9, since);
+        capacity_digest!(stream, layer, "shared_bf16", &shared, n * HIDDEN * 2, n);
+        let mut ids = view(&self.scratch.ids, n * 8 * 4);
+        let mut weights = view(&self.scratch.weights, n * 8 * 4);
+        self.router.route(
+            stream,
+            mlp,
+            &self.weights.view(layer, "mlp.gate.weight")?,
+            &self.weights.view(layer, "mlp.gate.e_score_correction_bias")?,
+            &mut weights,
+            &mut ids,
+            n,
+            true,
+        )?;
+        super::capacity::host_mark(10, since);
+        capacity_digest!(stream, layer, "router_ids", &ids, n * 8 * 4, n);
+        capacity_digest!(stream, layer, "router_weights", &weights, n * 8 * 4, n);
+        let routed = view(&self.scratch.routed, n * HIDDEN * 2);
+        self.moe.run_mega(stream, layer, n, mlp, &ids, &weights, &routed)?;
+        self.router.merge_bf16(stream, &routed, &shared, &mut contribution, n * HIDDEN)?;
+        super::capacity::host_mark(11, since);
+        capacity_digest!(stream, layer, "merged_bf16", &self.norm.contribution_bf16(stream, n)?, n * HIDDEN * 2, n);
+        super::capacity::host_mark(12, since);
+        Ok(())
+    }
     /// `wide` computes the trunk head in one GEMM (verify steps); otherwise in the
     /// qualified calls of 8 rows, which keeps extend outputs bitwise unchanged.
     pub(super) fn finish(
@@ -2323,12 +2473,24 @@ impl Layers {
             if self.dump_epoch {
                 self.dump_head_point(stream, layer_dump::Point::XFinal, &x, step_rows)?;
             }
-            let (head_fn, head_scale, head_base) = (
-                view(&self.ihc.head_fn, self.ihc.head_fn.bytes()),
-                view(&self.ihc.head_scale, 2 * 4),
-                view(&self.ihc.head_base, self.ihc.head_base.bytes()),
-            );
-            self.ihc_pre_with(stream, &x, (&head_fn, &head_scale, &head_base), 2, run)?;
+            if let Some(hpc) = self.ihc_hpc.as_ref() {
+                // hpc-ops' head entry on the checkpoint's head set: the unpadded leading part of
+                // each padded buffer (hc_fn's first 4 rows, hc_base's first 4, hc_scale's first).
+                let (head_fn, head_scale, head_base) = (
+                    view(&self.ihc.head_fn, HC * HC_DIM * 4),
+                    view(&self.ihc.head_scale, 4),
+                    view(&self.ihc.head_base, HC * 4),
+                );
+                let mut out = self.norm.carried_bf16(stream, run)?;
+                hpc.head(stream, &x, (&head_fn, &head_scale, &head_base), &mut out, run)?;
+            } else {
+                let (head_fn, head_scale, head_base) = (
+                    view(&self.ihc.head_fn, self.ihc.head_fn.bytes()),
+                    view(&self.ihc.head_scale, 2 * 4),
+                    view(&self.ihc.head_base, self.ihc.head_base.bytes()),
+                );
+                self.ihc_pre_with(stream, &x, (&head_fn, &head_scale, &head_base), 2, run)?;
+            }
             if self.dump_epoch {
                 let reduced = self.norm.carried_bf16(stream, run)?;
                 self.dump_head_point(stream, layer_dump::Point::HeadReduced, &reduced, step_rows)?;
@@ -2973,9 +3135,16 @@ impl Layers {
             self.norm.before_layer_bf16(stream, key, n, &self.scratch.embedding)?
         };
         let packed = view(&self.scratch.packed, n * PACKED * 2);
-        self.dense.project_capacity_bf16_to(stream, key, Role::QkvA, n, &input, &packed)?;
         let gate = view(&self.scratch.gate, n * crate::hy4_contract::OUTPUT_GATE_WIDTH * 2);
-        self.dense.project_capacity_bf16_to(stream, key, Role::AttentionGate, n, &input, &gate)?;
+        self.dense.project_capacity_pair_bf16_to(
+            stream,
+            key,
+            n,
+            &input,
+            (Role::QkvA, &packed),
+            (Role::AttentionGate, &gate),
+            self.share_qkv_gate_quant,
+        )?;
         let mut qa = view(&self.scratch.qa, n * 2048 * 2);
         let latent = view(&self.scratch.latent, n * 512 * 2);
         self.norm.qkv(stream, key, n, &packed, &mut qa, &mut view(&latent, latent.bytes()), true)?;

@@ -25,6 +25,12 @@ pub struct Defaults {
     pub policy: &'static str,
     pub prefill_delay: Option<u32>,
     pub mixed_steps: bool,
+    /// Aligned prompt phases across the ranks (`[scheduler] aligned_prefill`): on every other
+    /// extend step each rank chunks the prompts it has not started before its partly prefilled
+    /// ones, so the ranks' cheap first-position rows fall on the same steps. On by default with
+    /// the prefill-first policy (the serve configuration turns it off under `compatible`); off
+    /// writes no key.
+    pub aligned_prefill: bool,
     pub lookup_drafts: bool,
     /// The device-tier prefix cache (`[scheduler] prefix_cache = true`). Off by default, as in
     /// the other models: under high concurrency the GPU memory is better spent on running
@@ -64,6 +70,9 @@ pub const B200X8: Defaults = Defaults {
     // TPOT +6 %. `[scheduler] prefill_delay = 30` keeps the earlier behaviour.
     prefill_delay: None,
     mixed_steps: true,
+    // On by default: official throughput +0.8 % (3 runs against 3, alternated; mixed steps
+    // 364.8 -> 363.3 ms), greedy outputs bitwise identical to the scheduler without it.
+    aligned_prefill: true,
     lookup_drafts: true,
     prefix_cache: false,
     // The server's `--kv-host-cache-size` and disk options replace these at launch.
@@ -75,6 +84,22 @@ pub const B200X8: Defaults = Defaults {
     request_timeout: Duration::from_secs(1500),
     ready_timeout: Duration::from_secs(500),
 };
+
+/// What pinning the host tier may add to the ranks' start-up before they report ready
+/// (they pin it there, as SGLang registers its HiCache host pool before its scheduler
+/// reports ready); the same allowance as the ranks' meeting after start-up.
+pub const HOST_PIN_ALLOWANCE: Duration = Duration::from_secs(20 * 60);
+
+/// The front's wait for every rank's ready event: `ready_timeout`, plus `HOST_PIN_ALLOWANCE`
+/// when the ranks pin a host tier first (prefix cache on and a host size per rank above 0,
+/// as `worker_config` passes it).
+pub fn ready_timeout(defaults: &Defaults) -> Duration {
+    if defaults.prefix_cache && defaults.host_cache_bytes / RANKS as u64 > 0 {
+        defaults.ready_timeout + HOST_PIN_ALLOWANCE
+    } else {
+        defaults.ready_timeout
+    }
+}
 
 /// A bundle directory and the SHA-256 of its `manifest.json`, as the worker checks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +506,9 @@ pub fn worker_config(
     if defaults.mixed_steps {
         service.insert("mixed_steps".into(), json!(true));
     }
+    if defaults.aligned_prefill {
+        service.insert("aligned_prefill".into(), json!(true));
+    }
     if defaults.lookup_drafts {
         service.insert("lookup_drafts".into(), json!(true));
     }
@@ -574,10 +602,66 @@ pub fn worker_devices(inherited: &[(String, String)]) -> (String, bool) {
     }
 }
 
+/// The Mega MoE verify switch of every rank (`r5_native_moe::mega_requested`): the verify
+/// steps run DeepGEMM's fused Mega MoE kernel. On by default since 2026.12.14: the launcher
+/// sets it on every worker, `1` unless the launching environment sets it to `0`, so it needs
+/// no `INHERIT_ENV` entry. Outputs are not bitwise those of the release path; each GPU holds
+/// about 4.07 GiB more and each rank starts about 6 s later.
+pub const MEGA_MOE_VERIFY: &str = "GLM53_MEGA_MOE_VERIFY";
+
+/// The workers' `MEGA_MOE_VERIFY`: the launcher's value when it is set, unchanged, else `1`.
+/// A launch checks the value first (`check_mega_moe_verify`); a rank refuses anything but `0`
+/// or `1` as well, so an unchecked bad value stops the service instead of choosing a mode.
+pub fn worker_mega_moe_verify(inherited: &[(String, String)]) -> String {
+    inherited.iter().find(|(k, _)| k == MEGA_MOE_VERIFY).map_or_else(|| "1".to_owned(), |(_, v)| v.clone())
+}
+
+/// Refuses a launch whose `MEGA_MOE_VERIFY` is set to anything but `0` or `1`. Call it
+/// before anything is written or spawned: the ranks would refuse the value only after
+/// loading the weights.
+pub fn check_mega_moe_verify(inherited: &[(String, String)]) -> Result<(), String> {
+    match inherited.iter().find(|(k, _)| k == MEGA_MOE_VERIFY).map(|(_, v)| v.as_str()) {
+        None | Some("0" | "1") => Ok(()),
+        Some(other) => Err(format!("{MEGA_MOE_VERIFY} takes 0 (off) or 1 (on, the default), not {other:?}")),
+    }
+}
+
+/// The Mega MoE extend switch of every rank (`r5_native_moe::mega_extend_requested`): the
+/// extend steps run Mega MoE as well. On by default with Mega MoE verify: the launcher sets it
+/// on every worker, the launching environment's value when it is set, else the verify
+/// switch's (so `GLM53_MEGA_MOE_VERIFY=0` turns both off, `GLM53_MEGA_MOE_EXTEND=0` only this
+/// one); no `INHERIT_ENV` entry needed. With it on, each GPU holds about 1.4 GiB more than
+/// with Mega MoE verify alone.
+pub const MEGA_MOE_EXTEND: &str = "GLM53_MEGA_MOE_EXTEND";
+
+/// The workers' `MEGA_MOE_EXTEND`: the launcher's value when it is set, unchanged, else the
+/// workers' `MEGA_MOE_VERIFY` (`worker_mega_moe_verify`).
+pub fn worker_mega_moe_extend(inherited: &[(String, String)]) -> String {
+    inherited
+        .iter()
+        .find(|(k, _)| k == MEGA_MOE_EXTEND)
+        .map_or_else(|| worker_mega_moe_verify(inherited), |(_, v)| v.clone())
+}
+
+/// Refuses a launch whose `MEGA_MOE_EXTEND` is set to anything but `0` or `1`, or to `1` with
+/// Mega MoE verify turned off. Call it before anything is written or spawned, as
+/// `check_mega_moe_verify`.
+pub fn check_mega_moe_extend(inherited: &[(String, String)]) -> Result<(), String> {
+    match inherited.iter().find(|(k, _)| k == MEGA_MOE_EXTEND).map(|(_, v)| v.as_str()) {
+        None | Some("0") => Ok(()),
+        Some("1") if worker_mega_moe_verify(inherited) == "1" => Ok(()),
+        Some("1") => Err(format!("{MEGA_MOE_EXTEND}=1 needs {MEGA_MOE_VERIFY} on (unset or 1)")),
+        Some(other) => {
+            Err(format!("{MEGA_MOE_EXTEND} takes 0 (off) or 1 (on, the default with Mega MoE verify), not {other:?}"))
+        }
+    }
+}
+
 /// One rank's environment (`environment` of `capacity_runtime.py`): the fixed backend
 /// switches, the frozen JIT caches and the preloads. `inherited` supplies `INHERITED`, the
 /// names `INHERIT_ENV` lists and any `GLM53_DEBUG_*` switch, which is passed through (and
-/// reported by the worker), and `CUDA_VISIBLE_DEVICES` (`worker_devices`).
+/// reported by the worker), `CUDA_VISIBLE_DEVICES` (`worker_devices`), the Mega MoE
+/// verify switch (`worker_mega_moe_verify`) and the extend switch (`worker_mega_moe_extend`).
 pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> Vec<(String, String)> {
     let join = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(":");
     let listed = listed_names(inherited);
@@ -586,7 +670,7 @@ pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> 
         .filter(|(k, _)| INHERITED.contains(&k.as_str()) || listed.contains(&k.as_str()) || k.starts_with("GLM53_DEBUG_"))
         .cloned()
         .collect();
-    let fixed: [(&str, String); 18] = [
+    let fixed: [(&str, String); 20] = [
         ("LD_PRELOAD", join(&layout.preloads)),
         ("LD_LIBRARY_PATH", join(&layout.library_directories)),
         ("CUDA_VISIBLE_DEVICES", worker_devices(inherited).0),
@@ -603,6 +687,8 @@ pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> 
         ("TRANSFORMERS_OFFLINE", "1".into()),
         ("GLM53_R5_NATIVE_PREFILL_MOE_DIR", layout.prefill.directory.display().to_string()),
         ("GLM53_R6_BF16_MLP_INPUT", "1".into()),
+        (MEGA_MOE_VERIFY, worker_mega_moe_verify(inherited)),
+        (MEGA_MOE_EXTEND, worker_mega_moe_extend(inherited)),
         ("GLM53_CAPACITY_RANK", rank.to_string()),
         ("RUST_BACKTRACE", "1".into()),
     ];
@@ -663,7 +749,7 @@ pub fn prepare_launch(
         resident_tokens: u64::from(defaults.resident_tokens),
         queue_capacity: defaults.queue_capacity,
         request_timeout: defaults.request_timeout,
-        ready_timeout: defaults.ready_timeout,
+        ready_timeout: ready_timeout(defaults),
         hold_submissions: 0,
         nccl_library: Some(layout.nccl_library.clone()),
         eos_token_ids: None,
@@ -747,12 +833,15 @@ mod tests {
             "mtp":true,"mtp_drafts":3,"verify_graph":true,
             "service":{"sync":"/dev/shm/s","sync_timeout_ms":120000,"policy":"prefill_first",
                 "prefill_delay":30,"mixed_steps":true,"lookup_drafts":true}});
-        // The intended difference: there is no prefill delay since 2026-11-22 (no key) where
-        // the official stage ran 30. The prefix cache is off by default, as there (no key).
+        // The intended differences: there is no prefill delay since 2026-11-22 (no key) where
+        // the official stage ran 30, and the prompt phases are aligned (on by default since the
+        // release after 2026.12.7). The prefix cache is off by default, as there (no key).
         assert!(config["service"].get("prefix_cache").is_none());
         assert!(config["service"].get("prefill_delay").is_none());
+        assert_eq!(config["service"]["aligned_prefill"], json!(true));
         // Everything else is the official stage configuration, key by key.
         config["service"]["prefill_delay"] = json!(30);
+        config["service"].as_object_mut().unwrap().remove("aligned_prefill");
         assert_eq!(config, official);
     }
 
@@ -767,6 +856,41 @@ mod tests {
         d.prefix_cache = true;
         let on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
         assert_eq!(on["service"]["prefix_cache"], json!(true));
+    }
+
+    #[test]
+    fn the_ready_wait_covers_the_host_pin_exactly_when_the_ranks_pin() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let per_rank = 192u64 << 30;
+        for (prefix_cache, host_cache_bytes) in
+            [(false, 0), (false, per_rank * RANKS as u64), (true, 0), (true, RANKS as u64 - 1), (true, per_rank * RANKS as u64)]
+        {
+            let mut d = B200X8.clone();
+            d.prefix_cache = prefix_cache;
+            d.host_cache_bytes = host_cache_bytes;
+            let config = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+            let pins = config["service"].get("host_cache_bytes").is_some();
+            let expected = if pins { B200X8.ready_timeout + HOST_PIN_ALLOWANCE } else { B200X8.ready_timeout };
+            assert_eq!(ready_timeout(&d), expected, "prefix_cache {prefix_cache}, host {host_cache_bytes}");
+            assert_eq!(pins, prefix_cache && host_cache_bytes >= RANKS as u64);
+        }
+        // The front waits longer than the 792 s pin observed with 192 GiB per rank.
+        let mut d = B200X8.clone();
+        d.prefix_cache = true;
+        d.host_cache_bytes = per_rank * RANKS as u64;
+        assert!(ready_timeout(&d) > B200X8.ready_timeout + Duration::from_secs(792));
+    }
+
+    #[test]
+    fn the_aligned_prefill_key_appears_only_when_it_is_on() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        assert!(B200X8.aligned_prefill);
+        let on = worker_config(&layout, &B200X8, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["aligned_prefill"], json!(true));
+        let mut d = B200X8.clone();
+        d.aligned_prefill = false;
+        let off = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert!(off["service"].get("aligned_prefill").is_none());
     }
 
     #[test]
@@ -808,6 +932,93 @@ mod tests {
         assert_eq!(get("GLM53_R5_NATIVE_PREFILL_MOE_DIR"), Some("/x/prefill"));
         assert_eq!(get("GLM53_CAPACITY_RANK"), Some("5"));
         assert_eq!(env.iter().filter(|(n, _)| n == "CUDA_VISIBLE_DEVICES").count(), 1);
+        // Mega MoE verify is on by default.
+        assert_eq!(get("GLM53_MEGA_MOE_VERIFY"), Some("1"));
+    }
+
+    #[test]
+    fn mega_moe_verify_is_on_by_default_and_the_launcher_forwards_it() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+        let switch = |inherited: &[(String, String)]| -> Vec<String> {
+            worker_env(&layout, 3, inherited)
+                .into_iter()
+                .filter(|(k, _)| k == MEGA_MOE_VERIFY)
+                .map(|(_, v)| v)
+                .collect()
+        };
+        // Unset: every worker gets 1, with no INFERGROUND_INHERIT_ENV entry.
+        assert_eq!(switch(&env(&[("PATH", "/bin")])), ["1"]);
+        assert_eq!(check_mega_moe_verify(&env(&[("PATH", "/bin")])), Ok(()));
+        // 0 turns it off, 1 keeps it on; the launcher forwards the value itself.
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_VERIFY", "0")])), ["0"]);
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_VERIFY", "1")])), ["1"]);
+        assert_eq!(check_mega_moe_verify(&env(&[("GLM53_MEGA_MOE_VERIFY", "0")])), Ok(()));
+        assert_eq!(check_mega_moe_verify(&env(&[("GLM53_MEGA_MOE_VERIFY", "1")])), Ok(()));
+        // Also named in INFERGROUND_INHERIT_ENV (how runs before 2026.12.14 passed it): one
+        // entry, the launcher's value.
+        let listed = env(&[("INFERGROUND_INHERIT_ENV", "GLM53_MEGA_MOE_VERIFY"), ("GLM53_MEGA_MOE_VERIFY", "0")]);
+        assert_eq!(switch(&listed), ["0"]);
+        // Anything else is refused before the launch, and never turned into a mode here: the
+        // worker gets the value as it is and refuses it too.
+        for bad in ["", "on", "true", "2", " 1"] {
+            let inherited = env(&[("GLM53_MEGA_MOE_VERIFY", bad)]);
+            let e = check_mega_moe_verify(&inherited).unwrap_err();
+            assert!(e.contains("GLM53_MEGA_MOE_VERIFY takes 0 (off) or 1 (on, the default)"), "{e}");
+            assert_eq!(switch(&inherited), [bad]);
+        }
+    }
+
+    #[test]
+    fn mega_moe_extend_follows_mega_moe_verify_unless_set() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+        let switch = |inherited: &[(String, String)]| -> Vec<String> {
+            worker_env(&layout, 3, inherited)
+                .into_iter()
+                .filter(|(k, _)| k == MEGA_MOE_EXTEND)
+                .map(|(_, v)| v)
+                .collect()
+        };
+        // Unset: every worker gets the verify switch's value, once (on by default, off with
+        // verify off).
+        assert_eq!(switch(&env(&[("PATH", "/bin")])), ["1"]);
+        assert_eq!(check_mega_moe_extend(&env(&[("PATH", "/bin")])), Ok(()));
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_VERIFY", "1")])), ["1"]);
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_VERIFY", "0")])), ["0"]);
+        assert_eq!(check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_VERIFY", "0")])), Ok(()));
+        // 0 and 1 are forwarded as they are, once, also when INFERGROUND_INHERIT_ENV names it.
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_EXTEND", "0")])), ["0"]);
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_EXTEND", "1")])), ["1"]);
+        let listed = env(&[("INFERGROUND_INHERIT_ENV", "GLM53_MEGA_MOE_EXTEND"), ("GLM53_MEGA_MOE_EXTEND", "1")]);
+        assert_eq!(switch(&listed), ["1"]);
+        assert_eq!(switch(&env(&[("GLM53_MEGA_MOE_EXTEND", "0"), ("GLM53_MEGA_MOE_VERIFY", "1")])), ["0"]);
+        assert_eq!(check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_EXTEND", "0")])), Ok(()));
+        assert_eq!(check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_EXTEND", "1")])), Ok(()));
+        assert_eq!(
+            check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_EXTEND", "1"), ("GLM53_MEGA_MOE_VERIFY", "1")])),
+            Ok(())
+        );
+        // On needs verify on; verify off with extend off or unset is fine.
+        let e = check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_EXTEND", "1"), ("GLM53_MEGA_MOE_VERIFY", "0")]))
+            .unwrap_err();
+        assert!(e.contains("GLM53_MEGA_MOE_EXTEND=1 needs GLM53_MEGA_MOE_VERIFY on"), "{e}");
+        assert_eq!(
+            check_mega_moe_extend(&env(&[("GLM53_MEGA_MOE_EXTEND", "0"), ("GLM53_MEGA_MOE_VERIFY", "0")])),
+            Ok(())
+        );
+        // Anything else is refused before the launch and forwarded unchanged (the rank refuses
+        // it too).
+        for bad in ["", "on", "true", "2", " 1"] {
+            let inherited = env(&[("GLM53_MEGA_MOE_EXTEND", bad)]);
+            let e = check_mega_moe_extend(&inherited).unwrap_err();
+            assert!(e.contains("GLM53_MEGA_MOE_EXTEND takes 0 (off) or 1 (on, the default with Mega MoE verify)"), "{e}");
+            assert_eq!(switch(&inherited), [bad]);
+        }
     }
 
     #[test]

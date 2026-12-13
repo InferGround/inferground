@@ -77,6 +77,20 @@ with a manifest of checksums. Three classes of artifacts exist:
 
 Nothing is compiled at run time.
 
+## Device code lives with its hardware target
+
+The shared crates under `crates/` hold only device-independent code: the
+front end, the backend interface, the cache framework, tokenizers and
+grammars. Everything tied to a device (CUDA sources, the nvcc invocation, the
+target architecture, kernel shapes tuned for a GPU) lives in the hardware
+layer of the model that uses it, `models/<model>/<hw>/`. A kernel library that
+several models use, such as device sampling or the host/device KV transfer
+kernels, is copied into each of those models (for example
+`models/glm53/b200x8/glm53-sampling-cuda`). Adding a hardware target therefore
+adds a directory and never changes the build or the tests of an existing one.
+The `devicefree` CPU gate (`scripts/oss/check-crates-device-free.py`) fails on
+a CUDA source, an nvcc call or an architecture setting under `crates/`.
+
 ## Source layout
 
 | Path | Contents |
@@ -86,6 +100,6 @@ Nothing is compiled at run time.
 | `crates/inferground-engine` | Shared engine interfaces |
 | `crates/inferground-tokenizer`, `crates/inferground-grammar` | Tokenizer, templates, parsers, grammar masks |
 | `crates/inferground-cache` | Cross-request cache framework |
-| `models/glm53/b200x8`, `models/dsv4/b200x8`, `models/dsv41f/b200x8` | Model backends and their CUDA kernels |
+| `models/glm53/b200x8`, `models/dsv4/b200x8`, `models/dsv41f/b200x8`, `models/hy4/b200x8` | Model backends and all their device code: CUDA kernels, device sampling, host/device KV transfer |
 | `testkit/` | Black-box test system (correctness, accuracy, stability, performance) |
 | `scripts/oss/` | Release tooling and CPU gates |

@@ -819,7 +819,7 @@ impl ProFfnBoundary {
         let mut data = DeviceBuf::alloc(lengths[0])?;
         let address = data.ptr();
         let launched = launch(input, &mut data);
-        let drained = ig_kernels::sync_per_thread();
+        let drained = super::pro_packed_attention::varlen::boundary_drain(launched.is_err());
         launched?;
         drained?;
         if data.ptr() != address

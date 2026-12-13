@@ -30,7 +30,8 @@
 //!   {"event":"step","epoch":E,"mode":"d"|"e","rows":R,"decodes":D,"lookups":L,"items":[[key,token,done],..],
 //!    an item [key,token,true,"stop"] ends its request at the stop token `token`, which is not
 //!    output; a request with logprobs has items
-//!    [key,token,done,[logprob,[[id,logprob],..]]];
+//!    [key,token,done,[logprob,[[id,logprob],..]]], and its stop item carries the stop token's
+//!    entry: [key,token,true,"stop",[logprob,[[id,logprob],..]]];
 //!    "t":[loop_start, sync_done, forward_start, forward_done],    CLOCK_MONOTONIC ns
 //!    "gpu_ms":S,"gpu_gap_ms":G}   GPU timeline span of the step and gap since the last
 //!   (with GLM53_DEBUG_STEP_PROFILE=1 also "host_stage_ms", "gpu_b_ms", "gpu_ab_gap_ms";
@@ -61,7 +62,7 @@
 use super::{emit, error, monotonic_ns, Chunk, Configuration, Options, Requests, Runtime};
 use super::cache::FlushOutcome;
 use crate::forward_device::capacity_sampler::{SamplingExtras, StepExtras, StepSampling, TokenLogprob, MAX_TOP_LOGPROBS};
-use crate::serve_scheduler::{Cancelled, Census, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops};
+use crate::serve_scheduler::{Cancelled, Census, Delivery, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops};
 use crate::serve_sync::{
     StepSync, StepWord, DECODE_READY, EXTEND_READY, PARTIAL_EXTEND, RANKS, STOP, WIDE_DECODE,
 };
@@ -102,6 +103,8 @@ pub(super) struct ServiceConfig {
     pub prefill_delay: Option<u32>,
     /// With the prefill-first policy (mixed steps): decoding requests ride the extend steps.
     pub mixed_steps: bool,
+    /// With the prefill-first policy: aligned prompt phases across the ranks (off by default).
+    pub aligned_prefill: bool,
     /// With MTP (lookup drafts): a request's drafts come from the MTP layer or from its own output
     /// history, whichever has done better.
     pub lookup_drafts: bool,
@@ -375,6 +378,20 @@ fn step_sampling(
     Ok(Some(StepSampling { sampling, extras: Some(StepExtras { extras, slot, reset, committed, masked, masked_rows, grammar }) }))
 }
 
+/// The `items` of a step event: one per delivery, with the next logprob entry of its request
+/// when it asked for logprobs (a stop item too: the front end counts the stop token as output).
+fn step_items(deliveries: &[Delivery], logprobs: &mut HashMap<u64, std::collections::VecDeque<TokenLogprob>>) -> Vec<Value> {
+    deliveries
+        .iter()
+        .map(|d| match (d.stop, logprobs.get_mut(&d.key).and_then(|q| q.pop_front())) {
+            (true, Some(lp)) => json!([d.key, d.token, true, "stop", logprob_value(&lp)]),
+            (true, None) => json!([d.key, d.token, true, "stop"]),
+            (false, Some(lp)) => json!([d.key, d.token, d.done, logprob_value(&lp)]),
+            (false, None) => json!([d.key, d.token, d.done]),
+        })
+        .collect()
+}
+
 /// A delivered token's logprob item tail: `[logprob, [[id, logprob], ..]]` (-inf clamped
 /// to the lowest finite f32, like SGLang).
 fn logprob_value(lp: &TokenLogprob) -> Value {
@@ -505,12 +522,13 @@ pub(super) fn serve(
     service: &ServiceConfig,
     mut requests: Requests,
     mut runtime: Runtime,
+    tier: Option<super::cache::HostTier>,
     writer: &mut impl Write,
 ) -> Result<()> {
     let rank = config.options.rank;
     let mut sync = StepSync::open(&service.sync, usize::from(rank), Duration::from_millis(service.sync_timeout_ms))
         .map_err(error)?;
-    let served = run(config, service, &mut sync, &mut requests, &mut runtime, writer);
+    let served = run(config, service, &mut sync, &mut requests, &mut runtime, tier, writer);
     if let Err(e) = &served {
         sync.fail();
         eprintln!("CAPACITY_WORKER_FATAL {e}");
@@ -531,6 +549,19 @@ fn tiers_event(c: &super::cache::TierCounters, host: bool, disk: bool) -> Value 
 
 /// How long the ranks wait for each other after their startup work (`run`).
 const STARTUP_SYNC_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
+/// The rank's host tier, pinned during start-up before the rank reports ready: `None`
+/// without the prefix cache or with the tier off (see `host_tier`).
+pub(super) fn startup_host_tier(
+    service: &ServiceConfig,
+    runtime: &Runtime,
+    rank: u8,
+) -> Result<Option<super::cache::HostTier>> {
+    if !service.prefix_cache {
+        return Ok(None);
+    }
+    host_tier(service, runtime, rank)
+}
 
 /// How long a `/flush_cache` waits on a rank for the cache copies in flight.
 const FLUSH_WAIT: Duration = Duration::from_secs(20);
@@ -612,6 +643,7 @@ fn run(
     sync: &mut StepSync,
     requests: &mut Requests,
     runtime: &mut Runtime,
+    tier: Option<super::cache::HostTier>,
     writer: &mut impl Write,
 ) -> Result<()> {
     let options = config.options;
@@ -625,6 +657,7 @@ fn run(
     scheduler.set_decode_after(service.decode_after).map_err(error)?;
     scheduler.set_prefill_delay(service.prefill_delay).map_err(error)?;
     scheduler.set_mixed(service.mixed_steps).map_err(error)?;
+    scheduler.set_aligned_prefill(service.aligned_prefill).map_err(error)?;
     scheduler.set_lookup_drafts(service.lookup_drafts).map_err(error)?;
     scheduler.set_adaptive_drafts(service.adaptive_drafts).map_err(error)?;
     scheduler.set_unverified_drafts(super::super::capacity::extra_drafts());
@@ -638,18 +671,19 @@ fn run(
     }
     let mut ledger = Ledger::new(options.rank, options.active_per_rank);
     let mut cache = if service.prefix_cache {
-        let tier = host_tier(service, runtime, options.rank)?;
+        // The host tier was pinned before the ready event (`startup_host_tier`).
         let cache = super::cache::RankCache::new(options.mtp, tier)?;
-        // The tiers this rank runs with (a pin or a disk directory may have failed here).
+        // The tiers this rank runs with (a pin or a disk directory may have failed).
         let (host, disk) = cache.tiers();
         emit(writer, &tiers_event(&cache.counters(), host, disk))?;
         Some(cache)
     } else {
         None
     };
-    // The ranks finish their startup work (pinning the host tier above takes from under a
-    // minute to several, differently on each rank) at different times: meet once, with a
-    // timeout that covers it, before the first step's exchange under the step timeout.
+    // The ranks finish their startup work (pinning the host tier before the ready event
+    // takes from under a minute to several, differently on each rank) at different times:
+    // meet once, with a timeout that covers it, before the first step's exchange under the
+    // step timeout.
     sync.exchange_within(StepWord::default(), STARTUP_SYNC_TIMEOUT).map_err(error)?;
     let mut reported = super::cache::TierCounters::default();
     let mut known: BTreeSet<u64> = BTreeSet::new();
@@ -802,28 +836,36 @@ fn run(
         if !retired.is_empty() {
             emit(writer, &json!({"event":"retired","keys":retired}))?;
         }
-        let admitted = if stopping { Vec::new() } else { scheduler.admit() };
+        let mut hits: Vec<(u64, u32)> = Vec::new();
+        let admitted = if stopping {
+            Vec::new()
+        } else {
+            scheduler.admit_placed(|key, prompt| -> Result<bool> {
+                let reserved = reservations[&key];
+                let Some(cache) = cache.as_mut() else {
+                    ledger.admit(requests, key, reserved)?;
+                    return Ok(true);
+                };
+                let hit = cache.admit(key, salts.get(&key).map(String::as_str), prompt, requests)?;
+                // The scheduler's reservations cover every active request whole, so cached
+                // pages are the only shortfall: unlocked ones are evicted here, and locked
+                // ones (a host write-through in flight) keep the request queued until a
+                // later step boundary, after the copy lands.
+                if !cache.make_room(reserved, hit.blocks.len(), requests)? {
+                    cache.release(key, requests)?;
+                    return Ok(false);
+                }
+                ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
+                if hit.cached() > 0 {
+                    hits.push((key, hit.cached()));
+                }
+                Ok(true)
+            })?
+        };
         let mut cached = Vec::new();
-        for &key in &admitted {
-            let Some(cache) = cache.as_mut() else {
-                ledger.admit(requests, key, reservations[&key])?;
-                continue;
-            };
-            let prompt = scheduler.prompt(key).ok_or_else(|| error("admitted key has no prompt"))?.to_vec();
-            let hit = cache.admit(key, salts.get(&key).map(String::as_str), &prompt, requests)?;
-            // The scheduler's reservations cover every active request whole, so pages the
-            // cache holds unlocked are the only shortfall: evict them before allocating.
-            let reserved = reservations[&key];
-            let own = u64::from(reserved).div_ceil(128) - hit.blocks.len() as u64;
-            let free = u64::from(requests.available_tokens()) / 128;
-            if own > free {
-                cache.evict(((own - free) * 128) as usize, requests)?;
-            }
-            ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
-            if hit.cached() > 0 {
-                scheduler.set_cached_prefix(key, hit.cached() as usize).map_err(error)?;
-                cached.push(json!([key, hit.cached()]));
-            }
+        for (key, prefix) in hits {
+            scheduler.set_cached_prefix(key, prefix as usize).map_err(error)?;
+            cached.push(json!([key, prefix]));
         }
         if !admitted.is_empty() {
             let mut event = json!({"event":"admitted","keys":admitted});
@@ -1032,18 +1074,7 @@ fn run(
             let index = outputs.iter().position(|id| id == request_id).ok_or_else(|| error("logprobs for an unplanned request"))?;
             logprobs.insert(plan.outputs[index], values.iter().cloned().collect());
         }
-        let items: Vec<Value> = deliveries
-            .iter()
-            .map(|d| {
-                if d.stop {
-                    return json!([d.key, d.token, true, "stop"]);
-                }
-                match logprobs.get_mut(&d.key).and_then(|q| q.pop_front()) {
-                    Some(lp) => json!([d.key, d.token, d.done, logprob_value(&lp)]),
-                    None => json!([d.key, d.token, d.done]),
-                }
-            })
-            .collect();
+        let items = step_items(&deliveries, &mut logprobs);
         let mode = if phase == Phase::Extend { "e" } else { "d" };
         let mut event = json!({"event":"step","epoch":plan.epoch,"mode":mode,"rows":rows,"decodes":decodes,"lookups":plan.lookups,"tokens":tokens,"items":items,
             "t":[loop_start, sync_done, forward_start, forward_done],
@@ -1171,6 +1202,30 @@ mod tests {
         assert!(!ok(r#"{"op":"cancel","key":-1}"#));
         assert!(!ok(r#"{"op":"stop","now":true}"#));
         assert!(!ok(r#"{"op":"pause"}"#));
+    }
+    /// A verify step that stops in the middle: the delivered tokens, then the stop token, take
+    /// the request's logprob entries in order (the entry of the token after the stop is dropped
+    /// with it); a request without logprobs keeps the plain stop item.
+    #[test]
+    fn a_stop_item_carries_the_stop_token_logprob() {
+        let entry = |logprob: f32, id: u32| TokenLogprob { logprob, top: vec![(id, logprob), (2, -4.0)] };
+        let queue = [entry(-0.5, 5), entry(-0.25, 1), entry(-2.0, 8)].into_iter().collect();
+        let mut logprobs = HashMap::from([(3u64, queue)]);
+        let deliveries = [
+            Delivery { key: 3, token: 5, done: false, stop: false },
+            Delivery { key: 3, token: 1, done: true, stop: true },
+            Delivery { key: 4, token: 1, done: true, stop: true },
+            Delivery { key: 6, token: 9, done: false, stop: false },
+        ];
+        assert_eq!(
+            step_items(&deliveries, &mut logprobs),
+            vec![
+                json!([3, 5, false, [-0.5, [[5, -0.5], [2, -4.0]]]]),
+                json!([3, 1, true, "stop", [-0.25, [[1, -0.25], [2, -4.0]]]]),
+                json!([4, 1, true, "stop"]),
+                json!([6, 9, false]),
+            ]
+        );
     }
     #[test]
     fn step_flags_encode_readiness_stop_and_activity() {

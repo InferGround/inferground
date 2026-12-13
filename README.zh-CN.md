@@ -6,7 +6,7 @@
 
 InferGround 是一个用 Rust 和 CUDA 编写的大模型推理引擎，面向单机 NVIDIA Blackwell 服务器。模型和硬件在构建时选定：一次构建只产出一个 `inferground` 二进制，专门服务一个模型在一种硬件配置上运行，官方服务配置也一并编译进去。构建完成后，`inferground serve` 启动一个兼容 OpenAI 和 Anthropic 协议的服务，不需要任何环境变量或调优参数。
 
-> 状态：首个公开版本（2026.12.7）。经过验证的范围见[验证范围](#验证范围)，范围之外的用法均属实验性质。
+> 状态：2026.12.14 版（首个公开版本为 2026.12.7），改动见 [CHANGELOG.md](CHANGELOG.md)。经过验证的范围见[验证范围](#验证范围)，范围之外的用法均属实验性质。
 
 ## 使命
 
@@ -27,7 +27,7 @@ InferGround 是一个用 Rust 和 CUDA 编写的大模型推理引擎，面向�
 
 InferGround 面向的是数据中心里运行的主流模型和主流设备。它不是一个试图在所有硬件上都能跑的通用框架，而是**为设备定制的推理引擎**：针对某一款设备、某一个模型，把这块硬件的能力尽可能用满。
 
-首版支持 8×NVIDIA B200 单机上的四个模型：GLM-5.3、DeepSeek-V4-Pro、DeepSeek-V4.1-Flash、Hy4。
+首版支持 8×NVIDIA B200 单机上的四个模型：GLM-5.3、DeepSeek-V4-Pro、DeepSeek-V4.1-Flash、Hy4。2026.12.14 版新增 MiniMax-H3，一个生成有声视频的模型。
 
 ## 设计选择：一个模型、一种设备、一套代码
 
@@ -48,17 +48,25 @@ InferGround 的独立结构里，一次优化只影响一个"模型 × 设备"�
 
 ## 离极限还有多远
 
-8×B200，按[官方测法](#基准原则)，各模型使用发布版默认配置。两种上界的估算方法和其中的每一项工作，见各模型的性能页。
+8×B200，按[官方测法](#基准原则)，各模型使用发布版默认配置。2026.12.7 一列是上一版，与 2026.12.14 在同一台机器上、用同一测法测得。两种上界的估算方法和其中的每一项工作，见各模型的性能页。
 
-| 模型 | 输出吞吐 (tok/s) | 可达上界 (tok/s) | 达到可达上界 | 理论上界 (tok/s，仅参考) |
-|---|---:|---:|---:|---:|
-| GLM-5.3 | 7,368 | 7,690–9,040（中值 8,180） | 82%–96%（中值 90%） | 18,100 |
-| DeepSeek-V4-Pro | 8,485 | 8,980–9,650 | 88%–95% | 16,700 |
-| DeepSeek-V4.1-Flash | 23,487 | 24,050–25,320 | 93%–98% | 81,000 |
-| Hy4 | 3,674 | 中性 5,060–5,200；乐观 6,030–6,230 | 71%–73%；59%–61% | 15,859 |
+| 模型 | 2026.12.7 (tok/s) | 2026.12.14 (tok/s) | 变化 | 可达上界 (tok/s) | 达到可达上界 | 理论上界 (tok/s，仅参考) |
+|---|---:|---:|---:|---:|---:|---:|
+| GLM-5.3¹ | 7,304 | 8,558 | +17.2% | 未重算¹ | 暂不给出¹ | 18,100 |
+| DeepSeek-V4-Pro³ | 8,460 | 8,494 | +0.4% | 8,560–8,890 | 95%–99% | 16,700 |
+| DeepSeek-V4.1-Flash⁴ | 23,888 | 24,255 | +1.5% | 24,460–25,750（沿用 2026.12.7）⁴ | 未重算⁴ | 81,000 |
+| Hy4 | 3,680 | 4,285 | +16.4% | 中性 5,060–5,200；乐观暂不给出² | 中性 82%–85%；乐观暂不给出² | 15,859 |
 
 - 前三个模型的可达上界，是实测吞吐加上性能页清单里每一项已排定优化的预期收益（每项有依据、收益区间和把握程度，重叠部分只算一次）。
-- Hy4 是首版里最年轻的一条线，它的可达上界按"达到我们自己的 GLM-5.3 / DeepSeek-V4-Pro 构建在同一台机器上已经做到的效率"来估：中性情景对齐 GLM-5.3，乐观情景再对齐 DeepSeek-V4-Pro 的解码读带宽。表中是上界所依据的那次实测；发布版默认配置实测为 3,680 tok/s。
+- Hy4 是首版里最年轻的一条线，它的可达上界按"达到我们自己的 GLM-5.3 / DeepSeek-V4-Pro 构建在同一台机器上已经做到的效率"来估。2026.12.14 的默认配置实测 4,285 tok/s，是中性情景（5,060–5,200 tok/s，即 GLM-5.3 的效率）的 82%–85%。打开 Mega MoE 和融合 iHC 内核后，同一份代码实测 5,212.5 tok/s，每一步的各部分都达到或接近中性情景的单价。这两项默认关闭，因为打开后，在采样对照检查的四个提示词中，有两个的首 token 采样分布离 SGLang 更远；补全格式的 GSM8K 得分 0.516，SGLang 为 0.569，超出了噪声范围。所以默认配置没有达到中性情景。
+
+¹ GLM-5.3 在 B 机上测量，它的竞品也是在这台机器上测的。2026.12.7 的数是 2026-12-02 在这台机器上与竞品同场测得的，测的是 2026.12.7 较早的一个发布候选。正式发布的版本在这份代码上只多了默认关闭的主机层和磁盘层缓存，并把前缀缓存改成默认关；在这项测试里开和关只差 0.1%。2026.12.7 的 README 写的是 7,368，那是在 A 机上测的。GLM-5.3 性能页上的可达上界是按不开 Mega MoE 的路径算的（7,500–7,630 tok/s）；Mega MoE 默认打开后，2026.12.14 的实测已经高于它，尚未按 Mega MoE 重算。
+
+² 乐观情景（再对齐 DeepSeek-V4-Pro 的解码读带宽，6,030–6,230 tok/s）是为 2026.12.7 算的，在 pooled prefill 和 Mega MoE 之前。它还没有在 2026.12.14 的构建上重算，所以不给出达成比例。
+
+³ DeepSeek-V4-Pro 的吞吐与 2026.12.7 持平，差别在多次测量的波动之内。2026.12.14 按默认上下文上限测（1,048,576 token，每张卡为此留出一块长上下文区域），2026.12.7 用的是 9,472。首 token 时间中位数从 8.05 s 降到 3.46 s，每个输出 token 的时间中位数从 22.0 ms 升到 26.4 ms。2026.12.7 的 README 写的是 8,485，那是最后一处修复之前的候选版；8,460 是发布版。
+
+⁴ DeepSeek-V4.1-Flash 的两个数来自 A 机上不同的测量时段。2026.12.7 在这台机器上三个时段的单次读数最多相差 7.9%，各时段均值之间约差 4.4%，+1.5% 在这个波动之内。可达上界沿用 2026.12.7 的，没有重算，所以不给出 2026.12.14 的达成比例（2026.12.7 为 93%–98%）。与 DeepInfer 在同一时段交替测量，比值从 1.04x 升到 1.09x。2026.12.7 的 README 这里写的是 23,487，那是在 B 机上测的，2026.12.14 没有在 B 机上测。
 
 **理论上界为什么今天还够不着。** 理论上界假设每个阶段只受它最紧的那一项资源限制、调度完美、其他一切开销为零。从可达上界到理论上界的这段距离，是我们今天还说不出具体做法的部分，主要有四类原因：
 
@@ -71,17 +79,25 @@ InferGround 的独立结构里，一次优化只影响一个"模型 × 设备"�
 
 在追求物理极限的路上，SGLang、vLLM、TensorRT-LLM、DeepInfer 都是我们的同行者，我们从它们的实现里学到了很多。为了让读者在同一台机器上有个参照，我们按同一测法、同样的并行方式（DP8 + EP8），把它们各自调到我们找到的最好配置来测：
 
-| 模型 | InferGround (tok/s) | 同机测过的其他开源引擎，各自最佳配置 (tok/s) |
-|---|---:|---|
-| GLM-5.3 | 7,368 | TensorRT-LLM 6,176；SGLang 4,892；vLLM 4,820 |
-| DeepSeek-V4-Pro | 8,468 | SGLang 7,430；TensorRT-LLM 7,195；vLLM 5,843 |
-| DeepSeek-V4.1-Flash | 23,888 | DeepInfer 22,922 |
-| | 23,487¹ | TensorRT-LLM 20,113；vLLM 15,750；SGLang 12,435 |
-| Hy4 | 3,680 | vLLM 2,613；SGLang 2,231 |
+| 模型 | 机器 | InferGround 2026.12.14 (tok/s) | 同机测过的其他开源引擎，各自最佳配置 (tok/s) | InferGround 对各引擎的比值，2026.12.7 → 2026.12.14 |
+|---|---|---:|---|---|
+| GLM-5.3 | B | 8,558 | TensorRT-LLM 6,176；SGLang 4,892；vLLM 4,820 | 1.18x → 1.39x；1.49x → 1.75x；1.52x → 1.78x |
+| DeepSeek-V4-Pro | A | 8,494 | SGLang 7,474⁵ | 1.132x → 1.137x |
+| DeepSeek-V4.1-Flash | A | 24,255 | DeepInfer 22,348 | 1.04x → 1.09x |
+| Hy4⁶ | A | 4,285 | vLLM 2,613；SGLang 2,231 | 1.41x → 1.64x；1.65x → 1.92x |
 
-¹ 在另一台同型机器上测量，只和同一台机器上测的引擎比较。DeepInfer 与 InferGround 在同一台机器上同一时段交替测量。
+A 机和 B 机是两台同型的 8×B200 机器，只在同一台机器内比较。其他引擎是为 2026.12.7 测的，之后没有重测；DeepInfer 例外，每个版本都与 InferGround 在同一台机器上同一时段交替测量（2026.12.7 那一时段为 22,922 tok/s）。B 机上还有两个模型只和 2026.12.7 比过，2026.12.14 没有在那台机器上重测：
 
-在这个测法下，首版四个模型的吞吐都高于同一台机器上测过的任何开源引擎。这不是我们设定的目标，而是沿着"逼近物理极限"这条路自然走到的地方。同行者在一些场景和指标上做得比我们好，各性能页的"其他引擎更好的地方"如实列出，也都在我们的待办清单上。
+- DeepSeek-V4-Pro，2026.12.7 为 8,468：SGLang 7,430，TensorRT-LLM 7,195，vLLM 5,843（1.14x、1.18x、1.45x）。
+- DeepSeek-V4.1-Flash，2026.12.7 为 23,487：TensorRT-LLM 20,113，vLLM 15,750，SGLang 12,435（1.17x、1.49x、1.89x）。
+
+⁵ SGLang 是 2026-11-24 测的，上下文 9,472，没有与 InferGround 交替测量；2026.12.14 按默认上下文上限 1,048,576 运行。
+
+⁶ Hy4 的权重文件里，注意力输入投影是 BF16。InferGround 在加载权重时把每一层的 q_a、kv_a、q_b 以及第 0 层的全部线性层转成 FP8，而 vLLM 和 SGLang 按 BF16 运行它们。领先的一部分可能来自这一点；按 BF16 运行它们的代价会在下一版测量。
+
+MiniMax-H3 是 2026.12.14 新增的模型，在单机 8 张卡上一次运行一个任务。用发布版默认配置，在"第 90 百分位不超过 SGLang 单请求耗时的两倍"这一延迟限制下，它的估算容量是 SGLang 0.5.23 的 1.06 到 1.24 倍、vLLM-Omni 0.34.0 的 1.47 到 2.47 倍（同样的请求，覆盖 `t2va`、`fl2va` 和两种 `ref2va`）。容量指第 90 百分位仍在限制之内时能承受的请求速率，由 1 路和 2 路并发的实测推算。各引擎是先后测的，没有交替测量；vLLM-Omni 的默认布局在这台机器上加载不了，所以它的文本编码器分布在 8 张卡上运行。见它的[性能页](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md)。
+
+在这个测法下，四个语言模型的吞吐都高于同一台机器上测过的任何开源引擎。2026.12.14 的这一比较用的是其他引擎为 2026.12.7 测的读数，只有 DeepInfer 重新测过。这不是我们设定的目标，而是沿着"逼近物理极限"这条路自然走到的地方。同行者在一些场景和指标上做得比我们好，各性能页的"其他引擎更好的地方"如实列出，也都在我们的待办清单上。
 
 放在物理极限的尺度上看，同一台机器上所有的引擎，包括我们，离理论上界都还很远。大家都还在半路上。
 
@@ -93,6 +109,7 @@ InferGround 的独立结构里，一次优化只影响一个"模型 × 设备"�
 | DeepSeek-V4-Pro | `model-dsv4pro` | 8×B200 | `hw-b200x8` | 维护中 |
 | DeepSeek-V4.1-Flash | `model-dsv41f` | 8×B200 | `hw-b200x8` | 维护中 |
 | Hy4 | `model-hy4` | 8×B200 | `hw-b200x8` | 维护中 |
+| MiniMax-H3（视频） | 无，用 `./build.sh --model mxh3` | 8×B200 | 无，用 `--hw b200x8` | 维护中 |
 
 各模型的状态和最近一次改动它的版本见 [MODELS.md](MODELS.md)。
 
@@ -100,14 +117,16 @@ InferGround 的独立结构里，一次优化只影响一个"模型 × 设备"�
 
 每个模型的性能页给出：8×B200 上的输出吞吐（512 条请求，每条输入 8K、输出 1K token，256 路并发）、低并发和混合负载下的延迟、与参考引擎在同一份权重上的精度对比、与同一台机器上按同样布局（DP8 + EP8）测得的其他引擎的对比、离硬件极限的距离和后续工作，以及复现每个数字的命令（性能页为英文）：
 
-| 模型 | 性能页 |
-|---|---|
-| GLM-5.3 | [models/glm53/b200x8/PERFORMANCE.md](models/glm53/b200x8/PERFORMANCE.md) |
-| DeepSeek-V4-Pro | [models/dsv4/b200x8/PERFORMANCE.md](models/dsv4/b200x8/PERFORMANCE.md) |
-| DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE.md](models/dsv41f/b200x8/PERFORMANCE.md) |
-| Hy4 | [models/hy4/b200x8/PERFORMANCE.md](models/hy4/b200x8/PERFORMANCE.md) |
+| 模型 | 2026.12.14 | 上一版 |
+|---|---|---|
+| GLM-5.3 | [PERFORMANCE-v2026.12.14.md](models/glm53/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/glm53/b200x8/PERFORMANCE-v2026.12.7.md) |
+| DeepSeek-V4-Pro | [PERFORMANCE-v2026.12.14.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md) |
+| DeepSeek-V4.1-Flash | [PERFORMANCE-v2026.12.14.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) |
+| Hy4 | [PERFORMANCE-v2026.12.14.md](models/hy4/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/hy4/b200x8/PERFORMANCE-v2026.12.7.md) |
 
-[docs/en/performance.md](docs/en/performance.md) 说明各页共用的测法、引擎对比规则，以及如何准备官方语料。
+每个版本发布后，它的性能页就冻结不再改动；各模型目录下的 `PERFORMANCE.md` 列出所有版本。每个语言模型的 2026.12.14 性能页都有一节写明相对 2026.12.7 的变化，包括变差的地方。[docs/en/performance.md](docs/en/performance.md) 说明各页共用的测法、引擎对比规则，以及如何准备官方语料。
+
+MiniMax-H3 生成视频，它的性能页用自己的测法（在延迟限制下每小时完成的请求数，与同一台机器上的 SGLang 和 vLLM-Omni 对比）：[models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md)。
 
 ## 快速开始
 
@@ -130,13 +149,16 @@ curl http://127.0.0.1:30000/v1/chat/completions \
 [GLM-5.3](docs/en/quickstart-glm53.md) ·
 [DeepSeek-V4-Pro](docs/en/quickstart-dsv4pro.md) ·
 [DeepSeek-V4.1-Flash](docs/en/quickstart-dsv41f.md) ·
-[Hy4](docs/en/quickstart-hy4.md)。
+[Hy4](docs/en/quickstart-hy4.md) ·
+[MiniMax-H3](docs/en/quickstart-mxh3.md)。
 从源码和在 Docker 中构建：[docs/en/build.md](docs/en/build.md)。
 
 ## 功能
 
-- **API**：`/v1/chat/completions`、`/v1/completions`、`/v1/models`、Anthropic `/v1/messages`、`/tokenize`、`/detokenize`、`/health`、`/health_generate`、`/metrics`（Prometheus）、`/get_server_info`、中止请求。
-- **请求参数**：带用量统计的流式输出；temperature、top-p、top-k、min-p、seed；presence、frequency 和 repetition 惩罚；logit bias；停止字符串和停止 token id；最小和最大 token 数；logprobs 和 top logprobs；结构化输出（JSON schema、JSON object、正则）；工具调用（auto、required、指定函数）；单独返回的推理内容，可通过 `chat_template_kwargs` 开关。
+以下是语言模型的功能。MiniMax-H3 有自己的 HTTP 接口，沿用 SGLang 视频服务的接口（`/v1/videos`），见 [docs/en/api-mxh3.md](docs/en/api-mxh3.md)。
+
+- **API**：`/v1/chat/completions`、`/v1/completions`、`/v1/models`、Anthropic `/v1/messages`、`/tokenize`、`/detokenize`、`/health`、`/health_generate`、`/metrics`（Prometheus）、`/get_server_info`、中止请求。健康检查和指标见 [docs/en/metrics.md](docs/en/metrics.md)。
+- **请求参数**：带用量统计的流式输出；temperature、top-p、top-k、min-p、seed；presence、frequency 和 repetition 惩罚；logit bias；停止字符串和停止 token id；最小和最大 token 数；logprobs 和 top logprobs；结构化输出（JSON schema、JSON object、正则）；工具调用（auto、required、指定函数）；单独返回的推理内容，可通过 `chat_template_kwargs` 开关。结束一次回答的 EOS 或停止 token 不出现在文本里，但计入 `usage`，logprobs 里也有它的一项，与 SGLang 和 vLLM 一致。
 - **引擎**：8 卡注意力数据并行加 MoE 专家并行、连续批处理、分块预填、可与采样和结构化输出同时使用的多 token 预测投机解码、CUDA Graph、FP8。
 - **跨请求缓存**：GPU 前缀缓存（基于页哈希的基数树）、主机内存层和硬盘层，以及在各数据并行 rank 之间感知缓存的路由。三层默认都关闭，各用一个选项打开，适合共享系统提示、多轮对话和智能体场景。与 SGLang 和 vLLM 不同，前缀缓存默认关闭：高并发下显存紧张、命中率低，而且实现本身仍有开销。选项及其代价见 [docs/en/cache.md](docs/en/cache.md) 和各模型的 quickstart。
 - **运维**：过载时返回 503 并限制排队长度、预热、优雅停机、请求日志、Docker 镜像。
@@ -203,23 +225,26 @@ InferGround 选定基准测试的原则只有一句话：
 - 单机 8×NVIDIA B200、CUDA 13.0、Rust 1.98.1；完整清单见 [docs/en/build.md](docs/en/build.md#dependency-matrix)。
 - **GLM-5.3 主机前置条件：** NVIDIA 驱动（`libcuda.so.1`）和系统的 `libpython3.12`；运行时不需要 CUDA 工具包（构建需要，见依赖矩阵）。
 - **DeepSeek-V4.1-Flash 主机前置条件：** NVIDIA 驱动、系统的 `libpython3.12`（构建编译的 Engram 库会链接它）和 `g++`（GCC 13）。DeepGEMM 在准备阶段和服务启动时会用构建下载的固定版本 CUDA 编译器调用它；主机上不需要 CUDA 工具包。构建会停下来，直到你选择打开或关闭 FA4 视觉注意力（`--fa4 on` 或 `--fa4 off`，见下文许可说明）。
+- **MiniMax-H3 主机前置条件：** NVIDIA 驱动，以及 `PATH` 上 6.0 或更新版本的 `ffprobe` 和 `ffmpeg`（默认服务启动时就需要）；运行时不需要 CUDA 工具包。
 
 ## 验证范围
 
-各模型的发布测试覆盖的范围，来自其性能页（默认配置见 "Version and setup"，结果见 "Results of this release"）：
+各语言模型的发布测试覆盖的范围，来自其性能页（默认配置见 "Version and setup"，结果见 "Results of this release"）：
 
 | | GLM-5.3 | DeepSeek-V4-Pro | DeepSeek-V4.1-Flash | Hy4 |
 |---|---|---|---|---|
 | GPU | 8×B200，单机 | 8×B200，单机 | 8×B200，单机 | 8×B200，单机 |
 | 并行方式 | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 |
 | 同时运行的请求 | 每卡最多 32 条，单机 256 条；更多的在队列中等待 | 同左 | 同左 | 同左 |
-| 测过的并发 | 1、16、64 和 256 | 256（本版未测 1、16、64） | 1、16、64 和 256 | 1、16、64 和 256 |
-| 默认上下文上限 | 1,048,576 token | 1,048,576 token | 1,048,576 token | 917,110 token |
+| 测过的并发 | 256（1、16、64 沿用 2026.12.7） | 256（本版未测 1、16、64） | 1、16、64 和 256 | 256（1、16、64 沿用 2026.12.7） |
+| 默认上下文上限 | 1,048,576 token | 1,048,576 token | 1,048,576 token | 900,086 token（关掉 pooled prefill 或关掉投机解码时为 917,110；打开 Mega MoE 时为 805,366，打开 Mega MoE 并关掉 pooled prefill 时为 822,390） |
 | 输入 | 文本 | 文本 | 文本和图像 | 文本和图像 |
 | 投机解码 | 开（MTP） | 开（MTP） | 开（DSpark） | 开（DFly2） |
 | 前缀缓存默认 | 关 | 关 | 关 | 关 |
 
-每个模型都通过兼容 OpenAI 的 HTTP 接口提供服务，并用 `testkit/` 中的测试套件测试；各性能页报告与参考引擎对比的正确性、精度和性能结果，包括没有通过的项。只支持单机 8×B200。超过上下文上限的请求会被拒绝并返回错误。
+每个语言模型都通过兼容 OpenAI 的 HTTP 接口提供服务，并用 `testkit/` 中的测试套件测试；各性能页报告与参考引擎对比的正确性、精度和性能结果，包括没有通过的项。只支持单机 8×B200。超过上下文上限的请求会被拒绝并返回错误。
+
+MiniMax-H3 在单机 8 张卡上一次运行一个任务。测过什么、没测什么，见它的[性能页](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md)。
 
 ## 下一步
 
@@ -227,18 +252,18 @@ InferGround 选定基准测试的原则只有一句话：
 
 | 模型 | 排在前面的工作 | 预计收益（官方测法） |
 |---|---|---|
-| GLM-5.3 | 验证步的专家交换走低延迟路径；预填小内核的第二轮融合；预填专家交换的双批重叠；更快的稀疏 MLA 注意力 | 八项合计 +4% 到 +23%，中值约 +11% |
-| DeepSeek-V4-Pro | 解码小内核融合；解码稠密 GEMM 的新内核结构；MegaMoE 跨卡协议缩短；热门专家复制 | 十二项合计 +5.8% 到 +13.7% |
-| DeepSeek-V4.1-Flash | 少行数解码内核（按 K 切分的 GEMM、按键切分的稀疏注意力）；解码 MoE 内核后半段；预填 mHC；主机侧小项 | 五项合计 +2.4% 到 +7.8% |
-| Hy4 | 上下文并行预填，让每个预填步 8 张卡负载均衡；预填每行代价降到 GLM-5.3 的水平；验证步读带宽对齐 GLM-5.3，乐观情景再对齐 DeepSeek-V4-Pro | 中性 +38% 到 +42%，乐观 +64% 到 +70% |
+| GLM-5.3 | 预填专家并行的负载均衡（每步选定冗余专家副本），并让专家交换与计算重叠 | 中性约 +3%，是 Mega MoE 默认打开之前估的，尚未重算；2026.12.7 的八项都已做完或关闭 |
+| DeepSeek-V4-Pro | 热门专家复制；解码小内核融合；不等主机拿到上一步结果就发出下一步解码；解码稠密 GEMM 的新内核结构 | 七项合计 +0.8% 到 +4.7%，中值约 +2.4%；每项都按同类估算本轮的兑现程度打了折扣 |
+| DeepSeek-V4.1-Flash | 少行数解码内核（+2.2% 到 +3.2%）；全宽和中宽解码 MoE（0 到 +2.1%）；预填 mHC；相邻内核融合；其余主机侧小项 | 沿用 2026.12.7 的 +2.4% 到 +7.8%，未重算；主机侧小项已做完一部分（实测 +2.2%），剩下的会更少 |
+| Hy4 | 数值通过精度和采样检查后，默认打开 Mega MoE 和融合 iHC 内核；iHC 每行代价降到 DeepSeek-V4-Pro 的 mHC 内核水平；验证步使用带续步的 CUDA 图；验证步采用 GLM-5.3 的注意力内核和低延迟 MoE 路径 | 中性 +18% 到 +21%（到 5,060–5,200 tok/s；同一份代码两项都打开时实测 +21.7%）；乐观情景重算之前不给出 |
 
-混合负载上，DeepSeek-V4-Pro 最大的一项是让预填步不再暂停解码，连同其他各项，soak 场景预计 +19% 到 +61%。
+混合负载上，DeepSeek-V4-Pro 最大的一项仍是让预填步不再暂停解码。本版的默认配置已让它的 soak 场景提升 5.4%，剩余收益没有重新估算。
 
-前三个模型已经走到了可达上界的九成左右。再往前，就进入上文说的那段今天还说不出具体做法的距离：在功耗上限内重新分配张量核和显存的工作、让专家并行少等、让少行数的步不再被固定延迟主导。把这些问题一个个变成可以排期的工作，可达上界才会继续向理论上界推进。这是一条长路，也是 InferGround 存在的理由。
+DeepSeek-V4-Pro 已经走到可达上界的 95%–99%；DeepSeek-V4.1-Flash 在 2026.12.7 时达到其上界的 93%–98%，上界没有重算；GLM-5.3 的实测高于不开 Mega MoE 时算出的上界；Hy4 的默认配置达到中性情景的 82%–85%。再往前，就进入上文说的那段今天还说不出具体做法的距离：在功耗上限内重新分配张量核和显存的工作、让专家并行少等、让少行数的步不再被固定延迟主导。把这些问题一个个变成可以排期的工作，可达上界才会继续向理论上界推进。这是一条长路，也是 InferGround 存在的理由。
 
 ## 一起探索
 
-**以 InferGround 为基线。** InferGround 以 Apache-2.0 许可开源。欢迎任何人以它为基线，继续探索推理的物理极限：换一种并行方式、写一个更好的内核、试一种新的调度。每个组合的代码都是独立的，你改动一个组合，不需要顾虑会影响其他组合。参见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+**以 InferGround 为基线。** InferGround 以 Apache-2.0 许可开源。欢迎任何人以它为基线，继续探索推理的物理极限：换一种并行方式、写一个更好的内核、试一种新的调度。每个组合的代码都是独立的，你改动一个组合，不需要顾虑会影响其他组合。参见下文的[参与贡献](#参与贡献)。
 
 **征集设备。** 如果你手里有 InferGround 还不支持的数据中心设备，欢迎告诉我们。InferGround 团队会和你一起，在这台设备上把推理做到极限，并按上文的方法给出离上界还有多远的报告。请在 [InferGround/inferground](https://github.com/InferGround/inferground/issues) 提交 issue，并提供：
 
@@ -247,6 +272,34 @@ InferGround 选定基准测试的原则只有一句话：
 - 希望运行的模型；
 - 可以提供的访问方式。
 
+## 参与贡献
+
+**欢迎提交 pull request，但本仓库不直接合并 pull request。**
+
+InferGround 是系统软件。内核或调度器里的一个错误，可能让回答出错、让服务在高负载下崩溃，或者让吞吐下降；其中很多问题只有在目标硬件上、跑完整套测试才会暴露。所以本仓库 `main` 上的每个提交都是一次发布：先在我们的私有仓库里开发，在 8x B200 上通过完整的发布测试，再在发布日（通常每周一次）提交到这里。我们自己的改动也走完全相同的路径，任何人都不直接向本仓库提交。
+
+一个 pull request 会经过四步：
+
+1. **在这里评审。** 你向 `main` 提交 pull request，CI 跑 CPU 检查，维护者在 pull request 里评审，并和你讨论。比修 bug 更大的改动，请先开 issue，在写代码之前把设计谈定。
+2. **合入私有仓库。** 改动被接受后，由维护者把你的提交合入我们的私有仓库。如果需要适配私有仓库里新的改动，适配会放在单独的提交里，并在 pull request 里说明。
+3. **完整测试。** 你的改动和其他所有改动一样，在 8x B200 上跑完整的发布测试：
+   - 正确性和精度，与参照引擎对比；
+   - 高负载下的稳定性和鲁棒性；
+   - 官方性能测法。
+
+   某项测试没通过时，我们会把结果贴在 pull request 里，pull request 保持打开，等你修复。
+4. **随版本发布。** 改动随它通过测试后的第一个版本发布。之后我们关闭 pull request，附上这个版本的链接。因为每个版本在本仓库只有一个提交，GitHub 上 pull request 会显示为"已关闭"而不是"已合并"。你会以共同作者（`Co-authored-by`）出现在这个版本的提交上，并在[更新日志](CHANGELOG.md)里署名。
+
+**提交 pull request 之前，请先测试。** 我们跑的测试全部在 [`testkit/`](testkit/README.md) 里。你事先跑得越多，改动进得越快：
+
+| 你的改动 | 先跑什么 |
+|---|---|
+| 任何改动 | CPU 检查，不需要 GPU：`IG_NO_CUDA=1 bash scripts/oss/ci-cpu-gates.sh --only cargo` |
+| testkit 本身 | 它的自测，只用 CPU：`pytest -q testkit/tests` |
+| 在 GPU 上运行的部分（如果你有 8x B200） | 对每个改到的模型跑 testkit 的 `smoke,api,correctness`；改了数值计算再加 `accuracy`；改了速度就用官方性能测法测改动前后两次。把 `result.json` 附在 pull request 里 |
+
+没有 8x B200 也可以提交，在 pull request 里说明即可，GPU 测试由我们来跑。具体命令见 [CONTRIBUTING.md](CONTRIBUTING.md)。安全问题请按 [SECURITY.md](SECURITY.md) 的方式报告，不要用 pull request。
+
 ## 文档
 
 以下文档为英文：
@@ -254,6 +307,7 @@ InferGround 选定基准测试的原则只有一句话：
 - [架构概览](docs/en/architecture.md)
 - [性能：测法、对比规则与语料](docs/en/performance.md)
 - [跨请求 KV 缓存：分层、选项、路由与代价](docs/en/cache.md)
+- [健康检查与 Prometheus 指标](docs/en/metrics.md)
 - [测试（正确性、精度、稳定性）](testkit/README.md)
 - [贡献指南](CONTRIBUTING.md) · [安全](SECURITY.md) ·
   [行为准则](CODE_OF_CONDUCT.md) · [更新日志](CHANGELOG.md)
@@ -267,6 +321,8 @@ InferGround 选定基准测试的原则只有一句话：
 - 仅 DeepSeek-V4.1-Flash：CUDA 13.2.86 编译器（`nvidia-cuda-nvcc`、`nvidia-nvvm`、`nvidia-cuda-crt`、`nvidia-cuda-cccl`），适用 NVIDIA CUDA EULA，用于在你的机器上编译内核；
 - 仅 DeepSeek-V4.1-Flash，且仅在打开 FA4 视觉注意力构建时（`./build.sh --model dsv41f --hw b200x8 --fa4 on`；构建会停下来，直到你选择 `--fa4 on` 或 `--fa4 off`）：CuTe DSL（`nvidia-cutlass-dsl` 及其 `nvidia-cutlass-dsl-libs-*` wheel，从 PyPI 下载），适用 NVIDIA Software License Agreement，而不是 Apache-2.0；使用 `--fa4 on` 构建即表示接受这些条款。它与开源的 FA4 源码（`flash-attn-4`，BSD-3-Clause）及其 Python 依赖一起，在你的机器上生成 FA4 库。生成的库、CuTe DSL 运行时和下载的 wheel（`inferground-kernels/fa4/`、`inferground-sources/fa4-wheels/`）不得再分发：转交构建目录或镜像前请删除它们。`--fa4 off` 构建不含这些组件，视觉塔改用内置注意力，每张图像约慢 12 倍（图文混合吞吐约为 `--fa4 on` 的 0.43；纯文本请求不受影响）。
 
+MiniMax-H3 的构建还会从 PyPI 下载 `imageio-ffmpeg` wheel。其中的 `ffmpeg` 程序是开源的，适用 GPL-3.0-or-later；服务把它作为单独的进程运行，用来写 MP4 文件。
+
 InferGround 不再分发这些组件。全部构建输入及其版本、来源和许可见 [docs/en/build.md](docs/en/build.md#third-party-build-inputs) 和 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
 
 ## 许可
@@ -274,5 +330,7 @@ InferGround 不再分发这些组件。全部构建输入及其版本、来源�
 InferGround 以 [Apache License 2.0](LICENSE) 许可发布。其中包含从其他开源项目移植或派生的代码，它们的声明见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。模型权重不属于本仓库，适用各自的许可。
 
 Hy4 权重由腾讯以 Tencent Hy License 1.0 授权。该许可派生自 Apache License 2.0，但增加了商业条款（第 10 条，大规模模型即服务使用），因此不是 Apache License。权重需你自行从 Hugging Face（`tencent/Hy4`、`tencent/Hy4-FP8`）、ModelScope（`Tencent-Hunyuan/Hy4`）或 GitCode 下载，其使用受腾讯许可约束。InferGround 不分发这些权重。
+
+MiniMax-H3 权重由 MiniMax 以 MiniMax H3 Community License Agreement 授权，它不是开源许可。该许可不适用于欧盟、英国、韩国和美国，并增加了商业条款（第 IV 条）和使用限制（第 V 条和附件 A）。权重需你自行从 Hugging Face（`MiniMaxAI/MiniMax-H3`）下载，其使用受 MiniMax 许可约束。InferGround 不分发这些权重。详见 [quickstart](docs/en/quickstart-mxh3.md#1-requirements)。
 
 > 本文件是 [README.md](README.md) 的中文版；两者内容不一致时，以英文版为准。

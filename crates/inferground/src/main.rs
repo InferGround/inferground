@@ -518,6 +518,23 @@ fn host_tier_line(t: &config::HostTier) -> String {
     }
 }
 
+/// Lower the deployment's `max_model_len` to the length the backend serves
+/// (`ModelBackend::served_max_model_len`), never raising it; the start-up line saying
+/// so when it was lowered.
+fn lower_to_served(max_model_len: &mut u32, served: u32) -> Result<Option<String>> {
+    if served == 0 {
+        anyhow::bail!("the backend serves no length for this configuration (max_model_len {max_model_len})");
+    }
+    if served >= *max_model_len {
+        return Ok(None);
+    }
+    let line = format!(
+        "max_model_len lowered from {max_model_len} to {served}, the longest length this configuration serves"
+    );
+    *max_model_len = served;
+    Ok(Some(line))
+}
+
 fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
     tune_malloc();
     // The user's --config overrides the compiled-in model x hardware
@@ -527,7 +544,7 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
     let path = require_model_path(&a.common.model_path, &file)?;
     let weights = WeightsInfo::open(&path)?;
     let profile = Selected::profile(&weights)?;
-    let cfg = config::resolve_with(
+    let mut cfg = config::resolve_with(
         &a,
         &file,
         &profile,
@@ -535,6 +552,10 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
         &inferground_cache::host_size::read_host_memory,
     )?;
     Selected::validate_config(&cfg.sched).map_err(|e| anyhow::anyhow!("invalid configuration: {e}"))?;
+    // Every report of the length (print-config, launch, the HTTP server) uses what the
+    // backend serves for this configuration.
+    let served_len = Selected::served_max_model_len(&cfg.sched, cfg.max_model_len);
+    let lowered_len_line = lower_to_served(&mut cfg.max_model_len, served_len)?;
     // What the backend picks at start for keys that default to "pick" (the value in effect).
     let derived = Selected::derived_config(&cfg.sched, cfg.max_model_len);
     let cache = CacheSpec {
@@ -612,6 +633,9 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
         cache,
         worker_exe: worker_exe()?,
     };
+    if let Some(line) = &lowered_len_line {
+        eprintln!("inferground: {line}");
+    }
     eprintln!("inferground: {}", host_tier_line(&cfg.host_tier));
     eprintln!(
         "inferground: launching {} on {} (weights {}, artifacts {})",
@@ -685,7 +709,7 @@ fn worker_exe() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caps_check, cuda_library_dirs, kernel_groups};
+    use super::{caps_check, cuda_library_dirs, kernel_groups, lower_to_served};
     use crate::select::MODEL;
     use std::path::Path;
 
@@ -697,6 +721,23 @@ mod tests {
         let name = worker_name_for(MODEL);
         assert_eq!(name, format!("{MODEL}-worker"));
         assert!(name.len() <= WORKER_NAME_MAX, "{name}");
+    }
+
+    /// A shorter served length lowers the deployment's length and is logged; an equal or
+    /// longer one leaves it as resolved (never raised); zero is refused.
+    #[test]
+    fn max_model_len_follows_the_served_length_down_only() {
+        let mut len = 917_110;
+        let line = lower_to_served(&mut len, 900_086).unwrap().expect("lowered");
+        assert_eq!(len, 900_086);
+        assert!(line.contains("from 917110 to 900086"), "{line}");
+        let mut len = 900_086;
+        assert_eq!(lower_to_served(&mut len, 900_086).unwrap(), None);
+        assert_eq!(len, 900_086);
+        let mut len = 4096;
+        assert_eq!(lower_to_served(&mut len, 917_110).unwrap(), None);
+        assert_eq!(len, 4096, "a user's shorter --max-model-len is kept");
+        assert!(lower_to_served(&mut len, 0).is_err());
     }
 
     fn caps(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

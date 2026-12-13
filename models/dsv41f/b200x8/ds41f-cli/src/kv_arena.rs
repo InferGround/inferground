@@ -16,8 +16,36 @@
 //! ([`crate::decode40::decode_scheduler::KvBudget::need`]) counts one extra chunk per buffer
 //! for that sharing, so the mapping never exceeds it and [`KvArena::grow`] cannot fail for an
 //! admitted request.
+//!
+//! The first chunk of every buffer is the exception: [`KvArena::reserve`] maps it from a chunk
+//! of its own, outside the pool (so the scheduler's account does not change), and keeps one
+//! reference on it for good, so no reclaim unmaps it. Kernels read page 0 of a buffer whichever
+//! slot they work for: DeepGEMM's paged MQA logits (the indexer) load every page of a KV split
+//! and send the pages past a row's length to page 0, which is slot 0's first page. With slot 0
+//! free and its chunks reclaimed, those loads hit an unmapped address (CUDA error 700 under a
+//! long multi-turn load). The pin plays the part of vLLM's null block (block 0 of its pool,
+//! never freed, the target of padded block-table entries) without moving slot 0 off the start
+//! of the range.
 
 use crate::layer0::Buffer;
+
+/// The driver calls the arena makes. The CUDA implementation is `imp::Device`; the tests keep
+/// the books of a device instead, so the mapping rules can be checked without one.
+pub(crate) trait ChunkDevice {
+    fn granularity(&self) -> Result<usize, String>;
+    /// One physical chunk of `bytes`.
+    fn create(&self, bytes: usize) -> Result<u64, String>;
+    /// A virtual range of `bytes` aligned to `alignment`; nothing is mapped.
+    fn reserve(&self, bytes: usize, alignment: usize) -> Result<usize, String>;
+    fn map(&self, address: usize, bytes: usize, handle: u64) -> Result<(), String>;
+    /// Read-write access over a range of chunks `map` has mapped (one call may cover several).
+    fn set_access(&self, address: usize, bytes: usize) -> Result<(), String>;
+    fn unmap(&self, address: usize, bytes: usize) -> Result<(), String>;
+    /// Zeroes a mapped range.
+    fn clear(&self, address: usize, bytes: usize) -> Result<(), String>;
+    /// Waits for the device: kernels in flight may still read chunks about to be unmapped.
+    fn sync(&self) -> Result<(), String>;
+}
 
 /// One paged buffer: a contiguous virtual range of `slots * pages_per_slot * page_bytes`.
 struct Region {
@@ -30,7 +58,7 @@ struct Region {
     refs: Vec<u32>,
 }
 
-pub(crate) struct KvArena {
+pub(crate) struct KvArena<D: ChunkDevice = imp::Device> {
     chunk: usize,
     pages_per_slot: usize,
     slots: usize,
@@ -42,14 +70,28 @@ pub(crate) struct KvArena {
     /// Chunk positions no slot references any more but still mapped: reclaimed in one batch
     /// (behind one device synchronisation) when the pool runs short.
     idle: Vec<(usize, usize)>,
-    device: imp::Device,
+    /// Whether `reserve` pins page 0 (see the module notes). Off only for the diagnostic
+    /// `DS41F_KV_ARENA_PIN=0`, which brings back the unpinned arena as a negative control.
+    pin: bool,
+    device: D,
 }
 
 impl KvArena {
     /// Creates `chunks` physical chunks of `chunk_bytes` (a multiple of the device's
     /// allocation granularity) for `slots` slots of `pages_per_slot` pages.
     pub(crate) fn new(chunk_bytes: usize, chunks: usize, slots: usize, pages_per_slot: usize) -> Result<Self, String> {
-        let device = imp::Device::current()?;
+        let pin = std::env::var("DS41F_KV_ARENA_PIN").as_deref() != Ok("0");
+        Self::with_device(imp::Device::current()?, chunk_bytes, chunks, slots, pages_per_slot, pin)
+    }
+
+    /// The device's allocation granularity.
+    pub(crate) fn granularity() -> Result<usize, String> {
+        imp::Device::current()?.granularity()
+    }
+}
+
+impl<D: ChunkDevice> KvArena<D> {
+    fn with_device(device: D, chunk_bytes: usize, chunks: usize, slots: usize, pages_per_slot: usize, pin: bool) -> Result<Self, String> {
         let granularity = device.granularity()?;
         if chunk_bytes == 0 || !chunk_bytes.is_multiple_of(granularity) || chunks == 0 || slots == 0 || pages_per_slot == 0 {
             return Err(format!("KV arena: chunk {chunk_bytes} B (granularity {granularity}), {chunks} chunks, {slots} slots, {pages_per_slot} pages"));
@@ -60,13 +102,8 @@ impl KvArena {
         }
         Ok(Self {
             chunk: chunk_bytes, pages_per_slot, slots, free, chunks, regions: Vec::new(),
-            slot_pages: vec![0; slots], idle: Vec::new(), device,
+            slot_pages: vec![0; slots], idle: Vec::new(), pin, device,
         })
-    }
-
-    /// The device's allocation granularity.
-    pub(crate) fn granularity() -> Result<usize, String> {
-        imp::Device::current()?.granularity()
     }
 
     pub(crate) fn chunk_bytes(&self) -> usize {
@@ -78,16 +115,35 @@ impl KvArena {
     }
 
     /// Reserves one paged buffer of `page_bytes` per page and returns its device view of
-    /// `shape` (whose bytes must be the whole range). Nothing is mapped yet.
+    /// `shape` (whose bytes must be the whole range). Only the first chunk is mapped, for good
+    /// (see the module notes); slots map the rest as they grow.
     pub(crate) fn reserve(&mut self, page_bytes: usize, shape: &[usize], dtype: i32) -> Result<Buffer, String> {
         let bytes = self.slots * self.pages_per_slot * page_bytes;
         let view = shape.iter().product::<usize>() * crate::layer0::element_size(dtype);
-        if view != bytes {
+        if bytes == 0 || view != bytes {
             return Err(format!("KV arena: a {shape:?} view is {view} B, the range {bytes} B"));
+        }
+        if page_bytes > self.chunk {
+            // The pin below covers page 0 only if the page fits in the first chunk.
+            return Err(format!("KV arena: a {page_bytes} B page is larger than a {} B chunk", self.chunk));
         }
         let positions = bytes.div_ceil(self.chunk);
         let base = self.device.reserve(positions * self.chunk, self.chunk)?;
-        self.regions.push(Region { base, bytes, page_bytes, mapped: vec![None; positions], refs: vec![0; positions] });
+        let mut region = Region { base, bytes, page_bytes, mapped: vec![None; positions], refs: vec![0; positions] };
+        if self.pin {
+            // Page 0 is where kernels send padded page lookups: its chunk comes from outside the
+            // pool and holds a reference no slot releases, so `release` never makes it idle.
+            let pinned = self.device.create(self.chunk)?;
+            self.device.map(base, self.chunk, pinned)?;
+            self.device.set_access(base, self.chunk)?;
+            self.device.clear(base, self.chunk)?;
+            region.mapped[0] = Some(pinned);
+            region.refs[0] = 1;
+        }
+        // The range, so a device fault's address can be placed in a buffer and a chunk.
+        eprintln!("DS41F-KV-ARENA-REGION index={} base={base:#x} bytes={bytes} page_bytes={page_bytes} chunks={positions} \
+                   pinned={}", self.regions.len(), u8::from(self.pin));
+        self.regions.push(region);
         Ok(Buffer::external_device(base as *mut core::ffi::c_void, shape, dtype))
     }
 
@@ -137,7 +193,7 @@ impl KvArena {
                 let address = self.regions[index].base + start * self.chunk;
                 let bytes = (end - start) * self.chunk;
                 self.device.set_access(address, bytes)?;
-                crate::cudamem::memset(address as *mut core::ffi::c_void, 0, bytes)?;
+                self.device.clear(address, bytes)?;
             }
         }
         self.slot_pages[slot] = pages;
@@ -160,18 +216,30 @@ impl KvArena {
     }
 
     fn take_chunk(&mut self) -> Result<u64, String> {
-        if self.free.is_empty() && !self.idle.is_empty() {
-            // The idle chunks may still be read by kernels in flight for their last request.
-            crate::cudamem::device_sync()?;
-            for (index, position) in std::mem::take(&mut self.idle) {
-                let region = &mut self.regions[index];
-                if let Some(handle) = region.mapped[position].take() {
-                    self.device.unmap(region.base + position * self.chunk, self.chunk)?;
-                    self.free.push(handle);
-                }
-            }
+        if self.free.is_empty() {
+            self.reclaim_idle()?;
         }
         self.free.pop().ok_or_else(|| "KV arena exhausted: the scheduler admitted more than the pool".into())
+    }
+
+    /// Unmaps every idle chunk into the free pool, behind one device synchronisation. The pool
+    /// does this when it runs short; the diagnostic `DS41F_KV_ARENA_EAGER_RECLAIM=1` does it before
+    /// every step, so a free slot's chunks are gone at the next step instead of whenever the pool
+    /// happens to run dry.
+    pub(crate) fn reclaim_idle(&mut self) -> Result<(), String> {
+        if self.idle.is_empty() {
+            return Ok(());
+        }
+        // The idle chunks may still be read by kernels in flight for their last request.
+        self.device.sync()?;
+        for (index, position) in std::mem::take(&mut self.idle) {
+            let region = &mut self.regions[index];
+            if let Some(handle) = region.mapped[position].take() {
+                self.device.unmap(region.base + position * self.chunk, self.chunk)?;
+                self.free.push(handle);
+            }
+        }
+        Ok(())
     }
 
 }
@@ -190,7 +258,121 @@ fn contiguous_runs(positions: &[usize]) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::contiguous_runs;
+    use super::{contiguous_runs, ChunkDevice, KvArena};
+    use ds41f_sys::abi::dtype;
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
+    const CHUNK: usize = 2 << 20;
+    /// The index-K page stride and the smallest main-KV page stride of the engine.
+    const INDEX_PAGE: usize = 114_048;
+    const MAIN_PAGE: usize = 18_432;
+    const PAGES_PER_SLOT: usize = 64;
+    const SLOTS: usize = 4;
+
+    /// A device that only keeps the books: which chunk is mapped at which address. Every call
+    /// checks what the CUDA driver would refuse or fault on (mapping twice, access or a clear
+    /// over an unmapped chunk, unmapping what is not mapped).
+    struct Books {
+        next_base: Cell<usize>,
+        created: Cell<u64>,
+        bases: RefCell<Vec<usize>>,
+        mapped: RefCell<BTreeMap<usize, u64>>,
+        unmaps: Cell<usize>,
+        syncs: Cell<usize>,
+    }
+
+    impl Books {
+        fn new() -> Self {
+            Self {
+                next_base: Cell::new(1 << 40), created: Cell::new(0), bases: RefCell::new(Vec::new()),
+                mapped: RefCell::new(BTreeMap::new()), unmaps: Cell::new(0), syncs: Cell::new(0),
+            }
+        }
+
+        fn is_mapped(&self, address: usize) -> bool {
+            self.mapped.borrow().contains_key(&(address / CHUNK * CHUNK))
+        }
+
+        fn all_mapped(&self, address: usize, bytes: usize) -> bool {
+            (address..address + bytes).step_by(CHUNK).all(|chunk| self.is_mapped(chunk))
+        }
+
+        /// Page 0 of every reserved buffer, where the indexer sends padded page lookups.
+        fn assert_page_zero_mapped(&self, after: &str) {
+            for &base in self.bases.borrow().iter() {
+                assert!(self.all_mapped(base, INDEX_PAGE.max(MAIN_PAGE)),
+                        "after {after}: page 0 of the buffer at {base:#x} is not mapped");
+            }
+        }
+    }
+
+    impl ChunkDevice for &Books {
+        fn granularity(&self) -> Result<usize, String> {
+            Ok(CHUNK)
+        }
+        fn create(&self, bytes: usize) -> Result<u64, String> {
+            assert_eq!(bytes, CHUNK);
+            self.created.set(self.created.get() + 1);
+            Ok(self.created.get())
+        }
+        fn reserve(&self, bytes: usize, alignment: usize) -> Result<usize, String> {
+            let base = self.next_base.get().next_multiple_of(alignment);
+            self.next_base.set(base + bytes + CHUNK);
+            self.bases.borrow_mut().push(base);
+            Ok(base)
+        }
+        fn map(&self, address: usize, bytes: usize, handle: u64) -> Result<(), String> {
+            assert_eq!((address % CHUNK, bytes), (0, CHUNK));
+            assert!(self.mapped.borrow_mut().insert(address, handle).is_none(), "{address:#x} mapped twice");
+            Ok(())
+        }
+        fn set_access(&self, address: usize, bytes: usize) -> Result<(), String> {
+            assert!(self.all_mapped(address, bytes), "access over an unmapped chunk at {address:#x}");
+            Ok(())
+        }
+        fn unmap(&self, address: usize, bytes: usize) -> Result<(), String> {
+            assert_eq!(bytes, CHUNK);
+            assert!(self.mapped.borrow_mut().remove(&address).is_some(), "{address:#x} unmapped twice");
+            self.unmaps.set(self.unmaps.get() + 1);
+            Ok(())
+        }
+        fn clear(&self, address: usize, bytes: usize) -> Result<(), String> {
+            assert!(self.all_mapped(address, bytes), "clear over an unmapped chunk at {address:#x}");
+            Ok(())
+        }
+        fn sync(&self) -> Result<(), String> {
+            self.syncs.set(self.syncs.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn arena(books: &Books, chunks: usize, pin: bool) -> KvArena<&Books> {
+        let mut arena = KvArena::with_device(books, CHUNK, chunks, SLOTS, PAGES_PER_SLOT, pin).unwrap();
+        for page in [INDEX_PAGE, MAIN_PAGE] {
+            arena.reserve(page, &[SLOTS * PAGES_PER_SLOT * page], dtype::U8).unwrap();
+        }
+        arena
+    }
+
+    /// The failing sequence, up to the reclaim: slot 0's request retires, nobody takes slot 0,
+    /// the pool runs dry and slot 3's growth reclaims the idle chunks. 14 chunks fit it with the
+    /// pin and without it (slot 0 then takes two more): slots 0-2 fit, slot 3 reclaims.
+    fn retire_slot_0_then_reclaim(books: &Books, pin: bool) -> KvArena<&Books> {
+        let mut arena = arena(books, 14, pin);
+        for slot in 0..2 {
+            arena.grow(slot, PAGES_PER_SLOT).unwrap();
+            books.assert_page_zero_mapped("a slot grew");
+        }
+        arena.release(0);
+        books.assert_page_zero_mapped("slot 0 retired");
+        arena.grow(2, PAGES_PER_SLOT).unwrap();
+        assert_eq!(books.unmaps.get(), 0, "slot 2 fits without a reclaim");
+        arena.grow(3, PAGES_PER_SLOT).unwrap();
+        assert!(books.unmaps.get() > 0 && books.syncs.get() == 1, "slot 3 reclaims the idle chunks behind one sync");
+        assert!(!books.is_mapped(books.bases.borrow()[0] + CHUNK), "the reclaim unmapped slot 0's second chunk");
+        arena
+    }
 
     #[test]
     fn newly_mapped_chunks_get_one_access_call_per_contiguous_run() {
@@ -198,6 +380,72 @@ mod tests {
         assert_eq!(contiguous_runs(&[7]), [(7, 8)]);
         assert_eq!(contiguous_runs(&[3, 4, 5, 6]), [(3, 7)]);
         assert_eq!(contiguous_runs(&[0, 1, 3, 4, 9]), [(0, 2), (3, 5), (9, 10)]);
+    }
+
+    /// Page 0 (slot 0's first page, where padded lookups land) stays mapped through the reclaim,
+    /// when slot 0 comes back and when every slot has retired.
+    #[test]
+    fn page_zero_stays_mapped_through_a_reclaim_while_slot_0_is_free() {
+        let books = Books::new();
+        let mut arena = retire_slot_0_then_reclaim(&books, true);
+        books.assert_page_zero_mapped("the reclaim");
+        arena.release(3);
+        arena.grow(0, PAGES_PER_SLOT).unwrap();
+        books.assert_page_zero_mapped("slot 0 came back");
+        arena.release(0);
+        arena.release(1);
+        arena.release(2);
+        books.assert_page_zero_mapped("every slot retired");
+    }
+
+    /// The negative control (`DS41F_KV_ARENA_PIN=0`, the arena before the pin): the same
+    /// sequence leaves page 0 of the index buffer unmapped, the state the indexer's padded loads
+    /// faulted on.
+    #[test]
+    fn without_the_pin_the_reclaim_unmaps_page_zero_while_slot_0_is_free() {
+        let books = Books::new();
+        let _arena = retire_slot_0_then_reclaim(&books, false);
+        assert!(!books.is_mapped(books.bases.borrow()[0]), "page 0 of the index buffer is unmapped");
+        assert_eq!(books.created.get(), 14, "no chunk beside the pool");
+    }
+
+    /// The eager reclaim (`DS41F_KV_ARENA_EAGER_RECLAIM=1`) unmaps a retired slot's chunks at once,
+    /// pinned page 0 aside, and costs nothing (no synchronisation) when nothing is idle.
+    #[test]
+    fn eager_reclaim_unmaps_a_free_slot_at_once_but_not_page_zero() {
+        for pin in [true, false] {
+            let books = Books::new();
+            let mut arena = arena(&books, 14, pin);
+            arena.grow(0, PAGES_PER_SLOT).unwrap();
+            arena.grow(1, PAGES_PER_SLOT).unwrap();
+            arena.reclaim_idle().unwrap();
+            assert_eq!((books.syncs.get(), books.unmaps.get()), (0, 0), "nothing idle, nothing to do");
+            arena.release(0);
+            arena.reclaim_idle().unwrap();
+            assert_eq!(books.syncs.get(), 1);
+            let index_base = books.bases.borrow()[0];
+            assert!(!books.is_mapped(index_base + CHUNK), "slot 0's second chunk is gone");
+            assert_eq!(books.is_mapped(index_base), pin, "page 0 is mapped exactly when pinned");
+        }
+    }
+
+    /// The pinned chunks come from outside the pool, so the scheduler's account (the pool's
+    /// chunk count) and the chunks slots can take are what they were.
+    #[test]
+    fn pinned_chunks_come_from_outside_the_pool() {
+        let books = Books::new();
+        let mut arena = arena(&books, 13, true);
+        books.assert_page_zero_mapped("reserve");
+        assert_eq!(arena.chunks(), 13);
+        assert_eq!(books.created.get(), 13 + 2, "one pinned chunk per buffer beside the pool");
+        // Every slot at full length maps all positions but the two pinned ones from the pool:
+        // 14 positions in the index buffer and 3 in the main one, 15 from the pool of 13. The
+        // first three slots take 11 of them; the last needs 4 more and finds 2.
+        for slot in 0..SLOTS - 1 {
+            arena.grow(slot, PAGES_PER_SLOT).unwrap();
+        }
+        let err = arena.grow(SLOTS - 1, PAGES_PER_SLOT).unwrap_err();
+        assert!(err.contains("KV arena exhausted"), "{err}");
     }
 }
 
@@ -249,7 +497,7 @@ mod imp {
         if code == 0 { Ok(()) } else { Err(format!("KV arena: {what} failed ({code})")) }
     }
 
-    pub(super) struct Device {
+    pub(crate) struct Device {
         id: i32,
     }
 
@@ -268,8 +516,10 @@ mod imp {
                 compression_type: 0, gpu_direct_rdma_capable: 0, usage: 0, reserved: [0; 4],
             }
         }
+    }
 
-        pub(super) fn granularity(&self) -> Result<usize, String> {
+    impl super::ChunkDevice for Device {
+        fn granularity(&self) -> Result<usize, String> {
             let mut granularity = 0;
             // SAFETY: the property struct follows CUmemAllocationProp and lives across the call.
             check("cuMemGetAllocationGranularity", unsafe {
@@ -278,21 +528,21 @@ mod imp {
             Ok(granularity)
         }
 
-        pub(super) fn create(&self, bytes: usize) -> Result<u64, String> {
+        fn create(&self, bytes: usize) -> Result<u64, String> {
             let mut handle = 0;
             // SAFETY: as above; the handle is owned by the arena for the process's life.
             check("cuMemCreate", unsafe { cuMemCreate(&mut handle, bytes, &self.prop(), 0) })?;
             Ok(handle)
         }
 
-        pub(super) fn reserve(&self, bytes: usize, alignment: usize) -> Result<usize, String> {
+        fn reserve(&self, bytes: usize, alignment: usize) -> Result<usize, String> {
             let mut base = 0;
             // SAFETY: reserves virtual address space only; the arena never frees it.
             check("cuMemAddressReserve", unsafe { cuMemAddressReserve(&mut base, bytes, alignment, 0, 0) })?;
             Ok(base as usize)
         }
 
-        pub(super) fn map(&self, address: usize, bytes: usize, handle: u64) -> Result<(), String> {
+        fn map(&self, address: usize, bytes: usize, handle: u64) -> Result<(), String> {
             // SAFETY: `address..address + bytes` is an unmapped, chunk-aligned part of a range
             // this arena reserved, and `handle` is a free chunk of exactly `bytes`.
             check("cuMemMap", unsafe { cuMemMap(address as u64, bytes, 0, handle, 0) })
@@ -300,15 +550,23 @@ mod imp {
 
         /// Read-write access for this device over `address..address + bytes`, a range of
         /// chunks `map` has just mapped (one call may cover several mappings).
-        pub(super) fn set_access(&self, address: usize, bytes: usize) -> Result<(), String> {
+        fn set_access(&self, address: usize, bytes: usize) -> Result<(), String> {
             let access = AccessDesc { location: Location { kind: LOCATION_TYPE_DEVICE, id: self.id }, flags: ACCESS_READ_WRITE };
             // SAFETY: the range is fully mapped (every chunk of it went through `map`).
             check("cuMemSetAccess", unsafe { cuMemSetAccess(address as u64, bytes, &access, 1) })
         }
 
-        pub(super) fn unmap(&self, address: usize, bytes: usize) -> Result<(), String> {
+        fn unmap(&self, address: usize, bytes: usize) -> Result<(), String> {
             // SAFETY: the range was mapped by `map` and the device has been synchronised.
             check("cuMemUnmap", unsafe { cuMemUnmap(address as u64, bytes) })
+        }
+
+        fn clear(&self, address: usize, bytes: usize) -> Result<(), String> {
+            crate::cudamem::memset(address as *mut c_void, 0, bytes)
+        }
+
+        fn sync(&self) -> Result<(), String> {
+            crate::cudamem::device_sync()
         }
     }
 }
@@ -317,28 +575,37 @@ mod imp {
 mod imp {
     const REFUSED: &str = "The KV arena requires a cuda-mem build";
 
-    pub(super) struct Device;
+    pub(crate) struct Device;
 
     impl Device {
         pub(super) fn current() -> Result<Self, String> {
             Err(REFUSED.into())
         }
-        pub(super) fn granularity(&self) -> Result<usize, String> {
+    }
+
+    impl super::ChunkDevice for Device {
+        fn granularity(&self) -> Result<usize, String> {
             Err(REFUSED.into())
         }
-        pub(super) fn create(&self, _bytes: usize) -> Result<u64, String> {
+        fn create(&self, _bytes: usize) -> Result<u64, String> {
             Err(REFUSED.into())
         }
-        pub(super) fn reserve(&self, _bytes: usize, _alignment: usize) -> Result<usize, String> {
+        fn reserve(&self, _bytes: usize, _alignment: usize) -> Result<usize, String> {
             Err(REFUSED.into())
         }
-        pub(super) fn map(&self, _address: usize, _bytes: usize, _handle: u64) -> Result<(), String> {
+        fn map(&self, _address: usize, _bytes: usize, _handle: u64) -> Result<(), String> {
             Err(REFUSED.into())
         }
-        pub(super) fn set_access(&self, _address: usize, _bytes: usize) -> Result<(), String> {
+        fn set_access(&self, _address: usize, _bytes: usize) -> Result<(), String> {
             Err(REFUSED.into())
         }
-        pub(super) fn unmap(&self, _address: usize, _bytes: usize) -> Result<(), String> {
+        fn unmap(&self, _address: usize, _bytes: usize) -> Result<(), String> {
+            Err(REFUSED.into())
+        }
+        fn clear(&self, _address: usize, _bytes: usize) -> Result<(), String> {
+            Err(REFUSED.into())
+        }
+        fn sync(&self) -> Result<(), String> {
             Err(REFUSED.into())
         }
     }

@@ -71,6 +71,19 @@ SPECIAL_PIECES = {
         "<\uff5chy_image▁pad:opensource\uff5c>",
         "<\uff5chy_EOT\uff5c>",
     ],
+    "mimo": [
+        "<think>",
+        "</think>",
+        "<tool_call>",
+        "</tool_call>",
+        "<function=",
+        "</parameter>",
+        "<|im_start|>",
+        "<|im_end|>",
+        "<|endoftext|>",
+        "<|vision_start|><|image_pad|><|vision_end|>",
+        "<|mimo_audio_eod|>",
+    ],
 }
 
 
@@ -118,9 +131,10 @@ def stream(manager, rid, prompt_tail, steps, skip_special):
 
 def generate(family):
     tok = common.load_hf_tokenizer(family)
-    # SGLang 74c6c8e (the Hy4 reference) rebuilt DetokenizerManager around
-    # per-request states; Hy4 records encode / decode only, and the streaming
-    # detokenizer, which does not depend on the model, is checked on the others.
+    # SGLang 74c6c8e (the Hy4 reference) and 0.5.23 (the MiMo one) rebuilt
+    # DetokenizerManager around per-request states; those families record
+    # encode / decode only, and the streaming detokenizer, which does not
+    # depend on the model, is checked on the others.
     manager = None if family in common.OTHER_MODEL_DIR_VARS else detokenizer(tok)
     rng = random.Random(1234)
     prompt = tok.encode("Answer briefly: ", add_special_tokens=False)

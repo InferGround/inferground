@@ -175,6 +175,19 @@ impl ProMegaMoeL1Handle {
         checked(status, converter.error, "routed L1 layout conversion")
     }
 
+    /// The faster conversion (`ig_kernels::pro_layout_switch`): same bytes as [`Self::convert`].
+    ///
+    /// # Safety
+    /// As [`Self::convert`].
+    pub(super) unsafe fn convert_fast(&self, to: ProMegaMoeMode, stream: *mut c_void) -> Result<()> {
+        let (weights, scales) = (self.storage.gate_up, self.storage.gate_up_scale);
+        unsafe {
+            ig_kernels::pro_layout_switch::enqueue_l1(
+                weights.data, weights.bytes, scales.data, scales.bytes, LOCAL as u32, to == ProMegaMoeMode::W4A4, stream,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 fn shared_quant_bytes(rows: usize, cols: usize) -> Result<(usize, usize)> {
@@ -544,6 +557,15 @@ impl ProMegaMoeRoutedLayer {
     }
 
     /// Expert 0's gate/up weight and scale bytes (R3 hybrid startup self-check).
+    /// All resident routed gate/up weight and scale bytes of this layer (layout-switch check).
+    pub(super) fn read_gate_up(&self) -> Result<Vec<u8>> {
+        let (w, s) = (LOCAL * GATE_ROWS * HIDDEN / 2, LOCAL * GATE_SCALE);
+        let mut out = vec![0u8; w + s];
+        self.resident.gate_up.weight.read(0, &mut out[..w])?;
+        scale(&self.resident.gate_up)?.read(0, &mut out[w..])?;
+        Ok(out)
+    }
+
     pub(super) fn read_expert0(&self) -> Result<Vec<u8>> {
         let (w, s) = (GATE_ROWS * HIDDEN / 2, GATE_SCALE);
         let mut out = vec![0u8; w + s];

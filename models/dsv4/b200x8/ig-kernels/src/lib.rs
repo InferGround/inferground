@@ -23,6 +23,7 @@ pub mod pro_nextn_ops;
 pub mod pro_r3_probe;
 pub mod pro_r3_rope_woa;
 pub mod pro_r3_mega_layout;
+pub mod pro_layout_switch;
 pub mod pro_r3_fp4_sim;
 pub mod pro_r3_fp4_quant;
 #[cfg(target_os = "linux")]

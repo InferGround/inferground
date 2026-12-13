@@ -8,6 +8,7 @@
 mod dsml;
 mod glm47;
 mod hunyuan;
+mod mimo;
 pub(crate) mod pyliteral;
 pub(crate) mod schema_types;
 
@@ -49,8 +50,8 @@ pub trait ToolDetector: Send {
 
 /// The SGLang `--tool-call-parser` names this module implements.
 /// `hunyuan` is the Hy4 dialect of SGLang's (what `--tool-call-parser auto`
-/// resolves to on Hy4).
-pub const TOOL_PARSER_NAMES: &[&str] = &["glm45", "glm47", "deepseekv4", "deepseekv41", "hunyuan"];
+/// resolves to on Hy4). `mimo` is SGLang 0.5.23's `MiMoDetector`.
+pub const TOOL_PARSER_NAMES: &[&str] = &["glm45", "glm47", "deepseekv4", "deepseekv41", "hunyuan", "mimo"];
 
 /// The detector a SGLang `--tool-call-parser` name selects, over the request's
 /// OpenAI `tools` array.
@@ -63,6 +64,7 @@ pub fn tool_detector(name: &str, tools: &[Value]) -> Option<Box<dyn ToolDetector
             tools.to_vec(),
             crate::parse::reasoning::HY4_TOKEN_SUFFIX,
         )),
+        "mimo" => Box::new(mimo::MimoDetector::new(tools.to_vec())),
         "deepseekv41" => Box::new(dsml::DsmlDetector::new(
             dsml::DSML_TAGS_V41,
             tool_names(tools),

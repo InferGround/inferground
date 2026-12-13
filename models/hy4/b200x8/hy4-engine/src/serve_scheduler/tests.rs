@@ -1159,3 +1159,106 @@ fn a_prompt_waiting_for_a_slot_does_not_cap_the_drafts() {
     let v = a.plan(Phase::Decode).unwrap();
     assert!(v.chunks.iter().all(|c| c.tokens.len() == 1 + k), "all K while the prompt waits for a slot");
 }
+
+/// The pooled plan's view of a rank (context-parallel prefill) counts the decode rows and requests a mixed
+/// extend step takes, under the backlog cap and without it, lists the ready prompts with rows left in
+/// admission order, and changes nothing: the plan made after it is the plan made without it.
+#[test]
+fn the_pool_view_counts_what_a_mixed_extend_step_takes() {
+    let k = 3;
+    for gate in [Some((0, 0)), None] {
+        let mut a = decoding_dfly_rank(k, gate, &[1, 2]);
+        a.submit(3, prompt_of(3, 40), 8);
+        a.submit(6, prompt_of(6, 25), 8);
+        a.admit();
+        let view = a.pool_view();
+        let mut twin = decoding_dfly_rank(k, gate, &[1, 2]);
+        twin.submit(3, prompt_of(3, 40), 8);
+        twin.submit(6, prompt_of(6, 25), 8);
+        twin.admit();
+        let p = a.plan(Phase::Extend).unwrap();
+        assert_eq!(chunk_rows_of(&p), chunk_rows_of(&twin.plan(Phase::Extend).unwrap()));
+        let decode_rows: usize = p.chunks.iter().filter(|c| c.phase == Phase::Decode).map(|c| c.tokens.len()).sum();
+        let decodes = p.chunks.iter().filter(|c| c.phase == Phase::Decode).count();
+        assert_eq!((view.0, view.1), (decode_rows, decodes), "gate {gate:?}");
+        assert_eq!(view.2, vec![(3, 0, 40), (6, 0, 25)]);
+    }
+}
+
+/// A pooled extend step (context-parallel prefill): the rank's decodes ride it as the pool view
+/// published them, each named prompt computes only its own rows after the rows other ranks send,
+/// advances by both, and emits only when its last row is its own; unnamed prompts wait.
+#[test]
+fn a_pooled_step_takes_the_named_rows_and_advances_by_the_received_ones_too() {
+    let k = 3;
+    let mut a = decoding_dfly_rank(k, None, &[1, 2]);
+    a.submit(3, prompt_of(3, 40), 8);
+    a.submit(6, prompt_of(6, 25), 8);
+    a.submit(7, prompt_of(7, 30), 8);
+    a.admit();
+    let view = a.pool_view();
+    // Refusals change nothing: a decoding request, a repeated prompt, rows past the end, and a
+    // last row that falls to another rank.
+    assert!(a.plan_pooled(&[(1, 0, 4)]).is_err());
+    assert!(a.plan_pooled(&[(3, 0, 4), (3, 4, 4)]).is_err());
+    assert!(a.plan_pooled(&[(6, 5, 21)]).is_err());
+    assert!(a.plan_pooled(&[(6, 25, 0)]).is_err());
+    let p = a.plan_pooled(&[(3, 16, 8), (6, 5, 20)]).unwrap();
+    let decodes: Vec<&Chunk> = p.chunks.iter().filter(|c| c.phase == Phase::Decode).collect();
+    assert_eq!((decodes.iter().map(|c| c.tokens.len()).sum::<usize>(), decodes.len()), (view.0, view.1));
+    let prompts: Vec<(u64, Vec<u32>, Option<u32>)> =
+        p.chunks.iter().filter(|c| c.phase == Phase::Extend).map(|c| (c.key, c.tokens.clone(), c.next)).collect();
+    let three = prompt_of(3, 40);
+    let six = prompt_of(6, 25);
+    assert_eq!(prompts, vec![(3, three[16..24].to_vec(), Some(three[24])), (6, six[5..25].to_vec(), None)]);
+    assert_eq!(p.outputs, vec![1, 2, 6]);
+    let emitted: Vec<Vec<u32>> = p.outputs.iter().map(|&key| vec![key as u32]).collect();
+    a.complete_emitted_first(&p, &emitted).unwrap();
+    let drafts: Vec<Vec<u32>> = p.outputs.iter().map(|&key| (1..=k as u32).map(|j| key as u32 * 100 + j).collect()).collect();
+    a.set_drafts(&p, &drafts).unwrap();
+    assert_eq!(a.pool_view().2, vec![(3, 24, 40), (7, 0, 30)]);
+    // A prompt whose rows all come from other ranks advances without a chunk of its own.
+    let q = a.plan_pooled(&[(7, 20, 0)]).unwrap();
+    assert!(q.chunks.iter().all(|c| c.phase == Phase::Decode));
+    let emitted: Vec<Vec<u32>> = q.outputs.iter().map(|&key| vec![key as u32]).collect();
+    a.complete_emitted_first(&q, &emitted).unwrap();
+    let drafts: Vec<Vec<u32>> = q.outputs.iter().map(|&key| (1..=k as u32).map(|j| key as u32 * 100 + j).collect()).collect();
+    a.set_drafts(&q, &drafts).unwrap();
+    assert_eq!(a.pool_view().2, vec![(3, 24, 40), (7, 20, 30)]);
+    // The compatible policy has no pooled steps.
+    let limits = Limits { active_per_rank: 4, chunk_rows: 256, resident_tokens: 1 << 20 };
+    assert!(RankScheduler::new(limits).unwrap().plan_pooled(&[]).is_err());
+}
+
+/// A request the worker cannot place (its pages are not free yet) goes back to the queue with
+/// every request admitted after it, at the positions they had; the next admission takes them
+/// in the same order.
+#[test]
+fn requests_that_go_back_to_the_queue_keep_their_places() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 1024, resident_tokens: 8192 };
+    let mut s = RankScheduler::new(limits).unwrap();
+    s.submit(1, prompt_of(1, 1000), 1);
+    s.submit(2, prompt_of(2, 9000), 1); // larger than the pool: skipped, stays first in line
+    s.submit(3, prompt_of(3, 1000), 1);
+    s.submit(4, prompt_of(4, 1000), 1);
+    let one = s.reservation_for(1000, 1);
+    assert_eq!(s.admit(), vec![1, 3, 4]);
+    // The worker places 1, not 3: 3 and 4 go back.
+    assert!(s.unadmit(&[3]).is_err(), "only a tail of the admission goes back");
+    s.unadmit(&[3, 4]).unwrap();
+    assert_eq!((s.active_len(), s.pending_len(), s.reserved()), (1, 3, one));
+    let queued: Vec<u64> = s.pending.iter().map(|p| p.key).collect();
+    assert_eq!(queued, vec![2, 3, 4]);
+    // Nothing of the last admission is left to undo.
+    assert!(s.unadmit(&[1]).is_ok() && s.unadmit(&[]).is_ok());
+    assert_eq!(s.pending.iter().map(|p| p.key).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+    assert!(s.unadmit(&[1]).is_err());
+    // The next boundary admits them again in the original order, with the original orders.
+    assert_eq!(s.admit(), vec![1, 3, 4]);
+    let orders: Vec<(u64, u64)> = s.active.iter().map(|a| (a.key, a.order)).collect();
+    assert_eq!(orders, vec![(1, 0), (3, 1), (4, 2)]);
+    assert_eq!(s.reserved(), 3 * one);
+    // A request that has started is never put back.
+    s.set_cached_prefix(4, 128).unwrap();
+    assert!(s.unadmit(&[4]).is_err());
+}

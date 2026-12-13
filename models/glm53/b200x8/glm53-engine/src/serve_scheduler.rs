@@ -419,6 +419,13 @@ pub struct RankScheduler {
     draft_accept: Option<u16>,
     /// Debug-only: a request's first prompt chunk ends at this position (`set_first_chunk`).
     first_chunk: Option<usize>,
+    /// With `PrefillFirst`: aligned prompt phases (`set_aligned_prefill`). On every other extend
+    /// step the prompts not yet started go first, so the ranks start their prompts in the same
+    /// steps and the cheap rows (the first positions of a prompt, whose attention reaches fewer
+    /// keys) fall on the same steps on every rank.
+    aligned: bool,
+    /// Extend steps planned so far: the same count on every rank, as the step phase is collective.
+    extend_steps: u64,
 }
 
 impl RankScheduler {
@@ -458,6 +465,8 @@ impl RankScheduler {
             unverified: 0,
             draft_accept: None,
             first_chunk: None,
+            aligned: false,
+            extend_steps: 0,
         })
     }
 
@@ -479,6 +488,17 @@ impl RankScheduler {
             return Err("A prefill delay must be at least one pass");
         }
         self.prefill_delay = passes;
+        Ok(())
+    }
+
+    /// Aligned prompt phases (see `aligned`): on even extend steps this rank's prompts that have
+    /// not started yet are chunked before its partly prefilled ones. Row counts are unchanged; only
+    /// which prompt rows a step takes changes. `PrefillFirst` only.
+    pub fn set_aligned_prefill(&mut self, aligned: bool) -> Result<(), &'static str> {
+        if aligned && self.policy != Policy::PrefillFirst {
+            return Err("Aligned prefill needs the prefill-first policy");
+        }
+        self.aligned = aligned;
         Ok(())
     }
 
@@ -759,6 +779,23 @@ impl RankScheduler {
     /// any that do not fit, while the rank has room. The caller admits them into the
     /// worker ledger in the returned order.
     pub fn admit(&mut self) -> Vec<u64> {
+        match self.admit_placed(|_, _| Ok::<bool, std::convert::Infallible>(true)) {
+            Ok(admitted) => admitted,
+            Err(never) => match never {},
+        }
+    }
+
+    /// [`Self::admit`] with a placement step: `place(key, prompt)` runs, in admission
+    /// order, for each request that fits the reservation budget, and the request is admitted
+    /// only on `Ok(true)`. On `Ok(false)` the worker has no room for it yet (pages the prefix
+    /// cache holds locked, such as those of a host write-through still in flight, are
+    /// neither free nor evictable): it and every later request stay pending, in order, for
+    /// a later step boundary, as upstream's prefill adder stops on NO_TOKEN and leaves the
+    /// rest of the waiting queue. An error stops admission and is returned as is.
+    pub fn admit_placed<E>(
+        &mut self,
+        mut place: impl FnMut(u64, &[u32]) -> Result<bool, E>,
+    ) -> Result<Vec<u64>, E> {
         let mut admitted = Vec::new();
         let mut i = 0;
         while i < self.pending.len() && self.active.len() < self.limits.active_per_rank {
@@ -766,6 +803,9 @@ impl RankScheduler {
             if !fits {
                 i += 1;
                 continue;
+            }
+            if !place(self.pending[i].key, &self.pending[i].prompt)? {
+                break;
             }
             let p = self.pending.remove(i).expect("indexed pending request");
             self.reserved += p.reservation;
@@ -792,7 +832,7 @@ impl RankScheduler {
             self.next_order += 1;
             admitted.push(p.key);
         }
-        admitted
+        Ok(admitted)
     }
 
     /// What this rank could run; every rank's value is exchanged before planning.
@@ -927,6 +967,13 @@ impl RankScheduler {
             let offset = self.rotation % prefills.len();
             prefills.rotate_left(offset);
             self.rotation += 1;
+        }
+        if phase == Phase::Extend {
+            if self.aligned && self.extend_steps.is_multiple_of(2) {
+                // Stable: admission order within the prompts not started and within the rest.
+                prefills.sort_by_key(|&i| self.active[i].prefix > 0);
+            }
+            self.extend_steps += 1;
         }
         // The compatible policy admits one prompt chunk per rank per step; PrefillFirst packs
         // prompts in admission order up to the row budget and the DSA sequence limit.

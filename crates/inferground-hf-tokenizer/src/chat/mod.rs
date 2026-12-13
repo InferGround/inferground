@@ -78,6 +78,9 @@ pub struct ChatFormatter {
     reasoning: Option<TagConfig>,
     effort_profile: EffortProfile,
     image_token: Option<String>,
+    /// The `mimo` reasoning parser's reference is SGLang 0.5.23
+    /// (`jinja_request::Flavor::Sglang523`).
+    sglang523: bool,
 }
 
 impl std::fmt::Debug for ChatFormatter {
@@ -109,6 +112,7 @@ impl ChatFormatter {
             reasoning: reasoning_parser.and_then(reasoning::reasoning_config),
             effort_profile: EffortProfile::Preview,
             image_token: None,
+            sglang523: reasoning_parser == Some("mimo"),
         })
     }
 
@@ -141,6 +145,8 @@ impl ChatFormatter {
                 let template = self.template.as_ref().expect("Jinja format has a template");
                 let flavor = if self.format == ChatFormat::Hy4 {
                     jinja_request::Flavor::Hy4
+                } else if self.sglang523 {
+                    jinja_request::Flavor::Sglang523
                 } else {
                     jinja_request::Flavor::Sglang
                 };
@@ -156,7 +162,9 @@ impl ChatFormatter {
                 let force_reasoning = match flavor {
                     // `_get_reasoning_from_request` for `hunyuan_effort`.
                     jinja_request::Flavor::Hy4 => jinja_request::hunyuan_effort(request, defaults)? != "no_think",
-                    jinja_request::Flavor::Sglang => self.force_reasoning(request, defaults)?,
+                    jinja_request::Flavor::Sglang | jinja_request::Flavor::Sglang523 => {
+                        self.force_reasoning(request, defaults)?
+                    }
                 };
                 Ok(RenderedPrompt {
                     text: prompt + &prefix,

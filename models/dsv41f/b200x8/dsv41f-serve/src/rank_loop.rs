@@ -108,6 +108,13 @@ pub trait RankEngine {
     fn cache_tick(&mut self) -> Result<usize, String> {
         Ok(0)
     }
+    /// The whole group runs no step this iteration (no rank holds a request); called on every
+    /// idle iteration, before the drain vote. Work an engine left in flight past its last
+    /// dispatch (a draft step whose readback is deferred) completes here. Engines with nothing
+    /// deferred keep the default.
+    fn idle(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// The prefix cache's counters (`None` without a cache).
     fn cache_counters(&self) -> Option<crate::ipc::CacheTierCounters> {
         None
@@ -125,6 +132,28 @@ pub trait RankEngine {
     /// ended by the frontend: nothing may be committed for it.
     fn step_finish(&mut self, _masks: &StepMasks<'_>) -> Result<StepOutput, String> {
         Err("this engine does not support grammar masks".into())
+    }
+    /// Diagnostics: how long the loop waited for the masks of the step `step_begin`
+    /// started, told before `step_finish`. Engines without a step log keep the default.
+    fn note_mask_wait(&mut self, _waited: Duration) {}
+    /// Whether the step `step_begin` started takes its masks late
+    /// ([`step_finish_late`](Self::step_finish_late)). Engines that need them before any device
+    /// work keep the default.
+    fn masks_late(&self) -> bool {
+        false
+    }
+    /// Completes the step `step_begin` started, as `step_finish` does, but calls `wait` for the
+    /// masks (rows of `bitmap`, `words` words each) only once it has enqueued the device work that
+    /// does not need them, so the wait overlaps it; the engine reports the wait in its own step
+    /// log. Called instead of waiting and `step_finish` when `masks_late` says so.
+    fn step_finish_late(
+        &mut self,
+        wait: &mut dyn FnMut() -> Result<Vec<MaskRow>, String>,
+        bitmap: &[u32],
+        words: usize,
+    ) -> Result<StepOutput, String> {
+        let rows = wait()?;
+        self.step_finish(&StepMasks { rows: &rows, bitmap, words })
     }
 }
 
@@ -154,6 +183,8 @@ struct Active {
     /// The first `Tokens` message (which reports the cache hit) was sent.
     reported: bool,
     finish: Option<Finish>,
+    /// The logprob entry of the stop token that finished the request (requests with logprobs).
+    stop_logprob: Option<TokenLogprob>,
 }
 
 struct LoopState<'a> {
@@ -177,7 +208,8 @@ impl LoopState<'_> {
                 cached_tokens: active.cached,
                 ..Usage::default()
             };
-            self.send(ToFrontend::End { rid, finish: finish.into(), usage });
+            let stop_logprob = if matches!(finish, Finish::Stop(_)) { active.stop_logprob } else { None };
+            self.send(ToFrontend::End { rid, finish: finish.into(), usage, stop_logprob });
         }
     }
 
@@ -187,12 +219,14 @@ impl LoopState<'_> {
                 let rid = request.rid;
                 if self.active.contains_key(&rid) {
                     let usage = Usage::default();
-                    self.send(ToFrontend::End { rid, finish: Finish::Error("duplicate request id".into()).into(), usage });
+                    let finish = Finish::Error("duplicate request id".into()).into();
+                    self.send(ToFrontend::End { rid, finish, usage, stop_logprob: None });
                     return;
                 }
                 if self.drain_deadline.is_some() {
                     let usage = Usage::default();
-                    self.send(ToFrontend::End { rid, finish: Finish::Error("worker is shutting down".into()).into(), usage });
+                    let finish = Finish::Error("worker is shutting down".into()).into();
+                    self.send(ToFrontend::End { rid, finish, usage, stop_logprob: None });
                     return;
                 }
                 let active = Active {
@@ -202,6 +236,7 @@ impl LoopState<'_> {
                     generated: 0,
                     reported: false,
                     finish: None,
+                    stop_logprob: None,
                 };
                 self.active.insert(rid, active);
                 match engine.submit(&request) {
@@ -256,12 +291,18 @@ impl LoopState<'_> {
             }
             let accepted = active.rule.accept(active.generated, &ids);
             active.generated += accepted.consumed as u32;
+            let step_logprobs = logprobs.remove(&rid);
+            if let Some(Finish::Stop(stop)) = accepted.finish {
+                // The stop token follows the shown tokens; its entry goes with `End`.
+                let entry = step_logprobs.as_ref().and_then(|l| l.get(accepted.emit)).filter(|e| e.token == stop);
+                active.stop_logprob = entry.cloned();
+            }
             if accepted.emit != 0 {
                 let ids = ids[..accepted.emit].to_vec();
                 let cached_tokens = (!active.reported).then_some(active.cached);
                 active.reported = true;
                 // One entry per shown token, or none at all.
-                let logprobs = logprobs.remove(&rid).filter(|l| l.len() >= ids.len()).map(|mut l| {
+                let logprobs = step_logprobs.filter(|l| l.len() >= ids.len()).map(|mut l| {
                     l.truncate(ids.len());
                     l
                 });
@@ -364,10 +405,28 @@ pub fn run<E: RankEngine>(
                 steps += 1;
                 let output = match engine.step_begin()? {
                     None => engine.step()?,
-                    Some(drafts) => {
+                    Some(drafts) if engine.masks_late() => {
                         let masks = masks.ok_or("the engine asked for grammar masks but this worker has no mask buffer")?;
                         state.send(ToFrontend::Drafts { step: steps, rows: drafts.rows });
+                        let mut refused = Vec::new();
+                        let mut wait = || -> Result<Vec<MaskRow>, String> {
+                            let rows = wait_mask(inbox, steps, &mut deferred, config.mask_timeout)?;
+                            refused.extend(rows.iter().filter(|row| !row.accepted).map(|row| row.rid));
+                            Ok(rows)
+                        };
+                        let output = engine.step_finish_late(&mut wait, masks.region(), masks.words())?;
+                        for rid in refused {
+                            // The frontend already ended it; the step committed nothing for it.
+                            state.finish(engine, rid, Finish::Error("grammar rejected the request".into()));
+                        }
+                        output
+                    }
+                    Some(drafts) => {
+                        let masks = masks.ok_or("the engine asked for grammar masks but this worker has no mask buffer")?;
+                        let asked = Instant::now();
+                        state.send(ToFrontend::Drafts { step: steps, rows: drafts.rows });
                         let rows = wait_mask(inbox, steps, &mut deferred, config.mask_timeout)?;
+                        engine.note_mask_wait(asked.elapsed());
                         for row in rows.iter().filter(|row| !row.accepted) {
                             // The frontend already ended it; this releases the slot.
                             state.finish(engine, row.rid, Finish::Error("grammar rejected the request".into()));
@@ -378,7 +437,9 @@ pub fn run<E: RankEngine>(
                 state.absorb(engine, output);
                 continue;
             }
-            // The whole group is idle. Leave only if every rank was told to.
+            // The whole group is idle: deferred engine work completes first (`RankEngine::idle`).
+            engine.idle()?;
+            // Leave only if every rank was told to.
             if engine.group_count(state.drain_deadline.is_some())? == world {
                 return Ok(());
             }
@@ -503,7 +564,7 @@ mod tests {
                         assert_eq!(cached_tokens, if first { Some(0) } else { None });
                         tokens.entry(rid.0).or_insert_with(Vec::new).extend(ids);
                     }
-                    ToFrontend::End { rid, finish, usage } => {
+                    ToFrontend::End { rid, finish, usage, .. } => {
                         let finish = Finish::from(finish);
                         assert!(finishes.insert(rid.0, finish.clone()).is_none(), "second End for {rid:?}");
                         let shown = tokens.get(&rid.0).map_or(0, Vec::len) as u32;
@@ -586,6 +647,10 @@ mod tests {
         running: Vec<RequestId>,
         log: Vec<String>,
         begun: bool,
+        /// The mask waits the loop reported, in step order.
+        waits: Vec<Duration>,
+        /// Takes its masks late (`step_finish_late`; it then times the waits itself).
+        late: bool,
     }
 
     impl RankEngine for TwoPhase {
@@ -622,6 +687,28 @@ mod tests {
             self.begun = true;
             Ok(Some(DraftRequest { rows: self.running.iter().map(|&rid| (rid, vec![7, 7])).collect() }))
         }
+        fn note_mask_wait(&mut self, waited: Duration) {
+            assert!(self.begun, "the wait is told between begin and finish");
+            self.log.push("wait".into());
+            self.waits.push(waited);
+        }
+        fn masks_late(&self) -> bool {
+            self.late
+        }
+        fn step_finish_late(
+            &mut self,
+            wait: &mut dyn FnMut() -> Result<Vec<crate::ipc::MaskRow>, String>,
+            bitmap: &[u32],
+            words: usize,
+        ) -> Result<StepOutput, String> {
+            assert!(self.begun, "a late finish follows begin");
+            self.log.push("launch".into());
+            let asked = Instant::now();
+            let rows = wait()?;
+            self.waits.push(asked.elapsed());
+            self.log.push("masks".into());
+            self.step_finish(&StepMasks { rows: &rows, bitmap, words })
+        }
         fn step_finish(&mut self, masks: &StepMasks<'_>) -> Result<StepOutput, String> {
             assert!(std::mem::take(&mut self.begun), "finish follows begin");
             self.log.push("finish-step".into());
@@ -655,7 +742,7 @@ mod tests {
             let mut engine = TwoPhase::default();
             let config = LoopConfig { idle_poll: Duration::from_millis(5), load_every: Duration::from_secs(60), ..LoopConfig::default() };
             let result = run(&mut engine, &inbox, &out, config, Some(&view));
-            (result, engine.log)
+            (result, engine.log, engine.waits)
         });
         let submit = |rid: u64| {
             ToWorker::Submit(WorkerRequest {
@@ -716,22 +803,114 @@ mod tests {
         inbox_tx.send(submit(3)).unwrap();
         let ToFrontend::Drafts { step, .. } = next("drafts") else { unreachable!() };
         inbox_tx.send(ToWorker::Mask { step: step + 1, rows: Vec::new() }).unwrap();
-        let (result, log) = worker.join().unwrap();
+        let (result, log, waits) = worker.join().unwrap();
         assert!(result.unwrap_err().contains("while waiting for step"));
         assert_eq!(
-            log[..7],
-            ["submit 1", "begin", "finish-step", "finish 1", "submit 2", "begin", "finish 2"].map(String::from),
+            log[..9],
+            ["submit 1", "begin", "wait", "finish-step", "finish 1", "submit 2", "begin", "wait", "finish 2"].map(String::from),
             "the submit that arrived during step 1 is handled after it"
         );
+        // Step 1's masks came at least 30 ms after its drafts.
+        assert!(waits[0] >= Duration::from_millis(30), "{waits:?}");
+        drop(front);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An engine that takes its masks late: the loop sends the drafts, the engine starts its step,
+    /// and the loop waits for the masks only inside the engine's call. Messages that arrive
+    /// meanwhile are handled after the step, a refused request ends with an error after it, and
+    /// a mask of the wrong step still fails the rank.
+    #[test]
+    fn a_late_two_phase_step_starts_before_it_waits_for_its_masks() {
+        use crate::ipc::MaskRow;
+        use crate::mask_buffer::{FrontendMasks, MaskFile, MaskLayout, WorkerMasks};
+        let dir = std::env::temp_dir().join(format!("dsv41f-two-phase-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let layout = MaskLayout { ranks: 1, rows_per_rank: 12, words: 2 };
+        let file = MaskFile { path: dir.join(crate::mask_buffer::FILE_NAME), layout };
+        let mut front = FrontendMasks::create(&file.path, layout).unwrap();
+        let view = WorkerMasks::open(&file, 0).unwrap();
+        let (inbox_tx, inbox) = channel();
+        let (out, events) = channel();
+        let worker = thread::spawn(move || {
+            let mut engine = TwoPhase { late: true, ..TwoPhase::default() };
+            let config = LoopConfig { idle_poll: Duration::from_millis(5), load_every: Duration::from_secs(60), ..LoopConfig::default() };
+            let result = run(&mut engine, &inbox, &out, config, Some(&view));
+            (result, engine.log, engine.waits)
+        });
+        let submit = |rid: u64| {
+            ToWorker::Submit(WorkerRequest {
+                rid: RequestId(rid),
+                input_ids: vec![3; 4],
+                max_new_tokens: 3,
+                min_new_tokens: 0,
+                stop_token_ids: vec![EOS],
+                sampling: Sampling::GREEDY,
+                logprobs: Some(2),
+                cache_salt: None,
+                grammar: true,
+                images: Vec::new(),
+            })
+        };
+        let next = |want: &str| loop {
+            let event = events.recv_timeout(Duration::from_secs(10)).expect("event");
+            let name = match &event {
+                ToFrontend::Drafts { .. } => "drafts",
+                ToFrontend::Tokens { .. } => "tokens",
+                ToFrontend::End { .. } => "end",
+                _ => continue,
+            };
+            assert_eq!(name, want, "{event:?}");
+            return event;
+        };
+        inbox_tx.send(submit(1)).unwrap();
+        let ToFrontend::Drafts { step, rows } = next("drafts") else { unreachable!() };
+        assert_eq!((step, rows), (1, vec![(RequestId(1), vec![7, 7])]));
+        inbox_tx.send(submit(2)).unwrap();
+        thread::sleep(Duration::from_millis(30));
+        {
+            let bitmap = front.bitmap_mut();
+            bitmap.fill(0);
+            bitmap[0] = 1 << 7;
+            bitmap[2] = 1 << 7;
+            bitmap[4] = 1 << 9;
+        }
+        let row = MaskRow { rid: RequestId(1), row: 0, legal_draft: 2, accepted: true, terminated: false };
+        inbox_tx.send(ToWorker::Mask { step: 1, rows: vec![row] }).unwrap();
+        let ToFrontend::Tokens { rid, ids, .. } = next("tokens") else { unreachable!() };
+        assert_eq!((rid, ids), (RequestId(1), vec![7, 7, 9]));
+        let ToFrontend::End { rid, finish, .. } = next("end") else { unreachable!() };
+        assert_eq!((rid, Finish::from(finish)), (RequestId(1), Finish::Length));
+        let ToFrontend::Drafts { step, rows } = next("drafts") else { unreachable!() };
+        assert_eq!((step, rows.len()), (2, 1));
+        let row = MaskRow { rid: RequestId(2), row: 0, legal_draft: 0, accepted: false, terminated: false };
+        inbox_tx.send(ToWorker::Mask { step: 2, rows: vec![row] }).unwrap();
+        let ToFrontend::End { rid, finish, .. } = next("end") else { unreachable!() };
+        assert_eq!(rid, RequestId(2));
+        assert!(matches!(Finish::from(finish), Finish::Error(_)));
+        inbox_tx.send(submit(3)).unwrap();
+        let ToFrontend::Drafts { step, .. } = next("drafts") else { unreachable!() };
+        inbox_tx.send(ToWorker::Mask { step: step + 1, rows: Vec::new() }).unwrap();
+        let (result, log, waits) = worker.join().unwrap();
+        assert!(result.unwrap_err().contains("while waiting for step"));
+        assert_eq!(
+            log[..12],
+            ["submit 1", "begin", "launch", "masks", "finish-step", "finish 1", "submit 2", "begin", "launch", "masks", "finish-step", "finish 2"]
+                .map(String::from),
+            "the step starts before its masks; the submit that arrived meanwhile and the refusal come after it"
+        );
+        assert!(waits[0] >= Duration::from_millis(30), "{waits:?}");
         drop(front);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// One-rank engine whose first step cannot serve request 1 (`failed`, as serve_rank reports
-    /// a request whose logit processors failed to plan) and serves request 2.
+    /// a request whose logit processors failed to plan) and serves request 2. Counts its idle
+    /// calls and refuses one while it holds a request.
     #[derive(Default)]
     struct FailsOne {
         running: Vec<RequestId>,
+        idles: usize,
     }
 
     impl RankEngine for FailsOne {
@@ -770,6 +949,13 @@ mod tests {
         }
         fn load(&self) -> RankLoad {
             RankLoad::default()
+        }
+        fn idle(&mut self) -> Result<(), String> {
+            if !self.running.is_empty() {
+                return Err("idle while the rank holds a request".into());
+            }
+            self.idles += 1;
+            Ok(())
         }
     }
 
@@ -813,6 +999,48 @@ mod tests {
         assert_eq!(tokens[&RequestId(2)], vec![12, 13]);
         inbox_tx.send(ToWorker::Shutdown { drain_ms: 100 }).unwrap();
         assert!(worker.join().unwrap().is_ok(), "the rank keeps serving and shuts down cleanly");
+    }
+
+    /// The idle hook runs only on iterations where the group runs no step, never while the rank
+    /// holds a request, and before the loop leaves.
+    #[test]
+    fn the_idle_hook_runs_only_while_the_group_idles() {
+        let (inbox_tx, inbox) = channel();
+        let (out, events) = channel();
+        let worker = thread::spawn(move || {
+            let mut engine = FailsOne::default();
+            let config = LoopConfig { idle_poll: Duration::from_millis(5), load_every: Duration::from_secs(60), ..LoopConfig::default() };
+            let result = run(&mut engine, &inbox, &out, config, None);
+            (result, engine.idles)
+        });
+        thread::sleep(Duration::from_millis(20));
+        inbox_tx.send(ToWorker::Submit(WorkerRequest {
+            rid: RequestId(2),
+            input_ids: vec![3; 4],
+            max_new_tokens: 8,
+            min_new_tokens: 0,
+            stop_token_ids: vec![EOS],
+            sampling: Sampling::GREEDY,
+            logprobs: None,
+            cache_salt: None,
+            grammar: false,
+            images: Vec::new(),
+        })).unwrap();
+        loop {
+            match events.recv_timeout(Duration::from_secs(10)).expect("event") {
+                ToFrontend::End { rid, .. } => {
+                    assert_eq!(rid, RequestId(2));
+                    break;
+                }
+                ToFrontend::Failed { reason, .. } => panic!("the rank failed: {reason}"),
+                _ => {}
+            }
+        }
+        inbox_tx.send(ToWorker::Shutdown { drain_ms: 100 }).unwrap();
+        let (result, idles) = worker.join().unwrap();
+        assert!(result.is_ok(), "{result:?}");
+        // Idle before the request and after it (at least the iteration that leaves).
+        assert!(idles >= 2, "{idles} idle calls");
     }
 
     /// `/flush_cache` on a rank: refused as busy while it holds a request (both messages are
@@ -878,5 +1106,144 @@ mod tests {
         }
         let results = harness.shutdown();
         assert!(results.iter().all(Result::is_err), "every rank leaves the poisoned group");
+    }
+
+    /// One-rank engine that gives each running request its next scripted list of tokens per
+    /// step (several tokens, as a DSpark verify step emits them), with fake logprobs for a
+    /// request that asked for them. A finished request retires at the next step.
+    #[derive(Default)]
+    struct Scripted {
+        scripts: HashMap<RequestId, VecDeque<Vec<u32>>>,
+        /// Running requests: id, top logprobs asked for, tokens emitted so far.
+        running: Vec<(RequestId, Option<u8>, u32)>,
+        retiring: Vec<RequestId>,
+    }
+
+    impl RankEngine for Scripted {
+        fn rank(&self) -> u16 {
+            0
+        }
+        fn world(&self) -> usize {
+            1
+        }
+        fn group_count(&mut self, flag: bool) -> Result<usize, String> {
+            Ok(usize::from(flag))
+        }
+        fn submit(&mut self, request: &WorkerRequest) -> Result<u32, String> {
+            self.running.push((request.rid, request.logprobs, 0));
+            Ok(0)
+        }
+        fn finish_early(&mut self, rid: RequestId) -> bool {
+            self.retiring.push(rid);
+            false
+        }
+        fn has_unfinished(&self) -> bool {
+            !self.running.is_empty()
+        }
+        fn step(&mut self) -> Result<StepOutput, String> {
+            let mut output = StepOutput { retired: std::mem::take(&mut self.retiring), ..StepOutput::default() };
+            self.running.retain(|(rid, ..)| !output.retired.contains(rid));
+            for (rid, logprobs, produced) in &mut self.running {
+                let Some(ids) = self.scripts.get_mut(rid).and_then(VecDeque::pop_front) else { continue };
+                if let Some(k) = *logprobs {
+                    output.logprobs.push((*rid, crate::mock_engine::fake_logprobs(&ids, *produced, k)));
+                }
+                *produced += ids.len() as u32;
+                output.emitted.push((*rid, ids));
+            }
+            Ok(output)
+        }
+        fn load(&self) -> RankLoad {
+            RankLoad::default()
+        }
+    }
+
+    #[test]
+    fn the_stop_token_logprob_goes_with_end() {
+        const ID: u32 = 9;
+        /// rid, steps, stop ids, min_new, max_new, logprobs
+        type Case = (u64, Vec<Vec<u32>>, Vec<u32>, u32, u32, Option<u8>);
+        let cases: [Case; 6] = [
+            // EOS in the middle of a multi-token step; the token after it is dropped.
+            (1, vec![vec![5, 6], vec![7, EOS, 8]], vec![EOS], 0, 64, Some(2)),
+            // A stop id that is not EOS, as the first token of the request.
+            (2, vec![vec![ID, 4]], vec![EOS, ID], 0, 64, Some(0)),
+            // No logprobs: no entry.
+            (3, vec![vec![5, EOS]], vec![EOS], 0, 64, None),
+            // The length ends the request first: no entry.
+            (4, vec![vec![5, 6, EOS]], vec![EOS], 0, 2, Some(1)),
+            // Before `min_new_tokens` a stop id is an ordinary token.
+            (5, vec![vec![EOS, EOS, 6]], vec![EOS], 1, 64, Some(1)),
+            // The stop token takes the last place of `max_new_tokens`: still a stop.
+            (6, vec![vec![5], vec![6, EOS]], vec![EOS], 0, 3, Some(1)),
+        ];
+        let mut engine = Scripted::default();
+        for (rid, steps, ..) in &cases {
+            engine.scripts.insert(RequestId(*rid), steps.iter().cloned().collect());
+        }
+        let (inbox_tx, inbox) = channel();
+        let (out, events) = channel();
+        let worker = thread::spawn(move || {
+            let config = LoopConfig { idle_poll: Duration::from_millis(5), load_every: Duration::from_secs(60), ..LoopConfig::default() };
+            run(&mut engine, &inbox, &out, config, None)
+        });
+        for (rid, _, stop_ids, min_new, max_new, logprobs) in &cases {
+            inbox_tx
+                .send(ToWorker::Submit(WorkerRequest {
+                    rid: RequestId(*rid),
+                    input_ids: vec![3; 4],
+                    max_new_tokens: *max_new,
+                    min_new_tokens: *min_new,
+                    stop_token_ids: stop_ids.clone(),
+                    sampling: Sampling::GREEDY,
+                    logprobs: *logprobs,
+                    cache_salt: None,
+                    grammar: false,
+                    images: Vec::new(),
+                }))
+                .unwrap();
+        }
+        let mut shown: BTreeMap<u64, (Vec<u32>, usize)> = BTreeMap::new();
+        let mut ends = BTreeMap::new();
+        while ends.len() < cases.len() {
+            match events.recv_timeout(Duration::from_secs(10)).expect("event") {
+                ToFrontend::Tokens { rid, ids, logprobs, .. } => {
+                    let entry = shown.entry(rid.0).or_default();
+                    if let Some(l) = &logprobs {
+                        assert_eq!(l.len(), ids.len(), "rid {rid:?}");
+                        assert!(l.iter().zip(&ids).all(|(e, &id)| e.token == id), "rid {rid:?}");
+                    }
+                    entry.0.extend(ids);
+                    entry.1 += logprobs.map_or(0, |l| l.len());
+                }
+                ToFrontend::End { rid, finish, usage, stop_logprob } => {
+                    ends.insert(rid.0, (Finish::from(finish), usage.completion_tokens, stop_logprob));
+                }
+                _ => {}
+            }
+        }
+        inbox_tx.send(ToWorker::Shutdown { drain_ms: 1000 }).unwrap();
+        assert!(worker.join().unwrap().is_ok());
+        let entry = |ids: &[u32], first: u32, k: u8, at: usize| Some(crate::mock_engine::fake_logprobs(ids, first, k)[at].clone());
+        let expected: [(u64, Vec<u32>, Finish, Option<TokenLogprob>); 6] = [
+            (1, vec![5, 6, 7], Finish::Stop(EOS), entry(&[7, EOS, 8], 2, 2, 1)),
+            (2, vec![], Finish::Stop(ID), entry(&[ID, 4], 0, 0, 0)),
+            (3, vec![5], Finish::Stop(EOS), None),
+            (4, vec![5, 6], Finish::Length, None),
+            (5, vec![EOS], Finish::Stop(EOS), entry(&[EOS, EOS, 6], 0, 1, 1)),
+            (6, vec![5, 6], Finish::Stop(EOS), entry(&[6, EOS], 1, 1, 1)),
+        ];
+        for (rid, ids, finish, stop_logprob) in expected {
+            let (got_ids, entries) = shown.get(&rid).cloned().unwrap_or_default();
+            let (got_finish, completion_tokens, got_stop) = ends[&rid].clone();
+            assert_eq!((got_ids.as_slice(), &got_finish), (ids.as_slice(), &finish), "rid {rid}");
+            assert_eq!(got_stop, stop_logprob, "rid {rid}");
+            // With logprobs: one entry per counted token, the stop token's included.
+            let stop = u32::from(matches!(finish, Finish::Stop(_)));
+            assert_eq!(completion_tokens, ids.len() as u32 + stop, "rid {rid}");
+            if cases.iter().any(|c| c.0 == rid && c.5.is_some()) {
+                assert_eq!(entries as u32 + u32::from(got_stop.is_some()), completion_tokens, "rid {rid}");
+            }
+        }
     }
 }

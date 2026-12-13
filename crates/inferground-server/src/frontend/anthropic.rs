@@ -156,6 +156,7 @@ fn convert<B: ModelBackend>(app: &App<B>, req: &CreateMessageRequest) -> Result<
     // GLM templates read `enable_thinking`, the DeepSeek encoders `thinking`.
     let mut request = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": thinking, "thinking": thinking}});
     hunyuan_thinking(app.profile.reasoning_parser.as_deref(), req.thinking.as_ref(), &mut request);
+    mimo_thinking(app.profile.reasoning_parser.as_deref(), req.thinking.as_ref(), &mut request);
     if !tools.is_empty() {
         request["tools"] = Value::Array(tools.clone());
         request["tool_choice"] = tool_choice;
@@ -287,7 +288,7 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
         loop {
             match g.next().await {
                 Some(Step::Text { delta, .. }) => absorb(shaper.feed(&delta)),
-                Some(Step::Done { tail, finish, usage }) => {
+                Some(Step::Done { tail, finish, usage, .. }) => {
                     absorb(shaper.finish(&tail));
                     let calls = calls.0;
                     if let FinishOut::Error(e) = &finish {
@@ -381,7 +382,7 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
                             }
                         }
                     }
-                    Step::Done { tail, finish, usage } => {
+                    Step::Done { tail, finish, usage, .. } => {
                         push(shaper.finish(&tail), &mut out, &mut open, &mut next_index, &mut any_call);
                         if let Some((i, _)) = open.take() {
                             out.push(ev("content_block_stop", json!({"type": "content_block_stop", "index": i})));
@@ -407,6 +408,28 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
     }))
 }
 
+/// MiMo (reasoning parser `mimo`, `explicit_enable_thinking`): SGLang 0.5.23's
+/// `apply_reasoning_enabled` writes only the `enable_thinking` kwarg, `true`
+/// for any thinking type but disabled, and nothing without a `thinking`
+/// block, where the template's own default (thinking) applies. Every other
+/// parser keeps the request as it is.
+fn mimo_thinking(reasoning_parser: Option<&str>, thinking: Option<&ThinkingConfig>, request: &mut Value) {
+    if reasoning_parser != Some("mimo") {
+        return;
+    }
+    match thinking {
+        Some(thinking) => {
+            let enabled = !matches!(thinking, ThinkingConfig::Disabled);
+            request["chat_template_kwargs"] = json!({"enable_thinking": enabled});
+        }
+        None => {
+            if let Some(request) = request.as_object_mut() {
+                request.remove("chat_template_kwargs");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod hunyuan_thinking_tests {
     use super::*;
@@ -423,6 +446,7 @@ mod hunyuan_thinking_tests {
             for config in &configs {
                 let mut request = base();
                 hunyuan_thinking(parser, config.as_ref(), &mut request);
+                mimo_thinking(parser, config.as_ref(), &mut request);
                 assert_eq!(request.to_string(), base().to_string(), "{parser:?} {config:?}");
             }
         }
@@ -440,6 +464,21 @@ mod hunyuan_thinking_tests {
             hunyuan_thinking(Some("hunyuan"), config.as_ref(), &mut request);
             assert_eq!(request.get("reasoning_effort").and_then(Value::as_str), want, "{config:?}");
             assert_eq!(request["chat_template_kwargs"], base()["chat_template_kwargs"]);
+        }
+    }
+
+    /// MiMo follows SGLang 0.5.23: only `enable_thinking`, and nothing without a block.
+    #[test]
+    fn mimo_writes_only_enable_thinking() {
+        for (config, want) in [
+            (Some(ThinkingConfig::Enabled { budget_tokens: 1024 }), Some(json!({"enable_thinking": true}))),
+            (Some(ThinkingConfig::Disabled), Some(json!({"enable_thinking": false}))),
+            (None, None),
+        ] {
+            let mut request = base();
+            mimo_thinking(Some("mimo"), config.as_ref(), &mut request);
+            assert_eq!(request.get("chat_template_kwargs").cloned(), want, "{config:?}");
+            assert_eq!(request.get("reasoning_effort"), None);
         }
     }
 }

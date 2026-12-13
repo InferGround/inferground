@@ -178,17 +178,17 @@ impl Reference {
         let qk = identity(
             directory,
             "libpacked_dsa_reference.so",
-            "4a6ad497f38fb9d2051cf11d265d5f32520b786a259df37e0f4882a0616738d4",
+            "7b35ad9a646d38b562b4345e0e4deb743f407dddba2ef7906edadadcb89a36ad",
         )?;
         let mqa = identity(
             directory,
             "libmqa_score_reference.so",
-            "f84348c048a8f30d1c30de865d4e0c4a2c72c1da3ed8ea2487e5b2505d7b75c8",
+            "0de44a87f7aa467f78f0a2c63161c86dddf8f98c8d9ff6021764d99ce018e00a",
         )?;
         let exact = identity(
             directory,
             "libdsa_exact_reference.so",
-            "67ac594350f81fe8593f9a88378ec69357fc1f0e004128aec61a23e4be47dcc5",
+            "66382138726e35b3ef2efbd9b6fb9396bfa5ab73fb24b6b3ed5255b7204fa14e",
         )?;
         let modules = [
             module(&qk, "libpacked_dsa_reference.so")?,
@@ -450,7 +450,7 @@ pub unsafe fn run(
         qk: identity(
             directory,
             "libpacked_dsa.so",
-            "41363f3f16a98d63dfbf79d5962063f5b04b6fed67fe1f60a9d50b63ed9c15d2",
+            "6b5bfc18ebf0951d6cce474b02b38ef9a0aaafb520221249ac19df527a032b16",
         )?,
         score: identity(
             directory,
@@ -460,7 +460,7 @@ pub unsafe fn run(
         exact: identity(
             directory,
             "libdsa_exact.so",
-            "79a40fe1e8318e3b16a822ae694f2bbf8a59b8d66081ff8dbcaa173a3d3f4d3d",
+            "17063a064c16f0447857b6489b3df0458182172f068c0de51e3dbd59d1733494",
         )?,
         paged: None,
     };
@@ -617,6 +617,7 @@ pub unsafe fn run(
                 reference.prepare(&guard, rope, index, &fixture, counts, &input)?;
                 let mut observe = |range: std::ops::Range<usize>,
                                    stride: u32,
+                                   first_key: u32,
                                    logits: &DeviceBuf|
                  -> Result<()> {
                     let actual = read(
@@ -631,8 +632,10 @@ pub unsafe fn run(
                             (fixture.prefix[0] + counts[0] as u32) as usize
                         };
                         let end = start + position as usize + 1;
-                        let actual_row = &actual[(local * stride as usize + start) * 4
-                            ..(local * stride as usize + end) * 4];
+                        // The chunk's logits column 0 is gathered key `first_key`.
+                        let row_base = local * stride as usize;
+                        let (from, to) = (start - first_key as usize, end - first_key as usize);
+                        let actual_row = &actual[(row_base + from) * 4..(row_base + to) * 4];
                         let reference_row =
                             &reference.score_bytes[(row * reference.score_stride + start) * 4
                                 ..(row * reference.score_stride + end) * 4];
@@ -645,7 +648,7 @@ pub unsafe fn run(
                             )
                             .map_err(error)?;
                             std::fs::write(out.join("first-score-window.json"),json!({"chunk_start":range.start,"chunk_end":range.end,
-                                "actual_stride":stride,"reference_stride":reference.score_stride,"row":row,"ks":start,"ke":end}).to_string()).map_err(error)?;
+                                "actual_stride":stride,"first_key":first_key,"reference_stride":reference.score_stride,"row":row,"ks":start,"ke":end}).to_string()).map_err(error)?;
                         }
                         compare(actual_row, reference_row, "all semantic score bits", out)?;
                         score_cells += (end - start) as u64;
@@ -686,6 +689,11 @@ pub unsafe fn run(
                             return Err(e);
                         }
                     };
+                // The selection kernels run on the step's non-blocking stream and the host
+                // reads below copy on another stream: wait for the selection before reading.
+                if sync_kernel_writes(&guard, "actual selection").is_err() {
+                    std::process::abort();
+                }
                 let (raw, physical, _) = unsafe { selection.buffers(&guard)? };
                 compare(
                     &read(raw, n * TOPK * 4),

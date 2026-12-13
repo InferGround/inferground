@@ -67,8 +67,11 @@ class State:
             self.disk_dir.mkdir(parents=True, exist_ok=True)
         self.counters = {"requests_total": 0, "prompt_tokens_total": 0, "generation_tokens_total": 0,
                          "cached_device": 0, "cached_host": 0, "cached_storage": 0, "evicted_tokens_total": 0,
-                         "aborted_total": 0, "rejected_total": 0}
+                         "aborted_total": 0, "rejected_total": 0, "client_disconnects_total": 0}
+        self.running_now = 0
         self.leak: list[bytes] = []
+        self.streams: set[str] = set()   # response ids being streamed; those /abort_request named
+        self.aborts: set[str] = set()
         self.started = time.time()
         self.worker: subprocess.Popen | None = None
 
@@ -285,6 +288,10 @@ def _gen_in(items) -> str:
 
 # ---------------------------------------------------------------------------
 # request handling
+
+
+class Aborted(Exception):
+    """Raised inside a stream that /abort_request named."""
 
 
 class BadRequest(Exception):
@@ -683,6 +690,15 @@ class Handler(BaseHTTPRequestHandler):
                  "max_model_len": ST.args.max_model_len}]})
         if path == "/metrics":
             return self._send(200, text=self._metrics(), ctype="text/plain; version=0.0.4")
+        if ST.args.sglang_worker and path in ("/server_info", "/get_server_info"):
+            # what sglang-router reads when it registers a worker, and what testkit reads per worker
+            return self._send(200, {"model_path": ST.args.model_path, "tokenizer_path": ST.args.model_path,
+                                    "served_model_name": ST.args.served_name, "is_generation": True,
+                                    "disable_radix_cache": ST.args.no_prefix_cache, "tp_size": 4, "dp_size": 1,
+                                    "context_length": ST.args.max_model_len, "engine": "testkit-fake"})
+        if ST.args.sglang_worker and path in ("/model_info", "/get_model_info"):
+            return self._send(200, {"model_path": ST.args.model_path, "tokenizer_path": ST.args.model_path,
+                                    "served_model_name": ST.args.served_name, "is_generation": True})
         if path == "/get_server_info":
             return self._send(200, {"served_model_name": ST.args.served_name, "max_model_len": ST.args.max_model_len,
                                     "max_running_requests": ST.args.max_running,
@@ -707,6 +723,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._tokenize(body)
             if path == "/detokenize":
                 return self._detokenize(body)
+            if path == "/abort_request":   # ends a streaming request by its response id
+                if not body.get("rid"):
+                    return self._err(400, "`rid` is required")
+                hit = body["rid"] in ST.streams and not ST.fault("abort_ignored")
+                if hit:
+                    ST.aborts.add(body["rid"])
+                return self._send(200, {"aborted": int(hit)})
             if path in ("/flush_cache", "/reset_prefix_cache"):   # SGLang's and vLLM's (dev mode) names
                 if ST.fault("no_prefix_cache"):   # a backend without a prefix cache refuses the flush
                     return self._err(400, "this backend has no prefix cache to flush")
@@ -758,12 +781,36 @@ class Handler(BaseHTTPRequestHandler):
         if ST.fault("crash_mid") and ST.counters["requests_total"] > 12:
             print("Scheduler hit an exception: injected crash (crash_mid)", flush=True)
             os._exit(9)
+        leak = False
         try:
             with ST.running:  # beyond max_running a request waits here: that is the queue
-                return fn(body)
-        finally:
+                with ST.lock:
+                    ST.running_now += 1
+                try:
+                    return fn(body)
+                finally:
+                    with ST.lock:
+                        ST.running_now -= 1
+        except (BrokenPipeError, ConnectionResetError):
+            # the client went away: counted as the front end counts it; fault cancel_leak keeps the request
+            # in flight for ever, fault cancel_panic writes a panic line to the server log
             with ST.lock:
-                ST.active -= 1
+                ST.counters["client_disconnects_total"] += 1
+            leak = ST.fault("cancel_leak")
+            if ST.fault("cancel_panic"):
+                print("thread 'scheduler' panicked at src/scheduler.rs:1:1: injected (cancel_panic)", flush=True)
+            raise
+        finally:
+            if not leak:
+                with ST.lock:
+                    ST.active -= 1
+
+    def _sse_aborted(self, base, choice):
+        with ST.lock:
+            ST.counters["aborted_total"] += 1
+        self._sse({**base, "choices": [{"index": 0, **choice, "finish_reason": "abort"}]})
+        self._sse("[DONE]")
+        self._end_chunks()
 
     def _check_model(self, body):
         m = body.get("model")
@@ -882,6 +929,8 @@ class Handler(BaseHTTPRequestHandler):
         def on_token(tok, lp):
             if calls:
                 return
+            if rid in ST.aborts:
+                raise Aborted()
             ch = {"index": 0, "delta": {"content": tok_str(tok)}, "finish_reason": None}
             if lp is not None:
                 ch["logprobs"] = {"content": [self._lp_chat(lp)]}
@@ -892,9 +941,12 @@ class Handler(BaseHTTPRequestHandler):
                 truncated[0] = True
                 raise BrokenPipeError()
 
+        ST.streams.add(rid)
         try:
             res = generate(ids, sp, forced_text=forced, on_token=on_token, use_cache=use_cache,
                            cache_upto=cache_upto)
+        except Aborted:
+            return self._sse_aborted(base, {"delta": {}})
         except BrokenPipeError:
             if truncated[0]:
                 self._end_chunks()
@@ -980,10 +1032,15 @@ class Handler(BaseHTTPRequestHandler):
         self._start_sse()
 
         def on_token(tok, lp):
+            if rid in ST.aborts:
+                raise Aborted()
             self._sse({**base, "choices": [{"index": 0, "text": tok_str(tok), "finish_reason": None}]})
 
+        ST.streams.add(rid)
         try:
             res = generate(ids, sp, on_token=on_token)
+        except Aborted:
+            return self._sse_aborted(base, {"text": ""})
         except BrokenPipeError:
             return
         self._sse({**base, "choices": [{"index": 0, "text": "", "finish_reason": res["finish"]}]})
@@ -1105,6 +1162,9 @@ class Handler(BaseHTTPRequestHandler):
             f"process_resident_memory_bytes {rss}",
             f"process_open_fds {fds}",
             f"inferground:num_running_reqs {ST.active}",
+            f"inferground:num_queue_reqs {max(0, ST.active - ST.running_now)}",
+            f"inferground:client_disconnects_total {c['client_disconnects_total']}",
+            f"inferground:aborted_requests_total {c['aborted_total']}",
             f"testkit_fake_max_active {ST.max_active}",
             f"inferground:requests_total {c['requests_total']}",
             f"inferground_prompt_tokens_total {c['prompt_tokens_total']}",
@@ -1115,6 +1175,12 @@ class Handler(BaseHTTPRequestHandler):
             f"inferground_evicted_tokens_total {c['evicted_tokens_total']}",
             f"inferground_rejected_requests_total {c['rejected_total']}",
         ]
+        if ST.args.sglang_worker:
+            # SGLang's acceptance counters (AgentX's reading): AL = 1 + (generation - requests - verify) / verify,
+            # simulated at 3.5; sglang-router's own /metrics has none of them
+            n, g = c["requests_total"], c["generation_tokens_total"]
+            lines += [f"sglang:num_requests_total {n}", f"sglang:generation_tokens_total {g}",
+                      f"sglang:spec_verify_calls_total {round(max(g - n, 0) / 3.5)}"]
         return "\n".join(lines) + "\n"
 
 
@@ -1150,6 +1216,18 @@ def _escape_child(pidfile=None):
         while True:
             time.sleep(3600)
     os.waitpid(pid, 0)
+
+
+def _retitled_child(mode: str, pidfile: str | None) -> None:
+    """A child that, like a process after setproctitle, carries neither the run marker nor its own
+    command line, and ignores SIGTERM; it outlives this server unless the leftover check finds it."""
+    env = {k: v for k, v in os.environ.items() if k != "TESTKIT_RUN_ID"}
+    code = "import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True: time.sleep(3600)"
+    pre = os.setsid if mode == "session" else (lambda: os.setpgid(0, 0))
+    p = subprocess.Popen(["fake::scheduler", "-c", code], executable=sys.executable, env=env,
+                         preexec_fn=pre, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if pidfile:
+        Path(pidfile).write_text(str(p.pid))
 
 
 def main(argv=None):
@@ -1188,7 +1266,15 @@ def main(argv=None):
                     help="double-fork a session-less child that ignores SIGTERM (like an engine core that "
                          "leaves the process group); exercises marker-based clean-up")
     ap.add_argument("--escape-pidfile", default=None, help="write the escaped child's pid here")
+    ap.add_argument("--sglang-worker", action="store_true",
+                    help="answer like an SGLang worker behind sglang-router: /server_info (disable_radix_cache) and /model_info")
+    ap.add_argument("--model-path", default="", help="model and tokenizer path reported with --sglang-worker")
     ap.add_argument("--no-health-generate", action="store_true", help="behave like a server without /health_generate")
+    ap.add_argument("--retitled-child", choices=("group", "session"), default=None,
+                    help="start a child that rewrites its environment and title (no run marker, as setproctitle "
+                         "leaves SGLang's scheduler) and ignores SIGTERM; 'group': own process group in the "
+                         "server's session, 'session': a session of its own (exercises the leftover check)")
+    ap.add_argument("--retitled-pidfile", default=None, help="write the retitled child's pid here")
     args = ap.parse_args(argv)
     host = (args.kv_host_cache_size or "0").strip().lower()
     if host != "auto" and not re.fullmatch(r"[0-9.]*[1-9][0-9.]*[KMGT]?B?", host, re.I):
@@ -1197,8 +1283,26 @@ def main(argv=None):
     if args.escape_child:
         _escape_child(args.escape_pidfile)
     httpd = Server((args.host, args.port), Handler)
+    # An SGLang worker with DP attention also binds ports at fixed offsets from --port (the DP
+    # handshake at +13, the ZMQ block from +233) and fails on one already taken; the stand-in holds
+    # them too, so a rehearsal meets the same collisions.
+    held = []
+    if args.sglang_worker:
+        for off in (13,) + tuple(range(233, 241)):
+            s = socket.socket()
+            try:
+                s.bind((args.host, args.port + off))
+                s.listen(1)
+            except OSError as e:
+                print(f"fake SGLang worker: Address already in use (port {args.port + off}, +{off}): {e}",
+                      file=sys.stderr, flush=True)
+                httpd.server_close()
+                return 1
+            held.append(s)
     # A child "worker" so the worker-death path can be exercised.
     ST.worker = subprocess.Popen([sys.executable, "-c", "import time\nwhile True: time.sleep(3600)"])
+    if args.retitled_child:
+        _retitled_child(args.retitled_child, args.retitled_pidfile)
     threading.Thread(target=_watch_worker, args=(httpd,), daemon=True).start()
 
     def on_term(signum, frame):

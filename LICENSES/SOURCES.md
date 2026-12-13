@@ -9,6 +9,7 @@ project contributes and where it lives.
 | `TensorRT-LLM.LICENSE` | NVIDIA TensorRT-LLM | bc80cae520287b4d40871f30f0496639bc13b73f | https://github.com/NVIDIA/TensorRT-LLM | `a56e691155bb532ea212f701d3ecacb2db549fa64757f9bad3e06bc9177f46ea` |
 | `llama.cpp.LICENSE` | ggml-org/llama.cpp | fd27b2034905f8dadd8bd6d2cc44595f4929d391 | https://github.com/ggml-org/llama.cpp | `94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d` |
 | `sglang.LICENSE` | sgl-project/sglang | 00c3b143c081b9edf5b8c30b23641f91ce9dfe8b | https://github.com/sgl-project/sglang | `1495e1e757ef4d0925a2350563cf5754bb23c51701a8ec4fb3c5cdcbedae6747` |
+| `cpython.LICENSE` | python/cpython | v3.12.3 (f6650f9ad73359051f3e558c2431a109bc016664) | https://github.com/python/cpython | `3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf` |
 | `vllm.LICENSE` | vllm-project/vllm | 5629b26146a39705c814ddae6a0f98321e14d2a6 | https://github.com/vllm-project/vllm | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
 | `llm-multimodal.LICENSE` | smg-project/smg (llm-multimodal crate) | 2787f7cde21e0a2511f481994d731c98109020af | https://github.com/smg-project/smg | `be6e05da66141329ef9b092cf9561889baea1aa630576907dda3ec214f8da4eb` |
 | `cutlass.LICENSE` | NVIDIA CUTLASS | 57e3cfb47a2d9e0d46eb6335c3dc411498efa198 | https://github.com/NVIDIA/cutlass | `80a7a18b73d41f64dd9ca881af35938f8de88b18c728703251f4c94d1299884d` |
@@ -54,6 +55,17 @@ project contributes and where it lives.
 | `ring.once_cell.LICENSE-MIT` | once_cell code in ring (MIT) | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc` |
 | `ring.fiat.LICENSE` | fiat-crypto code in ring | ring 0.17.14 (crates.io archive, sha256 = Cargo.lock checksum) | https://github.com/briansmith/ring | `9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f` |
 | `pybind11.LICENSE` | pybind/pybind11 | as bundled in the torch 2.14.1 wheel | https://github.com/pybind/pybind11 | `83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb` |
+| `MiniMax-H3.LICENSE` | MiniMax H3 Community License Agreement (the MiniMax-H3 weights and MiniMax's inference code; carried for the mxh3 line, which does not distribute the weights) | MiniMaxAI/MiniMax-H3 on Hugging Face, revision 12253298adb81e36757eabebb81d2ba1c0cc70cc (license date 2026-08-02) | https://huggingface.co/MiniMaxAI/MiniMax-H3 | `59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44` |
+| `MiniMax-H3.NOTICE` | The notice text section III.4 of the MiniMax H3 Community License Agreement asks for, verbatim | same | https://huggingface.co/MiniMaxAI/MiniMax-H3 | `154fe7fbdf198395d53c57d6786b2fbf7e63a083ff70843c5ef78c0c7303d91a` |
+| `vllm.cpp.LICENSE` | mudler/vllm.cpp (now localai-org/vllm.cpp) | 5e21965983394d53bbf7d5da10f678721c7a4195 | https://github.com/mudler/vllm.cpp | `27f06bbbede08dfcf09ff52d274fe13bcf6ec0951764112dcc62a1a0001d1af7` |
+| `vllm.cpp.NOTICE` | mudler/vllm.cpp | 5e21965983394d53bbf7d5da10f678721c7a4195 | https://github.com/mudler/vllm.cpp | `de76fe16a907b9b123b7bcf9f7bd6244de72ba2770c6e3bc9a68139c5a9e6e79` |
+| `vllm-omni.LICENSE` | vllm-project/vllm-omni | 10906e3a6db947290581b88dc4b6f35bd2a26b41 | https://github.com/vllm-project/vllm-omni | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `flash-attention.LICENSE` | Dao-AILab/flash-attention (the FA4 CuTe DSL kernels as vendored in SGLang, `sglang/kernels/ops/attention/flash_attn/cute/`) | sglang 0.5.23 wheel | https://github.com/Dao-AILab/flash-attention | `8c9ccb96c065e706135b6cbad279b721da6156e51f3a5f27c6b3329af9416d73` |
+| `flash-attention.AUTHORS` | Dao-AILab/flash-attention (the AUTHORS file its license refers to) | sglang 0.5.23 wheel | https://github.com/Dao-AILab/flash-attention | `82b4aba3841946660c3d8be4b565b94477af318dd185368cf1a76aa40d7d84a5` |
+| `Pillow.LICENSE` | python-pillow/Pillow | 11.3.0 (89f1f4626a2aaf5f3d5ca6437f41def2998fbe09) | https://github.com/python-pillow/Pillow | `17f240ae101143707e5e7303a5d800450d9ccc7475b463cedb555cefdb3c6ece` |
+| `zlib.LICENSE` | madler/zlib | v1.3 (09155eaa2f9270dc4ed1fa13e2b4b2613e6e4851) | https://github.com/madler/zlib | `845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243` |
+| `torchaudio.LICENSE` | pytorch/audio | v2.11.0 (34c52a67e8941bbd8e6adaca0eb0b9eabec11d78); same text as the torchaudio 2.11.0 wheel | https://github.com/pytorch/audio | `93a58861a858cc108e6b6b833e08e76e8b2a66339e4a8007c8a5a8c1ff9c40d6` |
+| `transformers.LICENSE` | huggingface/transformers | v5.19.0 (c4c4605f961877852b89b97478536bb3a26b6fd1); same text as the transformers 5.19.0 wheel | https://github.com/huggingface/transformers | `77fd4710def9ec3c0f6225800e0235f15a425abd4a8b03559127fcd782612049` |
 
 Vendored trees that ship their license next to the code:
 
@@ -77,6 +89,8 @@ follows:
 | Project | Version | Upstream files (sha256) | License | Ported into |
 |---|---|---|---|---|
 | mlc-ai/xgrammar | 0.2.7 | `python/xgrammar/builtin_structural_tag.py` (`61866aa28336accf52e97decd7b5b5e409980d4cd901e95a2e97ff9fa2030453`), `python/xgrammar/structural_tag.py` (`3a372c873bc520ae6ee15a66cae51692e47968fc004cab113aaa53c9402c9379`) | Apache-2.0, with NOTICE | `crates/inferground-grammar/src/tool_tags.rs` |
+| sgl-project/sglang | v0.5.23 (297e54fd105e974cdf401e5b4d20253a22c16f90) | `python/sglang/srt/function_call/mimo_detector.py` (`395ddca12d82243c827720ca549d7b6db14b7e1f98e55330770582087e859684`), `python/sglang/srt/parser/reasoning_parser.py` (`_MimoDetector`; `e1642116539d2d89fcb9fe12b0dbb1e4b53511f0a0da72e91f109043f95b781e`) | Apache-2.0 | `crates/inferground-hf-tokenizer/src/parse/tool/mimo.rs`, `crates/inferground-hf-tokenizer/src/parse/reasoning.rs` |
+| python/cpython | v3.12.3 (f6650f9ad73359051f3e558c2431a109bc016664) | `Lib/html/__init__.py` (`923d82d821e75e8d235392c10c145ab8587927b3faf9c952bbd48081eebd8522`), `Lib/html/entities.py` (`d9c65fb2828dbc1f3e399058a341d51e9375ec5bca95a8e92599c41bd5b78bde`) | PSF-2.0 | `crates/inferground-hf-tokenizer/src/py_html.rs` |
 
 License texts carried by each GLM-5.3 release asset (release tag `assets`, unpacked
 under `inferground-kernels/glm53/<group>/`). `LICENSE` and `NOTICE` are
@@ -118,6 +132,14 @@ License texts carried by DeepSeek-V4.1-Flash release assets (release tag `assets
 | dsv41f-deepgemm-cubins-1fc9c669 | DeepGEMM 1fc9c669 cubins (5 kernels), compiled with nvcc 13.2 | DeepGEMM.LICENSE, cutlass.LICENSE |  |
 | dsv41f-engram-fetch-triton-08ac6abf46f8 | Triton 3.8.0 AOT cubins of InferGround's Engram fetch kernel (2 kernels) | LICENSE, NOTICE, triton.LICENSE |  |
 | dsv41f-cutlass-include-f3fde583 | NVIDIA CUTLASS f3fde583 (v4.2.1) `include/`, unmodified (802 headers) | cutlass.LICENSE | Source asset: headers DeepGEMM compiles against at prepare time; staged from the upstream archive by `scripts/oss/stage-cutlass-include.sh` (archive sha256 2e5890306557bd87136e1d6914e4ee42536050b9116433848175520fd15991f2) |
+
+License texts carried by the MiniMax-H3 release asset (release tag `assets`). `LICENSE`
+and `NOTICE` are InferGround's own; the other files are in this directory. The asset's
+`MANIFEST.json` records the source and license of each of its 188 files.
+
+| Asset | Contents | License files in the asset | Notes |
+|---|---|---|---|
+| mxh3-kernels-d9da2af19789 | TensorRT-LLM FMHA cubins and archive, SGLang cubins, FA4 CuTe DSL objects, PyTorch cubins and Triton kernels (license expression `Apache-2.0 AND BSD-3-Clause AND MIT`) | LICENSE, NOTICE, TensorRT-LLM.LICENSE, sglang.LICENSE, flash-attention.LICENSE, flash-attention.AUTHORS, pytorch.LICENSE, triton.LICENSE | The NVIDIA wheels (cuDNN, cuBLAS, NVRTC, NCCL, CuTe DSL runtime), Pillow and imageio-ffmpeg are downloaded from PyPI on the user's machine and not distributed by InferGround |
 
 CUDA 13.2.86 compiler wheels that the DeepSeek-V4.1-Flash build downloads from PyPI
 (pinned by SHA-256); preparing the runtime artifacts assembles them into a toolkit

@@ -26,6 +26,9 @@ Instance E (slow tokens): a SIGTERM sent straight to a worker is ignored
 (the server keeps answering); SIGTERM to the whole process group (Ctrl-C in
 a terminal, a service manager stopping the unit) drains the in-flight
 request and exits 0 instead of reporting a lost worker.
+Instance F (the backend serves 1000 tokens of the profile's 32768): /v1/models, /tokenize,
+/get_model_info and serve --print-config all report 1000, the start-up log says it was
+lowered, and a prompt past 1000 tokens is refused with 400.
 """
 
 from __future__ import annotations
@@ -96,7 +99,8 @@ def alive(pid: int) -> bool:
 
 
 class Server:
-    def __init__(self, binary: Path, cache: Path, extra: list[str], config: str | None = None):
+    def __init__(self, binary: Path, cache: Path, extra: list[str], config: str | None = None,
+                 env: dict[str, str] | None = None):
         self.sse_comments = 0
         self.port = free_port()
         args = [str(binary), "serve", "--model-path", str(FIXTURE), "--cache-dir", str(cache),
@@ -105,7 +109,9 @@ class Server:
             cfg = cache / f"cfg-{self.port}.toml"
             cfg.write_text(config)
             args += ["--config", str(cfg)]
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+        self.args = args
+        self.env = dict(os.environ, CUDA_VISIBLE_DEVICES="", **(env or {}))
+        env = self.env
         self.log = open(cache / f"server-{self.port}.log", "w")
         self.proc = subprocess.Popen(["nice", "-n", "19", *args], env=env, stdout=self.log, stderr=subprocess.STDOUT,
                                      start_new_session=True)
@@ -538,6 +544,28 @@ def instance_e(s: Server) -> None:
     check("no worker left after group SIGTERM", not any(alive(w) for w in s.workers), str(s.workers))
 
 
+SERVED_LEN = 1000
+
+
+def instance_f(s: Server) -> None:
+    st, body = s.get("/v1/models")
+    check("served length: /v1/models", st == 200 and body["data"][0]["max_model_len"] == SERVED_LEN, str(body)[:300])
+    st, body = s.post("/tokenize", {"prompt": "hello", "add_special_tokens": False})
+    check("served length: /tokenize", st == 200 and body["max_model_len"] == SERVED_LEN, str(body)[:300])
+    st, body = s.get("/get_model_info")
+    check("served length: /get_model_info", st == 200 and body["max_model_len"] == SERVED_LEN, str(body)[:300])
+    st, body = s.post("/v1/completions", {"model": "mock", "prompt": [10] * (SERVED_LEN + 1), "max_tokens": 1})
+    check("served length: longer prompt refused", st == 400, str(body)[:300])
+    out = subprocess.run(["nice", "-n", "19", *s.args, "--print-config"], env=s.env, capture_output=True,
+                         text=True, timeout=60)
+    cfg = json.loads(out.stdout) if out.returncode == 0 else {}
+    check("served length: --print-config", cfg.get("max_model_len") == SERVED_LEN and
+          cfg.get("max_model_len_limit") == 32768, (out.stdout + out.stderr)[:300])
+    s.log.flush()
+    log = Path(s.log.name).read_text()
+    check("served length: start-up line", f"max_model_len lowered from 32768 to {SERVED_LEN}" in log, log[-300:])
+
+
 def per_rank(s: Server, name: str) -> dict[int, float]:
     """Samples `name{...rank="r"...} v` of /metrics, by rank."""
     _, text = s.get("/metrics")
@@ -603,16 +631,17 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="ig-mock-e2e-"))
     servers: list[Server] = []
     try:
-        for name, extra, cfg, fn in [
-            ("A", [], None, instance_a),
+        for name, extra, cfg, fn, env in [
+            ("A", [], None, instance_a, None),
             ("B", ["--api-key", "sekret", "--max-queued-requests", "1"],
-             "[scheduler]\nmax_running = 1\ntoken_latency_ms = 20\n", instance_b),
-            ("C", [], None, instance_c),
+             "[scheduler]\nmax_running = 1\ntoken_latency_ms = 20\n", instance_b, None),
+            ("C", [], None, instance_c, None),
             ("D", ["--max-queued-requests", "1024"],
-             "[scheduler]\ndp_ranks = 8\nmax_running = 512\ntoken_latency_ms = 20\n", instance_d),
-            ("E", [], "[scheduler]\ntoken_latency_ms = 20\n", instance_e),
+             "[scheduler]\ndp_ranks = 8\nmax_running = 512\ntoken_latency_ms = 20\n", instance_d, None),
+            ("E", [], "[scheduler]\ntoken_latency_ms = 20\n", instance_e, None),
+            ("F", [], None, instance_f, {"IG_MOCK_SERVED_MAX_MODEL_LEN": str(SERVED_LEN)}),
         ]:
-            s = Server(args.bin, tmp, extra, cfg)
+            s = Server(args.bin, tmp, extra, cfg, env)
             servers.append(s)
             if not check(f"instance {name} ready", s.wait_ready(), f"see {s.log.name}"):
                 continue

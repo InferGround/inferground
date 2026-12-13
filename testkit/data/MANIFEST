@@ -486,3 +486,16 @@ from = ["mmmu-val-accounting", "mmmu-val-agriculture", "mmmu-val-architecture-an
 file = "derived/mmmu-validation.jsonl"
 sha256 = "2a12906d1aa5992697813925805cc6aec4c5df7fdc3e2fb69ba7da51aeefb387"
 rows = 900
+
+# AgentX corpus (InferenceX v3): 393 Claude Code sessions as 64-token hash blocks with their recorded
+# timing and sub-agent fan-out. perf.agent replays it with the AgentX harness, which reads it from its
+# Hugging Face cache (jobs/agentx-setup.sh builds that at this revision); the file there must hash to
+# sha256. Not redistributed by this repository (Apache-2.0 would allow it with the licence notice).
+[[dataset]]
+id = "agentx-cc-traces-weka-062126"
+kind = "raw"
+file = "raw/agentx/cc-traces-weka-062126/traces.jsonl"
+sha256 = "29b6a19e751ff5230771519aab755f80a0f43a4ba9cf96b72d3a6a437ec99276"
+url = "https://huggingface.co/datasets/semianalysisai/cc-traces-weka-062126/resolve/23f152f6f0f9399a85901b89a6458def0ef16729/traces.jsonl"
+license = "Apache-2.0 (semianalysisai/cc-traces-weka-062126 dataset card)"
+rows = 393

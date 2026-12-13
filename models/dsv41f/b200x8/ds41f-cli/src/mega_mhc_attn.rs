@@ -6,6 +6,95 @@ extern "C" {
     fn d41f_mega_mhc_bridge(inputs: *const *const Tensor, num_inputs: i32,
         outputs: *const *mut Tensor, num_outputs: i32,
         hc_norm_eps: f32, rmsnorm_eps: f32, block_m: i32, stream: *mut c_void) -> i32;
+    fn d41f_mega_mhc_bridge_fixed_splits(inputs: *const *const Tensor, num_inputs: i32,
+        outputs: *const *mut Tensor, num_outputs: i32,
+        hc_norm_eps: f32, rmsnorm_eps: f32, block_m: i32, num_splits: i32, stream: *mut c_void) -> i32;
+}
+
+/// Fixes the split-K count of the Mega mHC hidden reduction (default 40; `off` keeps DeepGEMM's choice).
+pub(crate) const FIXED_SPLITS_ENV: &str = "DS41F_MEGA_MHC_FIXED_SPLITS";
+
+/// The default count: what DeepGEMM picks itself for calls of up to 192 rows (decode and small
+/// prefill packs), so those run exactly as with its choice and larger packs get the same
+/// per-row arithmetic as a request served alone.
+pub(crate) const DEFAULT_FIXED_SPLITS: u32 = 40;
+
+/// The only hidden size the Mega mHC boundary accepts (`execute_inner`, d41f_mega_ffn_validation.h).
+const MEGA_MHC_HIDDEN: usize = 5120;
+
+/// DeepGEMM's Mega mHC splits the hidden reduction by a count it picks per call from the
+/// row count (40 up to 192 rows, then 27, 20 and 16), so one row's mixes depend on how many
+/// rows share the call. Every call, prefill and decode, both boundaries, uses a fixed count
+/// instead: [`DEFAULT_FIXED_SPLITS`] unless `DS41F_MEGA_MHC_FIXED_SPLITS=<n>` gives another;
+/// `DS41F_MEGA_MHC_FIXED_SPLITS=off` keeps DeepGEMM's choice (`None`). Read once; the serving
+/// start checks it, so a bad value stops the start.
+pub(crate) fn fixed_splits() -> Result<Option<u32>, String> {
+    static VALUE: OnceLock<Result<Option<u32>, String>> = OnceLock::new();
+    VALUE.get_or_init(|| match std::env::var(FIXED_SPLITS_ENV) {
+        Ok(text) => parse_fixed_splits(Some(&text), MEGA_MHC_HIDDEN),
+        Err(std::env::VarError::NotPresent) => parse_fixed_splits(None, MEGA_MHC_HIDDEN),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{FIXED_SPLITS_ENV} is not valid UTF-8")),
+    }).clone()
+}
+
+/// The split count a setting gives: [`DEFAULT_FIXED_SPLITS`] when unset, `None` (DeepGEMM's
+/// per-call choice) for `off`. A count must leave every split at least one 64-wide K block
+/// (n <= hidden/64) and fit DeepGEMM's split table (n <= 64); the shim checks the same bounds
+/// (`d41f_mega_mhc_splits_validate`).
+pub(crate) fn parse_fixed_splits(value: Option<&str>, hidden: usize) -> Result<Option<u32>, String> {
+    const BLOCK_K: usize = 64;
+    const MAX_SPLITS: usize = 64;
+    let limit = (hidden / BLOCK_K).min(MAX_SPLITS);
+    let text = match value {
+        None if DEFAULT_FIXED_SPLITS as usize <= limit => return Ok(Some(DEFAULT_FIXED_SPLITS)),
+        None => return Err(format!("{FIXED_SPLITS_ENV}: the default {DEFAULT_FIXED_SPLITS} splits exceed \
+            {limit} for a hidden size of {hidden}; set a count or off")),
+        Some("off") => return Ok(None),
+        Some(text) => text,
+    };
+    match text.parse::<usize>() {
+        Ok(splits) if (1..=limit).contains(&splits) => Ok(Some(splits as u32)),
+        _ => Err(format!("{FIXED_SPLITS_ENV}={text:?}: expected off or an integer from 1 to {limit} \
+            (at most {MAX_SPLITS} splits, and at most hidden/{BLOCK_K} = {} K blocks); \
+            unset gives {DEFAULT_FIXED_SPLITS}, off keeps DeepGEMM's per-call choice", hidden / BLOCK_K)),
+    }
+}
+
+/// The startup line for a resolved setting: the count and whether it is the default.
+pub(crate) fn fixed_splits_line(rank: u16, splits: Option<u32>, set: bool) -> String {
+    let source = if set { "env" } else { "default" };
+    match splits {
+        Some(n) => format!("DS41F-MEGA-MHC-SPLITS rank={rank} splits={n} source={source}"),
+        None => format!("DS41F-MEGA-MHC-SPLITS rank={rank} splits=deepgemm source={source}"),
+    }
+}
+
+/// [`d41f_mega_mhc_bridge_fixed_splits`] on the forward's stream (7 or 8 outputs).
+///
+/// # Safety
+/// The bridge contract: `inputs` holds 9 and `outputs` `num_outputs` live descriptors of
+/// caller-owned memory, outputs distinct and kept alive for the stream's work.
+#[track_caller]
+pub(super) unsafe fn bridge_fixed_splits(inputs: *const *const Tensor, outputs: *const *mut Tensor,
+    num_outputs: i32, eps: f32, block_m: i32, splits: u32) -> i32 {
+    let stream = ds41f_shim::stream::entry_or_refuse("d41f_mega_mhc_bridge_fixed_splits");
+    // SAFETY: forwarded caller contract; `splits` is re-validated by the shim.
+    unsafe { d41f_mega_mhc_bridge_fixed_splits(inputs,9,outputs,num_outputs,eps,eps,block_m,splits as i32,stream) }
+}
+
+/// The attention-boundary call: today's entry with DeepGEMM's split choice, or the fixed count.
+///
+/// # Safety
+/// As [`bridge_fixed_splits`] with 7 outputs.
+#[track_caller]
+unsafe fn launch(inputs: &[*const Tensor; 9], outputs: &[*mut Tensor; 7], eps: f32, splits: Option<u32>) -> i32 {
+    match splits {
+        // SAFETY: forwarded caller contract.
+        None => unsafe { d41f_mega_mhc_bridge(inputs.as_ptr(),9,outputs.as_ptr(),7,eps,eps,0,
+            ds41f_shim::stream::entry_or_refuse("d41f_mega_mhc_bridge")) },
+        // SAFETY: forwarded caller contract.
+        Some(splits) => unsafe { bridge_fixed_splits(inputs.as_ptr(),outputs.as_ptr(),7,eps,0,splits) },
+    }
 }
 
 pub(super) fn enabled() -> bool {
@@ -109,9 +198,9 @@ fn execute_inner(geo: &Geo, n: usize, weights: &mut Weights,
         sf.view(&[pitch,h/128], &[1,pitch as i64])];
     let inputs = input_desc.each_ref().map(|t| t as *const Tensor);
     let outputs = output_desc.each_mut().map(|t| t as *mut Tensor);
+    let splits = fixed_splits()?;
     // SAFETY: distinct live output roles and validated full SF storage on one stream.
-    let code = unsafe { d41f_mega_mhc_bridge(inputs.as_ptr(),9,outputs.as_ptr(),7,geo.eps,geo.eps,0,
-        ds41f_shim::stream::entry_or_refuse("d41f_mega_mhc_bridge")) };
+    let code = unsafe { launch(&inputs,&outputs,geo.eps,splits) };
     if code != status::OK { return Err(format!("d41f_mega_mhc_bridge(attention): {code}: {}", last_error())); }
     if write_input_tap {
         let raw = crate::decbuf::buffer("boundary.mega.input_reevaluated", &[n,h], dtype::BF16, crate::decbuf::Fate::Overwritten);

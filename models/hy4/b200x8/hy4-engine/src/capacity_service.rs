@@ -37,8 +37,9 @@
 //!    `mode` is the step's phase (a decode or an extend step) and `collective` the collective mode it
 //!    ran in (`step_mode`: with batch-invariant on, every step is "extend");
 //!    an item [key,token,true,"stop"] ends its request at the stop token `token`, which is not
-//!    output; a request with logprobs has items
-//!    [key,token,done,[logprob,[[id,logprob],..]]];
+//!    output (no token event; the front end counts it as output, as SGLang does); a request with
+//!    logprobs has items [key,token,done,[logprob,[[id,logprob],..]]], and its stop item
+//!    [key,token,true,"stop",[logprob,[[id,logprob],..]]];
 //!    "t":[loop_start, sync_done, forward_start, forward_done],    CLOCK_MONOTONIC ns
 //!    "gpu_ms":S,"gpu_gap_ms":G}   GPU timeline span of the step and gap since the last
 //!   (with vision on also "vision":{"encoded":[[key,patches,ms],..],"cache":C,"queued":Q,
@@ -68,6 +69,15 @@
 //!   are retired like cancelled ones; the rank and every other request go on.
 //!   A "d" step that ran in the extend collective mode (wide verify: more verify rows on some rank
 //!   than a decode-mode step takes) also has "wide":1.
+//!   With pooled prefill (`Options::pooled_prefill`, off by default), an "e" step that took the
+//!   pooled plan also has "pooled":{"foreign":F,"received":R,"prompt_rows":P,"local_rows":L,
+//!   "model_ms":[pooled,local,exchange],"moved":M,"deferred":D,"shed":S}: the rows of other ranks'
+//!   prompts this rank computed, the rows of its own prompts other ranks computed, the step's prompt
+//!   rows over all ranks under the pooled plan and under the per-rank plan, the planner's estimates
+//!   (ms) of the pooled step, the per-rank step and the pooled step's exchange, and the plan's tail
+//!   moves, deferred and shed rows ("rows" counts this rank's own rows only). With the debug-only HY4_DEBUG_POOLED_EXCHANGE_TIMING=1 it
+//!   also has "exchange_ms" and "exchange_layers" when this rank moved KV in the step: the sum of
+//!   its layers' exchange spans on the stream, waits for peers included.
 //!   A step whose epoch is a multiple of `capacity::TORCH_CACHE_STATS_EVERY` (256) also has
 //!   "torch_cache":{..}, the fields of that step's `HY4_TORCH_CACHE_STATS` line (`torch_cache_fields`).
 //!   {"event":"flushed","tokens":N}   the cache dropped N tokens (0 without a cache), or
@@ -88,7 +98,8 @@ use super::{emit, error, monotonic_ns, Chunk, Configuration, Options, Requests, 
 use crate::forward_device::capacity::{cache_headroom, TORCH_CACHE_STATS_EVERY};
 use crate::forward_device::capacity_sampler::{SamplingExtras, StepExtras, StepSampling, TokenLogprob, MAX_TOP_LOGPROBS};
 use crate::forward_device::r5_native_bf16::CacheStats;
-use crate::serve_scheduler::{Cancelled, Census, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops};
+use crate::cp_step;
+use crate::serve_scheduler::{Cancelled, Census, Limits, Phase, Policy, RankScheduler, Readiness, RequestSampling, Stops};
 use crate::serve_sync::{
     StepSync, StepWord, DECODE_READY, EXTEND_READY, PARTIAL_EXTEND, RANKS, STOP, WIDE_DECODE,
 };
@@ -452,6 +463,25 @@ fn step_sampling(
 
 /// A delivered token's logprob item tail: `[logprob, [[id, logprob], ..]]` (-inf clamped
 /// to the lowest finite f32, like SGLang).
+/// The step event's items. A request's deliveries follow its emitted tokens from the first, up
+/// to and including the stop token (later ones are dropped), so each takes the next value of
+/// its request's logprobs, the stop token too: the front end counts it as output, as SGLang
+/// and vLLM do. Values past the stop token are left unused.
+fn step_items(deliveries: &[crate::serve_scheduler::Delivery], logprobs: &mut HashMap<u64, std::collections::VecDeque<TokenLogprob>>) -> Vec<Value> {
+    deliveries
+        .iter()
+        .map(|d| {
+            let lp = logprobs.get_mut(&d.key).and_then(|q| q.pop_front());
+            match (d.stop, lp) {
+                (true, Some(lp)) => json!([d.key, d.token, true, "stop", logprob_value(&lp)]),
+                (true, None) => json!([d.key, d.token, true, "stop"]),
+                (false, Some(lp)) => json!([d.key, d.token, d.done, logprob_value(&lp)]),
+                (false, None) => json!([d.key, d.token, d.done]),
+            }
+        })
+        .collect()
+}
+
 fn logprob_value(lp: &TokenLogprob) -> Value {
     let finite = |x: f32| if x.is_nan() { x } else { x.max(f32::MIN) };
     json!([finite(lp.logprob), lp.top.iter().map(|&(t, v)| json!([t, finite(v)])).collect::<Vec<_>>()])
@@ -675,6 +705,11 @@ impl Ledger {
     fn id(&self, key: u64) -> Result<u32> {
         self.ids.get(&key).map(|x| x.0).ok_or_else(|| error("planned key is not admitted"))
     }
+    /// The request slot of admitted `key` on this rank.
+    fn slot(&self, key: u64) -> Result<u16> {
+        let id = self.id(key)?;
+        u16::try_from(id - u32::from(self.rank) * self.active).map_err(error)
+    }
 }
 
 fn flags(ready: Readiness, stopping: bool, active: bool) -> u32 {
@@ -885,6 +920,17 @@ fn run(
     }
     scheduler.set_draft_accept(super::super::capacity::draft_accept());
     scheduler.set_first_chunk(super::super::capacity::first_chunk()).map_err(error)?;
+    // Pooled prefill: the side region the front end created next to the step-sync region. Its
+    // plan packs prompts as the prefill-first policy does, from whole prompts. A start that fell
+    // back at the startup bound (`Runtime::pooled_prefill`, the same on every rank) plans none.
+    let pooling = if runtime.pooled_prefill() {
+        if service.policy != Policy::PrefillFirst || super::super::capacity::first_chunk().is_some() {
+            return Err(error("pooled prefill needs the prefill-first policy and no first-chunk cap"));
+        }
+        Some(cp_step::Pooling::open(&service.sync, options.rank)?)
+    } else {
+        None
+    };
     // Wide verify: verify rows take the extend path only as they do in mixed steps.
     if (1 + drafts) * (options.active_per_rank as usize).min(32) > crate::serving_batch::MAX_DECODE_ROWS
         && !service.mixed_steps
@@ -947,6 +993,8 @@ fn run(
     // Requests that failed alone (`Output::failed`): their pages never reach the prefix
     // cache, whatever their rows hold.
     let mut failed_alone: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // The request that last waited for its pages (`note_unplaced` logs each wait once).
+    let mut last_unplaced: Option<u64> = None;
     // Image requests admitted around the prefix cache: retired with
     // `release`, so none of their pages enter the tree.
     // Image requests: the content hash of each one's image, from submission to retirement. It is
@@ -1131,9 +1179,12 @@ fn run(
         if !retired.is_empty() {
             emit(writer, &json!({"event":"retired","keys":retired}))?;
         }
-        let admitted = if stopping { Vec::new() } else { scheduler.admit() };
+        let mut admitted = if stopping { Vec::new() } else { scheduler.admit() };
         let mut cached = Vec::new();
-        for &key in &admitted {
+        // The first admitted request this rank cannot place yet (its pages are locked in the
+        // cache): it and every later one go back to the queue for the next step boundary.
+        let mut unplaced = None;
+        for (index, &key) in admitted.iter().enumerate() {
             if let Some(v) = vision.as_deref_mut().filter(|v| v.stage.has_image(key)) {
                 // An image request: through the prefix cache in its image's namespace (a hit may
                 // end inside or past the image's pads: the image's rows are copied by sequence
@@ -1144,10 +1195,11 @@ fn run(
                     let prompt = scheduler.prompt(key).ok_or_else(|| error("admitted key has no prompt"))?.to_vec();
                     let (salt, image) = (salts.get(&key).map(String::as_str), images.get(&key).map(String::as_str));
                     let hit = cache.admit_in(key, salt, image, &prompt, requests)?;
-                    let own = u64::from(reserved).div_ceil(128) - hit.blocks.len() as u64;
-                    let free = u64::from(requests.available_tokens()) / 128;
-                    if own > free {
-                        cache.evict(((own - free) * 128) as usize, requests)?;
+                    if !cache.make_room(reserved, hit.blocks.len(), requests)? {
+                        cache.release(key, requests)?;
+                        note_unplaced(&mut last_unplaced, key, reserved, hit.blocks.len(), requests, cache);
+                        unplaced = Some(index);
+                        break;
                     }
                     ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
                     if hit.cached() > 0 {
@@ -1169,23 +1221,34 @@ fn run(
             }
             let Some(cache) = cache.as_mut() else {
                 ledger.admit(requests, key, reservations[&key])?;
+                store_pooled(pooling.as_ref(), &scheduler, &ledger, key)?;
                 continue;
             };
             let prompt = scheduler.prompt(key).ok_or_else(|| error("admitted key has no prompt"))?.to_vec();
             let hit = cache.admit_in(key, salts.get(&key).map(String::as_str), None, &prompt, requests)?;
-            // The scheduler's reservations cover every active request whole, so pages the
-            // cache holds unlocked are the only shortfall: evict them before allocating.
+            // The scheduler's reservations cover every active request whole, but a retired
+            // request's pages leave its reservation at once while the cache may still hold them
+            // locked (their host copy in flight): evict unlocked pages, and when that is not
+            // enough the request waits for a later boundary instead of failing its allocation.
             let reserved = reservations[&key];
-            let own = u64::from(reserved).div_ceil(128) - hit.blocks.len() as u64;
-            let free = u64::from(requests.available_tokens()) / 128;
-            if own > free {
-                cache.evict(((own - free) * 128) as usize, requests)?;
+            if !cache.make_room(reserved, hit.blocks.len(), requests)? {
+                cache.release(key, requests)?;
+                note_unplaced(&mut last_unplaced, key, reserved, hit.blocks.len(), requests, cache);
+                unplaced = Some(index);
+                break;
             }
             ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
             if hit.cached() > 0 {
                 scheduler.set_cached_prefix(key, hit.cached() as usize).map_err(error)?;
                 cached.push(json!([key, hit.cached()]));
             }
+            store_pooled(pooling.as_ref(), &scheduler, &ledger, key)?;
+        }
+        if let Some(index) = unplaced {
+            scheduler.unadmit(&admitted[index..]).map_err(error)?;
+            admitted.truncate(index);
+        } else if !admitted.is_empty() {
+            last_unplaced = None;
         }
         if !admitted.is_empty() {
             let mut event = json!({"event":"admitted","keys":admitted});
@@ -1218,6 +1281,11 @@ fn run(
             },
             ..StepWord::default()
         };
+        // Pooled prefill: this rank's descriptors for the exchange's generation, every step.
+        let generation = sync.generation() + 1;
+        if let Some(pool) = pooling.as_ref() {
+            publish_pooled(pool, generation, &scheduler, &ledger, &images)?;
+        }
         let words = sync.exchange(word).map_err(error)?;
         let sync_done = monotonic_ns();
         if words.iter().any(|w| w.epoch != word.epoch) {
@@ -1243,7 +1311,36 @@ fn run(
             [0, 1, 2].map(|index| sum[index] + u64::from(w.reserved[index]))
         });
         let step_drafts = scheduler.decide_drafts(sums[0], sums[1], sums[2]);
-        let plan = scheduler.plan_in(phase, census).map_err(error)?;
+        // Pooled prefill: an extend step takes the pooled plan when every rank's descriptors say
+        // it beats the per-rank one (the same decision on every rank); otherwise, and with the
+        // switch off, the per-rank plan.
+        let mut pooled_record = None;
+        let plan = match pooling.as_ref() {
+            Some(pool) if phase == Phase::Extend => {
+                let descs = pool.read(generation)?;
+                let shape = cp_step::Shape {
+                    chunk_rows: limits.chunk_rows,
+                    machine_rows: scheduler.step_rows(),
+                    idle_decode_rows: scheduler.decode_rows(),
+                    drafts: drafts > 0,
+                };
+                let decision = cp_step::decide(&descs, shape);
+                match decision.pooled.as_ref() {
+                    Some(pooled) => {
+                        let (step, takes, record) = pooled_part(pool, &descs, pooled, &ledger, options.active_per_rank)?;
+                        runtime.set_pooled_step(step)?;
+                        let mut record = record;
+                        record["prompt_rows"] = json!(decision.pooled_rows);
+                        record["local_rows"] = json!(decision.local_rows);
+                        record["model_ms"] = json!([decision.pooled_ms, decision.local_ms, decision.exchange_ms]);
+                        pooled_record = Some(record);
+                        scheduler.plan_pooled(&takes).map_err(error)?
+                    }
+                    None => scheduler.plan_in(phase, census).map_err(error)?,
+                }
+            }
+            _ => scheduler.plan_in(phase, census).map_err(error)?,
+        };
         let ids = plan.chunks.iter().map(|c| ledger.id(c.key)).collect::<Result<Vec<_>>>()?;
         let chunks: Vec<Chunk<'_>> = plan
             .chunks
@@ -1436,18 +1533,7 @@ fn run(
             let index = outputs.iter().position(|id| id == request_id).ok_or_else(|| error("logprobs for an unplanned request"))?;
             logprobs.insert(plan.outputs[index], values.iter().cloned().collect());
         }
-        let items: Vec<Value> = deliveries
-            .iter()
-            .map(|d| {
-                if d.stop {
-                    return json!([d.key, d.token, true, "stop"]);
-                }
-                match logprobs.get_mut(&d.key).and_then(|q| q.pop_front()) {
-                    Some(lp) => json!([d.key, d.token, d.done, logprob_value(&lp)]),
-                    None => json!([d.key, d.token, d.done]),
-                }
-            })
-            .collect();
+        let items = step_items(&deliveries, &mut logprobs);
         // `mode` is the collective mode the forward above ran in.
         let mut event = step_event(plan.epoch, phase, mode, json!({"rows":rows,"decodes":decodes,"lookups":plan.lookups,"tokens":tokens,"items":items,
             "t":[loop_start, sync_done, forward_start, forward_done],
@@ -1463,6 +1549,13 @@ fn run(
         }
         if wide {
             event["wide"] = json!(1);
+        }
+        if let Some(mut record) = pooled_record {
+            if let Some((ms, layers)) = runtime.take_pooled_exchange_timing() {
+                record["exchange_ms"] = json!(ms);
+                record["exchange_layers"] = json!(layers);
+            }
+            event["pooled"] = record;
         }
         if service.adaptive_drafts {
             event["drafts"] = json!(step_drafts);
@@ -1504,6 +1597,128 @@ fn run(
                 Some(draft_pass(runtime, requests, &mut scheduler, &ledger, &plan, &outputs, &continuing, options.rank)?);
         }
     }
+}
+
+/// Pooled prefill: whether admitted `key` may pool (text only, at most `cp_plan::CP_MAX_PROMPT`
+/// tokens; images are held until encoded and never pool).
+fn pools(scheduler: &RankScheduler, images: &HashMap<u64, String>, key: u64) -> Result<bool> {
+    let prompt = scheduler.prompt(key).ok_or_else(|| error("an admitted key has no prompt"))?;
+    Ok(cp_step::poolable(prompt.len(), images.contains_key(&key)))
+}
+
+/// Log, once per waiting request, that an admitted request could not be placed yet and went back
+/// to the queue (its pages are locked in the prefix cache, most often by host copies in flight).
+fn note_unplaced(
+    last: &mut Option<u64>,
+    key: u64,
+    reserved: u32,
+    hit_blocks: usize,
+    requests: &Requests,
+    cache: &super::cache::RankCache,
+) {
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
+    let own = u64::from(reserved).div_ceil(128).saturating_sub(hit_blocks as u64);
+    eprintln!(
+        "hy4 admission: request {key} waits for pages: {own} needed, {} free after eviction, {} cache copies in flight",
+        requests.available_tokens() / 128,
+        cache.pending()
+    );
+}
+
+/// Pooled prefill: stores admitted text request `key`'s prompt under its request slot, before this
+/// rank's next exchange publishes it (nothing with the switch off or a prompt that may not pool).
+fn store_pooled(pooling: Option<&cp_step::Pooling>, scheduler: &RankScheduler, ledger: &Ledger, key: u64) -> Result<()> {
+    let Some(pool) = pooling else { return Ok(()) };
+    let prompt = scheduler.prompt(key).ok_or_else(|| error("an admitted key has no prompt"))?;
+    if !cp_step::poolable(prompt.len(), false) {
+        return Ok(());
+    }
+    pool.store(ledger.slot(key)?, key, prompt)
+}
+
+/// Pooled prefill: publishes this rank's part of the next exchange's descriptors (its decode rows
+/// and decodes as an extend step takes them, its ready prompts with rows left in admission order).
+fn publish_pooled(
+    pool: &cp_step::Pooling,
+    generation: u64,
+    scheduler: &RankScheduler,
+    ledger: &Ledger,
+    images: &HashMap<u64, String>,
+) -> Result<()> {
+    let (rows, decodes, ready) = scheduler.pool_view();
+    let mut prompts = Vec::with_capacity(ready.len());
+    for (key, prefix, total) in ready {
+        let prefix = u32::try_from(prefix).map_err(error)?;
+        let total = u32::try_from(total).map_err(error)?;
+        prompts.push((key, ledger.slot(key)?, prefix, total, pools(scheduler, images, key)?));
+    }
+    let rank = crate::cp_plan::RankDesc {
+        decode_rows: u32::try_from(rows).map_err(error)?,
+        decodes: u32::try_from(decodes).map_err(error)?,
+    };
+    pool.publish(generation, rank, &prompts)
+}
+
+/// Pooled prefill: this rank's part of the step's pooled plan for the runtime (the rows of other
+/// ranks' prompts it computes with their tokens, the rows of its own prompts others compute, the
+/// transfers and where it holds each prompt), the scheduler's takes of its own prompts (key,
+/// received, own), and the step event's record of the part.
+type PooledPart = (super::super::capacity::PooledStep, Vec<(u64, usize, usize)>, Value);
+
+/// See [`PooledPart`].
+fn pooled_part(
+    pool: &cp_step::Pooling,
+    descs: &crate::cp_sync::StepDescs,
+    pooled: &crate::cp_plan::Pooled,
+    ledger: &Ledger,
+    active: u32,
+) -> Result<PooledPart> {
+    use super::super::capacity::{ForeignRows, PooledStep, PromptPlace};
+    let rank = usize::from(ledger.rank);
+    let part = cp_step::rank_part(rank, pooled, &descs.prompts);
+    let mut foreign = Vec::with_capacity(part.foreign.len());
+    for &(prompt, start, rows, region) in &part.foreign {
+        let p = &descs.prompts[prompt];
+        foreign.push(ForeignRows {
+            request_id: u32::from(p.owner) * active + u32::from(p.slot),
+            owner: p.owner,
+            slot: u32::from(p.slot),
+            epoch: 0,
+            start,
+            tokens: pool.tokens(descs, prompt, start, rows)?,
+            region,
+        });
+    }
+    let mut received = Vec::new();
+    let mut takes = Vec::with_capacity(part.own.len());
+    for &(prompt, rows, own) in &part.own {
+        let key = cp_step::key_of(descs, prompt);
+        if rows > 0 {
+            received.push((ledger.id(key)?, rows));
+        }
+        takes.push((key, rows as usize, own as usize));
+    }
+    let mut places = Vec::with_capacity(descs.prompts.len());
+    for (i, p) in descs.prompts.iter().enumerate() {
+        places.push(if usize::from(p.owner) == rank {
+            PromptPlace::Own(ledger.id(cp_step::key_of(descs, i))?)
+        } else if let Some(f) = part.foreign.iter().find(|f| f.0 == i) {
+            PromptPlace::Region(f.3)
+        } else {
+            PromptPlace::Absent
+        });
+    }
+    let record = json!({
+        "foreign": part.foreign.iter().map(|f| u64::from(f.2)).sum::<u64>(),
+        "received": part.own.iter().map(|o| u64::from(o.1)).sum::<u64>(),
+        "moved": pooled.moved,
+        "deferred": pooled.deferred,
+        "shed": pooled.shed,
+    });
+    Ok((PooledStep { foreign, received, transfers: part.transfers, places }, takes, record))
 }
 
 /// The worker phase of a planned chunk of `rows` rows: a decode chunk with drafts ([last token,
@@ -1604,6 +1819,66 @@ mod p3_batch_metadata;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stop token's logprob goes out with its stop item, from the scheduler's deliveries
+    /// down: a verify step that emits a token, a `stop_token_ids` id and a token past it (its
+    /// value left unused), an EOS as a prefill's only token, and a request without logprobs,
+    /// whose stop item stays as it was. Each request with logprobs reports one value per
+    /// output token and one for its stop token.
+    #[test]
+    fn the_stop_items_carry_the_stop_tokens_logprob() {
+        let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+        // Two drafts: a verify step emits up to three tokens.
+        let mut s = RankScheduler::new_with(limits, 2, Policy::Compatible).unwrap();
+        // EOS 7 and the request's stop id 9, as the front end merges them.
+        let stops = || Stops::new(vec![7, 9], 0);
+        s.submit_with(1, vec![3; 10], 100, stops());
+        s.submit_with(2, vec![4; 10], 100, stops());
+        s.submit_with(3, vec![5; 10], 100, stops());
+        assert_eq!(s.admit(), vec![1, 2, 3]);
+        let value = |token: u32| TokenLogprob { logprob: -(token as f32) / 8.0, top: vec![(token, -(token as f32) / 8.0), (0, -4.0)] };
+        // Prefill: 1 and 3 emit a token each, 2 emits the EOS at once (as many extend steps as
+        // the policy plans).
+        let first = |key: u64| if key == 2 { 7 } else { 1 };
+        let mut items = Vec::new();
+        while items.len() < 3 {
+            let p = s.plan(Phase::Extend).unwrap();
+            let firsts: Vec<Vec<u32>> = p.outputs.iter().map(|&k| vec![first(k)]).collect();
+            let drafts: Vec<Vec<u32>> = p.outputs.iter().map(|_| vec![2; p.drafts]).collect();
+            let deliveries = s.complete_emitted(&p, &firsts, Some(&drafts)).unwrap();
+            let mut logprobs: HashMap<u64, std::collections::VecDeque<TokenLogprob>> = HashMap::new();
+            for (&key, tokens) in p.outputs.iter().zip(&firsts) {
+                if key != 3 {
+                    logprobs.insert(key, tokens.iter().map(|&t| value(t)).collect());
+                }
+            }
+            items.extend(step_items(&deliveries, &mut logprobs));
+        }
+        items.sort_by_key(|i| i[0].as_u64());
+        assert_eq!(
+            items,
+            vec![json!([1, 1, false, logprob_value(&value(1))]), json!([2, 7, true, "stop", logprob_value(&value(7))]), json!([3, 1, false])]
+        );
+        // Verify: 1 emits [2, 9, 5] (stops at 9, 5 dropped), 3 the same without logprobs.
+        let v = s.plan(Phase::Decode).unwrap();
+        assert_eq!(v.outputs, vec![1, 3]);
+        assert_eq!(v.drafts, 2);
+        let emitted = [vec![2, 9, 5], vec![2, 9, 5]];
+        let deliveries = s.complete_emitted(&v, &emitted, Some(&[vec![6, 6], vec![6, 6]])).unwrap();
+        let mut logprobs: HashMap<u64, std::collections::VecDeque<TokenLogprob>> = HashMap::new();
+        logprobs.insert(1, emitted[0].iter().map(|&t| value(t)).collect());
+        let items = step_items(&deliveries, &mut logprobs);
+        assert_eq!(
+            items,
+            vec![
+                json!([1, 2, false, logprob_value(&value(2))]),
+                json!([1, 9, true, "stop", logprob_value(&value(9))]),
+                json!([3, 2, false]),
+                json!([3, 9, true, "stop"]),
+            ]
+        );
+        assert_eq!(logprobs[&1].len(), 1, "the value past the stop token is unused");
+    }
 
     /// A pin that fails is retried smaller; after the last size the rank runs without the
     /// host tier (and says why).
@@ -2186,5 +2461,213 @@ mod tests {
         let mut extra = frame;
         extra["x"] = json!(1);
         assert!(parse_inbound_with(&extra, Some(&params)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod pooled_tests {
+    use super::*;
+    use crate::cp_plan::CP_RANKS;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    const STEPS: u64 = 48;
+    const DRAFTS: usize = 3;
+
+    /// The scripted prompts: (step submitted, rank, key, length). Rank 6's prompt is longer than a
+    /// pooled prompt may be, so the steps while it is in flight run per rank.
+    const PROMPTS: [(u64, usize, u64, usize); 6] =
+        [(0, 2, 101, 9000), (0, 5, 102, 3000), (1, 7, 103, 200), (2, 0, 104, 12_000), (4, 3, 105, 16_384), (20, 6, 106, 20_000)];
+
+    fn prompt_tokens(key: u64, len: usize) -> Vec<u32> {
+        (0..len as u32).map(|p| (key as u32) * 100_000 + p).collect()
+    }
+
+    /// What a rank saw: per step whether it pooled and the decision's rows, and every prompt row
+    /// it computed (key, position, token).
+    #[derive(Default)]
+    struct Seen {
+        decisions: Vec<Option<(u64, u64)>>,
+        rows: Vec<(u64, u32, u32)>,
+        emitted: Vec<u64>,
+    }
+
+    fn run_rank(sync: &Path, rank: usize, seen: &Mutex<Vec<Seen>>) -> std::result::Result<(), String> {
+        let e = |x: &dyn std::fmt::Display| format!("rank {rank}: {x}");
+        let limits = Limits { active_per_rank: 32, chunk_rows: 2240, resident_tokens: 1 << 20 };
+        let mut scheduler = RankScheduler::new_with(limits, DRAFTS, Policy::PrefillFirst).map_err(|x| e(&x))?;
+        scheduler.set_mixed(true).map_err(|x| e(&x))?;
+        scheduler.set_dfly(true).map_err(|x| e(&x))?;
+        scheduler.set_step_rows(crate::serve_scheduler::DFLY_MACHINE_STEP_ROWS).map_err(|x| e(&x))?;
+        let mut step_sync = StepSync::open(sync, rank, Duration::from_secs(60)).map_err(|x| e(&x))?;
+        let pool = cp_step::Pooling::open(sync, rank as u8).map_err(|x| e(&x))?;
+        let mut ledger = Ledger::new(rank as u8, 32);
+        let images = HashMap::new();
+        let mut mine = Seen::default();
+        // Every rank decodes two requests throughout (short prompts its own rank prefills).
+        for n in 0..2 {
+            scheduler.submit(10_000 + rank as u64 * 10 + n, prompt_tokens(1, 16), 100_000);
+        }
+        for step in 0..STEPS {
+            for &(at, owner, key, len) in &PROMPTS {
+                if at == step && owner == rank {
+                    scheduler.submit(key, prompt_tokens(key, len), 2);
+                }
+            }
+            for key in scheduler.retire_finished() {
+                let (id, _) = ledger.ids.remove(&key).ok_or_else(|| e(&"retired key not admitted"))?;
+                ledger.free.insert(id - rank as u32 * 32);
+            }
+            for key in scheduler.admit() {
+                let slot = *ledger.free.iter().next().ok_or_else(|| e(&"no free slot"))?;
+                ledger.free.remove(&slot);
+                ledger.ids.insert(key, (rank as u32 * 32 + slot, 0));
+                store_pooled(Some(&pool), &scheduler, &ledger, key).map_err(|x| e(&x))?;
+            }
+            let generation = step_sync.generation() + 1;
+            publish_pooled(&pool, generation, &scheduler, &ledger, &images).map_err(|x| e(&x))?;
+            let prefix: HashMap<u64, usize> = scheduler.pool_view().2.iter().map(|&(k, p, _)| (k, p)).collect();
+            let ready = scheduler.readiness();
+            let word = StepWord {
+                epoch: scheduler.epoch(),
+                flags: flags(ready, false, true) | if scheduler.partial() { PARTIAL_EXTEND } else { 0 },
+                ..StepWord::default()
+            };
+            let words = step_sync.exchange(word).map_err(|x| e(&x))?;
+            if words.iter().any(|w| w.epoch != word.epoch) {
+                return Err(e(&"ranks disagree on the step epoch"));
+            }
+            let all = words.iter().fold(Readiness::default(), |a, w| {
+                a.union(Readiness { decode: w.flags & DECODE_READY != 0, extend: w.flags & EXTEND_READY != 0 })
+            });
+            let census = Census {
+                ranks: words.len(),
+                extend_ranks: words.iter().filter(|w| w.flags & EXTEND_READY != 0).count(),
+                partial: words.iter().any(|w| w.flags & PARTIAL_EXTEND != 0),
+            };
+            let Some(phase) = scheduler.decide_with(all, census) else {
+                mine.decisions.push(None);
+                continue;
+            };
+            scheduler.decide_drafts(0, 0, 0);
+            let mut decided = None;
+            let plan = if phase == Phase::Extend {
+                let descs = pool.read(generation).map_err(|x| e(&x))?;
+                let shape = cp_step::Shape {
+                    chunk_rows: limits.chunk_rows,
+                    machine_rows: scheduler.step_rows(),
+                    idle_decode_rows: scheduler.decode_rows(),
+                    drafts: true,
+                };
+                let decision = cp_step::decide(&descs, shape);
+                match decision.pooled.as_ref() {
+                    Some(pooled) => {
+                        decided = Some((decision.pooled_rows, decision.local_rows));
+                        let (step, takes, record) = pooled_part(&pool, &descs, pooled, &ledger, 32).map_err(|x| e(&x))?;
+                        for f in &step.foreign {
+                            let key = (f.request_id / 32, f.request_id % 32);
+                            let owner_key = descs
+                                .prompts
+                                .iter()
+                                .zip(&descs.keys)
+                                .find(|(p, _)| (u32::from(p.owner), u32::from(p.slot)) == key)
+                                .map(|(_, &k)| k - 1)
+                                .ok_or_else(|| e(&"a foreign row names no step prompt"))?;
+                            mine.rows.extend(f.tokens.iter().enumerate().map(|(i, &t)| (owner_key, f.start + i as u32, t)));
+                        }
+                        // Own prompts' received rows are counted by the ranks that computed them.
+                        let received: u64 = step.received.iter().map(|r| u64::from(r.1)).sum();
+                        if record["received"] != json!(received) {
+                            return Err(e(&"the record's received rows differ from the step's"));
+                        }
+                        for &(key, rows, _) in &takes {
+                            if rows > 0 && !step.received.iter().any(|&(id, n)| Some(id) == ledger.ids.get(&key).map(|x| x.0) && n as usize == rows) {
+                                return Err(e(&"a take's received rows are not in the step"));
+                            }
+                        }
+                        let plan = scheduler.plan_pooled(&takes).map_err(|x| e(&x))?;
+                        for c in plan.chunks.iter().filter(|c| c.phase == Phase::Extend) {
+                            let rows = takes.iter().find(|t| t.0 == c.key).map_or(0, |t| t.1);
+                            let start = (prefix[&c.key] + rows) as u32;
+                            mine.rows.extend(c.tokens.iter().enumerate().map(|(i, &t)| (c.key, start + i as u32, t)));
+                        }
+                        plan
+                    }
+                    None => {
+                        let plan = scheduler.plan_in(phase, census).map_err(|x| e(&x))?;
+                        for c in plan.chunks.iter().filter(|c| c.phase == Phase::Extend) {
+                            let start = prefix[&c.key] as u32;
+                            mine.rows.extend(c.tokens.iter().enumerate().map(|(i, &t)| (c.key, start + i as u32, t)));
+                        }
+                        plan
+                    }
+                }
+            } else {
+                scheduler.plan_in(phase, census).map_err(|x| e(&x))?
+            };
+            mine.decisions.push(decided);
+            mine.emitted.extend(plan.chunks.iter().filter(|c| c.phase == Phase::Extend && plan.outputs.contains(&c.key)).map(|c| c.key));
+            let emitted: Vec<Vec<u32>> = plan.outputs.iter().map(|_| vec![7]).collect();
+            scheduler.complete_emitted_first(&plan, &emitted).map_err(|x| e(&x))?;
+            let drafts: Vec<Vec<u32>> = plan.outputs.iter().map(|_| vec![8; DRAFTS]).collect();
+            scheduler.set_drafts(&plan, &drafts).map_err(|x| e(&x))?;
+        }
+        seen.lock().unwrap()[rank] = mine;
+        Ok(())
+    }
+
+    fn sync_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("hy4-pooled-service-{}", std::process::id()))
+    }
+
+    fn sync_path(dir: PathBuf) -> PathBuf {
+        dir.join("sync")
+    }
+
+    /// Eight ranks run the service's pooled glue (store at admission, publish before the exchange,
+    /// read and decide after it, the rank's part and the scheduler's pooled plan) over one step-sync
+    /// region and one side region, with real schedulers and no device: every rank takes the same
+    /// decision each step, the pooled steps happen while only poolable prompts are in flight and
+    /// not while the long one is, and every position of every scripted prompt is computed exactly
+    /// once, on some rank, with its owner's token, before its owner emits it.
+    #[test]
+    fn eight_ranks_pool_every_prompt_row_exactly_once_with_its_owners_tokens() {
+        let dir = sync_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let sync = sync_path(dir.clone());
+        crate::serve_sync::create(&sync).unwrap();
+        crate::cp_sync::create(&crate::cp_sync::region_path(&sync)).unwrap();
+        let seen: Mutex<Vec<Seen>> = Mutex::new((0..CP_RANKS).map(|_| Seen::default()).collect());
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..CP_RANKS).map(|rank| {
+                let (sync, seen) = (&sync, &seen);
+                s.spawn(move || run_rank(sync, rank, seen))
+            }).collect();
+            for h in handles {
+                h.join().unwrap().unwrap();
+            }
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.iter().all(|x| x.decisions == seen[0].decisions), "every rank takes the same decision");
+        let pooled_steps = seen[0].decisions.iter().filter(|d| d.is_some()).count();
+        assert!(pooled_steps > 0, "some step pools");
+        for &(_, owner, key, len) in &PROMPTS {
+            let mut rows: Vec<(u32, u32)> =
+                seen.iter().flat_map(|x| x.rows.iter().filter(|r| r.0 == key).map(|r| (r.1, r.2))).collect();
+            rows.sort_unstable();
+            let want: Vec<(u32, u32)> = prompt_tokens(key, len).into_iter().enumerate().map(|(p, t)| (p as u32, t)).collect();
+            assert_eq!(rows, want, "prompt {key}: every position once with its token");
+            assert!(seen[owner].emitted.contains(&key), "prompt {key} emits on its owner");
+            assert!(seen.iter().enumerate().all(|(r, x)| r == owner || !x.emitted.contains(&key)));
+        }
+        // Rank 6's prompt (longer than a pooled prompt) is computed by rank 6 alone.
+        let ranks_of_106: BTreeSet<usize> =
+            seen.iter().enumerate().filter(|(_, x)| x.rows.iter().any(|r| r.0 == 106)).map(|(r, _)| r).collect();
+        assert_eq!(ranks_of_106, BTreeSet::from([6]));
+        // Prompts that pool are computed on more ranks than their owner.
+        let ranks_of_104: BTreeSet<usize> =
+            seen.iter().enumerate().filter(|(_, x)| x.rows.iter().any(|r| r.0 == 104)).map(|(r, _)| r).collect();
+        assert!(ranks_of_104.len() > 1, "prompt 104 pooled: {ranks_of_104:?}");
     }
 }

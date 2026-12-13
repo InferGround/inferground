@@ -13,7 +13,8 @@ on one hardware profile, with the official serving configuration compiled in.
 After the build, `inferground serve` starts an OpenAI- and Anthropic-compatible
 server. No environment variables or tuning flags are needed.
 
-> Status: first public release (2026.12.7). The validated scope is listed under
+> Status: release 2026.12.14 (the first public release was 2026.12.7). What changed:
+> [CHANGELOG.md](CHANGELOG.md). The validated scope is listed under
 > [Validated scope](#validated-scope). Anything outside it is experimental.
 
 ## Mission
@@ -49,7 +50,8 @@ hardware: it is an **inference engine built for the device**. For one device
 and one model, it aims to use as much of that hardware as possible.
 
 The first release supports four models on one node of 8x NVIDIA B200:
-GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash and Hy4.
+GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash and Hy4. Release 2026.12.14
+adds MiniMax-H3, a model that generates video with audio.
 
 ## Design: one model, one device, one codebase
 
@@ -93,25 +95,65 @@ possible: every change to it is still O(N).
 ## How far from the limit
 
 8x B200, the [official method](#benchmark-principles), each model with its
-release defaults. How the two bounds are estimated, and every item behind
-them, is on each model's performance page.
+release defaults. The 2026.12.7 column is the previous release, measured on
+the same node with the same method. How the two bounds are estimated, and
+every item behind them, is on each model's performance page.
 
-| Model | Output throughput (tok/s) | Attainable bound (tok/s) | Share of the attainable bound | Theoretical bound (tok/s, reference only) |
-|---|---:|---:|---:|---:|
-| GLM-5.3 | 7,368 | 7,690-9,040 (neutral 8,180) | 82-96% (neutral 90%) | 18,100 |
-| DeepSeek-V4-Pro | 8,485 | 8,980-9,650 | 88-95% | 16,700 |
-| DeepSeek-V4.1-Flash | 23,487 | 24,050-25,320 | 93-98% | 81,000 |
-| Hy4 | 3,674 | neutral 5,060-5,200; optimistic 6,030-6,230 | 71-73%; 59-61% | 15,859 |
+| Model | 2026.12.7 (tok/s) | 2026.12.14 (tok/s) | Change | Attainable bound (tok/s) | Share of the attainable bound | Theoretical bound (tok/s, reference only) |
+|---|---:|---:|---:|---:|---:|---:|
+| GLM-5.3¹ | 7,304 | 8,558 | +17.2% | not recomputed¹ | not stated¹ | 18,100 |
+| DeepSeek-V4-Pro³ | 8,460 | 8,494 | +0.4% | 8,560-8,890 | 95-99% | 16,700 |
+| DeepSeek-V4.1-Flash⁴ | 23,888 | 24,255 | +1.5% | 24,460-25,750 (2026.12.7's)⁴ | not recomputed⁴ | 81,000 |
+| Hy4 | 3,680 | 4,285 | +16.4% | neutral 5,060-5,200; optimistic not stated² | neutral 82-85%; optimistic not stated² | 15,859 |
 
 - For the first three models the attainable bound is the measured throughput
   plus the expected gain of each planned item on the page's list. Each item
   has its basis, a range and a confidence, and overlaps are counted once.
 - Hy4 is the youngest line of the release. Its attainable bound is
   "reaching the efficiency our own GLM-5.3 and DeepSeek-V4-Pro builds already
-  reach on the same machine": the neutral scenario matches GLM-5.3, the
-  optimistic one also matches DeepSeek-V4-Pro's decode read bandwidth. Its
-  row uses the measurement the bound is built on; the release defaults
-  measured 3,680 tok/s.
+  reach on the same machine". The 2026.12.14 defaults measure 4,285 tok/s,
+  82-85% of the neutral scenario (5,060-5,200 tok/s, the efficiency of
+  GLM-5.3). With Mega MoE and the fused iHC kernels on, the same code
+  measures 5,212.5 tok/s and every part of a step is at or near the neutral
+  scenario's unit cost. They are off by default because with them on,
+  first-token sampling distributions move further from SGLang's on two of
+  the four prompts of the sampling reference check, and GSM8K in the
+  completion format scores 0.516 against SGLang's 0.569, outside noise. So
+  the defaults do not reach the neutral scenario.
+
+¹ GLM-5.3 is measured on node B, the node where its competitors were
+measured. The 2026.12.7 value was measured there on 2026-12-02 in the same
+session as the competitors, on an earlier 2026.12.7 release candidate. The
+release adds to that code the host and disk cache tiers, off by default, and turns the
+prefix cache off by default; on and off differ by 0.1% in this test. The
+2026.12.7 README showed
+7,368, which was measured on node A. The attainable bound on the GLM-5.3 page
+is worked out for the path without Mega MoE (7,500-7,630 tok/s). With Mega MoE
+on by default, 2026.12.14 measures above it, and the bound has not been
+recomputed for Mega MoE.
+
+² The optimistic scenario (also DeepSeek-V4-Pro's decode read bandwidth,
+6,030-6,230 tok/s) was computed for 2026.12.7, before pooled prefill and Mega
+MoE. It has not been recomputed on the 2026.12.14 build, so no share of it
+is stated.
+
+³ DeepSeek-V4-Pro's throughput is level with 2026.12.7, within the spread of
+runs. 2026.12.14 is measured at its default context limit (1,048,576 tokens,
+for which each GPU sets aside a long-context region); 2026.12.7 used 9,472.
+The median time to first token fell from 8.05 s to 3.46 s, and the median
+time per output token rose from 22.0 ms to 26.4 ms. The 2026.12.7 README
+showed 8,485, measured on the candidate before a last fix; 8,460 is the
+release build.
+
+⁴ The two DeepSeek-V4.1-Flash values come from different measurement windows
+on node A. Single readings of 2026.12.7 on that node spread by up to 7.9%
+across three windows, and the window means by about 4.4%, so +1.5% is within
+that spread. The attainable bound is 2026.12.7's and was not recomputed, so
+no share is stated for 2026.12.14 (2026.12.7: 93-98%). Against DeepInfer,
+measured in one
+window with each release, the ratio rose from 1.04x to 1.09x. The 2026.12.7
+README showed 23,487 here, measured on node B, where 2026.12.14 was not
+measured.
 
 **Why the theoretical bound is out of reach today.** It assumes each phase is
 limited only by its tightest resource, a perfect schedule and zero cost for
@@ -142,23 +184,54 @@ give readers a reference on the same machine, we measured them with the same
 method, each in its best configuration we found, in the same parallel layout
 (DP8 + EP8):
 
-| Model | InferGround (tok/s) | Other open-source engines on the same machine, each in its best configuration (tok/s) |
-|---|---:|---|
-| GLM-5.3 | 7,368 | TensorRT-LLM 6,176; SGLang 4,892; vLLM 4,820 |
-| DeepSeek-V4-Pro | 8,468 | SGLang 7,430; TensorRT-LLM 7,195; vLLM 5,843 |
-| DeepSeek-V4.1-Flash | 23,888 | DeepInfer 22,922 |
-| | 23,487¹ | TensorRT-LLM 20,113; vLLM 15,750; SGLang 12,435 |
-| Hy4 | 3,680 | vLLM 2,613; SGLang 2,231 |
+| Model | Node | InferGround 2026.12.14 (tok/s) | Other open-source engines on the same node, each in its best configuration (tok/s) | InferGround's ratio to each, 2026.12.7 → 2026.12.14 |
+|---|---|---:|---|---|
+| GLM-5.3 | B | 8,558 | TensorRT-LLM 6,176; SGLang 4,892; vLLM 4,820 | 1.18x → 1.39x; 1.49x → 1.75x; 1.52x → 1.78x |
+| DeepSeek-V4-Pro | A | 8,494 | SGLang 7,474⁵ | 1.132x → 1.137x |
+| DeepSeek-V4.1-Flash | A | 24,255 | DeepInfer 22,348 | 1.04x → 1.09x |
+| Hy4⁶ | A | 4,285 | vLLM 2,613; SGLang 2,231 | 1.41x → 1.64x; 1.65x → 1.92x |
 
-¹ Measured on a second, identical node, compared only with the engines
-measured on that node. DeepInfer and InferGround alternated on one node in
-one window.
+Nodes A and B are two identical 8x B200 nodes; numbers are compared only
+within one node. The other engines were measured for 2026.12.7 and not again,
+except DeepInfer, which alternated with InferGround on one node in one
+window for each release (22,922 tok/s in the 2026.12.7 window). On node B we
+also measured two models only against 2026.12.7, which was not measured there
+again:
 
-With this method, all four models of the first release run faster than any
-open-source engine we measured on the same machine. That was not the goal we
-set; it is where the road toward the physical limit led. Our peers do better
-on some scenarios and metrics, and each performance page lists them in
-"Where the others are better"; they are all on our to-do list.
+- DeepSeek-V4-Pro, 2026.12.7 at 8,468: SGLang 7,430, TensorRT-LLM 7,195,
+  vLLM 5,843 (1.14x, 1.18x, 1.45x).
+- DeepSeek-V4.1-Flash, 2026.12.7 at 23,487: TensorRT-LLM 20,113, vLLM 15,750,
+  SGLang 12,435 (1.17x, 1.49x, 1.89x).
+
+⁵ SGLang was measured on 2026-11-24 at context 9,472, not alternated with
+InferGround; 2026.12.14 runs at its default context limit of 1,048,576.
+
+⁶ The checkpoint ships Hy4's attention input projections in BF16. InferGround
+casts q_a, kv_a and q_b on every layer, and every linear of layer 0, to FP8
+when it loads the weights, while vLLM and SGLang serve them in BF16. Part of
+the lead may come from this; the cost of serving them in BF16 will be
+measured for the next release.
+
+MiniMax-H3, new in 2026.12.14, runs one job at a time on all eight GPUs of
+one node. With the release defaults, under a latency limit of twice SGLang's
+single-request time at the 90th percentile, its estimated capacity is 1.06x
+to 1.24x that of SGLang 0.5.23 and 1.47x to 2.47x that of vLLM-Omni 0.34.0,
+for the same requests, across `t2va`, `fl2va` and two `ref2va` shapes.
+Capacity is the request rate it can take with the 90th percentile within the
+limit, estimated from runs at one and two concurrent requests. The engines
+were measured one after another, not alternated. vLLM-Omni's default layout
+does not load on this node, so it ran with its text encoder over the 8 GPUs.
+See its
+[performance page](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md).
+
+With this method, all four language models run faster than any open-source
+engine we measured on the same machine. For 2026.12.14 that comparison uses
+the other engines' readings taken for 2026.12.7, except DeepInfer's, which
+was measured again.
+That was not the goal we set; it is where the road toward the physical limit
+led. Our peers do better on some scenarios and metrics, and each performance
+page lists them in "Where the others are better"; they are all on our to-do
+list.
 
 On the scale of the physical limit, every engine on that machine, ours
 included, is still far from the theoretical bound. We are all still halfway
@@ -172,6 +245,7 @@ there.
 | DeepSeek-V4-Pro | `model-dsv4pro` | 8x B200 | `hw-b200x8` | Active |
 | DeepSeek-V4.1-Flash | `model-dsv41f` | 8x B200 | `hw-b200x8` | Active |
 | Hy4 | `model-hy4` | 8x B200 | `hw-b200x8` | Active |
+| MiniMax-H3 (video) | none: `./build.sh --model mxh3` | 8x B200 | none: `--hw b200x8` | Active |
 
 The status of each model and the release that last changed it: [MODELS.md](MODELS.md).
 
@@ -183,15 +257,22 @@ its accuracy against a reference engine on the same weights, how it compares wit
 measured on the same machine in the same layout (DP8 + EP8), its distance to the hardware limit and the
 planned work, with the commands to reproduce every number:
 
-| Model | Performance page |
-|---|---|
-| GLM-5.3 | [models/glm53/b200x8/PERFORMANCE.md](models/glm53/b200x8/PERFORMANCE.md) |
-| DeepSeek-V4-Pro | [models/dsv4/b200x8/PERFORMANCE.md](models/dsv4/b200x8/PERFORMANCE.md) |
-| DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE.md](models/dsv41f/b200x8/PERFORMANCE.md) |
-| Hy4 | [models/hy4/b200x8/PERFORMANCE.md](models/hy4/b200x8/PERFORMANCE.md) |
+| Model | 2026.12.14 | Previous release |
+|---|---|---|
+| GLM-5.3 | [PERFORMANCE-v2026.12.14.md](models/glm53/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/glm53/b200x8/PERFORMANCE-v2026.12.7.md) |
+| DeepSeek-V4-Pro | [PERFORMANCE-v2026.12.14.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md) |
+| DeepSeek-V4.1-Flash | [PERFORMANCE-v2026.12.14.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) |
+| Hy4 | [PERFORMANCE-v2026.12.14.md](models/hy4/b200x8/PERFORMANCE-v2026.12.14.md) | [PERFORMANCE-v2026.12.7.md](models/hy4/b200x8/PERFORMANCE-v2026.12.7.md) |
 
+A page is frozen once its release is out; each model's `PERFORMANCE.md` lists all of them. Each
+language model's 2026.12.14 page has a section on what changed since 2026.12.7, including what got
+worse.
 [docs/en/performance.md](docs/en/performance.md) describes the method the pages share, the rules for
 comparing engines and how to prepare the official corpora.
+
+MiniMax-H3 generates video, so its page uses its own method (requests per hour under a latency
+limit, against SGLang and vLLM-Omni on the same machine):
+[models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md).
 
 ## Quick start
 
@@ -215,19 +296,28 @@ Per-model guides:
 [GLM-5.3](docs/en/quickstart-glm53.md) ·
 [DeepSeek-V4-Pro](docs/en/quickstart-dsv4pro.md) ·
 [DeepSeek-V4.1-Flash](docs/en/quickstart-dsv41f.md) ·
-[Hy4](docs/en/quickstart-hy4.md).
+[Hy4](docs/en/quickstart-hy4.md) ·
+[MiniMax-H3](docs/en/quickstart-mxh3.md).
 Building from source and in Docker: [docs/en/build.md](docs/en/build.md).
 
 ## Features
 
+These are the features of the language models. MiniMax-H3 has its own HTTP API,
+which follows SGLang's video server (`/v1/videos`): see
+[docs/en/api-mxh3.md](docs/en/api-mxh3.md).
+
 - **API**: `/v1/chat/completions`, `/v1/completions`, `/v1/models`,
   Anthropic `/v1/messages`, `/tokenize`, `/detokenize`, `/health`,
-  `/health_generate`, `/metrics` (Prometheus), `/get_server_info`, abort.
+  `/health_generate`, `/metrics` (Prometheus), `/get_server_info`, abort. Health checks and metrics:
+  [docs/en/metrics.md](docs/en/metrics.md).
 - **Requests**: streaming with usage; temperature, top-p, top-k, min-p, seed;
   presence, frequency and repetition penalties; logit bias; stop strings and
   token ids; min and max tokens; logprobs and top logprobs; structured output
   (JSON schema, JSON object, regex); tool calling (auto, required, named);
-  separate reasoning content, switchable through `chat_template_kwargs`.
+  separate reasoning content, switchable through `chat_template_kwargs`. The
+  end-of-sequence or stop token that ends an answer is not in the text, but
+  `usage` counts it and the logprobs have an entry for it, as in SGLang and
+  vLLM.
 - **Engine**: data-parallel attention with expert-parallel MoE across 8 GPUs,
   continuous batching, chunked prefill, multi-token-prediction speculative
   decoding that works together with sampling and structured output, CUDA
@@ -371,10 +461,13 @@ in [docs/en/performance.md](docs/en/performance.md) and each performance page.
   the pinned CUDA compiler the build downloads; no CUDA toolkit is needed on
   the host. Its build stops until you choose FA4 vision attention on or off
   (`--fa4 on` or `--fa4 off`, see the license note below).
+- **MiniMax-H3 host prerequisites:** the NVIDIA driver, and `ffprobe` and
+  `ffmpeg` 6.0 or newer on `PATH`, which the default service needs to start;
+  no CUDA toolkit is needed on the host to run it.
 
 ## Validated scope
 
-What the release tests of each model cover, from its performance page
+What the release tests of each language model cover, from its performance page
 ("Version and setup" for the defaults, "Results of this release" for the results):
 
 | | GLM-5.3 | DeepSeek-V4-Pro | DeepSeek-V4.1-Flash | Hy4 |
@@ -382,17 +475,21 @@ What the release tests of each model cover, from its performance page
 | GPUs | 8x B200, one node | 8x B200, one node | 8x B200, one node | 8x B200, one node |
 | Parallel layout | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 |
 | Running requests | up to 32 per GPU, 256 per node; more wait in the queue | same | same | same |
-| Concurrency measured | 1, 16, 64 and 256 | 256 (1, 16 and 64 not measured on this release) | 1, 16, 64 and 256 | 1, 16, 64 and 256 |
-| Context limit by default | 1,048,576 tokens | 1,048,576 tokens | 1,048,576 tokens | 917,110 tokens |
+| Concurrency measured | 256 (1, 16 and 64 carried over from 2026.12.7) | 256 (1, 16 and 64 not measured on this release) | 1, 16, 64 and 256 | 256 (1, 16 and 64 carried over from 2026.12.7) |
+| Context limit by default | 1,048,576 tokens | 1,048,576 tokens | 1,048,576 tokens | 900,086 tokens (917,110 with pooled prefill off or with speculative decoding off; 805,366 with Mega MoE on, 822,390 with Mega MoE on and pooled prefill off) |
 | Input | text | text | text and images | text and images |
 | Speculative decoding | on (MTP) | on (MTP) | on (DSpark) | on (DFly2) |
 | Prefix cache by default | off | off | off | off |
 
-Every model is served and tested through the OpenAI-compatible HTTP API
+Every language model is served and tested through the OpenAI-compatible HTTP API
 with the test kit in `testkit/`; each page reports its correctness, accuracy
 and performance results against the reference engines, including anything that
 did not pass. Only 8x B200 in one node is supported. A request longer than the
 context limit is rejected with an error.
+
+MiniMax-H3 runs one job at a time on all eight GPUs of one node. Its
+[performance page](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md) lists what was measured
+and what was not.
 
 ## Next steps
 
@@ -402,16 +499,19 @@ page. The leading items:
 
 | Model | Leading work | Expected gain (official method) |
 |---|---|---|
-| GLM-5.3 | expert exchange of verify steps on the low-latency path; a second round of prefill small-kernel fusion; two-batch overlap of the prefill expert exchange; a faster sparse MLA attention | eight items together +4% to +23%, about +11% neutral |
-| DeepSeek-V4-Pro | decode small-kernel fusion; a new kernel structure for decode dense GEMMs; a shorter MegaMoE cross-GPU protocol; replicating the hottest experts | twelve items together +5.8% to +13.7% |
-| DeepSeek-V4.1-Flash | small-row decode kernels (GEMM split along K, sparse attention split over keys); the second half of the decode MoE kernel; prefill mHC; host-side items | five items together +2.4% to +7.8% |
-| Hy4 | context-parallel prefill, so every prefill step loads the 8 GPUs evenly; prefill cost per row down to GLM-5.3's; verify-step read bandwidth at GLM-5.3's, and at DeepSeek-V4-Pro's in the optimistic scenario | neutral +38% to +42%, optimistic +64% to +70% |
+| GLM-5.3 | prefill expert-parallel balance (redundant expert copies chosen per step) with the expert exchange overlapped by compute | about +3% neutral, estimated before Mega MoE was on by default and not recomputed; the eight items of 2026.12.7 are done or closed |
+| DeepSeek-V4-Pro | replicating the hottest experts; decode small-kernel fusion; issuing the next decode step before the host has the previous step's results; a new kernel structure for decode dense GEMMs | seven items together +0.8% to +4.7%, about +2.4% in the middle, each discounted by how well estimates of its kind came true |
+| DeepSeek-V4.1-Flash | small-row decode kernels (+2.2% to +3.2%); full- and mid-width decode MoE (0 to +2.1%); prefill mHC; adjacent-kernel fusion; the rest of the host-side items | 2026.12.7's +2.4% to +7.8%, not recomputed; part of the host-side items is done (+2.2% measured), so what is left is smaller |
+| Hy4 | Mega MoE and the fused iHC kernels on by default once their numerics pass the accuracy and sampling checks; iHC at the per-row cost of DeepSeek-V4-Pro's mHC kernels; CUDA graphs with continued steps for verify steps; GLM-5.3's attention kernel and low-latency MoE path in verify steps | neutral +18% to +21% (to 5,060-5,200 tok/s; the same code with both on measures +21.7%); optimistic not stated until recomputed |
 
-Under mixed load, the largest item for DeepSeek-V4-Pro is prefill steps that
-no longer pause decode; with the other items, its soak scenario is expected
-to gain +19% to +61%.
+Under mixed load, the largest open item for DeepSeek-V4-Pro is still prefill
+steps that no longer pause decode. This release's defaults raised its soak
+scenario by 5.4%, and the remaining gain was not estimated again.
 
-The first three models have reached about 90% of their attainable bounds.
+DeepSeek-V4-Pro has reached 95-99% of its attainable bound. DeepSeek-V4.1-Flash
+reached 93-98% of its bound with 2026.12.7, and the bound was not recomputed.
+GLM-5.3 measures above the bound worked out without Mega MoE, and Hy4's
+defaults reach 82-85% of its neutral scenario.
 Beyond that lies the distance we cannot yet name concrete work for: sharing
 the power cap between tensor cores and HBM, making expert parallelism wait
 less, and keeping small-row steps from being dominated by fixed latency.
@@ -426,7 +526,7 @@ Apache License 2.0. Anyone is welcome to use it as a baseline to keep
 exploring the physical limits of inference: another parallel layout, a better
 kernel, a new schedule. Each combination's code is separate, so a change to
 one combination never has to worry about the others. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[Contributing](#contributing) below.
 
 **Call for devices.** If you have a data-centre device InferGround does not
 support yet, tell us. The InferGround team will work with you to take
@@ -440,11 +540,63 @@ with:
 - the models you want to run;
 - the access you can offer.
 
+## Contributing
+
+**We welcome pull requests. This repository does not merge them directly.**
+
+InferGround is system software. A mistake in a kernel or in the scheduler can
+give wrong answers, crash a server under load or cost throughput, and much of
+that shows only on the target hardware, under the full set of tests. So every
+commit on this repository's `main` is a release. Each release was developed in
+our private repository, passed the full release tests on 8x B200, and was
+published on its release day, usually once a week. Our own changes take
+exactly the same path. Nobody commits to this repository directly.
+
+A pull request goes through four steps:
+
+1. **Review here.** You open a pull request against `main`. CI runs the CPU
+   checks, and the maintainers review it and discuss it with you on the pull
+   request. For anything larger than a bug fix, open an issue first, so we can
+   agree on the design before you write code.
+2. **Into the private repository.** Once the change is accepted, a maintainer
+   applies your commits to our private repository. If they need adapting to
+   changes made there since, the adaptations go in separate commits and are
+   explained on the pull request.
+3. **Full tests.** Your change runs through the same release tests as every
+   other change on 8x B200:
+   - correctness and accuracy against reference engines;
+   - stability and robustness under load;
+   - the official performance method.
+
+   If a test fails, we post the result on the pull request and keep it open
+   for a fix.
+4. **Release.** The change is published with the first release whose tests it
+   passes. We then close the pull request with a link to that release. GitHub
+   shows the pull request as closed, not merged, because each release is
+   published as one commit. You are credited on that commit as a co-author
+   (`Co-authored-by`) and in the [changelog](CHANGELOG.md).
+
+**Test before you open a pull request.** Every test we run is in
+[`testkit/`](testkit/README.md). The more of them you run first, the faster
+your change goes through:
+
+| Your change | Run first |
+|---|---|
+| Any change | the CPU checks, no GPU needed: `IG_NO_CUDA=1 bash scripts/oss/ci-cpu-gates.sh --only cargo` |
+| testkit itself | its self-test, CPU only: `pytest -q testkit/tests` |
+| Anything that runs on the GPU, if you have 8x B200 | testkit `smoke,api,correctness` for each model you changed; also `accuracy` if numerics change, and the official performance method before and after if speed changes. Attach the `result.json` files to the pull request |
+
+No 8x B200? Send the pull request anyway and say so in it; we run the GPU
+tests. [CONTRIBUTING.md](CONTRIBUTING.md) has the details and the exact
+commands. Report security issues as [SECURITY.md](SECURITY.md) describes, not
+in a pull request.
+
 ## Documentation
 
 - [Architecture overview](docs/en/architecture.md)
 - [Performance: method, comparison rules and corpora](docs/en/performance.md)
 - [Cross-request KV cache: tiers, options, routing and cost](docs/en/cache.md)
+- [Health checks and Prometheus metrics](docs/en/metrics.md)
 - [Testing (correctness, accuracy, stability)](testkit/README.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) ·
   [Code of conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md)
@@ -460,7 +612,7 @@ NVIDIA, and you accept their license terms by building InferGround:
   NVIDIA's End User License Agreements;
 - for DeepSeek-V4.1-Flash, the CUDA 13.2.86 compiler (`nvidia-cuda-nvcc`,
   `nvidia-nvvm`, `nvidia-cuda-crt`, `nvidia-cuda-cccl`) under the NVIDIA CUDA
-  EULA, used to compile kernels on your machine.
+  EULA, used to compile kernels on your machine;
 - for DeepSeek-V4.1-Flash, only if you build with FA4 vision attention
   (`./build.sh --model dsv41f --hw b200x8 --fa4 on`; the build stops until
   you choose `--fa4 on` or `--fa4 off`): the CuTe DSL (`nvidia-cutlass-dsl`
@@ -475,6 +627,10 @@ NVIDIA, and you accept their license terms by building InferGround:
   them; the vision tower then uses the built-in attention, about 12 times
   slower per image (mixed image and text throughput about 0.43 of
   `--fa4 on`; text-only requests are not affected).
+
+For MiniMax-H3 the build also downloads, from PyPI, the `imageio-ffmpeg` wheel.
+The `ffmpeg` program inside it is open source, under GPL-3.0-or-later; the
+server runs it as a separate process to write MP4 files.
 
 InferGround does not redistribute these components. The full list of build
 inputs, with versions, sources and licenses, is in
@@ -495,3 +651,12 @@ You download the weights yourself from Hugging Face (`tencent/Hy4`,
 `tencent/Hy4-FP8`), ModelScope (`Tencent-Hunyuan/Hy4`) or GitCode, and your
 use of them is governed by Tencent's license. InferGround does not distribute
 the weights.
+
+The MiniMax-H3 weights are licensed by MiniMax under the MiniMax H3 Community
+License Agreement, which is not an open-source license. It does not cover the
+European Union, the United Kingdom, the Republic of Korea or the United States
+of America, and it adds commercial terms (section IV) and use restrictions
+(section V and Exhibit A). You download the weights yourself from Hugging Face
+(`MiniMaxAI/MiniMax-H3`), and your use of them is governed by MiniMax's
+license. InferGround does not distribute the weights. See the
+[quick start](docs/en/quickstart-mxh3.md#1-requirements).

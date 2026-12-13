@@ -18,6 +18,7 @@ tool_call_format = "glm47"
 reasoning = { parser = "glm45", toggle = "", default_on = true }
 vision = false
 spec_decode = "mtp"
+spec_config_key = "mtp_drafts"   # --print-config's: preflight compares what the binary says with spec_decode
 bitwise_deterministic = false     # mixed steps change batch composition; judged against run-to-run agreement
 
 [features]
@@ -160,6 +161,15 @@ tier_hit_metrics = { host = "glm53_prefix_host_hit_tokens_total", storage = "glm
 config = { scheduler = { prefix_cache = true } }
 
 [perf]
+# perf.agent (AgentX trace replay, see perf_agent.py): one fresh server per point, prefix cache on on both sides.
+# Points are concurrencies (sessions in flight). First round report-only (DRAFT, 2026-12-07): every
+# comparison is a known gap until the run-to-run noise of a first round is known.
+# c256 (2026-12-09): the C256 point of the "no worse than the competitors at C256" rule. The reference
+# runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
+# sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
+# Served context 1,048,576 by default; no corpus session peaks above it.
+agent_points = { interactive = 4, throughput = 16, c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" } }   # DRAFT: AgentX B300 SGLang <= 14 without offload
+agent_known_gaps = { "all@sglang" = "DRAFT: first round report-only (2026-12-07)" }
 # InferGround perf.official baseline: 7,377.4 (n=3: 7,319.9, 7,444.0, 7,368.3; run-to-run sd 0.85%,
 # pooled over repeated configurations 0.70%) on the default without prefill delay (decided
 # 2026-11-22, knowing official drops about 1%); it replaced 7,406.8, measured on the old default
@@ -200,3 +210,50 @@ check = { "scheduler.prefix_cache" = false }
 [long_context]
 # api.long_context: single requests from 16K to 1M - 32, cut at the served context
 run = true
+
+# Release robustness gates (2026-12-10; draft read from the engine's code, the model line confirms).
+# robust.lifecycle: long prompts above the 4,096-row prefill chunk.
+[lifecycle]
+long_prompt_tokens = 10000
+queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+fatal_log = ["CAPACITY_WORKER_FATAL", "GLM53_CAPACITY_FRONT_FAILURE", "identity changed", "identities differ from the plan",
+             "ranks disagree on the step epoch", "admission owner differs from this rank", "retired an unknown key",
+             "token for an unknown key", "Stale or mismatched step completion", "admitted to the cache twice",
+             "the cache matched a tier it does not have", "cache hand-off boundaries are not pages", "step sync: generation",
+             "worker readiness timed out", "sticky physical mapping status is nonzero", "DSA_CHAIN_FAIL", "capacity-sampler: ",
+             "failed alone: ", "is non-finite",
+             "serving-dsa: ", "serving-kv: "]  # each such line is followed by an abort
+# printed at start, reported by every robust case: one rank without its host tier (the counters are sums
+# over the ranks and do not show it); the disk directory unusable, memory tiers only
+startup_log = ["HOST_TIER_PIN_FAILED", "GLM53_DISK_TIER_OFF"]
+
+# Path coverage: every required counter above 0 over the release candidate's stages (testkit path-coverage,
+# round-summary). The backend exports the cache tiers' counters only; the rest are gaps.
+[paths]
+required = [
+  { name = "client disconnect", metric = "inferground:client_disconnects_total", stage = "lifecycle" },
+  { name = "cancel through /abort_request", metric = "inferground:aborted_requests_total", stage = "lifecycle" },
+  { name = "host tier load-back", metric = "inferground:glm53_prefix_host_hit_tokens_total", stage = "cache (host tier)" },
+  { name = "host tier backup", metric = "inferground:glm53_prefix_host_backup_tokens_total", stage = "cache (host tier)" },
+  { name = "disk tier load-back (prefetch into host)", metric = "inferground:glm53_prefix_disk_prefetched_tokens_total", stage = "correctness (cache_equiv.disk)" },
+  { name = "disk tier backup", metric = "inferground:glm53_prefix_disk_backup_pages_total", stage = "correctness (cache_equiv.disk)" },
+]
+gaps = [
+  { name = "cancel while queued", where = "serve_scheduler.rs RankScheduler::cancel (pending); capacity_service.rs Inbound::Cancel", note = "no counter; num_queue_reqs is always 0 on this model" },
+  { name = "cancel after admission before the first prefill chunk", where = "serve_scheduler.rs cancel (Deferred) -> capacity_service.rs retire", note = "no counter" },
+  { name = "cancel after a cached-prefix admission (lock released, nothing inserted)", where = "capacity_cache.rs finish (covered < protected)", note = "no counter" },
+  { name = "cancel mid prefill / mid decode / mid MTP verify", where = "serve_scheduler.rs complete_emitted (cancelled)", note = "no counter" },
+  { name = "prefix lock taken / released", where = "capacity_cache.rs admit / finish / release", note = "held_locks not exported" },
+  { name = "device eviction at admission", where = "capacity_service.rs -> capacity_cache.rs evict", note = "no counter" },
+  { name = "chunked prefill across chunks (> 4,096 rows)", where = "serve_scheduler.rs plan (chunk sizing)", note = "no counter" },
+  { name = "MTP draft / wide verify / adaptive draft depth", where = "capacity_service.rs; serve_scheduler.rs decide_drafts", note = "no counter" },
+  { name = "host load-back slots all busy (a host hit served as a device miss)", where = "capacity_cache.rs admission (load_slot_full)", note = "inferground:glm53_prefix_host_load_slot_full_total: needs many simultaneous host hits" },
+  { name = "disk prefetch cut at the step budget, or an entry not loadable", where = "capacity_cache.rs prefetch_from_storage", note = "inferground:glm53_prefix_disk_prefetch_unfulfilled_tokens_total: no stage certain to reach it" },
+  { name = "cancel during a host-tier load-back", where = "capacity_cache.rs (lock released while the load-back is in flight)", note = "no counter" },
+  { name = "host load-back evicting device pages", where = "capacity_cache.rs load_back -> evict", note = "no counter of its own" },
+  { name = "grammar with no admissible token ends only its request", where = "serve_front.rs", note = "no counter" },
+  { name = "per-request failure (failed alone)", where = "capacity_service.rs", note = "log only" },
+]
+not_applicable = [
+  { name = "requeue / retraction / preemption", note = "no such path: each request is reserved whole at admission" },
+]

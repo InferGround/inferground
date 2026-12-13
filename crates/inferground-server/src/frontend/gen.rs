@@ -69,8 +69,11 @@ pub(crate) struct LpEntry {
 /// One unit of output.
 pub(crate) enum Step {
     Text { delta: String, logprobs: Vec<LpEntry> },
-    /// `tail` is text flushed together with the end (emit it before ending).
-    Done { tail: String, finish: FinishOut, usage: Usage },
+    /// `tail` is text flushed together with the end (emit it before ending);
+    /// `logprobs` holds the entries that arrive with the end: those of the
+    /// last tokens when a stop string ended the request, or the stop token's
+    /// when the backend counts it as output.
+    Done { tail: String, logprobs: Vec<LpEntry>, finish: FinishOut, usage: Usage },
 }
 
 /// A submitted request.
@@ -202,38 +205,26 @@ impl<B: ModelBackend> Generation<B> {
             };
             match ev {
                 Event::Tokens { ids, logprobs, cached_tokens } => {
-                    let now = Instant::now();
-                    match self.first_token {
-                        None => {
-                            self.follow_rank();
-                            self.first_token = Some(now);
-                            self.app.metrics.ttft.observe(now.duration_since(self.started).as_secs_f64());
-                        }
-                        Some(_) => {
-                            if let Some(last) = self.last_token {
-                                let per = now.duration_since(last).as_secs_f64() / ids.len().max(1) as f64;
-                                self.app.metrics.itl.observe(per);
-                            }
-                        }
-                    }
-                    self.last_token = Some(now);
                     if let Some(c) = cached_tokens {
                         self.cached_tokens = c;
                     }
-                    self.completion_tokens += ids.len() as u32;
-                    self.app.metrics.generation_tokens.add(ids.len() as u64);
+                    let (out, kept) = match self.take_text(&ids) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            self.count_output(ids.len());
+                            return Some(self.finish(FinishOut::Error(format!("detokenize: {e}")), None));
+                        }
+                    };
+                    self.count_output(kept);
                     let lps = match (self.with_logprobs, logprobs) {
-                        (true, Some(lp)) => self.decode_logprobs(&lp),
+                        (true, Some(lp)) => self.decode_logprobs(&lp[..kept.min(lp.len())]),
                         _ => Vec::new(),
                     };
-                    let text = match self.decoder.push(&ids) {
-                        Ok(t) => t,
-                        Err(e) => return Some(self.finish(FinishOut::Error(format!("detokenize: {e}")), None)),
-                    };
-                    match self.stops.push(&text) {
+                    match out {
                         StopOut::Hit { emit, matched } => {
                             self.app.backend.cancel(self.handle);
-                            return Some(self.finish(FinishOut::Stop(Some(serde_json::Value::String(matched))), Some(emit)));
+                            let fin = FinishOut::Stop(Some(serde_json::Value::String(matched)));
+                            return Some(self.finish_with(fin, Some(emit), lps));
                         }
                         StopOut::Text(emit) => {
                             if !emit.is_empty() || !lps.is_empty() {
@@ -253,6 +244,13 @@ impl<B: ModelBackend> Generation<B> {
                     if usage.cached_tokens > 0 {
                         self.cached_tokens = usage.cached_tokens;
                     }
+                    let mut stop_lp = Vec::new();
+                    if matches!(finish, Finish::Stop(_)) && self.app.backend.counts_stop_token() {
+                        self.count_output(1);
+                        if self.with_logprobs {
+                            stop_lp = self.decode_logprobs(self.stream.take_stop_logprob().as_slice());
+                        }
+                    }
                     let fin = match finish {
                         Finish::Length => FinishOut::Length,
                         Finish::Stop(id) => FinishOut::Stop(Some(serde_json::Value::from(id))),
@@ -262,13 +260,62 @@ impl<B: ModelBackend> Generation<B> {
                         },
                         Finish::Error(e) => FinishOut::Error(e),
                     };
-                    return Some(self.finish(fin, Some(rest)));
+                    return Some(self.finish_with(fin, Some(rest), stop_lp));
                 }
             }
         }
     }
 
+    /// Detokenize `ids` and match the stop strings. Also returns how many of the
+    /// ids are output: all of them, or, when a stop string completed, the ones
+    /// up to the token that completed it (one step may yield more after it).
+    fn take_text(&mut self, ids: &[u32]) -> anyhow::Result<(StopOut, usize)> {
+        if self.stops.is_empty() {
+            let text = self.decoder.push(ids)?;
+            return Ok((self.stops.push(&text), ids.len()));
+        }
+        let mut text = String::new();
+        for (i, id) in ids.iter().enumerate() {
+            let piece = self.decoder.push(std::slice::from_ref(id))?;
+            match self.stops.push(&piece) {
+                StopOut::Text(t) => text.push_str(&t),
+                StopOut::Hit { emit, matched } => {
+                    text.push_str(&emit);
+                    return Ok((StopOut::Hit { emit: text, matched }, i + 1));
+                }
+            }
+        }
+        Ok((StopOut::Text(text), ids.len()))
+    }
+
+    /// Account for `n` output tokens that just arrived.
+    fn count_output(&mut self, n: usize) {
+        let now = Instant::now();
+        match self.first_token {
+            None => {
+                self.follow_rank();
+                self.first_token = Some(now);
+                self.app.metrics.ttft.observe(now.duration_since(self.started).as_secs_f64());
+            }
+            Some(_) => {
+                if let Some(last) = self.last_token {
+                    let per = now.duration_since(last).as_secs_f64() / n.max(1) as f64;
+                    self.app.metrics.itl.observe(per);
+                }
+            }
+        }
+        self.last_token = Some(now);
+        self.completion_tokens += n as u32;
+        self.app.metrics.generation_tokens.add(n as u64);
+    }
+
     fn finish(&mut self, fin: FinishOut, text: Option<String>) -> Step {
+        self.finish_with(fin, text, Vec::new())
+    }
+
+    /// [`finish`](Self::finish) with the logprob entries not sent yet: the stop token's, or
+    /// those of the tokens that completed a stop string.
+    fn finish_with(&mut self, fin: FinishOut, text: Option<String>, logprobs: Vec<LpEntry>) -> Step {
         self.finished = true;
         // The request is over on the backend: give the rank's count back now,
         // not when the response writer drops the generation.
@@ -278,7 +325,7 @@ impl<B: ModelBackend> Generation<B> {
             self.app.metrics.aborted.add(1);
         }
         self.app.metrics.e2e.observe(self.started.elapsed().as_secs_f64());
-        Step::Done { tail: text.unwrap_or_default(), finish: fin, usage: self.usage() }
+        Step::Done { tail: text.unwrap_or_default(), logprobs, finish: fin, usage: self.usage() }
     }
 
     fn decode_logprobs(&self, lp: &[TokenLogprob]) -> Vec<LpEntry> {

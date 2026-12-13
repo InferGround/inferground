@@ -82,10 +82,10 @@ speculative decoding on and off. Common options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--served-model-name` | `hy4` | Name reported by `/v1/models` |
-| `--max-model-len` | `917110` | Longest prompt plus output, the same with speculative decoding on and off |
+| `--max-model-len` | `900086` | Longest prompt plus output: 900086 with the defaults (pooled prefill on, Mega MoE off), 917110 with `[scheduler] pooled_prefill = false` or with speculative decoding off; with `[scheduler] mega_moe = true`, 805366 (822390 with pooled prefill off as well). A larger value is lowered to it at start, and `/v1/models` and `serve --print-config` report the length served |
 | `--disable-speculative-decoding` | off | Decode one token per step (DFly2 off) |
 | `--max-queued-requests` | `256` | Requests waiting beyond the running ones (32 per GPU); more get 503 |
-| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (`[scheduler] prefix_cache = true`). A size such as `64G`, or `auto`: the smaller of 512 GiB and half of the host memory left after 64 GiB for the server and 64 GiB spare, off below 8 GiB. `serve --print-config` shows the size and where it came from. Pinning 512 GiB adds 36 s to 4.4 minutes to startup; with the tier on, official throughput is 4.2% lower (see [PERFORMANCE.md](../../models/hy4/b200x8/PERFORMANCE.md)) |
+| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (`[scheduler] prefix_cache = true`). A size such as `64G`, or `auto`: the smaller of 512 GiB and half of the host memory left after 64 GiB for the server and 64 GiB spare, off below 8 GiB. `serve --print-config` shows the size and where it came from. Pinning 512 GiB adds 36 s to 4.4 minutes to startup; with the tier on, official throughput is 4.2% lower (see [PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md)) |
 | `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (without it the disk tier stays off, and `serve --print-config` says why): an absolute directory shared by the 8 GPUs and the size limit of its files |
 | `--cache-dir` | `~/.cache/inferground` | The server's state (prepare manifests and locks) |
 | `--config FILE.toml` | none | Override any option above |
@@ -106,7 +106,7 @@ about the same document or image. It does not help when prompts share nothing
 sends the same chat prompts many times, turning it on raised output throughput
 by 4% in the greedy phase (256 concurrent) and by 33% in the soak phase (chat,
 long documents, tools and structured output; 384 concurrent), with greedy TTFT p50
-about 5% lower (see [PERFORMANCE.md](../../models/hy4/b200x8/PERFORMANCE.md),
+about 5% lower (see [PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md),
 mixed load). What it costs when on: each
 request is matched against the cache when it is admitted and its pages are added
 when it finishes, and when the GPU's KV pool runs short the least recently used

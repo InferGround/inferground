@@ -659,6 +659,9 @@ pub struct RankScheduler {
     draft_accept: Option<u16>,
     /// Debug-only: a request's first prompt chunk ends at this position (`set_first_chunk`).
     first_chunk: Option<usize>,
+    /// The requests the last [`Self::admit`] took, in admission order, each with its position in
+    /// `pending` when it was taken: [`Self::unadmit`] puts them back where they were.
+    last_admitted: Vec<(u64, usize)>,
 }
 
 impl RankScheduler {
@@ -703,6 +706,7 @@ impl RankScheduler {
             awaiting: None,
             draft_accept: None,
             first_chunk: None,
+            last_admitted: Vec::new(),
         })
     }
 
@@ -1076,6 +1080,7 @@ impl RankScheduler {
     /// worker ledger in the returned order.
     pub fn admit(&mut self) -> Vec<u64> {
         let mut admitted = Vec::new();
+        self.last_admitted.clear();
         let mut i = 0;
         while i < self.pending.len() && self.active.len() < self.limits.active_per_rank {
             let fits = self.reserved + self.pending[i].reservation <= self.limits.resident_tokens;
@@ -1106,9 +1111,46 @@ impl RankScheduler {
                 held: false,
             });
             self.next_order += 1;
+            self.last_admitted.push((p.key, i));
             admitted.push(p.key);
         }
         admitted
+    }
+
+    /// Undo the end of the last [`Self::admit`]: `keys`, the last ones it returned and in that
+    /// order, go back to the queue at the positions they had, as if never taken (the worker
+    /// could not place the first of them, SGLang's `NO_TOKEN`: the request and every later one
+    /// wait for the next step boundary). Call before anything else changes the queue or the
+    /// active requests.
+    pub fn unadmit(&mut self, keys: &[u64]) -> Result<(), &'static str> {
+        let n = keys.len();
+        let tail_ok = n <= self.last_admitted.len()
+            && n <= self.active.len()
+            && self.last_admitted[self.last_admitted.len() - n..].iter().map(|x| x.0).eq(keys.iter().copied())
+            && self.active[self.active.len() - n..].iter().map(|a| a.key).eq(keys.iter().copied());
+        if !tail_ok {
+            return Err("Only the last requests of the last admission can go back to the queue");
+        }
+        if self.active[self.active.len() - n..].iter().any(|a| a.prefix != 0 || a.produced != 0 || a.held || a.cancelled) {
+            return Err("A request that went back to the queue has already changed");
+        }
+        for _ in 0..n {
+            let (key, at) = self.last_admitted.pop().expect("checked tail");
+            let a = self.active.pop().expect("checked tail");
+            debug_assert_eq!(a.key, key);
+            self.reserved -= a.reservation;
+            self.next_order -= 1;
+            let p = Pending {
+                key: a.key,
+                prompt: a.prompt,
+                count: a.count,
+                reservation: a.reservation,
+                stops: a.stops,
+                sampling: a.sampling,
+            };
+            self.pending.insert(at.min(self.pending.len()), p);
+        }
+        Ok(())
     }
 
     /// What this rank could run; every rank's value is exchanged before planning.
@@ -1209,16 +1251,51 @@ impl RankScheduler {
             }
             Phase::Decode => self.limits.chunk_rows,
         };
-        self.plan_rows(phase, rows)
+        self.plan_rows(phase, rows, None)
+    }
+
+    /// This rank's part of a pooled extend step (context-parallel prefill, `crate::cp_plan`): its
+    /// decoding requests as [`Self::plan_in`] takes them in an extend step (the rows [`Self::pool_view`]
+    /// published), and of its ready prompts exactly `takes`, each (key, received, own): `received`
+    /// rows right after the prompt's prefix that other ranks compute and send, then `own` rows this
+    /// rank computes. A prompt advances by both; one whose last row falls to another rank, or a
+    /// prompt `takes` does not name, is refused. Prompts not in `takes` wait.
+    pub fn plan_pooled(&mut self, takes: &[(u64, usize, usize)]) -> Result<Plan, &'static str> {
+        if self.policy != Policy::PrefillFirst {
+            return Err("A pooled step needs the prefill-first policy");
+        }
+        self.plan_rows(Phase::Extend, usize::MAX, Some(takes))
+    }
+
+    /// This rank's part of a pooled extend step's descriptors (context-parallel prefill, `crate::cp_plan`):
+    /// the rows and the number of its decoding requests that ride the step, taken as [`Self::plan_in`]
+    /// takes them in a mixed extend step (none without mixed steps), and its ready prompts with rows left,
+    /// in admission order, as (key, prefix, prompt length). Changes nothing.
+    pub fn pool_view(&self) -> (usize, usize, Vec<(u64, usize, usize)>) {
+        let mut local: Vec<&Active> = self.active.iter().filter(|a| a.ready()).collect();
+        local.sort_by_key(|a| a.order);
+        let mut decodes: Vec<&Active> = if self.mixed { local.iter().copied().filter(|a| a.decoding()).collect() } else { Vec::new() };
+        if decodes.len() > MAX_SEQUENCES_PER_STEP {
+            let offset = self.decode_rotation % decodes.len();
+            decodes.rotate_left(offset);
+            decodes.truncate(MAX_SEQUENCES_PER_STEP);
+        }
+        let cap = self.verify_cap();
+        let rows = decodes
+            .iter()
+            .map(|a| if self.drafts > 0 { 1 + cap.map_or(a.drafts.len(), |most| a.drafts.len().min(most)) } else { 1 })
+            .sum();
+        let prompts = local.iter().filter(|a| !a.decoding()).map(|a| (a.key, a.prefix, a.prompt.len())).collect();
+        (rows, decodes.len(), prompts)
     }
 
     /// This rank's part of a step in `phase` (possibly empty: the rank still joins
     /// every collective of the step), within `chunk_rows` alone; see [`Self::plan_in`].
     pub fn plan(&mut self, phase: Phase) -> Result<Plan, &'static str> {
-        self.plan_rows(phase, self.limits.chunk_rows)
+        self.plan_rows(phase, self.limits.chunk_rows, None)
     }
 
-    fn plan_rows(&mut self, phase: Phase, rows: usize) -> Result<Plan, &'static str> {
+    fn plan_rows(&mut self, phase: Phase, rows: usize, takes: Option<&[(u64, usize, usize)]>) -> Result<Plan, &'static str> {
         if self.awaiting.is_some() {
             return Err("The drafts of the last step are not set");
         }
@@ -1291,6 +1368,40 @@ impl RankScheduler {
             Policy::Compatible => 1,
             Policy::PrefillFirst => MAX_SEQUENCES_PER_STEP - decodes.len(),
         };
+        if let Some(takes) = takes {
+            for (n, &(key, received, own)) in takes.iter().enumerate() {
+                if takes[..n].iter().any(|t| t.0 == key) {
+                    return Err("A pooled step names a prompt twice");
+                }
+                let &i = prefills
+                    .iter()
+                    .find(|&&i| self.active[i].key == key)
+                    .ok_or("A pooled prompt is not a ready prompt of this rank")?;
+                let a = &self.active[i];
+                let start = a.prefix + received;
+                let end = start + own;
+                if end > a.prompt.len() {
+                    return Err("A pooled prompt's rows exceed its length");
+                }
+                let emits = end == a.prompt.len();
+                if emits && own == 0 {
+                    return Err("A pooled prompt's last row falls to another rank");
+                }
+                if own > 0 {
+                    plan.chunks.push(Chunk {
+                        key,
+                        tokens: a.prompt[start..end].to_vec(),
+                        phase: Phase::Extend,
+                        next: (self.drafts > 0 && !emits).then(|| a.prompt[end]),
+                    });
+                }
+                if emits {
+                    plan.outputs.push(key);
+                }
+                plan.scheduled.push((key, received + own, emits, false));
+            }
+            prefills.clear();
+        }
         for &i in prefills.iter().take(packed) {
             if remaining == 0 {
                 break;

@@ -1,0 +1,15 @@
+# The mxh3 kernel asset (scripts/oss/release-assets.py pack), staged by scripts/mxh3/stage-prebuilt.py:
+# TRT-LLM's FMHA cubins and archives, the SGLang and torch cubins and SGLang's FA4 objects, at
+# their paths under models/mxh3/b200x8 (each group's PROVENANCE.md stays in the repository). The version is a content
+# digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the staged files.
+# A build input: ig-kernels/build.rs compiles and links it into the binary (IG_MXH3_PREBUILT).
+[[asset]]
+name = "kernels"
+version = "d9da2af19789"
+license = "Apache-2.0 AND BSD-3-Clause AND MIT"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/TensorRT-LLM.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flash-attention.LICENSE", "LICENSES/flash-attention.AUTHORS", "LICENSES/pytorch.LICENSE", "LICENSES/triton.LICENSE"]
+regenerate = "scripts/mxh3/stage-prebuilt.py"
+dest = "mxh3/prebuilt"
+kind = "source"
+toolchain = {"sglang" = "0.5.23", "torch" = "2.14.1", "triton" = "3.8.0", "tensorrt-llm" = "d1166c722ad3"}

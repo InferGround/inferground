@@ -18,7 +18,7 @@
 # first Hy4 skeleton, then wired to Hy4.
 [workspace]
 resolver = "2"
-members = ["hy4-kernels", "hy4-engine", "hy4-serve", "hy4-image", "hy4-vit"]
+members = ["hy4-kernels", "hy4-engine", "hy4-serve", "hy4-image", "hy4-vit", "hy4-kvio-cuda", "hy4-sampling-cuda"]
 
 [workspace.package]
 edition = "2021"

@@ -217,3 +217,128 @@ pub(crate) fn check_rank_kv_geometry(g:&hy4_kernels::kv_dev::KvGeometry,owner:u8
     if *g!=expected {return Err(error(format!("actual minimal rank KV geometry changed: owner={owner} blocks={} stride={}",g.blocks,g.table_stride)));}
     Ok(())
 }
+
+/// The frozen Dense image's kernel symbol, as `native/r4_layer_graph/original_entry.hpp` spells it for
+/// `cuModuleGetFunction` (`dense_host.hpp`). The image is pinned by file name, size and FNV-1a, and was built by
+/// the line this tree was derived from, so its symbol keeps that line's namespace. A rename of the tree must not
+/// rewrite it: a length-prefixed source name whose identifier changes length no longer parses, and a consistent
+/// rename names a symbol the image does not have.
+#[cfg(test)]
+mod frozen_entry_name {
+    const HEADER:&str=include_str!("../native/r4_layer_graph/original_entry.hpp");
+    const NAMESPACE:&str="glm53_r4";
+    const LEAD:&str="kernel_name[]=\"";
+
+    fn kernel_name()->&'static str {
+        let start=HEADER.find(LEAD).expect("kernel_name in the header")+LEAD.len();
+        let len=HEADER[start..].find('"').expect("the closing quote");
+        &HEADER[start..start+len]
+    }
+
+    /// A structural check of the Itanium C++ ABI mangling for the productions this symbol uses: nested names,
+    /// source names, substitutions, template parameters, template arguments, packs, literals and builtin types.
+    /// Collects the source names in order.
+    struct Parser<'a> {s:&'a [u8],i:usize,names:Vec<&'a str>}
+    impl<'a> Parser<'a> {
+        fn peek(&self)->Option<u8> {self.s.get(self.i).copied()}
+        fn eat(&mut self,c:u8)->Result<(),String> {
+            if self.peek()==Some(c) {self.i+=1;Ok(())} else {Err(format!("expected '{}' at {}",c as char,self.i))}
+        }
+        fn number(&mut self)->Option<usize> {
+            let start=self.i;
+            while matches!(self.peek(),Some(b'0'..=b'9')) {self.i+=1;}
+            std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()
+        }
+        fn source_name(&mut self)->Result<(),String> {
+            let n=self.number().ok_or_else(||format!("a length at {}",self.i))?;
+            let id=self.s.get(self.i..self.i+n).ok_or_else(||format!("an identifier past the end at {}",self.i))?;
+            if n==0 || id[0].is_ascii_digit() || !id.iter().all(|c|c.is_ascii_alphanumeric()||*c==b'_') {
+                return Err(format!("a malformed identifier at {}",self.i));
+            }
+            self.names.push(std::str::from_utf8(id).expect("ASCII"));
+            self.i+=n;
+            Ok(())
+        }
+        /// `S_`, `S<seq-id>_`, `T_`, `T<n>_`.
+        fn reference(&mut self,lead:u8)->Result<(),String> {
+            self.eat(lead)?;
+            while matches!(self.peek(),Some(b'0'..=b'9'|b'A'..=b'Z')) {self.i+=1;}
+            self.eat(b'_')
+        }
+        fn nested(&mut self)->Result<(),String> {
+            self.eat(b'N')?;
+            let mut parts=0;
+            loop {
+                match self.peek() {
+                    Some(b'E') if parts>0 => {self.i+=1;return Ok(());}
+                    Some(b'0'..=b'9') => self.source_name()?,
+                    Some(c@(b'S'|b'T')) => self.reference(c)?,
+                    Some(b'I') if parts>0 => self.template_args()?,
+                    other => return Err(format!("{:?} in a nested name at {}",other.map(char::from),self.i)),
+                }
+                parts+=1;
+            }
+        }
+        fn template_args(&mut self)->Result<(),String> {
+            self.eat(b'I')?;
+            while self.peek()!=Some(b'E') {self.template_arg()?;}
+            self.eat(b'E')
+        }
+        fn template_arg(&mut self)->Result<(),String> {
+            match self.peek() {
+                Some(b'L') => {
+                    self.i+=1;
+                    self.ty()?;
+                    if self.peek()==Some(b'n') {self.i+=1;}
+                    self.number().ok_or_else(||format!("a literal value at {}",self.i))?;
+                    self.eat(b'E')
+                }
+                Some(b'J') => {
+                    self.i+=1;
+                    while self.peek()!=Some(b'E') {self.template_arg()?;}
+                    self.eat(b'E')
+                }
+                _ => self.ty(),
+            }
+        }
+        fn ty(&mut self)->Result<(),String> {
+            match self.peek() {
+                Some(b'N') => self.nested(),
+                Some(b'0'..=b'9') => {self.source_name()?;if self.peek()==Some(b'I') {self.template_args()?;}Ok(())}
+                Some(c@(b'S'|b'T')) => {self.reference(c)?;if self.peek()==Some(b'I') {self.template_args()?;}Ok(())}
+                Some(c) if b"vbcahstijlmxynofdegz".contains(&c) => {self.i+=1;Ok(())}
+                other => Err(format!("{:?} for a type at {}",other.map(char::from),self.i)),
+            }
+        }
+        /// `_Z`, the function template's nested name, then its bare function type (return type, parameters).
+        fn encoding(&mut self)->Result<(),String> {
+            self.eat(b'_')?;
+            self.eat(b'Z')?;
+            self.nested()?;
+            while self.i<self.s.len() {self.ty()?;}
+            Ok(())
+        }
+    }
+
+    fn parse(name:&str)->Result<Vec<&str>,String> {
+        let mut parser=Parser{s:name.as_bytes(),i:0,names:Vec::new()};
+        parser.encoding()?;
+        Ok(parser.names)
+    }
+
+    #[test]
+    fn the_frozen_image_kernel_name_is_well_formed_and_keeps_its_build_namespace(){
+        let names=parse(kernel_name()).expect("a well-formed mangled name");
+        assert_eq!(names[..4],["cutlass","device_kernel",NAMESPACE,"cutlass_3x_gemm_fp8_blockwise"]);
+        assert_eq!(names.last(),Some(&"Params"));
+    }
+
+    #[test]
+    fn a_namespace_renamed_without_its_length_does_not_parse(){
+        let renamed=kernel_name().replacen(&format!("8{NAMESPACE}"),"8hy4_r4",1);
+        assert_ne!(renamed,kernel_name());
+        assert!(parse(&renamed).is_err());
+        // A consistent rename parses; the namespace assertion above is what ties the name to the image.
+        assert!(parse(&kernel_name().replacen(&format!("8{NAMESPACE}"),"6hy4_r4",1)).is_ok());
+    }
+}

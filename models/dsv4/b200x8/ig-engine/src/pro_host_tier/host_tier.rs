@@ -22,7 +22,7 @@ use inferground_cache::cache::CacheConfig;
 use inferground_cache::hicache::{DevicePoolHooks, HostPoolEntry, HostPoolGeometry, HostPoolGroup, HostSlotAllocator, WritePolicy};
 use inferground_cache::{ModelCacheSpec, PoolName, PoolRole};
 
-use crate::pro_host_tier::cache_spec::{ProCacheSpec, PAGE_TOKENS};
+use crate::pro_host_tier::cache_spec::{HostPages, ProCacheSpec, PAGE_TOKENS};
 use crate::pro_host_tier::kv_alloc::ProKvAllocator;
 
 /// The tree configuration of one Pro rank.
@@ -71,12 +71,11 @@ pub fn kv_allocator_swa_hooks(alloc: &Arc<ProKvAllocator>) -> DevicePoolHooks {
     }
 }
 
-/// Host pools for `host_bytes` of host memory (one rank's share of
-/// `--kv-host-cache-size`), given the device Full and SWA page counts.
+/// Host pools of `pages` host pages (the split of one rank's share of
+/// `--kv-host-cache-size`, [`ProCacheSpec::host_pages`]).
 /// `swa_hooks` give a load-back its device SWA pages: the front end's model
 /// allocator ([`kv_allocator_swa_hooks`]) or the worker's tree allocator.
-pub fn host_pools(spec: &ProCacheSpec, swa_hooks: DevicePoolHooks, host_bytes: u64, device_full_pages: u64, device_swa_pages: u64) -> ProHostPools {
-    let pages = spec.host_pages(host_bytes, device_full_pages, device_swa_pages);
+pub fn host_pools(spec: &ProCacheSpec, swa_hooks: DevicePoolHooks, pages: HostPages) -> ProHostPools {
     let pages_of = |name: PoolName| match name {
         PoolName::Swa => pages.swa as usize,
         _ => pages.full as usize,
@@ -235,7 +234,7 @@ mod tests {
         let spec = spec();
         let alloc = Arc::new(ProKvAllocator::new(device_pages, device_pages));
         let backend = Arc::new(MemBackend::default());
-        let host = host_pools(&spec, kv_allocator_swa_hooks(&alloc), host_bytes, device_pages as u64, device_pages as u64);
+        let host = host_pools(&spec, kv_allocator_swa_hooks(&alloc), spec.host_pages(host_bytes, device_pages as u64, device_pages as u64));
         let controller = HiCacheController::new(Arc::clone(&backend), Arc::clone(&alloc), host.group, PAGE, 1, WritePolicy::WriteThrough, false);
         let mut cache = PrefixCache::new(cache_config(&spec, Some(WritePolicy::WriteThrough)), Arc::clone(&alloc), Some(controller), LocalOnly)
             .expect("Pro host-tier config");
@@ -426,7 +425,7 @@ mod tests {
     fn host_pages_follow_the_upstream_ratio_and_sidecars_ride_their_anchor() {
         let spec = spec();
         let alloc = Arc::new(ProKvAllocator::new(1024, 1024));
-        let pools = host_pools(&spec, kv_allocator_swa_hooks(&alloc), 64 << 30, 1024, 1024);
+        let pools = host_pools(&spec, kv_allocator_swa_hooks(&alloc), spec.host_pages(64 << 30, 1024, 1024));
         let pages = spec.host_pages(64 << 30, 1024, 1024);
         assert_eq!(pools.full.available_size(), pages.full as usize * PAGE);
         assert_eq!(pools.swa.available_size(), pages.swa as usize * PAGE);

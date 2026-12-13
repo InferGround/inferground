@@ -13,7 +13,7 @@ mod decode_batch_metadata;
 mod dspark_feature;
 #[path = "dspark_draft.rs"]
 mod dspark_draft;
-pub(in crate::decode40) use dspark_draft::{defer_draft_read, DraftRequest, BLOCK as DSPARK_BLOCK, PLACEHOLDER_DRAFT as DSPARK_PLACEHOLDER_DRAFT};
+pub(in crate::decode40) use dspark_draft::{defer_draft_read, draft_one_upload, DraftRequest, BLOCK as DSPARK_BLOCK, PLACEHOLDER_DRAFT as DSPARK_PLACEHOLDER_DRAFT};
 #[path = "decode_batch_graph.rs"]
 mod decode_batch_graph;
 #[path = "g1024_persistent_cache_observer.rs"]
@@ -39,6 +39,21 @@ const PLACEHOLDER_QUERY_INDEX: i32 = 998_244_353;
 fn r11_duplicate_negative() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("DS41F_R11_DUPLICATE_NEGATIVE").as_deref() == Ok("1"))
+}
+
+/// A host-gap switch (`DS41F_HOSTGAP_*`): on unless set to `0`; any value but `0` and `1` is an
+/// error, so a typo cannot silently pick a path.
+pub(in crate::decode40) fn switch_default_on(name: &str, value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("1") => Ok(true),
+        Some("0") => Ok(false),
+        Some(other) => Err(format!("{name} must be 0 or 1, got {other:?}")),
+    }
+}
+
+/// [`switch_default_on`] of the process environment.
+pub(in crate::decode40) fn env_switch_default_on(name: &str) -> Result<bool, String> {
+    switch_default_on(name, std::env::var(name).ok().as_deref())
 }
 
 #[derive(Clone, Copy)]
@@ -201,6 +216,16 @@ pub(super) fn kv_arena_map_prompt() -> bool {
 pub(in crate::decode40) fn long_decode_graph() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS41F_LONG_DECODE_GRAPH").as_deref() != Ok("0"))
+}
+
+/// `DS41F_KV_ARENA_EAGER_RECLAIM=1` (diagnostic only, off by default): every decode dispatch
+/// first unmaps the KV arena's idle chunks ([`crate::kv_arena::KvArena::reclaim_idle`]), so a
+/// retired request's chunks are gone at the next step instead of when the pool runs dry. It makes
+/// a read of an unmapped KV page fault at once (with `DS41F_KV_ARENA_PIN=0`, the page-0 padding
+/// reads of a free slot 0); it costs a device synchronisation per step that has idle chunks.
+fn kv_arena_eager_reclaim() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS41F_KV_ARENA_EAGER_RECLAIM").as_deref() == Ok("1"))
 }
 
 fn kv_arena_requested(max_context: usize) -> bool {
@@ -386,6 +411,9 @@ impl NativeDecodeBatch {
             eprintln!("DS41F-KV-ARENA chunk_bytes={chunk} chunks={chunks} arena_gib={:.2} static_gib={:.2} \
                        slots={slots} pages_per_slot={pages_per_slot} page_bytes={page_sum} full_request_chunks={full}",
                       (chunks * chunk) as f64 / f64::from(1u32 << 30), static_bytes as f64 / f64::from(1u32 << 30));
+            if kv_arena_eager_reclaim() {
+                eprintln!("DS41F-KV-ARENA eager_reclaim=1 (diagnostic: idle chunks are unmapped before every decode dispatch)");
+            }
             Some(arena)
         } else {
             None
@@ -1684,6 +1712,9 @@ impl NativeDecodeBatch {
         let n = rows.len();
         // Map every row's pages up to its position and the draft lookahead.
         if let Some(arena) = self.kv_arena.as_mut() {
+            if kv_arena_eager_reclaim() {
+                arena.reclaim_idle()?;
+            }
             for row in rows {
                 arena.grow(row.slot, (row.position + KV_LOOKAHEAD + 1).div_ceil(layer0::KV_ALLOCATION_PAGE))?;
             }
@@ -3288,4 +3319,15 @@ fn resident(
     weights
         .resident_tensor(name, shape, dtype)?
         .ok_or_else(|| format!("Batched decode requires resident {name}"))
+}
+
+#[cfg(test)]
+#[test]
+fn host_gap_switches_are_on_unless_zero_and_refuse_other_values() {
+    assert_eq!(switch_default_on("X", None), Ok(true));
+    assert_eq!(switch_default_on("X", Some("1")), Ok(true));
+    assert_eq!(switch_default_on("X", Some("0")), Ok(false));
+    for bad in ["", "on", "true", "2", " 1"] {
+        assert!(switch_default_on("X", Some(bad)).unwrap_err().starts_with("X must be 0 or 1"), "{bad:?}");
+    }
 }

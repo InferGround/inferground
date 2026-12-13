@@ -12,7 +12,7 @@
 # feature is registered.
 [workspace]
 resolver = "2"
-members = ["glm53-kernels", "glm53-engine", "glm53-serve"]
+members = ["glm53-kernels", "glm53-engine", "glm53-serve", "glm53-kvio-cuda", "glm53-sampling-cuda"]
 
 [workspace.package]
 edition = "2021"

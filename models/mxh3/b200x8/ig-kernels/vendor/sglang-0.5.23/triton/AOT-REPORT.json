@@ -1,0 +1,33 @@
+{
+ "triton": "3.8.0",
+ "ptxas": "/usr/local/cuda/bin/ptxas",
+ "kernels": {
+  "_rmsnorm_indexed_scale_shift_kernel": {
+   "cubin_sha256": "9237f5f2cc0f02c284e53fbca31cb5fbcbb9613a1dcc408b4eeb223bce241a11",
+   "bytes": 39464,
+   "shared": 32,
+   "num_warps": 8,
+   "hash": "8d8936a2cbb5391b433a781018e32cf7ef422e19257fffc274367adef6556bc2",
+   "cache_sha256": "9237f5f2cc0f02c284e53fbca31cb5fbcbb9613a1dcc408b4eeb223bce241a11",
+   "identical_to_sglang_runtime_build": true
+  },
+  "_indexed_gate_bf16_kernel": {
+   "cubin_sha256": "6c4ded2088bdcae9b9b94628ae3287d27cc3ef4af17ff9f1c611b8cdaae24987",
+   "bytes": 27064,
+   "shared": 0,
+   "num_warps": 4,
+   "hash": "61a904169d56782ee6f6c212685a99ca09fa0f1f89753240dafe233c859fea7b",
+   "cache_sha256": "6c4ded2088bdcae9b9b94628ae3287d27cc3ef4af17ff9f1c611b8cdaae24987",
+   "identical_to_sglang_runtime_build": true
+  },
+  "_pack_qkv_destination_major_kernel": {
+   "cubin_sha256": "f646a57dae7c35959388654dd26d2b1884efff96885fac704847367bed00be42",
+   "bytes": 16392,
+   "shared": 0,
+   "num_warps": 8,
+   "hash": "78b954b65d579e114a6ba6d9a1ace5aa1c2aeea41a0f7ab5f1f7bad0ee8468ae",
+   "cache_sha256": "f646a57dae7c35959388654dd26d2b1884efff96885fac704847367bed00be42",
+   "identical_to_sglang_runtime_build": true
+  }
+ }
+}

@@ -574,9 +574,33 @@ pub struct DsaMetadata<'p, 'a, D> {
     /// request, whose two units share their request's pages.
     sequence_of_row: Vec<i32>,
     sequence_pages_64: Vec<i32>,
+    /// Score chunks: their rows, their key windows in gathered-key columns, their logits row
+    /// strides and storage bytes.
     logits_chunks: Vec<Range<usize>>,
-    logits_stride: u32,
+    logits_keys: Vec<Range<i32>>,
+    logits_strides: Vec<u32>,
     logits_storage_bytes: Vec<u64>,
+    /// Every row's `[row_start, row_end)` relative to its chunk's key window start: the bounds
+    /// the score and selection kernels read.
+    window_starts: Vec<i32>,
+    window_ends: Vec<i32>,
+}
+
+/// Rows the score and selection wrappers take in one call.
+const MAX_SCORE_ROWS: usize = 1024;
+/// Key window starts are multiples of this, a whole number of the score kernel's KV tiles
+/// (128 keys, or 256 in the reference build): rebasing then keeps every tile's keys.
+const SCORE_KEY_TILE: i32 = 256;
+
+/// The score kernel's logits row stride for `columns` keys
+/// (`glm53_capacity_mqa_logits_stride`). The upstream contiguous core stores whole query/K
+/// tiles; a guard K tile covers non-aligned causal starts, and only real rows are published.
+fn score_stride(columns: u64) -> u64 {
+    if columns == 0 {
+        0
+    } else {
+        columns.div_ceil(128) * 128 + 128
+    }
 }
 
 impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
@@ -698,36 +722,54 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             let owner = i32::try_from(index).map_err(|_| error("DSA batch exceeds int32"))?;
             sequence_of_row.extend(std::iter::repeat_n(owner, sequence.rows.len()));
         }
-        let columns = u64::try_from(*cu_key.last().expect("initial key offset"))
-            .map_err(|_| error("DSA negative key sum"))?;
-        // The upstream contiguous core stores whole query/K tiles. Keep a
-        // guard K tile for non-aligned causal starts; publish only real rows.
-        let stride = if columns == 0 {
-            0
-        } else {
-            columns.div_ceil(128) * 128 + 128
-        };
-        let logits_stride =
-            u32::try_from(stride).map_err(|_| error("DSA logits stride exceeds u32"))?;
-        let bytes_per_row = stride
-            .checked_mul(4)
-            .ok_or_else(|| error("DSA logits row overflows"))?;
-        let mut logits_storage_bytes = Vec::new();
+        // Each chunk scores only its own key window: [its lowest row start, rounded down to
+        // `SCORE_KEY_TILE`, its highest row end). Later sequences' keys do not widen an earlier
+        // chunk's logits rows, so a prompt's rows chunk by the row limit, not by the sum of the
+        // rank's keys. Chunks grow one score query block (4 rows) at a time, up to
+        // `MAX_SCORE_ROWS`, while the padded rows of the window's stride fit in the budget.
+        let rows = row_starts.len();
         let mut logits_chunks = Vec::new();
-        if !rank_rows.is_empty() {
-            let rows_per_chunk = ((logits_budget_bytes / bytes_per_row) / 4 * 4).min(1024);
-            if rows_per_chunk == 0 {
+        let mut logits_keys = Vec::new();
+        let mut logits_strides = Vec::new();
+        let mut logits_storage_bytes = Vec::new();
+        let mut window_starts = Vec::with_capacity(rows);
+        let mut window_ends = Vec::with_capacity(rows);
+        let mut first = 0;
+        while first < rows {
+            let (mut end, mut low, mut high, mut stride) = (first, i32::MAX, 0_i32, 0_u64);
+            while end < rows {
+                let next = (end + 4).min(rows);
+                let group_low = row_starts[end..next].iter().copied().min().expect("rows");
+                let group_high = row_ends[end..next].iter().copied().max().expect("rows");
+                let window_low = low.min(group_low / SCORE_KEY_TILE * SCORE_KEY_TILE);
+                let window_high = high.max(group_high);
+                let window_stride = score_stride(
+                    u64::try_from(window_high - window_low)
+                        .map_err(|_| error("DSA negative key window"))?,
+                );
+                let padded = (next - first).next_multiple_of(4) as u64;
+                if next - first > MAX_SCORE_ROWS
+                    || padded.saturating_mul(window_stride).saturating_mul(4) > logits_budget_bytes
+                {
+                    break;
+                }
+                (end, low, high, stride) = (next, window_low, window_high, window_stride);
+            }
+            if end == first {
                 return Err(error(
                     "DSA logits budget cannot hold one complete padded score tile",
                 ));
             }
-            let rows_per_chunk = usize::try_from(rows_per_chunk.min(rank_rows.len() as u64))
-                .map_err(|_| error("DSA chunk rows overflow usize"))?;
-            for start in (0..rank_rows.len()).step_by(rows_per_chunk) {
-                let end = (start + rows_per_chunk).min(rank_rows.len());
-                logits_chunks.push(start..end);
-                logits_storage_bytes.push((end - start).next_multiple_of(4) as u64 * bytes_per_row);
+            for row in first..end {
+                window_starts.push(row_starts[row] - low);
+                window_ends.push(row_ends[row] - low);
             }
+            logits_chunks.push(first..end);
+            logits_keys.push(low..high);
+            logits_strides
+                .push(u32::try_from(stride).map_err(|_| error("DSA logits stride exceeds u32"))?);
+            logits_storage_bytes.push((end - first).next_multiple_of(4) as u64 * stride * 4);
+            first = end;
         }
         Ok(Self {
             batch,
@@ -743,8 +785,11 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             sequence_of_row,
             sequence_pages_64,
             logits_chunks,
-            logits_stride,
+            logits_keys,
+            logits_strides,
             logits_storage_bytes,
+            window_starts,
+            window_ends,
         })
     }
 
@@ -781,12 +826,20 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
     pub fn logits_chunks(&self) -> &[Range<usize>] {
         &self.logits_chunks
     }
-
-    pub fn logits_stride(&self) -> u32 {
-        self.logits_stride
+    pub fn logits_keys(&self) -> &[Range<i32>] {
+        &self.logits_keys
+    }
+    pub fn logits_strides(&self) -> &[u32] {
+        &self.logits_strides
     }
     pub fn logits_storage_bytes(&self) -> &[u64] {
         &self.logits_storage_bytes
+    }
+    pub fn window_starts(&self) -> &[i32] {
+        &self.window_starts
+    }
+    pub fn window_ends(&self) -> &[i32] {
+        &self.window_ends
     }
 
     /// Convert a score column only inside this query's own causal K window.
@@ -1188,6 +1241,10 @@ mod tests {
         assert_eq!(dsa.causal_lengths(), &[8, 9, 10, 3, 4]);
         assert_eq!(dsa.token_to_sequence(), &[0, 0, 0, 1, 1]);
         assert_eq!(dsa.logits_chunks(), &[0..4, 4..5]);
+        assert_eq!(dsa.logits_keys(), &[0..13, 0..14]);
+        assert_eq!(dsa.logits_strides(), &[256, 256]);
+        assert_eq!(dsa.window_starts(), dsa.row_starts());
+        assert_eq!(dsa.window_ends(), dsa.row_ends());
         for row in 0..5 {
             let current = &batch.rows()[row];
             assert_eq!(
@@ -1345,15 +1402,16 @@ mod tests {
         assert_eq!(dsa.cu_key(), &[0, 1_048_576]);
         assert_eq!(dsa.page_table_stride(), 16384);
         assert_eq!(dsa.page_table_64().last(), Some(&16383));
-        assert_eq!(dsa.logits_chunks().len(), 37);
-        assert_eq!(dsa.logits_stride(), 1_048_704);
-        assert_eq!(dsa.logits_chunks().first(), Some(&(0..28)));
+        // Each chunk's window ends at its own last row (37 chunks over the whole history).
+        assert_eq!(dsa.logits_chunks().len(), 33);
+        assert_eq!(dsa.logits_chunks().first(), Some(&(0..32)));
+        assert_eq!(dsa.logits_keys().first(), Some(&(0..1_047_584)));
+        assert_eq!(dsa.logits_strides().first(), Some(&1_047_808));
         assert_eq!(dsa.logits_chunks().last(), Some(&(1008..1024)));
-        for chunk in dsa.logits_chunks() {
-            assert!(
-                (chunk.len().next_multiple_of(4) as u64) * u64::from(dsa.logits_stride()) * 4
-                    <= budget
-            );
+        assert_eq!(dsa.logits_keys().last(), Some(&(0..1_048_576)));
+        assert_eq!(dsa.logits_strides().last(), Some(&1_048_704));
+        for (chunk, &stride) in dsa.logits_chunks().iter().zip(dsa.logits_strides()) {
+            assert!((chunk.len().next_multiple_of(4) as u64) * u64::from(stride) * 4 <= budget);
         }
         assert_eq!(
             dsa.local_cache_token_for_ragged_column(1023, 1_048_575)
@@ -1363,6 +1421,63 @@ mod tests {
         assert!(dsa
             .local_cache_token_for_ragged_column(1023, 1_048_576)
             .is_err());
+    }
+
+    #[test]
+    fn dsa_score_chunks_read_only_their_own_key_windows() {
+        // One rank: a 3,000-token history with 1,000 new rows, then three one-row sequences
+        // over 10,000-token histories. Over all 34,000 keys a logits row is 34,176 columns and
+        // 64 MiB holds 488 such rows (3 chunks); the prompt's own window takes all 1,000 rows.
+        let mut arenas = arenas(1024, 16_384);
+        let mut own = ReqOwnership::new(8).unwrap();
+        let prompt = attach(&mut arenas[0], &mut own, 0, 0, 32);
+        let decodes: Vec<_> = (1..4)
+            .map(|req| attach(&mut arenas[0], &mut own, req * 8, u64::from(req * 8), 79))
+            .collect();
+        let tokens = vec![3; 1000];
+        let mut inputs = vec![input(0, 0, &prompt, 3000, &tokens, RequestPhase::Extend)];
+        for (i, h) in decodes.iter().enumerate() {
+            inputs.push(input(
+                (i as u32 + 1) * 8,
+                0,
+                h,
+                9999,
+                &[5],
+                RequestPhase::Extend,
+            ));
+        }
+        let batch = PackedBatch::build(&own, arenas.each_ref(), limits(), &inputs).unwrap();
+        let budget = 64_u64 << 20;
+        let dsa = DsaMetadata::build(&batch, 0, budget).unwrap();
+        assert_eq!(dsa.cu_key().last(), Some(&34_000));
+        assert_eq!(dsa.logits_chunks(), &[0..1000, 1000..1003]);
+        assert_eq!(dsa.logits_keys(), &[0..4000, 3840..34_000]);
+        assert_eq!(dsa.logits_strides(), &[4224, 30_336]);
+        let mut next = 0;
+        for (i, chunk) in dsa.logits_chunks().iter().enumerate() {
+            assert_eq!(chunk.start, next);
+            assert!(chunk.start % 4 == 0 && chunk.len() <= MAX_SCORE_ROWS);
+            next = chunk.end;
+            let keys = &dsa.logits_keys()[i];
+            assert_eq!(keys.start % SCORE_KEY_TILE, 0);
+            assert_eq!(
+                u64::from(dsa.logits_strides()[i]),
+                score_stride((keys.end - keys.start) as u64)
+            );
+            assert!(dsa.logits_storage_bytes()[i] <= budget);
+            for row in chunk.clone() {
+                assert_eq!(dsa.window_starts()[row], dsa.row_starts()[row] - keys.start);
+                assert_eq!(dsa.window_ends()[row], dsa.row_ends()[row] - keys.start);
+                assert!(dsa.window_starts()[row] >= 0 && dsa.row_ends()[row] <= keys.end);
+            }
+        }
+        assert_eq!(next, 1003);
+        // A budget of exactly one padded 4-row tile of the widest window still works.
+        let tight = 4 * 30_336 * 4;
+        let dsa = DsaMetadata::build(&batch, 0, tight).unwrap();
+        assert_eq!(dsa.logits_chunks().last(), Some(&(1000..1003)));
+        assert!(dsa.logits_storage_bytes().iter().all(|&b| b <= tight));
+        assert!(DsaMetadata::build(&batch, 0, tight - 1).is_err());
     }
 
     #[test]

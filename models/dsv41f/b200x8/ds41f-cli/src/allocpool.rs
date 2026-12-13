@@ -99,6 +99,9 @@
 //!   steps, and which pointer sequence each step saw. Off by default because it
 //!   is bookkeeping inside the measured region; it measured under 1 ms per
 //!   prefill forward and 0.6 ms per decode step.
+//! * `DS41F_ALLOC_POOL_KEEP_HOT_MB=<MiB>` (default 0, off) keeps the packed prefill's
+//!   large blocks beyond the ceiling, up to that budget, instead of returning them to
+//!   the driver at the end of every producer dispatch. See [`KEEP_HOT_ENV`].
 //!
 //! Unit tests run with the pool **off** unless they ask for it, so the existing
 //! tests that count driver calls keep counting them.
@@ -124,6 +127,47 @@ pub const CENSUS_ENV: &str = "DS41F_ALLOC_CENSUS";
 /// The retained-bytes ceiling in MiB. Blocks that do not fit are returned to the
 /// driver, so the pool can raise the peak by at most this much.
 pub const CAP_ENV: &str = "DS41F_ALLOC_POOL_MB";
+
+/// The hot reserve, MiB (default 0: off, the pool behaves exactly as without it).
+///
+/// Why it exists. With the largest-first policy every packed prefill (producer) dispatch
+/// ends by returning its multi-GiB blocks over the ceiling to the driver, and the next
+/// dispatch allocates the same blocks again. The driver zeroes every freed block, and the
+/// eight ranks' frees queue behind each other in the driver while every GPU idles (40-326
+/// ms per producer round, measured). Mature caching allocators do not return memory to the
+/// driver in steady state: PyTorch's `free()` only puts a block back in its pool
+/// (CUDACachingAllocator.cpp:2475-2480, `free_block` at 3502) and calls `cudaFree` only from
+/// `release_block` (4120-4140), which runs on `emptyCache`, on the retry chain of a failed
+/// allocation (1784-1791) and on garbage collection.
+///
+/// So a released block that is **hot** - its class at least [`HOT_MIN_BYTES`], handed out
+/// since the current producer dispatch began ([`begin_producer_dispatch`]) - may stay
+/// beyond the ceiling while the blocks held that way (the reserve) fit this budget:
+///
+/// 1. over the ceiling, stale retained blocks larger than it (handed out in neither the
+///    current nor the previous producer dispatch) go first, largest first, as before;
+/// 2. if it still does not fit, it joins the reserve, after the reserve's own stale
+///    blocks made room; only a full reserve leaves it to the largest-first rule;
+/// 3. the ceiling counts the blocks under it only: a release that is not hot first moves
+///    recent producer blocks larger than it from under the ceiling into the reserve, so a
+///    small block is never pushed out by a hot one;
+/// 4. a miss may take a retained block of at least [`HOT_MIN_BYTES`] one or two classes
+///    larger (at most [`LARGER_REUSE_PERCENT`] percent above the request) before it calls
+///    the driver, so a token count that moves the class by one step costs no allocation;
+/// 5. a miss the driver refuses for lack of memory releases reserve blocks, then retained
+///    blocks, until the request is covered (the smallest block that covers it alone, else
+///    largest first), and retries once (PyTorch's `release_available_cached_blocks` and
+///    retry, 4003-4048 and 1784-1791).
+///
+/// None of it runs inside a capture, the graph workspaces' lists and the position slots are
+/// not touched, and a reused block carries the same content contract as any other.
+pub const KEEP_HOT_ENV: &str = "DS41F_ALLOC_POOL_KEEP_HOT_MB";
+/// The smallest class a hot block can have: the producer dispatch's working set (a packed
+/// prefill's per-layer buffers are 2.9-4.9 GiB at the official load), not the decode path's.
+pub const HOT_MIN_BYTES: usize = 1 << 30;
+/// How much larger than the request a retained block served on a miss may be: one or two
+/// quarter-octave classes, at most half an octave.
+pub const LARGER_REUSE_PERCENT: usize = 41;
 
 /// Default ceiling on retained (free-list) bytes: 8 GiB of a 178 GiB card and far
 /// above what the measured steady state retains. A ceiling rather than no
@@ -153,10 +197,60 @@ const ON: u8 = 1;
 static ENABLED: AtomicU8 = AtomicU8::new(UNSET);
 static CENSUS_ON: AtomicU8 = AtomicU8::new(UNSET);
 static CAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// [`KEEP_HOT_ENV`] in bytes once read; `usize::MAX` until then.
+static KEEP_HOT_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// The size class a request of `bytes` is served from.
 pub fn class_of(bytes: usize) -> usize {
-    class_for(bytes, geometric_enabled().then(geometric_limit))
+    class_for(bytes, geometric())
+}
+
+/// Where the geometric classes start (`None`: off), as [`class_of`] uses it.
+fn geometric() -> Option<usize> {
+    #[cfg(test)]
+    if let Some(limit) = TEST_GEOMETRIC.with(|cell| cell.get()) {
+        return limit;
+    }
+    geometric_enabled().then(geometric_limit)
+}
+
+/// The next one or two classes above `class` that a miss may take a retained block of
+/// (`DS41F_ALLOC_POOL_KEEP_HOT_MB`): at least [`HOT_MIN_BYTES`] and at most
+/// [`LARGER_REUSE_PERCENT`] percent above `class`, smallest first.
+fn larger_classes(class: usize, geometric: Option<usize>) -> impl Iterator<Item = usize> {
+    let first = class_for(class + 1, geometric);
+    let second = class_for(first + 1, geometric);
+    [first, second].into_iter().filter(move |&larger| {
+        larger >= HOT_MIN_BYTES && larger.saturating_mul(100) <= class.saturating_mul(100 + LARGER_REUSE_PERCENT)
+    })
+}
+
+/// Reads a [`KEEP_HOT_ENV`] value: unset or empty is 0 (off), a whole number is that many
+/// MiB, anything else is refused with the variable's name.
+pub fn keep_hot_mib_from(value: Option<&str>) -> Result<usize, String> {
+    match value {
+        None | Some("") => Ok(0),
+        Some(text) => text
+            .parse::<usize>()
+            .map_err(|_| format!("{KEEP_HOT_ENV} must be a whole number of MiB, got {text:?}")),
+    }
+}
+
+/// The hot reserve's budget in bytes, from [`KEEP_HOT_ENV`] (read once; 0: off). A value
+/// that is not a whole number of MiB stops the process with the variable's name.
+pub fn keep_hot_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_KEEP_HOT.with(|cell| cell.get()) {
+        return bytes;
+    }
+    let cached = KEEP_HOT_BYTES.load(Ordering::Relaxed);
+    if cached != usize::MAX {
+        return cached;
+    }
+    let mib = keep_hot_mib_from(std::env::var(KEEP_HOT_ENV).ok().as_deref()).unwrap_or_else(|error| panic!("{error}"));
+    let bytes = mib.saturating_mul(1 << 20).min(usize::MAX - 1);
+    KEEP_HOT_BYTES.store(bytes, Ordering::Relaxed);
+    bytes
 }
 
 /// `class_of` with the geometric classes above `geometric` bytes (`None`: off).
@@ -371,6 +465,10 @@ fn locked_flag(cell: &AtomicU8, name: &str) -> bool {
 
 /// The retained-bytes ceiling, from [`CAP_ENV`] or the default.
 pub fn cap_bytes() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_CAP.with(|cell| cell.get()) {
+        return bytes;
+    }
     let cached = CAP_BYTES.load(Ordering::Relaxed);
     if cached != 0 {
         return cached;
@@ -398,6 +496,35 @@ thread_local! {
     /// The decode walk's switch, unset by default so the tests that do not name
     /// it see the delivered default.
     static TEST_DECODE_SLOTS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// The eviction timing, off in tests unless a test asks for it.
+    static TEST_EVICT_TIMING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(Some(false)) };
+    /// The hot reserve's budget in bytes: off in tests unless a test sets one.
+    static TEST_KEEP_HOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(Some(0)) };
+    /// The ceiling in bytes; unset reads the environment (the 8 GiB default in tests).
+    static TEST_CAP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Where the geometric classes start (`Some(None)`: off); unset reads the environment.
+    static TEST_GEOMETRIC: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
+    /// The largest-first eviction policy and the per-workspace lists; unset reads the environment.
+    static TEST_EVICT_LARGEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TEST_WORKSPACE_FREE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Sets the hot reserve's budget, the ceiling, the geometric classes, the largest-first
+/// policy and the per-workspace lists for the calling thread (tests only; `None` reads the
+/// environment, as the default test state does for all but the budget, which is 0).
+#[cfg(test)]
+pub fn set_test_reserve(
+    keep_hot: Option<usize>,
+    cap: Option<usize>,
+    geometric: Option<Option<usize>>,
+    evict_largest: Option<bool>,
+    workspace_free: Option<bool>,
+) {
+    TEST_KEEP_HOT.with(|cell| cell.set(keep_hot));
+    TEST_CAP.with(|cell| cell.set(cap));
+    TEST_GEOMETRIC.with(|cell| cell.set(geometric));
+    TEST_EVICT_LARGEST.with(|cell| cell.set(evict_largest));
+    TEST_WORKSPACE_FREE.with(|cell| cell.set(workspace_free));
 }
 
 #[cfg(test)]
@@ -443,6 +570,12 @@ pub fn set_test_slots(on: Option<bool>) {
 #[cfg(test)]
 pub fn set_test_decode_slots(on: Option<bool>) {
     TEST_DECODE_SLOTS.with(|cell| cell.set(on));
+}
+
+/// Turns the eviction timing on or off for the calling thread (tests only).
+#[cfg(test)]
+pub fn set_test_evict_timing(on: Option<bool>) {
+    TEST_EVICT_TIMING.with(|cell| cell.set(on));
 }
 
 /// The two driver calls the pool stands in front of.
@@ -685,11 +818,29 @@ pub struct PoolStats {
     pub reused: u64,
     /// Releases returned to the driver because the ceiling was reached.
     pub evicted: u64,
-    /// Bytes currently on the free list.
+    /// Driver frees of evicted blocks (`evicted`) that `DS41F_SERVE_STEP_LOG=1` counts and times on
+    /// the host ([`evict_timing`]): calls, bytes, and the wall time spent inside them.
+    pub evict_calls: u64,
+    pub evict_bytes: u64,
+    pub evict_ns: u64,
+    /// Bytes currently on the free list, under the ceiling (the hot reserve is apart).
     pub retained_bytes: usize,
     /// Bytes currently handed out.
     pub live_bytes: usize,
-    /// Retained plus live: the pool's whole footprint.
+    /// [`KEEP_HOT_ENV`] in bytes (0: off).
+    pub keep_hot_bytes: usize,
+    /// Bytes and blocks of the hot reserve: released blocks kept beyond the ceiling.
+    pub hot_over_bytes: usize,
+    pub hot_blocks: usize,
+    /// Releases the reserve kept instead of handing them to the driver.
+    pub hot_kept: u64,
+    /// Misses served from the reserve at the request's own class, and from a retained block
+    /// one or two classes larger.
+    pub hot_reused: u64,
+    pub larger_reused: u64,
+    /// Misses the driver refused for lack of memory, retried once after releasing blocks.
+    pub oom_retries: u64,
+    /// Retained (both sides of the ceiling) plus live: the pool's whole footprint.
     pub reserved_bytes: usize,
     /// Highest `reserved_bytes` seen.
     pub peak_reserved_bytes: usize,
@@ -724,13 +875,27 @@ struct StepAcc {
 }
 
 struct Inner {
-    /// Rounded size -> freed blocks, last in first out.
-    free: HashMap<usize, Vec<usize>>,
+    /// Rounded size -> freed blocks under the ceiling, last in first out, each with the
+    /// producer dispatch it was last handed out in (see `dispatch`).
+    free: HashMap<usize, Vec<(usize, u64)>>,
     /// `DS41F_ALLOC_POOL_WORKSPACE_FREE=1`: blocks released inside a graph
     /// workspace, kept for that workspace only, keyed by (workspace, class).
     ws_free: HashMap<(u64, usize), Vec<usize>>,
-    /// Pointer -> (class, step ordinal it was handed out in, owned by the pool).
-    live: HashMap<usize, (usize, u32, bool)>,
+    /// [`KEEP_HOT_ENV`]: the hot reserve, blocks kept beyond the ceiling, in the same
+    /// layout as `free`; `hot_over` is their bytes.
+    hot: HashMap<usize, Vec<(usize, u64)>>,
+    hot_over: usize,
+    /// Pointer -> (class, step ordinal it was handed out in, owned by the pool, producer
+    /// dispatch it was handed out in).
+    live: HashMap<usize, (usize, u32, bool, u64)>,
+    /// Producer (packed prefill) dispatches begun while the reserve is on; 0 before the
+    /// first one, and always 0 with the reserve off.
+    dispatch: u64,
+    hot_kept: u64,
+    hot_reused: u64,
+    larger_reused: u64,
+    oom_retries: u64,
+    /// Bytes on `free` and `ws_free`: what the ceiling bounds.
     retained: usize,
     live_bytes: usize,
     peak_reserved: usize,
@@ -738,6 +903,12 @@ struct Inner {
     fresh: u64,
     reused: u64,
     evicted: u64,
+    /// [`PoolStats::evict_calls`], `evict_bytes`, `evict_ns`; and the longest timed call since
+    /// [`take_evict_max`], as (ns, bytes).
+    evict_calls: u64,
+    evict_bytes: u64,
+    evict_ns: u64,
+    evict_max: (u64, u64),
     classes: HashMap<usize, ClassStat>,
     life: [u64; LIFE_BUCKETS],
     ordinal: u32,
@@ -766,7 +937,14 @@ impl Inner {
         Self {
             free: HashMap::new(),
             ws_free: HashMap::new(),
+            hot: HashMap::new(),
+            hot_over: 0,
             live: HashMap::new(),
+            dispatch: 0,
+            hot_kept: 0,
+            hot_reused: 0,
+            larger_reused: 0,
+            oom_retries: 0,
             retained: 0,
             live_bytes: 0,
             peak_reserved: 0,
@@ -774,6 +952,10 @@ impl Inner {
             fresh: 0,
             reused: 0,
             evicted: 0,
+            evict_calls: 0,
+            evict_bytes: 0,
+            evict_ns: 0,
+            evict_max: (0, 0),
             classes: HashMap::new(),
             life: [0; LIFE_BUCKETS],
             ordinal: 0,
@@ -794,7 +976,7 @@ impl Inner {
     }
 
     fn reserved(&self) -> usize {
-        self.retained + self.live_bytes
+        self.retained + self.hot_over + self.live_bytes
     }
 
     fn note_reserved(&mut self) {
@@ -1105,15 +1287,29 @@ fn next_hit(pool: &mut Inner, site: SiteKey) -> u16 {
 ///
 /// The pointer is the return value because this is the function `cudamem::alloc`
 /// calls; what was cleared on the way is left for [`take_handout`].
+///
+/// `release` is the driver free, used only by the hot reserve's out-of-memory retry
+/// ([`KEEP_HOT_ENV`]), which hands retained blocks back before it asks again.
 pub fn alloc(
     bytes: usize,
     site: &'static core::panic::Location<'static>,
     raw: RawAlloc,
     fill: RawFill,
+    release: RawFree,
 ) -> Result<*mut c_void, String> {
-    let handout = alloc_reported(bytes, site, raw, fill)?;
+    let handout = alloc_reported(bytes, site, raw, fill, release)?;
     note_handout(handout);
     Ok(handout.ptr)
+}
+
+/// Where a pool hit came from: the ceiling's lists (a graph workspace's own included) or
+/// the hot reserve, at the request's class or one or two classes larger.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Retained,
+    Reserve,
+    LargerRetained,
+    LargerReserve,
 }
 
 /// [`alloc`] with the report, for the pool to file before it returns the pointer.
@@ -1122,6 +1318,7 @@ fn alloc_reported(
     site: &'static core::panic::Location<'static>,
     raw: RawAlloc,
     fill: RawFill,
+    release: RawFree,
 ) -> Result<Handout, String> {
     // The caller's declaration that its own writer covers the span. Consumed
     // here, and one-shot, so an unrelated request cannot inherit it.
@@ -1141,7 +1338,7 @@ fn alloc_reported(
             // Not owned by the pool, so it is not part of the pool's footprint:
             // `live_bytes` counts only blocks the pool would have to hold.
             let ordinal = pool.ordinal;
-            pool.live.insert(ptr, (class, ordinal, false));
+            pool.live.insert(ptr, (class, ordinal, false, 0));
             pool.note_request(class, ptr, true);
             pool.note_shape(class);
             let stat = pool.classes.entry(class).or_default();
@@ -1165,11 +1362,32 @@ fn alloc_reported(
     {
         Some(ptr) => Some(ptr),
         None => match pool.free.get_mut(&class) {
-            Some(blocks) => blocks.pop(),
+            Some(blocks) => blocks.pop().map(|(ptr, _)| ptr),
             None => None,
         },
     };
+    // The hot reserve (off: never consulted), outside a capture only: the request's own
+    // class in the reserve, then a retained producer-size block one or two classes larger.
+    let keep_hot = keep_hot_bytes() != 0 && !crate::cudamem::capture_active();
+    let (reused, block, source) = match reused {
+        Some(ptr) => (Some(ptr), class, Source::Retained),
+        None if keep_hot => match take_reserved(&mut pool, class) {
+            Some((ptr, block, source)) => (Some(ptr), block, source),
+            None => (None, class, Source::Retained),
+        },
+        None => (None, class, Source::Retained),
+    };
     if let Some(ptr) = reused {
+        // A block one or two classes larger is handed out as itself: it is filed, cleared,
+        // and later released under its own class; the caller addresses its own span of it,
+        // as with any request below its class.
+        let request = class;
+        let class = block;
+        match source {
+            Source::Retained => {}
+            Source::Reserve => pool.hot_reused += 1,
+            Source::LargerRetained | Source::LargerReserve => pool.larger_reused += 1,
+        }
         // The block is ours again: move it off the free list and into the live
         // set, then clear it before the caller sees it.
         //
@@ -1184,13 +1402,17 @@ fn alloc_reported(
         // the alternative is a plausible wrong answer instead of a fault, which
         // is the failure mode this round has to rule out rather than trade with.
         pool.reused += 1;
-        pool.retained = pool.retained.saturating_sub(class);
+        if source == Source::Retained {
+            // `take_reserved` did its own lists' accounting.
+            pool.retained = pool.retained.saturating_sub(class);
+        }
         let ordinal = pool.ordinal;
-        pool.live.insert(ptr, (class, ordinal, true));
+        let dispatch = pool.dispatch;
+        pool.live.insert(ptr, (class, ordinal, true, dispatch));
         pool.live_bytes += class;
         if census {
             pool.note_request(class, ptr, false);
-            pool.note_shape(class);
+            pool.note_shape(request);
             let stat = pool.classes.entry(class).or_default();
             stat.requests += 1;
             stat.bytes += bytes as u64;
@@ -1221,11 +1443,18 @@ fn alloc_reported(
     // 512-byte request, and the clear that followed failed with
     // `cudaMemset ... error 1` inside the next layer's step.
     drop(pool);
-    let out = raw(class)?;
+    let out = match raw(class) {
+        Ok(out) => out,
+        Err(first) if keep_hot && crate::cudamem::is_out_of_memory(&first) => {
+            retry_after_release(class, raw, release, first)?
+        }
+        Err(first) => return Err(first),
+    };
     let mut pool = inner();
     let ptr = out as usize;
     let ordinal = pool.ordinal;
-    pool.live.insert(ptr, (class, ordinal, true));
+    let dispatch = pool.dispatch;
+    pool.live.insert(ptr, (class, ordinal, true, dispatch));
     pool.live_bytes += class;
     if census {
         pool.note_request(class, ptr, true);
@@ -1322,7 +1551,7 @@ fn alloc_slot(
         let mut pool = inner();
         let ptr = out as usize;
         let ordinal = pool.ordinal;
-        pool.live.insert(ptr, (capacity, ordinal, true));
+        pool.live.insert(ptr, (capacity, ordinal, true, 0));
         pool.live_bytes += capacity;
         pool.slot_bytes += capacity;
         pool.slot_ptrs.insert(ptr, key);
@@ -1385,7 +1614,7 @@ fn alloc_slot(
         },
     );
     pool.slot_ptrs.insert(ptr, key);
-    pool.live.insert(ptr, (capacity, ordinal, true));
+    pool.live.insert(ptr, (capacity, ordinal, true, 0));
     pool.live_bytes += capacity;
     pool.slot_bytes += capacity;
     pool.slot_requests += 1;
@@ -1440,7 +1669,7 @@ pub fn free(ptr: *mut c_void, raw: RawFree) -> Result<(), String> {
         }
         return Ok(());
     }
-    let Some((class, alloc_ordinal, owned)) = pool.live.remove(&address) else {
+    let Some((class, alloc_ordinal, owned, dispatch)) = pool.live.remove(&address) else {
         // Not ours: allocated before the pool was enabled, or by the vendor. The
         // driver is the only owner, so ask it.
         drop(pool);
@@ -1466,8 +1695,19 @@ pub fn free(ptr: *mut c_void, raw: RawFree) -> Result<(), String> {
     }
     if pool.retained + class <= cap_bytes() {
         pool.retained += class;
-        pool.free.entry(class).or_default().push(address);
+        pool.free.entry(class).or_default().push((address, dispatch));
         return Ok(());
+    }
+    let mut victims = Vec::new();
+    // The hot reserve (`DS41F_ALLOC_POOL_KEEP_HOT_MB`; off, this is skipped and the rest is
+    // the pool's rule as it was). Never inside a capture.
+    let budget = keep_hot_bytes();
+    if budget != 0
+        && !crate::cudamem::capture_active()
+        && keep_hot(&mut pool, address, class, dispatch, budget, &mut victims)
+    {
+        drop(pool);
+        return evict_to_driver(&victims, raw);
     }
     // A packed prefill frees multi-GiB blocks that fill the ceiling; with the
     // default policy every later small block then goes to the driver, so a decode graph's
@@ -1475,41 +1715,294 @@ pub fn free(ptr: *mut c_void, raw: RawFree) -> Result<(), String> {
     // evicts retained blocks larger than this one, largest first, until it fits. Never
     // inside a capture, where the driver free is not allowed.
     if evict_largest_enabled() && !crate::cudamem::capture_active() {
-        let cap = cap_bytes();
-        let mut larger: Vec<usize> = pool.free.keys().copied().filter(|&size| size > class).collect();
-        larger.sort_unstable_by(|a, b| b.cmp(a));
-        let mut victims = Vec::new();
-        'evict: for size in larger {
-            while pool.retained + class > cap {
-                let Some(list) = pool.free.get_mut(&size) else { break };
-                let Some(victim) = list.pop() else { break };
-                if list.is_empty() {
-                    pool.free.remove(&size);
-                }
-                pool.retained -= size;
-                pool.evicted += 1;
-                victims.push(victim);
-            }
-            if pool.retained + class <= cap {
-                break 'evict;
-            }
-        }
-        let fits = pool.retained + class <= cap;
-        if fits {
-            pool.retained += class;
-            pool.free.entry(class).or_default().push(address);
-        } else {
-            pool.evicted += 1;
-        }
+        largest_first(&mut pool, address, class, dispatch, &mut victims);
         drop(pool);
-        for victim in victims {
-            raw(victim as *mut c_void)?;
-        }
-        return if fits { Ok(()) } else { raw(ptr) };
+        // The victims, largest first, then this block if it did not fit.
+        return evict_to_driver(&victims, raw);
     }
     pool.evicted += 1;
+    victims.push((address, class));
     drop(pool);
-    raw(ptr)
+    evict_to_driver(&victims, raw)
+}
+
+/// The largest-first rule of [`free`]: retained blocks larger than the released one go to
+/// `victims`, largest first, until it fits under the ceiling; if it still does not, it goes
+/// to `victims` itself.
+fn largest_first(pool: &mut Inner, address: usize, class: usize, dispatch: u64, victims: &mut Vec<(usize, usize)>) {
+    let cap = cap_bytes();
+    let mut larger: Vec<usize> = pool.free.keys().copied().filter(|&size| size > class).collect();
+    larger.sort_unstable_by(|a, b| b.cmp(a));
+    'evict: for size in larger {
+        while pool.retained + class > cap {
+            let Some(list) = pool.free.get_mut(&size) else { break };
+            let Some((victim, _)) = list.pop() else { break };
+            if list.is_empty() {
+                pool.free.remove(&size);
+            }
+            pool.retained -= size;
+            pool.evicted += 1;
+            victims.push((victim, size));
+        }
+        if pool.retained + class <= cap {
+            break 'evict;
+        }
+    }
+    let fits = pool.retained + class <= cap;
+    if fits {
+        pool.retained += class;
+        pool.free.entry(class).or_default().push((address, dispatch));
+    } else {
+        pool.evicted += 1;
+        victims.push((address, class));
+    }
+}
+
+/// Opens a producer (packed prefill) dispatch for the hot reserve: blocks handed out from
+/// here on are hot when released ([`KEEP_HOT_ENV`]). A no-op with the reserve off.
+pub fn begin_producer_dispatch() {
+    if keep_hot_bytes() == 0 {
+        return;
+    }
+    inner().dispatch += 1;
+}
+
+/// A released block is hot: its class is the producer's (at least [`HOT_MIN_BYTES`]) and it
+/// was handed out since the current producer dispatch began (`now`).
+fn is_hot(class: usize, dispatch: u64, now: u64) -> bool {
+    class >= HOT_MIN_BYTES && dispatch != 0 && dispatch == now
+}
+
+/// A retained block was handed out in the current or the previous producer dispatch: one the
+/// running dispatch may still ask for again. Every other retained block is stale.
+fn is_recent(dispatch: u64, now: u64) -> bool {
+    dispatch != 0 && dispatch + 1 >= now
+}
+
+/// The hot reserve's part of [`free`] for a block over the ceiling (outside a capture, with a
+/// budget of `budget` bytes). True when the block was kept, under the ceiling or in the
+/// reserve, with `victims` holding the blocks to hand to the driver; false leaves the block
+/// (and the ceiling as this left it) to the largest-first rule.
+fn keep_hot(
+    pool: &mut Inner,
+    address: usize,
+    class: usize,
+    dispatch: u64,
+    budget: usize,
+    victims: &mut Vec<(usize, usize)>,
+) -> bool {
+    let cap = cap_bytes();
+    let now = pool.dispatch;
+    if is_hot(class, dispatch, now) {
+        // Stale blocks larger than this one first, largest first: the largest-first rule
+        // restricted to the blocks the running dispatch will not ask for.
+        if evict_largest_enabled() {
+            evict_stale(pool, class, cap, now, victims);
+            if pool.retained + class <= cap {
+                pool.retained += class;
+                pool.free.entry(class).or_default().push((address, dispatch));
+                return true;
+            }
+        }
+        // Then the reserve, after its own stale blocks made room.
+        if pool.hot_over + class > budget {
+            evict_stale_reserve(pool, class, budget, now, victims);
+        }
+        if pool.hot_over + class <= budget {
+            pool.hot_over += class;
+            pool.hot.entry(class).or_default().push((address, dispatch));
+            pool.hot_kept += 1;
+            return true;
+        }
+        return false;
+    }
+    // Not hot: the ceiling counts the blocks under it only, so recent producer blocks larger
+    // than this one leave it for the reserve (no driver call) before anything is evicted.
+    demote_recent(pool, class, cap, budget, now);
+    if pool.retained + class <= cap {
+        pool.retained += class;
+        pool.free.entry(class).or_default().push((address, dispatch));
+        return true;
+    }
+    false
+}
+
+/// Moves stale blocks larger than `class` from under the ceiling to `victims`, largest first,
+/// until `class` more bytes fit under `cap`.
+fn evict_stale(pool: &mut Inner, class: usize, cap: usize, now: u64, victims: &mut Vec<(usize, usize)>) {
+    let mut larger: Vec<usize> = pool.free.keys().copied().filter(|&size| size > class).collect();
+    larger.sort_unstable_by(|a, b| b.cmp(a));
+    for size in larger {
+        if pool.retained + class <= cap {
+            return;
+        }
+        let Some(list) = pool.free.get_mut(&size) else { continue };
+        let mut index = list.len();
+        while index > 0 && pool.retained + class > cap {
+            index -= 1;
+            if !is_recent(list[index].1, now) {
+                let (victim, _) = list.remove(index);
+                pool.retained -= size;
+                pool.evicted += 1;
+                victims.push((victim, size));
+            }
+        }
+        if list.is_empty() {
+            pool.free.remove(&size);
+        }
+    }
+}
+
+/// Moves stale blocks of the reserve to `victims`, largest first, until `class` more bytes
+/// fit the budget.
+fn evict_stale_reserve(pool: &mut Inner, class: usize, budget: usize, now: u64, victims: &mut Vec<(usize, usize)>) {
+    let mut sizes: Vec<usize> = pool.hot.keys().copied().collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    for size in sizes {
+        if pool.hot_over + class <= budget {
+            return;
+        }
+        let Some(list) = pool.hot.get_mut(&size) else { continue };
+        let mut index = list.len();
+        while index > 0 && pool.hot_over + class > budget {
+            index -= 1;
+            if !is_recent(list[index].1, now) {
+                let (victim, _) = list.remove(index);
+                pool.hot_over -= size;
+                pool.evicted += 1;
+                victims.push((victim, size));
+            }
+        }
+        if list.is_empty() {
+            pool.hot.remove(&size);
+        }
+    }
+}
+
+/// Moves recent producer blocks larger than `class` from under the ceiling into the reserve,
+/// largest first, while the reserve has room, until `class` more bytes fit under `cap`.
+fn demote_recent(pool: &mut Inner, class: usize, cap: usize, budget: usize, now: u64) {
+    let mut larger: Vec<usize> =
+        pool.free.keys().copied().filter(|&size| size > class && size >= HOT_MIN_BYTES).collect();
+    larger.sort_unstable_by(|a, b| b.cmp(a));
+    for size in larger {
+        if pool.retained + class <= cap {
+            return;
+        }
+        if pool.hot_over + size > budget {
+            continue;
+        }
+        let Some(list) = pool.free.get_mut(&size) else { continue };
+        let mut moved = Vec::new();
+        let mut index = list.len();
+        while index > 0 && pool.retained + class > cap && pool.hot_over + size <= budget {
+            index -= 1;
+            if is_recent(list[index].1, now) {
+                moved.push(list.remove(index));
+                pool.retained -= size;
+                pool.hot_over += size;
+            }
+        }
+        if list.is_empty() {
+            pool.free.remove(&size);
+        }
+        if !moved.is_empty() {
+            pool.hot.entry(size).or_default().extend(moved.into_iter().rev());
+        }
+    }
+}
+
+/// A miss's block from the hot reserve: the request's own class there, else a retained block
+/// one or two classes larger ([`larger_classes`]), the reserve's first. Takes it off its list
+/// and out of that list's bytes; `None` when there is none.
+fn take_reserved(pool: &mut Inner, class: usize) -> Option<(usize, usize, Source)> {
+    if let Some((ptr, _)) = pool.hot.get_mut(&class).and_then(Vec::pop) {
+        pool.hot_over -= class;
+        return Some((ptr, class, Source::Reserve));
+    }
+    for larger in larger_classes(class, geometric()) {
+        if let Some((ptr, _)) = pool.hot.get_mut(&larger).and_then(Vec::pop) {
+            pool.hot_over -= larger;
+            return Some((ptr, larger, Source::LargerReserve));
+        }
+        if let Some((ptr, _)) = pool.free.get_mut(&larger).and_then(Vec::pop) {
+            pool.retained -= larger;
+            return Some((ptr, larger, Source::LargerRetained));
+        }
+    }
+    None
+}
+
+/// The out-of-memory path of a miss with the hot reserve on (outside a capture): the first step
+/// of PyTorch's retry chain (CUDACachingAllocator.cpp:1784-1791). Blocks of the reserve, then
+/// retained blocks under the ceiling, go back to the driver until they cover `class`, as
+/// `release_available_cached_blocks` (4003-4048) picks them ([`release_covering`]; the graph
+/// workspaces' lists and the slots are left alone); CUDA's error state of the refused call is
+/// cleared (`alloc_block`, 3929-3948) and the driver is asked once more. PyTorch's second
+/// fallback (every cached block, another try) is not taken: one retry, and its refusal is
+/// reported with the first. Nothing to release: the first error stands.
+fn retry_after_release(class: usize, raw: RawAlloc, release: RawFree, first: String) -> Result<*mut c_void, String> {
+    let victims = {
+        let mut guard = inner();
+        let pool = &mut *guard;
+        pool.oom_retries += 1;
+        let mut victims = Vec::new();
+        let from_reserve = release_covering(&mut pool.hot, class, &mut victims);
+        pool.hot_over -= from_reserve;
+        let from_retained = release_covering(&mut pool.free, class.saturating_sub(from_reserve), &mut victims);
+        pool.retained -= from_retained;
+        pool.evicted += victims.len() as u64;
+        victims
+    };
+    let _ = crate::cudamem::take_last_error();
+    if victims.is_empty() {
+        return Err(first);
+    }
+    let bytes: usize = victims.iter().map(|&(_, size)| size).sum();
+    evict_to_driver(&victims, release)?;
+    raw(class).map_err(|second| {
+        format!("{second} (retried once after returning {} retained blocks, {bytes} bytes; first: {first})", victims.len())
+    })
+}
+
+/// Moves blocks of `lists` to `victims` to cover `need` bytes, as PyTorch's
+/// `release_available_cached_blocks` (CUDACachingAllocator.cpp:4003-4048) does: the smallest
+/// block that covers it alone, else blocks largest first until they cover it (or the lists are
+/// empty). Returns the bytes moved.
+fn release_covering(lists: &mut HashMap<usize, Vec<(usize, u64)>>, need: usize, victims: &mut Vec<(usize, usize)>) -> usize {
+    if need == 0 {
+        return 0;
+    }
+    let single = lists.iter().filter(|(size, list)| **size >= need && !list.is_empty()).map(|(&size, _)| size).min();
+    if let Some(size) = single {
+        if let Some(list) = lists.get_mut(&size) {
+            if let Some((victim, _)) = list.pop() {
+                if list.is_empty() {
+                    lists.remove(&size);
+                }
+                victims.push((victim, size));
+                return size;
+            }
+        }
+    }
+    let mut sizes: Vec<usize> = lists.keys().copied().collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    let mut released = 0;
+    for size in sizes {
+        if released >= need {
+            break;
+        }
+        let Some(list) = lists.get_mut(&size) else { continue };
+        while released < need {
+            let Some((victim, _)) = list.pop() else { break };
+            released += size;
+            victims.push((victim, size));
+        }
+        if list.is_empty() {
+            lists.remove(&size);
+        }
+    }
+    released
 }
 
 /// Diagnostic (`DS41F_R11_GRAPH_NO_CLEAR=1`, default off): inside a graph workspace
@@ -1541,12 +2034,73 @@ const POISON: u8 = 0x5A;
 
 /// Per-workspace free lists (`DS41F_ALLOC_POOL_WORKSPACE_FREE=1`).
 pub(crate) fn workspace_free_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_WORKSPACE_FREE.with(|cell| cell.get()) {
+        return on;
+    }
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("DS41F_ALLOC_POOL_WORKSPACE_FREE").as_deref() == Ok("1"))
 }
 
+/// The step log's eviction timing: with `DS41F_SERVE_STEP_LOG=1` (read once) the pool counts the
+/// driver frees of the blocks it evicts and times each one on the host ([`evict_to_driver`]); off, the
+/// eviction path does no extra work. Host timestamps and byte counts only: no device call is added.
+fn evict_timing() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_EVICT_TIMING.with(|cell| cell.get()) {
+        return on;
+    }
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("DS41F_SERVE_STEP_LOG").as_deref() == Ok("1"))
+}
+
+/// Hands evicted blocks, `(address, bytes)`, to the driver in order, stopping at the first failure.
+/// Under [`evict_timing`] each call is timed with a pair of host timestamps and the calls, bytes,
+/// time and the longest call go into the pool's counters with one lock at the end.
+fn evict_to_driver(blocks: &[(usize, usize)], raw: RawFree) -> Result<(), String> {
+    if !evict_timing() {
+        for &(block, _) in blocks {
+            raw(block as *mut c_void)?;
+        }
+        return Ok(());
+    }
+    let (mut calls, mut bytes, mut ns, mut longest) = (0u64, 0u64, 0u64, (0u64, 0u64));
+    let mut result = Ok(());
+    for &(block, size) in blocks {
+        let started = std::time::Instant::now();
+        result = raw(block as *mut c_void);
+        let took = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        calls += 1;
+        bytes += size as u64;
+        ns = ns.saturating_add(took);
+        if took > longest.0 {
+            longest = (took, size as u64);
+        }
+        if result.is_err() {
+            break;
+        }
+    }
+    let mut pool = inner();
+    pool.evict_calls += calls;
+    pool.evict_bytes += bytes;
+    pool.evict_ns = pool.evict_ns.saturating_add(ns);
+    if longest.0 > pool.evict_max.0 {
+        pool.evict_max = longest;
+    }
+    result
+}
+
+/// The longest timed eviction free since the last call, as (ns, bytes), and a fresh start.
+pub fn take_evict_max() -> (u64, u64) {
+    std::mem::take(&mut inner().evict_max)
+}
+
 /// The largest-first eviction policy of [`free`] (`DS41F_ALLOC_POOL_EVICT_LARGEST=1`).
 fn evict_largest_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_EVICT_LARGEST.with(|cell| cell.get()) {
+        return on;
+    }
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("DS41F_ALLOC_POOL_EVICT_LARGEST").as_deref() == Ok("1"))
 }
@@ -1560,8 +2114,18 @@ pub fn stats() -> PoolStats {
         fresh: pool.fresh,
         reused: pool.reused,
         evicted: pool.evicted,
+        evict_calls: pool.evict_calls,
+        evict_bytes: pool.evict_bytes,
+        evict_ns: pool.evict_ns,
         retained_bytes: pool.retained,
         live_bytes: pool.live_bytes,
+        keep_hot_bytes: keep_hot_bytes(),
+        hot_over_bytes: pool.hot_over,
+        hot_blocks: pool.hot.values().map(Vec::len).sum(),
+        hot_kept: pool.hot_kept,
+        hot_reused: pool.hot_reused,
+        larger_reused: pool.larger_reused,
+        oom_retries: pool.oom_retries,
         reserved_bytes: pool.reserved(),
         peak_reserved_bytes: pool.peak_reserved,
         free_blocks: pool.free.values().map(Vec::len).sum(),
@@ -1586,6 +2150,15 @@ pub fn reset_counters() {
     pool.fresh = 0;
     pool.reused = 0;
     pool.evicted = 0;
+    pool.evict_calls = 0;
+    pool.evict_bytes = 0;
+    pool.evict_ns = 0;
+    pool.evict_max = (0, 0);
+    pool.hot_kept = 0;
+    pool.hot_reused = 0;
+    pool.larger_reused = 0;
+    pool.oom_retries = 0;
+    pool.dispatch = 0;
     pool.peak_reserved = pool.reserved();
     pool.classes.clear();
     pool.life = [0; LIFE_BUCKETS];
@@ -1615,7 +2188,7 @@ pub fn reset_slots() {
     let mut pool = inner();
     let owned: Vec<usize> = pool.slot_ptrs.keys().copied().collect();
     for ptr in owned {
-        if let Some((class, _, true)) = pool.live.remove(&ptr) {
+        if let Some((class, _, true, _)) = pool.live.remove(&ptr) {
             pool.live_bytes = pool.live_bytes.saturating_sub(class);
         }
     }
@@ -1636,9 +2209,11 @@ pub fn reset_slots() {
 #[cfg(test)]
 pub fn release(raw: RawFree) {
     let mut pool = inner();
-    let mut blocks: Vec<usize> = pool.free.drain().flat_map(|(_, list)| list).collect();
+    let mut blocks: Vec<usize> = pool.free.drain().flat_map(|(_, list)| list).map(|(ptr, _)| ptr).collect();
     blocks.extend(pool.ws_free.drain().flat_map(|(_, list)| list));
+    blocks.extend(pool.hot.drain().flat_map(|(_, list)| list).map(|(ptr, _)| ptr));
     pool.retained = 0;
+    pool.hot_over = 0;
     drop(pool);
     for address in blocks {
         let _ = raw(address as *mut c_void);
@@ -1862,6 +2437,14 @@ pub fn stats_json() -> serde_json::Value {
         "peak_reserved_gib": bytes_to_gib(stats.peak_reserved_bytes as u64),
         "free_blocks": stats.free_blocks,
         "cap_gib": bytes_to_gib(stats.cap_bytes as u64),
+        "keep_hot_env": KEEP_HOT_ENV,
+        "keep_hot_gib": bytes_to_gib(stats.keep_hot_bytes as u64),
+        "hot_over_gib": bytes_to_gib(stats.hot_over_bytes as u64),
+        "hot_blocks": stats.hot_blocks,
+        "hot_kept": stats.hot_kept,
+        "hot_reused": stats.hot_reused,
+        "larger_reused": stats.larger_reused,
+        "oom_retries": stats.oom_retries,
         "note": "one row per driver-facing request: fresh is a cudaMalloc, reused is a block taken from its size class. peak_reserved is the pool's own high-water, i.e. what it can add to the device peak; the device figure itself is peak_mem_gib.",
     })
 }
@@ -2426,7 +3009,7 @@ mod tests {
     /// keys in a test are the test's own positions.
     #[track_caller]
     fn alloc_test(bytes: usize) -> Result<*mut c_void, String> {
-        alloc(bytes, core::panic::Location::caller(), fake_alloc, fake_fill)
+        alloc(bytes, core::panic::Location::caller(), fake_alloc, fake_fill, fake_free)
     }
 
     #[test]
@@ -2619,6 +3202,81 @@ mod tests {
         free(block, fake_free).expect("free huge");
         assert_eq!(driver_frees(), frees_before + 1, "a block over the ceiling is freed");
         assert_eq!(stats().evicted, 1);
+        unlock();
+    }
+
+    fn slow_free(ptr: *mut c_void) -> Result<(), String> {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        fake_free(ptr)
+    }
+
+    fn refuses_block_two(ptr: *mut c_void) -> Result<(), String> {
+        if ptr as usize == 2 { Err("the driver refused".into()) } else { Ok(()) }
+    }
+
+    fn nothing_free(_ptr: *mut c_void) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Eviction timing: off (no step log), the driver frees of evicted blocks are not counted; on,
+    /// each is counted with its bytes and host time, the longest is taken once, and a failing free
+    /// stops the run and is still counted.
+    #[test]
+    fn evicted_driver_frees_are_counted_and_timed_only_under_the_step_log() {
+        let _guard = lock();
+        let huge = cap_bytes() + (64 << 20);
+        let block = alloc_test(huge).expect("huge");
+        free(block, fake_free).expect("free huge");
+        let off = stats();
+        assert_eq!(off.evicted, 1);
+        assert_eq!((off.evict_calls, off.evict_bytes, off.evict_ns), (0, 0, 0), "no timing without the step log");
+        assert_eq!(take_evict_max(), (0, 0));
+        set_test_evict_timing(Some(true));
+        for _ in 0..2 {
+            let block = alloc_test(huge).expect("huge");
+            free(block, slow_free).expect("free huge");
+        }
+        let on = stats();
+        assert_eq!((on.evicted, on.evict_calls), (3, 2));
+        assert!(on.evict_bytes >= 2 * huge as u64 && on.evict_bytes.is_multiple_of(2), "{}", on.evict_bytes);
+        assert!(on.evict_ns >= 2_000_000, "each free is timed: {} ns", on.evict_ns);
+        let (longest, bytes) = take_evict_max();
+        assert!((1_000_000..=on.evict_ns).contains(&longest), "{longest}");
+        assert_eq!(bytes, on.evict_bytes / 2);
+        assert_eq!(take_evict_max(), (0, 0), "taken once");
+        assert!(evict_to_driver(&[(1, 10), (2, 20), (3, 30)], refuses_block_two).is_err());
+        let failed = stats();
+        assert_eq!((failed.evict_calls - on.evict_calls, failed.evict_bytes - on.evict_bytes), (2, 30));
+        set_test_evict_timing(Some(false));
+        unlock();
+    }
+
+    /// Micro-benchmark of what the eviction timing adds per driver free, against a free that does
+    /// nothing: one block per call (one lock per free, the worst case) and 25 per call. Run with
+    /// `-- --ignored --nocapture evict_timing_overhead`.
+    #[test]
+    #[ignore]
+    fn evict_timing_overhead() {
+        let _guard = lock();
+        for batch in [1usize, 25] {
+            let blocks: Vec<(usize, usize)> = (1..=batch).map(|i| (i, i << 20)).collect();
+            let calls = 2_000_000 / batch;
+            let per_free = |on: bool| {
+                set_test_evict_timing(Some(on));
+                (0..5)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        for _ in 0..calls {
+                            evict_to_driver(std::hint::black_box(&blocks), nothing_free).expect("free");
+                        }
+                        started.elapsed().as_nanos() as f64 / (calls * batch) as f64
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let (off, on) = (per_free(false), per_free(true));
+            println!("EVICT_TIMING_OVERHEAD batch={batch} ns_per_free off={off:.1} on={on:.1} added={:.1}", on - off);
+        }
+        set_test_evict_timing(Some(false));
         unlock();
     }
 
@@ -2915,5 +3573,745 @@ mod tests {
     fn phase_operand() -> *mut c_void {
         let _scope = enter_step("s5_q_a_kv_proj");
         alloc_test(8_192).expect("phase operand")
+    }
+
+    // -----------------------------------------------------------------------
+    // the hot reserve (DS41F_ALLOC_POOL_KEEP_HOT_MB)
+    // -----------------------------------------------------------------------
+
+    const MIB: usize = 1 << 20;
+    const GIB: usize = 1 << 30;
+
+    /// Blocks handed to the driver, in order, with the bytes the driver was asked for.
+    static FREED: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+    /// A device with a memory limit, for the out-of-memory path: bytes in use and the limit.
+    static DEVICE_USED: AtomicUsize = AtomicUsize::new(0);
+    static DEVICE_LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static DEVICE_REFUSED: AtomicUsize = AtomicUsize::new(0);
+
+    /// The driver free stand-in that records what it was handed.
+    fn logging_free(ptr: *mut c_void) -> Result<(), String> {
+        let address = ptr as usize;
+        let bytes = sizes().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&address).unwrap_or(0);
+        DEVICE_USED.fetch_sub(bytes.min(DEVICE_USED.load(AtomicOrdering::SeqCst)), AtomicOrdering::SeqCst);
+        FREED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((address, bytes));
+        fake_free(ptr)
+    }
+
+    /// The driver allocation stand-in with a memory limit: past it, the request is refused as
+    /// out of memory, as `cudaMalloc` refuses it.
+    fn device_alloc(bytes: usize) -> Result<*mut c_void, String> {
+        if DEVICE_USED.load(AtomicOrdering::SeqCst) + bytes > DEVICE_LIMIT.load(AtomicOrdering::SeqCst) {
+            DEVICE_REFUSED.fetch_add(1, AtomicOrdering::SeqCst);
+            return Err("fake cudaMalloc: out of memory".to_string());
+        }
+        DEVICE_USED.fetch_add(bytes, AtomicOrdering::SeqCst);
+        fake_alloc(bytes)
+    }
+
+    fn take_freed() -> Vec<(usize, usize)> {
+        std::mem::take(&mut *FREED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    /// Takes the shared lock with the hot reserve set up: `budget` and `cap` bytes, the
+    /// geometric classes from 1 MiB (the serving setting), the largest-first rule on, no
+    /// per-workspace lists, and an unlimited device.
+    fn lock_reserve(budget: usize, cap: usize) -> std::sync::MutexGuard<'static, ()> {
+        let guard = lock();
+        set_test_reserve(Some(budget), Some(cap), Some(Some(MIB)), Some(true), Some(false));
+        take_freed();
+        DEVICE_USED.store(0, AtomicOrdering::SeqCst);
+        DEVICE_LIMIT.store(usize::MAX, AtomicOrdering::SeqCst);
+        DEVICE_REFUSED.store(0, AtomicOrdering::SeqCst);
+        guard
+    }
+
+    fn unlock_reserve() {
+        crate::cudamem::set_thread_capturing(false);
+        GRAPH_WORKSPACE.with(|cell| cell.set(0));
+        release(test_release_noop);
+        set_test_reserve(Some(0), None, None, None, None);
+        unlock();
+    }
+
+    #[track_caller]
+    fn take(bytes: usize) -> usize {
+        alloc(bytes, core::panic::Location::caller(), device_alloc, fake_fill, logging_free).expect("allocation") as usize
+    }
+
+    fn give(ptr: usize) {
+        free(ptr as *mut c_void, logging_free).expect("release");
+    }
+
+    fn freed_addresses() -> Vec<usize> {
+        take_freed().into_iter().map(|(address, _)| address).collect()
+    }
+
+    /// The switch: unset or empty is off, a whole number of MiB is taken, anything else is
+    /// refused with the variable's name.
+    #[test]
+    fn keep_hot_switch_takes_whole_mib_and_refuses_the_rest() {
+        assert_eq!(keep_hot_mib_from(None), Ok(0));
+        assert_eq!(keep_hot_mib_from(Some("")), Ok(0));
+        assert_eq!(keep_hot_mib_from(Some("0")), Ok(0));
+        assert_eq!(keep_hot_mib_from(Some("20480")), Ok(20480));
+        for bad in ["abc", "1.5", "-1", " 5", "5 ", "20G", "0x10"] {
+            let error = keep_hot_mib_from(Some(bad)).expect_err(bad);
+            assert!(error.contains(KEEP_HOT_ENV) && error.contains(bad), "{error}");
+        }
+    }
+
+    /// The candidate classes of a miss: the next one or two geometric classes, at most 41% above
+    /// the request and at least 1 GiB.
+    #[test]
+    fn larger_classes_are_one_or_two_steps_within_the_bound() {
+        let geometric = Some(MIB);
+        let list = |class: usize| larger_classes(class, geometric).collect::<Vec<_>>();
+        assert_eq!(list(2 * GIB), vec![5 * GIB / 2], "3 GiB is 50% above 2 GiB");
+        assert_eq!(list(5 * GIB / 2), vec![3 * GIB, 7 * GIB / 2]);
+        assert_eq!(list(7 * GIB / 2), vec![4 * GIB], "5 GiB is 43% above 3.5 GiB");
+        assert_eq!(list(768 * MIB), vec![GIB], "896 MiB is below the producer classes");
+        assert!(list(64 * MIB).is_empty());
+    }
+
+    /// Budget accounting: over the ceiling a hot release joins the reserve while it fits the
+    /// budget, a full reserve leaves the release to the largest-first rule, the next dispatch
+    /// takes the reserve's blocks back (no driver call), and the reserve's stale blocks make room
+    /// for a hot one.
+    #[test]
+    fn the_hot_reserve_keeps_releases_up_to_its_budget() {
+        let _guard = lock_reserve(6 * GIB, 4 * GIB);
+        begin_producer_dispatch();
+        let blocks: Vec<usize> = (0..4).map(|_| take(3 * GIB)).collect();
+        let calls = driver_calls();
+        for &block in &blocks {
+            give(block);
+        }
+        let first = stats();
+        assert_eq!((first.retained_bytes, first.hot_over_bytes, first.hot_blocks), (3 * GIB, 6 * GIB, 2));
+        assert_eq!((first.hot_kept, first.evicted), (2, 1));
+        assert_eq!(freed_addresses(), vec![blocks[3]], "the release over the full budget goes to the driver");
+        assert_eq!(first.reserved_bytes, first.retained_bytes + first.hot_over_bytes + first.live_bytes);
+        // The next dispatch: one block from under the ceiling, two from the reserve, one fresh.
+        begin_producer_dispatch();
+        let again: Vec<usize> = (0..4).map(|_| take(3 * GIB)).collect();
+        let second = stats();
+        assert_eq!(driver_calls(), calls + 1, "three of four requests come back without the driver");
+        assert_eq!((second.hot_reused, second.hot_over_bytes, second.retained_bytes), (2, 0, 0));
+        for &block in &again {
+            give(block);
+        }
+        assert_eq!(freed_addresses().len(), 1);
+        assert!(stats().hot_over_bytes <= 6 * GIB);
+        // Two dispatches later the reserve's blocks are stale: a hot release over the ceiling
+        // and over the budget hands them back, largest first, and takes their place.
+        begin_producer_dispatch();
+        begin_producer_dispatch();
+        let wide = take(4 * GIB);
+        give(wide);
+        let reserve: Vec<usize> = again[1..3].to_vec();
+        let mut freed = freed_addresses();
+        freed.sort_unstable();
+        let mut expected = reserve.clone();
+        expected.sort_unstable();
+        let last = stats();
+        assert_eq!(freed, expected, "the stale reserve blocks make room");
+        assert_eq!((last.hot_over_bytes, last.hot_blocks), (4 * GIB, 1));
+        assert!(last.hot_over_bytes <= 6 * GIB);
+        unlock_reserve();
+    }
+
+    /// The ceiling counts the blocks under it only: hot releases never push a small block out,
+    /// and a small release over a ceiling full of hot blocks moves them into the reserve
+    /// instead of handing one to the driver (the reserve off hands the largest one over).
+    #[test]
+    fn small_blocks_are_never_displaced_by_hot_blocks() {
+        let guard = lock_reserve(4 * GIB, GIB);
+        begin_producer_dispatch();
+        let small: Vec<usize> = (0..16).map(|_| take(64 * MIB)).collect();
+        let hot: Vec<usize> = (0..3).map(|_| take(2 * GIB)).collect();
+        for &block in &small {
+            give(block);
+        }
+        for &block in &hot {
+            give(block);
+        }
+        let freed = take_freed();
+        assert_eq!(freed.iter().map(|&(address, _)| address).collect::<Vec<_>>(), vec![hot[2]]);
+        assert!(freed.iter().all(|&(_, bytes)| bytes >= HOT_MIN_BYTES), "no small block went to the driver");
+        let after = stats();
+        assert_eq!((after.free_blocks, after.retained_bytes, after.hot_over_bytes), (16, GIB, 4 * GIB));
+        unlock_reserve();
+        drop(guard);
+        for (budget, expected_freed) in [(4 * GIB, 0usize), (0, 1)] {
+            let _guard = lock_reserve(budget, 4 * GIB);
+            begin_producer_dispatch();
+            let hot: Vec<usize> = (0..2).map(|_| take(2 * GIB)).collect();
+            let small = take(64 * MIB);
+            for &block in &hot {
+                give(block);
+            }
+            give(small);
+            let freed = take_freed();
+            assert_eq!(freed.len(), expected_freed, "budget {budget}");
+            assert!(freed.iter().all(|&(_, bytes)| bytes == 2 * GIB), "only a hot block can leave");
+            let after = stats();
+            assert_eq!(after.retained_bytes, 2 * GIB + 64 * MIB, "the small block stays under the ceiling");
+            assert_eq!(after.hot_over_bytes, if budget == 0 { 0 } else { 2 * GIB });
+            unlock_reserve();
+        }
+    }
+
+    /// Inside a capture the reserve adds nothing: a miss does not look in it, a release over the
+    /// ceiling takes the path it took before, and an out-of-memory miss is not retried.
+    #[test]
+    fn the_hot_reserve_adds_no_driver_call_inside_a_capture() {
+        let mut windows = Vec::new();
+        for budget in [0, 4 * GIB] {
+            let _guard = lock_reserve(budget, GIB);
+            begin_producer_dispatch();
+            let block = take(2 * GIB);
+            give(block);
+            take_freed();
+            let reserve = stats().hot_over_bytes;
+            crate::cudamem::set_thread_capturing(true);
+            let (calls, refused) = (driver_calls(), DEVICE_REFUSED.load(AtomicOrdering::SeqCst));
+            let captured = take(2 * GIB);
+            give(captured);
+            DEVICE_LIMIT.store(DEVICE_USED.load(AtomicOrdering::SeqCst) + GIB, AtomicOrdering::SeqCst);
+            let refusal =
+                alloc(3 * GIB, core::panic::Location::caller(), device_alloc, fake_fill, logging_free).expect_err("over the limit");
+            crate::cudamem::set_thread_capturing(false);
+            let inside = stats();
+            windows.push((
+                driver_calls() - calls,
+                DEVICE_REFUSED.load(AtomicOrdering::SeqCst) - refused,
+                take_freed().len(),
+                inside.oom_retries,
+                inside.hot_reused + inside.larger_reused,
+            ));
+            assert!(refusal.contains("out of memory") && !refusal.contains("retried"), "{refusal}");
+            assert_eq!(inside.hot_over_bytes, reserve, "the reserve is not touched inside a capture");
+            unlock_reserve();
+        }
+        assert_eq!(windows[0], windows[1], "the capture window's driver calls are the same with and without the reserve");
+        assert_eq!(windows[1], (1, 1, 1, 0, 0));
+    }
+
+    /// An out-of-memory miss outside a capture releases reserve blocks, then retained ones,
+    /// only as many as cover the request (one block that covers it alone, else largest first),
+    /// and asks once more; the reserve off reports the refusal as before. A second refusal is
+    /// reported with the retry.
+    #[test]
+    fn out_of_memory_releases_then_retries_once() {
+        for budget in [8 * GIB, 0] {
+            let _guard = lock_reserve(budget, 4 * GIB);
+            begin_producer_dispatch();
+            let under = take(4 * GIB);
+            let kept: Vec<usize> = (0..2).map(|_| take(3 * GIB)).collect();
+            give(under);
+            for &block in &kept {
+                give(block);
+            }
+            if budget == 0 {
+                take_freed();
+            }
+            DEVICE_LIMIT.store(DEVICE_USED.load(AtomicOrdering::SeqCst), AtomicOrdering::SeqCst);
+            let refused = DEVICE_REFUSED.load(AtomicOrdering::SeqCst);
+            let result = alloc(5 * GIB, core::panic::Location::caller(), device_alloc, fake_fill, logging_free);
+            let after = stats();
+            if budget == 0 {
+                assert!(result.is_err(), "the reserve off: no retry");
+                assert_eq!((after.oom_retries, take_freed().len()), (0, 0));
+            } else {
+                assert!(result.is_ok(), "{result:?}");
+                let mut freed = freed_addresses();
+                freed.sort_unstable();
+                assert_eq!(freed, kept, "the reserve's two blocks cover the request; the block under the ceiling stays");
+                assert_eq!((after.oom_retries, after.hot_over_bytes, after.retained_bytes), (1, 0, 4 * GIB));
+                assert_eq!(DEVICE_REFUSED.load(AtomicOrdering::SeqCst), refused + 1, "one refusal, one retry");
+            }
+            unlock_reserve();
+        }
+        // One block that covers the request alone goes back instead of several (PyTorch's
+        // smallest sufficient block): of 3 and 10 GiB in the reserve, the 10 GiB block.
+        {
+            let _guard = lock_reserve(14 * GIB, 4 * GIB);
+            begin_producer_dispatch();
+            let under = take(4 * GIB);
+            let small = take(3 * GIB);
+            let large = take(10 * GIB);
+            for block in [under, small, large] {
+                give(block);
+            }
+            assert_eq!((stats().retained_bytes, stats().hot_over_bytes), (4 * GIB, 13 * GIB));
+            DEVICE_LIMIT.store(DEVICE_USED.load(AtomicOrdering::SeqCst), AtomicOrdering::SeqCst);
+            let block = alloc(5 * GIB, core::panic::Location::caller(), device_alloc, fake_fill, logging_free).expect("retried");
+            assert_eq!(freed_addresses(), vec![large], "the smallest block that covers 5 GiB alone");
+            let after = stats();
+            assert_eq!((after.oom_retries, after.hot_over_bytes, after.retained_bytes), (1, 3 * GIB, 4 * GIB));
+            give(block as usize);
+            unlock_reserve();
+        }
+        // Nothing retained covers it: the retry is refused as well and says so.
+        let _guard = lock_reserve(8 * GIB, 4 * GIB);
+        begin_producer_dispatch();
+        let held = take(6 * GIB);
+        let under = take(4 * GIB);
+        give(under);
+        DEVICE_LIMIT.store(DEVICE_USED.load(AtomicOrdering::SeqCst), AtomicOrdering::SeqCst);
+        let error = alloc(5 * GIB, core::panic::Location::caller(), device_alloc, fake_fill, logging_free)
+            .expect_err("6 GiB stay live");
+        assert!(error.contains("retried once") && error.contains("first:"), "{error}");
+        assert_eq!((stats().oom_retries, freed_addresses(), DEVICE_REFUSED.load(AtomicOrdering::SeqCst)), (1, vec![under], 2));
+        give(held);
+        unlock_reserve();
+    }
+
+    /// A miss takes a retained producer block one or two classes larger before it calls the
+    /// driver; the block keeps its own class in every count and goes back to its own list. A
+    /// block 50% larger is not taken, and the reserve off never does this.
+    #[test]
+    fn a_miss_takes_a_block_one_or_two_classes_larger() {
+        for budget in [4 * GIB, 0] {
+            let _guard = lock_reserve(budget, 4 * GIB);
+            begin_producer_dispatch();
+            let block = take(3 * GIB);
+            give(block);
+            begin_producer_dispatch();
+            let (calls, live) = (driver_calls(), stats().live_bytes);
+            let smaller = take(5 * GIB / 2);
+            let after = stats();
+            if budget == 0 {
+                assert_eq!(driver_calls(), calls + 1, "the reserve off: a fresh block");
+                assert_ne!(smaller, block);
+                give(smaller);
+                unlock_reserve();
+                continue;
+            }
+            assert_eq!(smaller, block, "the 3 GiB block serves the 2.5 GiB request");
+            assert_eq!(driver_calls(), calls);
+            assert_eq!((after.larger_reused, after.live_bytes - live, after.retained_bytes), (1, 3 * GIB, 0));
+            let census = census();
+            let row = |class: usize| census.classes.iter().find(|row| row.class_bytes == class).copied();
+            assert_eq!(row(3 * GIB).map(|row| (row.requests, row.fresh, row.peak_live)), Some((2, 1, 1)));
+            assert!(row(5 * GIB / 2).is_none(), "no 2.5 GiB block exists");
+            give(smaller);
+            let back = stats();
+            assert_eq!((back.retained_bytes, back.live_bytes), (3 * GIB, live), "it went back as a 3 GiB block");
+            let calls = driver_calls();
+            let two = take(2 * GIB);
+            assert_eq!(driver_calls(), calls + 1, "3 GiB is half again 2 GiB: not taken");
+            give(two);
+            unlock_reserve();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // replay: a census-shaped allocation sequence through the pool and through
+    // the decisions as they were before the hot reserve
+    // -----------------------------------------------------------------------
+
+    /// One operation of an allocation sequence.
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        /// A producer (packed prefill) dispatch begins.
+        Dispatch,
+        /// Handle `.0` requests `.1` bytes.
+        Alloc(usize, usize),
+        /// Handle `.0` is released.
+        Free(usize),
+        /// A decode graph capture begins (`true`) or ends.
+        Capture(bool),
+        /// Requests and releases from here on run in this graph workspace (0: none).
+        Workspace(u64),
+    }
+
+    /// What the pool did for one operation: an allocation's block and whether the driver was
+    /// asked, and the blocks handed to the driver, in order.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Decision {
+        Alloc { ptr: usize, fresh: bool, freed: Vec<usize> },
+        Free { freed: Vec<usize> },
+        None,
+    }
+
+    /// The sequence and where each round (one producer dispatch and its decode steps) starts.
+    #[derive(Default)]
+    struct Trace {
+        ops: Vec<Op>,
+        rounds: Vec<usize>,
+        next: usize,
+    }
+
+    impl Trace {
+        fn alloc(&mut self, bytes: usize) -> usize {
+            let id = self.next;
+            self.next += 1;
+            self.ops.push(Op::Alloc(id, bytes));
+            id
+        }
+
+        fn free(&mut self, id: usize) {
+            self.ops.push(Op::Free(id));
+        }
+    }
+
+    /// The round the replay's steady stretch starts at: from here every round has the same
+    /// shapes, no capture and no graph workspace.
+    const STEADY_FROM: usize = 24;
+    const ROUNDS: usize = 40;
+
+    /// A census-shaped sequence: resident buffers, then rounds of one packed prefill dispatch
+    /// and twelve decode steps. A dispatch holds two dispatch-wide buffers of rows x 1.7-1.8 MiB
+    /// (3-4 GiB classes at 2,000 rows, the producer's multi-GiB blocks) and walks six layers that
+    /// each allocate four buffers of rows x 10, 40, 600 and 4 KiB, carry two of them into the
+    /// next layer, and use two transient buffers of rows x 2.3 and 1.3 MiB in between; the row
+    /// counts drift between 1,600 and 2,450 (the packed rows a rank sees vary that much). Decode
+    /// steps allocate five blocks of 64 KiB to 12 MiB and keep one across a step. Some rounds run
+    /// three steps inside a capture (one of them releasing a block larger than any ceiling) or a
+    /// graph workspace. From [`STEADY_FROM`] on, every round repeats one shape.
+    fn census_trace() -> Trace {
+        const ROWS: [usize; 12] = [1800, 2100, 1650, 2400, 1900, 1750, 2250, 2000, 1600, 2350, 1950, 2150];
+        let mut trace = Trace::default();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as usize
+        };
+        for index in 0..24 {
+            trace.alloc((64 << 10) << (index % 7));
+        }
+        for round in 0..ROUNDS {
+            let steady = round >= STEADY_FROM;
+            let rows = if steady { 2000 } else { ROWS[round % ROWS.len()] + random() % 64 };
+            trace.rounds.push(trace.ops.len());
+            trace.ops.push(Op::Dispatch);
+            let wide: Vec<usize> = (0..2).map(|k| trace.alloc(rows * ((1700 + 100 * k) << 10))).collect();
+            let mut carried = Vec::new();
+            for layer in 0..6 {
+                let hidden = trace.alloc(rows * (10 << 10));
+                let mid = trace.alloc(rows * (40 << 10) + layer * (256 << 10));
+                let big = trace.alloc(rows * (600 << 10));
+                let small = trace.alloc(rows * (4 << 10));
+                // Two transient producer buffers of neighbouring clusters, the larger released first.
+                let up = trace.alloc(rows * (2300 << 10));
+                let down = trace.alloc(rows * (1300 << 10));
+                trace.free(up);
+                trace.free(down);
+                trace.free(hidden);
+                trace.free(small);
+                for id in carried.drain(..) {
+                    trace.free(id);
+                }
+                carried.extend([mid, big]);
+            }
+            // The dispatch's end releases its wide buffers before or after the last layer's: with
+            // the wide ones first, the smaller releases that follow find them retained over the
+            // ceiling (the old rule evicts them, larger first); the other order evicts the wide
+            // ones themselves.
+            let mut tail = wide;
+            if steady || round % 2 == 0 {
+                tail.extend(carried.drain(..));
+            } else {
+                tail.splice(0..0, carried.drain(..));
+            }
+            for id in tail {
+                trace.free(id);
+            }
+            let capture = !steady && round % 5 == 2;
+            let workspace = !steady && round % 4 == 1;
+            let mut kept = None;
+            for step in 0..12 {
+                match step {
+                    3 if capture => trace.ops.push(Op::Capture(true)),
+                    6 if capture => trace.ops.push(Op::Capture(false)),
+                    _ => {}
+                }
+                match step {
+                    6 if workspace => trace.ops.push(Op::Workspace(7)),
+                    9 if workspace => trace.ops.push(Op::Workspace(0)),
+                    _ => {}
+                }
+                if capture && step == 4 {
+                    // A release over any ceiling inside the capture: the old rule's capture branch.
+                    let over = trace.alloc(12 * GIB);
+                    trace.free(over);
+                }
+                let ids: Vec<usize> = [64usize << 10, 256 << 10, 1 << 20, 3 << 20, 12 << 20]
+                    .iter()
+                    .map(|&bytes| trace.alloc(bytes + if steady { 0 } else { (random() % 4) * (64 << 10) }))
+                    .collect();
+                for &id in &ids[1..] {
+                    trace.free(id);
+                }
+                if let Some(old) = kept.replace(ids[0]) {
+                    trace.free(old);
+                }
+            }
+            if let Some(old) = kept {
+                trace.free(old);
+            }
+        }
+        trace
+    }
+
+    /// The pool's decisions as they were before the hot reserve (the largest-first rule with
+    /// per-workspace lists), restated over plain maps: the reference the switch-off replay must
+    /// match call by call. Its driver numbers blocks as the stand-in does.
+    #[derive(Default)]
+    struct Before {
+        free: HashMap<usize, Vec<usize>>,
+        ws_free: HashMap<(u64, usize), Vec<usize>>,
+        live: HashMap<usize, usize>,
+        retained: usize,
+        next: usize,
+        /// Releases that evicted larger blocks, that evicted the released block itself, that
+        /// did so inside a capture, that went to a workspace's list; hits.
+        evict_larger: usize,
+        self_evicted: usize,
+        capture_evicted: usize,
+        workspace_frees: usize,
+        hits: usize,
+    }
+
+    impl Before {
+        fn alloc(&mut self, bytes: usize, workspace: u64) -> (usize, bool) {
+            let class = class_for(bytes, Some(MIB));
+            let reused = match (workspace != 0)
+                .then(|| self.ws_free.get_mut(&(workspace, class)).and_then(Vec::pop))
+                .flatten()
+            {
+                Some(ptr) => Some(ptr),
+                None => self.free.get_mut(&class).and_then(Vec::pop),
+            };
+            let (ptr, fresh) = match reused {
+                Some(ptr) => {
+                    self.retained = self.retained.saturating_sub(class);
+                    self.hits += 1;
+                    (ptr, false)
+                }
+                None => {
+                    let ptr = 0x6d00_0000_0000usize + self.next * (32 << 20);
+                    self.next += 1;
+                    (ptr, true)
+                }
+            };
+            self.live.insert(ptr, class);
+            (ptr, fresh)
+        }
+
+        fn free(&mut self, ptr: usize, workspace: u64, capturing: bool, cap: usize) -> Vec<usize> {
+            let class = self.live.remove(&ptr).expect("a live block");
+            if workspace != 0 {
+                self.retained += class;
+                self.ws_free.entry((workspace, class)).or_default().push(ptr);
+                self.workspace_frees += 1;
+                return Vec::new();
+            }
+            if self.retained + class <= cap {
+                self.retained += class;
+                self.free.entry(class).or_default().push(ptr);
+                return Vec::new();
+            }
+            if capturing {
+                self.capture_evicted += 1;
+                return vec![ptr];
+            }
+            let mut larger: Vec<usize> = self.free.keys().copied().filter(|&size| size > class).collect();
+            larger.sort_unstable_by(|a, b| b.cmp(a));
+            let mut victims = Vec::new();
+            'evict: for size in larger {
+                while self.retained + class > cap {
+                    let Some(list) = self.free.get_mut(&size) else { break };
+                    let Some(victim) = list.pop() else { break };
+                    if list.is_empty() {
+                        self.free.remove(&size);
+                    }
+                    self.retained -= size;
+                    victims.push(victim);
+                }
+                if self.retained + class <= cap {
+                    break 'evict;
+                }
+            }
+            if !victims.is_empty() {
+                self.evict_larger += 1;
+            }
+            if self.retained + class <= cap {
+                self.retained += class;
+                self.free.entry(class).or_default().push(ptr);
+            } else {
+                self.self_evicted += 1;
+                victims.push(ptr);
+            }
+            victims
+        }
+    }
+
+    /// The replay of one sequence through the pool as it is configured.
+    struct Replayed {
+        decisions: Vec<Decision>,
+        /// Driver allocations, driver frees and the bytes freed, per round.
+        rounds: Vec<(usize, usize, usize)>,
+        /// The largest reserve seen, and the frees of blocks under 1 GiB during the release of a
+        /// block of 1 GiB or more.
+        max_hot_over: usize,
+        small_freed_by_large: usize,
+    }
+
+    fn replay_pool(trace: &Trace) -> Replayed {
+        let mut handles: HashMap<usize, usize> = HashMap::new();
+        let mut decisions = Vec::with_capacity(trace.ops.len());
+        let mut rounds = vec![(0usize, 0usize, 0usize); trace.rounds.len()];
+        let (mut max_hot_over, mut small_freed_by_large, mut round) = (0usize, 0usize, None::<usize>);
+        for (index, op) in trace.ops.iter().enumerate() {
+            if let Some(next) = trace.rounds.iter().position(|&start| start == index) {
+                round = Some(next);
+            }
+            let decision = match *op {
+                Op::Dispatch => {
+                    begin_producer_dispatch();
+                    Decision::None
+                }
+                Op::Alloc(id, bytes) => {
+                    let calls = driver_calls();
+                    let ptr = alloc(bytes, core::panic::Location::caller(), fake_alloc, fake_fill, logging_free)
+                        .expect("replay allocation") as usize;
+                    handles.insert(id, ptr);
+                    let fresh = driver_calls() > calls;
+                    if let (Some(round), true) = (round, fresh) {
+                        rounds[round].0 += 1;
+                    }
+                    Decision::Alloc { ptr, fresh, freed: freed_addresses() }
+                }
+                Op::Free(id) => {
+                    let ptr = handles.remove(&id).expect("a live handle");
+                    let class = sizes().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&ptr).copied().unwrap_or(0);
+                    free(ptr as *mut c_void, logging_free).expect("replay release");
+                    let freed = take_freed();
+                    if class >= HOT_MIN_BYTES {
+                        small_freed_by_large += freed.iter().filter(|&&(_, bytes)| bytes < HOT_MIN_BYTES).count();
+                    }
+                    if let Some(round) = round {
+                        rounds[round].1 += freed.len();
+                        rounds[round].2 += freed.iter().map(|&(_, bytes)| bytes).sum::<usize>();
+                    }
+                    Decision::Free { freed: freed.into_iter().map(|(address, _)| address).collect() }
+                }
+                Op::Capture(on) => {
+                    crate::cudamem::set_thread_capturing(on);
+                    Decision::None
+                }
+                Op::Workspace(workspace) => {
+                    GRAPH_WORKSPACE.with(|cell| cell.set(workspace));
+                    Decision::None
+                }
+            };
+            max_hot_over = max_hot_over.max(stats().hot_over_bytes);
+            decisions.push(decision);
+        }
+        for (_, ptr) in handles {
+            free(ptr as *mut c_void, test_release_noop).expect("closing release");
+        }
+        Replayed { decisions, rounds, max_hot_over, small_freed_by_large }
+    }
+
+    fn replay_before(trace: &Trace, cap: usize) -> (Vec<Decision>, Before) {
+        let mut before = Before::default();
+        let mut handles: HashMap<usize, usize> = HashMap::new();
+        let (mut workspace, mut capturing) = (0u64, false);
+        let decisions = trace
+            .ops
+            .iter()
+            .map(|op| match *op {
+                Op::Dispatch => Decision::None,
+                Op::Alloc(id, bytes) => {
+                    let (ptr, fresh) = before.alloc(bytes, workspace);
+                    handles.insert(id, ptr);
+                    Decision::Alloc { ptr, fresh, freed: Vec::new() }
+                }
+                Op::Free(id) => {
+                    let ptr = handles.remove(&id).expect("a live handle");
+                    Decision::Free { freed: before.free(ptr, workspace, capturing, cap) }
+                }
+                Op::Capture(on) => {
+                    capturing = on;
+                    Decision::None
+                }
+                Op::Workspace(id) => {
+                    workspace = id;
+                    Decision::None
+                }
+            })
+            .collect();
+        (decisions, before)
+    }
+
+    /// The replay gate: a census-shaped sequence of 40 rounds through the pool with the reserve
+    /// off makes exactly the decisions the pool made before it (every allocation's block and
+    /// driver call, every release's driver frees, in order), at a 5 GiB ceiling where the sequence
+    /// exercises every branch of the old rule, and at 4, 8 and 12 GiB. With a reserve sized as the
+    /// budget is to be sized (the largest bytes one steady round hands to the driver with the
+    /// reserve off, rounded up to whole GiB), the same sequence never frees a small block while
+    /// releasing a large one, keeps the reserve within its budget, calls the driver less, and in
+    /// the steady stretch calls it not at all where the old rule still evicts every round.
+    #[test]
+    fn a_census_replay_with_the_reserve_off_makes_the_old_decisions_call_by_call() {
+        const CAP: usize = 5 * GIB;
+        let trace = census_trace();
+        let replay_off = |cap: usize| {
+            let guard = lock_reserve(0, cap);
+            set_test_reserve(Some(0), Some(cap), Some(Some(MIB)), Some(true), Some(true));
+            let off = replay_pool(&trace);
+            unlock_reserve();
+            drop(guard);
+            let (reference, before) = replay_before(&trace, cap);
+            assert_eq!(off.decisions.len(), reference.len());
+            for (index, (got, want)) in off.decisions.iter().zip(&reference).enumerate() {
+                assert_eq!(got, want, "ceiling {cap}: operation {index} ({:?}) differs from the old rule", trace.ops[index]);
+            }
+            (off, before)
+        };
+        for cap in [4 * GIB, 8 * GIB, 12 * GIB] {
+            replay_off(cap);
+        }
+        let (off, before) = replay_off(CAP);
+        let steady = STEADY_FROM + 4..ROUNDS;
+        let round_bytes = off.rounds[steady.clone()].iter().map(|round| round.2).max().unwrap_or(0);
+        let budget = round_bytes.div_ceil(GIB).max(1) * GIB;
+        let guard = lock_reserve(budget, CAP);
+        set_test_reserve(Some(budget), Some(CAP), Some(Some(MIB)), Some(true), Some(true));
+        let on = replay_pool(&trace);
+        let counters = stats();
+        unlock_reserve();
+        drop(guard);
+        let total = |rounds: &[(usize, usize, usize)]| rounds.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let (off_total, on_total) = (total(&off.rounds), total(&on.rounds));
+        let (off_steady, on_steady) = (total(&off.rounds[steady.clone()]), total(&on.rounds[steady.clone()]));
+        println!(
+            "O8_REPLAY ops={} rounds={ROUNDS} cap_gib=5 steady_round_evict_gib={:.2} budget_gib={} off_mallocs={} off_frees={} \
+             on_mallocs={} on_frees={} steady_rounds={} off_steady={:?} on_steady={:?} hot_kept={} hot_reused={} \
+             larger_reused={} max_hot_over_gib={:.2} old_rule: evict_larger={} self_evicted={} capture_evicted={} \
+             workspace_frees={} hits={}",
+            trace.ops.len(), round_bytes as f64 / GIB as f64, budget / GIB, off_total.0, off_total.1, on_total.0,
+            on_total.1, steady.len(), off_steady, on_steady, counters.hot_kept, counters.hot_reused,
+            counters.larger_reused, on.max_hot_over as f64 / GIB as f64, before.evict_larger, before.self_evicted,
+            before.capture_evicted, before.workspace_frees, before.hits
+        );
+        // The sequence reaches every branch of the old rule: larger blocks evicted for a smaller
+        // release (in every steady round), the released block evicted itself, an eviction inside a
+        // capture, a workspace's own list, and pool hits.
+        assert!(before.evict_larger >= ROUNDS - STEADY_FROM, "larger blocks evicted: {}", before.evict_larger);
+        assert!(before.self_evicted >= 10 && before.capture_evicted > 0, "{} {}", before.self_evicted, before.capture_evicted);
+        assert!(before.workspace_frees > 0 && before.hits > 1000, "{} {}", before.workspace_frees, before.hits);
+        assert_eq!(on.small_freed_by_large, 0, "a large release never frees a small block");
+        assert_eq!(off.small_freed_by_large, 0);
+        assert!(on.max_hot_over <= budget);
+        assert!(on_total.0 < off_total.0 && on_total.1 < off_total.1, "{on_total:?} against {off_total:?}");
+        assert!(off_steady.1 >= steady.len(), "the old rule evicts in every steady round: {off_steady:?}");
+        assert_eq!(on_steady, (0, 0), "steady rounds with the reserve: no driver call");
     }
 }

@@ -278,7 +278,7 @@ impl HfGrammar {
     /// The constraint applies only after the reasoning block (SGLang
     /// `ReasonerGrammarObject`), when the model has a reasoning parser.
     /// `block_eos` refuses EOS while reasoning (a forced tool_choice with
-    /// `forced_tool_block_eos_in_reasoning` on).
+    /// `forced_tool_block_eos_in_reasoning` on, or `ignore_eos`).
     fn gated(&self, h: HfHandle, force_reasoning: bool, block_eos: bool) -> GrammarHandle {
         if self.think_end.is_empty() {
             GrammarHandle::new(h)
@@ -289,7 +289,7 @@ impl HfGrammar {
 }
 
 impl GrammarCompiler for HfGrammar {
-    fn compile(&self, c: &Constraint, force_reasoning: bool) -> Result<Option<GrammarHandle>> {
+    fn compile(&self, c: &Constraint, force_reasoning: bool, ignore_eos: bool) -> Result<Option<GrammarHandle>> {
         let spec = match c {
             Constraint::JsonSchema(v) => GrammarSpec::JsonSchema(v.to_string()),
             Constraint::JsonObject => GrammarSpec::JsonObject,
@@ -304,7 +304,7 @@ impl GrammarCompiler for HfGrammar {
                     ToolPlan::Tag(style, tools, choice) => {
                         let lark = tool_tag_lark(style, &tools, &choice, t.parallel, |m| self.gc.special_token(m).is_some())
                             .map_err(|e| anyhow!("tool-call grammar: {e}"))?;
-                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning)))
+                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning || ignore_eos)))
                     }
                     // Whole turn, reasoning included: never gated.
                     ToolPlan::GlmWholeTurn => {
@@ -326,17 +326,17 @@ impl GrammarCompiler for HfGrammar {
                             |m| self.gc.special_token(m).is_some(),
                         )
                         .map_err(|e| anyhow!("tool-call grammar: {e}"))?;
-                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning)))
+                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning || ignore_eos)))
                     }
                     ToolPlan::DsmlAnyParameters(dialect) => {
                         let names: Vec<String> = t.functions.iter().map(|f| f.name.clone()).collect();
                         let lark = dsml_tool_lark(dialect, &names, t.named, t.parallel);
-                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning)))
+                        Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning || ignore_eos)))
                     }
                 };
             }
         };
-        Ok(Some(self.gated(self.gc.compile(&spec)?, force_reasoning, false)))
+        Ok(Some(self.gated(self.gc.compile(&spec)?, force_reasoning, ignore_eos)))
     }
 }
 

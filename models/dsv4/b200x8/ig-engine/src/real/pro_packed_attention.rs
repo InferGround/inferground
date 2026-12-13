@@ -382,6 +382,13 @@ impl DevicePool {
         let bytes = DeviceBuf::from_dev_ptr(allocation.ptr_mut(), layout.allocation_bytes());
         Ok(Self { layout, bytes, arena, allocation })
     }
+
+    /// The host tier's view of this pool: base, page stride and pages of the whole arena (the
+    /// short region, then the long region), so a tree that holds long-region pages backs them
+    /// up and loads them back through it.
+    fn host_tier_view(&self) -> (u64, u64, u64) {
+        (self.allocation.ptr() as u64, u64::from(self.arena.page_stride_bytes), u64::from(self.arena.pages))
+    }
 }
 
 /// One DP/EP worker owns these exact bridge handles and the two role tables.
@@ -1201,12 +1208,12 @@ fn c4_path_choice(step: C4PathStep, spans: &[SequenceSpan]) -> Result<C4IndexPat
 }
 
 impl ProPackedAttentionLayer {
-    /// Host tier: this layer's buffers for the host tier's copies.
+    /// Host tier: this layer's buffers for the host tier's copies, each over its pool's whole
+    /// arena ([`DevicePool::host_tier_view`]; the short region is its prefix).
     pub(in crate::real) fn host_tier_buffers(&self) -> HostTierBuffers {
-        let pool = |p: &DevicePool| (p.bytes.ptr() as u64, u64::from(p.layout.page_stride_bytes), u64::from(p.layout.pages));
         HostTierBuffers {
-            swa: pool(&self.swa),
-            kv: self.extra.as_ref().map(pool),
+            swa: self.swa.host_tier_view(),
+            kv: self.extra.as_ref().map(DevicePool::host_tier_view),
             index: self.c4_index.as_ref().map(IndexCache::host_tier_buffer),
             state: self.graph_c4_raw.as_ref().map(compress_b32::C4RawState::host_tier_buffers),
         }
@@ -2495,7 +2502,18 @@ fn join_device_rows<'a>(
         }
         Ok(())
     })();
-    drain_chunk_copies();
+    // Under `IG_PRO_VARLEN_LAYER_NO_SYNC=1` a queued layer's join follows the layer drain rule;
+    // a bad switch value drains fully and then fails as an ordinary error.
+    let no_sync = varlen::layer_no_sync_requested();
+    if matches!(no_sync, Ok(true)) {
+        if let Err(error) = varlen::layer_drain(copied.is_err()) {
+            eprintln!("Pro packed chunk copy could not drain: {error}");
+            std::process::exit(1);
+        }
+    } else {
+        drain_chunk_copies();
+    }
+    no_sync?;
     copied?;
     Ok(output)
 }
@@ -3592,5 +3610,50 @@ mod tests {
         assert!(matches!(c4_path_choice(step(false, prefill_phase, false), &late).unwrap(), C4IndexPath::MaintainCache));
         let multi = [test_span(3, 0, 0..2, 500_000..500_002)];
         assert!(c4_path_choice(step(true, decode_phase, false), &multi).is_err());
+    }
+
+    /// GPU only (`cargo test -- --ignored`): with a long region, the host tier's view of a C4
+    /// pool covers its whole arena, so a long-region page backed up to the host and loaded into
+    /// another long-region page carries its bytes, and a page past the arena is refused.
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn the_host_tier_view_moves_long_region_pages() {
+        use crate::pro_l2_backend::{cuda::CudaCopier, PageCopier};
+        use inferground_cache::spec::{DevicePoolView, PoolDecl, PoolLayout as DeclLayout, PoolRole, TreeComponent};
+        use inferground_cache::PoolName;
+        let pages = PagedKv::new(crate::pro_paged_kv::Config {
+            owner: 0, epoch: 1, slots: crate::pro_geometry::SHORT_SLOTS,
+            max_context: crate::pro_geometry::SHORT_MAX_CONTEXT, prefill_tokens_per_owner: 2048,
+        })
+        .unwrap()
+        .with_long_region(8)
+        .unwrap();
+        let owner = super::ProOperatorOwner::new(0, 0).unwrap();
+        let c4 = crate::pro_paged_kv::CachePool::C4;
+        let mut pool = DevicePool::allocate_arena(&owner, pages.layout(c4), pages.arena_layout(c4)).unwrap();
+        let short = pages.layout(c4).pages;
+        let (base, stride, rows) = pool.host_tier_view();
+        assert_eq!(rows, u64::from(short) + 8, "the view covers the long region");
+        let item = stride as usize;
+        let pattern = |page: u32| -> Vec<u8> { (0..item).map(|i| (i as u32).wrapping_mul(29).wrapping_add(page * 11) as u8).collect() };
+        let (from, to) = (short + 2, short + 6);
+        pool.allocation.write(from as usize * item, &pattern(from)).unwrap();
+        let name = PoolName::Sidecar(crate::pro_host_tier::cache_spec::sidecar::C4_KV);
+        let decls = [PoolDecl {
+            name,
+            label: "test",
+            role: PoolRole::Primary(TreeComponent::Full),
+            layout: DeclLayout { layers: 1, rows_per_page: 1, row_bytes: stride as u32, split_kv: false },
+        }];
+        let views = [DevicePoolView { name, layer_bases: vec![(base, None)], row_stride_bytes: stride, num_rows: rows }];
+        let copier = CudaCopier::new(&decls, &views, |_| 4).unwrap();
+        let stream = copier.new_stream();
+        copier.copy_pages(&stream, true, name, 0, &[(from, 1)]).unwrap();
+        copier.copy_pages(&stream, false, name, 0, &[(to, 1)]).unwrap();
+        copier.synchronize(&stream);
+        let mut got = vec![0u8; item];
+        pool.allocation.read(to as usize * item, &mut got).unwrap();
+        assert_eq!(got, pattern(from), "long-region page {to} holds page {from}'s bytes");
+        assert!(copier.copy_pages(&stream, true, name, 0, &[(short + 8, 0)]).is_err(), "past the arena");
     }
 }

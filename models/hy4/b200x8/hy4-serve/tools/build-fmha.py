@@ -13,9 +13,17 @@ What is fixed, and what is checked:
   * inputs: the four sources, the metainfo header and tvm-ffi's C API header by sha256 (the
     wheels themselves are pinned in kernels.toml), and the compile commands of the measured
     build: FlashInfer 0.7.4's own for its prebuilt fmha_gen module, as its JIT spec writes them
-    (-use_fast_math and the compressed fatbin included), whose device code they reproduce. No
-    source or header is patched (no R10-e static-scheduler patch: the decoder splits every
-    launch to at most one row per SM);
+    (-use_fast_math and the compressed fatbin included), whose device code they reproduce. By
+    default no source or header is patched: the decoder splits every launch to at most one row
+    per SM. --static-sparse applies one patch to a copy of FlashInfer's FMHA headers, the GLM-5.3
+    line's (STATIC_ANCHOR below): a sparse-MLA launch whose single-CTA tiles outnumber the SMs
+    takes the static tile scheduler, one tile per CTA, instead of the persistent one, whose
+    second tile per CTA races (FlashInfer #6389). The patch is host code only, so the device
+    digest is the same; the record names it ("patches"). The serve build passes it
+    (native-build.toml): a launch of at most one tile per SM, every launch the decoder splits,
+    runs unchanged, and only the decoder's opt-in single launch ([scheduler] static_sparse_decode,
+    which the engine refuses over a module whose record does not name the patch) reaches the
+    patched branch. An SDK manifest's own static_sparse_scheduler flag stays false;
   * paths: every path the compiler sees is relative to the work directory, so the module
     does not depend on where the build runs (nvcc names each source's anonymous namespace
     after the path it is given; the host code keeps the __FILE__ paths). The measured build's
@@ -42,7 +50,7 @@ internal build of the measured module).
 
 Usage:
   build-fmha.py --flashinfer DIR --tvm-ffi DIR --cubin DIR --work DIR --out DIR
-                [--nvcc PATH] [--cxx PATH] [--cuda DIR] [--emit-device-hashes]
+                [--nvcc PATH] [--cxx PATH] [--cuda DIR] [--static-sparse] [--emit-device-hashes]
     --flashinfer  the unpacked flashinfer-python 0.7.4 wheel (holds flashinfer/data/)
     --tvm-ffi     the unpacked apache-tvm-ffi 0.1.11 wheel (holds tvm_ffi/include/)
     --cubin       the unpacked flashinfer-cubin 0.7.4 wheel (holds flashinfer_cubin/cubins/)
@@ -52,6 +60,7 @@ Usage:
     --cxx         the host C++ compiler (default: $CXX, else c++)
     --cuda        the CUDA home of --nvcc, when --nvcc is a wrapper (default: two levels
                   above the resolved nvcc)
+    --static-sparse  apply the static-scheduler patch (off by default)
     --emit-device-hashes  print the device digest of this build instead of checking it
   build-fmha.py --self-test
 """
@@ -85,6 +94,29 @@ SOURCES = {
 }
 NVCC_RELEASE = "V13.0.88"
 MEASURED_CXX = "13.3.0"
+# The static-scheduler patch of --static-sparse, from the GLM-5.3 line's build-fmha.py (its path
+# and sha256: scripts/hy4/COPIED-FROM.json): the same anchor, found once after the line that counts the CTAs,
+# in FlashInfer 0.7.4's trtllm/fmha/fmhaKernels.cuh as in 0.7.1's.
+STATIC_NAME = "static-sparse-scheduler"
+STATIC_HEADER = "flashinfer/trtllm/fmha/fmhaKernels.cuh"
+STATIC_COUNT = "int totalNumCtas = numCtasX * numCtasZ * numCtasY;"
+STATIC_ANCHOR = """      if (numCtasPerSeqKv <= 1) {
+        selectKernelParams.mMultiCtasKvMode = MultiCtasKvMode::Disabled;
+        // Enable the persistent scheduler for better performance.
+        selectKernelParams.mTileScheduler = TileScheduler::Persistent;
+"""
+STATIC_PATCH = """      if (numCtasPerSeqKv <= 1) {
+        selectKernelParams.mMultiCtasKvMode = MultiCtasKvMode::Disabled;
+        // Hy4 (the GLM-5.3 line's patch): a sparse-MLA launch with more single-CTA tiles than SMs
+        // takes the static scheduler (one tile per CTA); the persistent scheduler's second tile per
+        // CTA races (FlashInfer #6389). Launches of at most one tile per SM are unchanged.
+        if (isSparseMla(params.mSparseMlaType) && totalNumCtas > params.mMultiProcessorCount) {
+          selectKernelParams.mTileScheduler = TileScheduler::Static;
+        } else {
+          // Enable the persistent scheduler for better performance.
+          selectKernelParams.mTileScheduler = TileScheduler::Persistent;
+        }
+"""
 # The dynamic symbols the module must define, one per line (native-build.toml names the same
 # file as required_exports; the engine resolves each before use).
 SYMBOLS = tuple(line.strip() for line in (HERE / "fmha.exports").read_text().splitlines()
@@ -164,16 +196,27 @@ def inputs(args):
     return package, metainfo, tvm_include, cuda
 
 
-def compile_flags(cuda, cxx, meta_dir):
+def static_patch(text):
+    """fmhaKernels.cuh with the static-scheduler patch; BuildError if the anchor is not where the
+    patch expects it (once, after the CTA count)."""
+    if text.count(STATIC_ANCHOR) != 1 or STATIC_COUNT not in text \
+            or text.index(STATIC_COUNT) > text.index(STATIC_ANCHOR):
+        raise BuildError("FlashInfer's FMHA scheduler anchor moved")
+    return text.replace(STATIC_ANCHOR, STATIC_PATCH)
+
+
+def compile_flags(cuda, cxx, meta_dir, overlay=None):
     """FlashInfer 0.7.4's JIT commands for its fmha_gen module (flashinfer/jit/attention/modules.py
     gen_trtllm_gen_fmha_module; flags of flashinfer/jit/core.py gen_jit_spec and jit/cpp_ext.py), on
-    the relative paths of the work directory and without the Python include directory."""
+    the relative paths of the work directory and without the Python include directory. `overlay`
+    (--static-sparse): the patched copy of FlashInfer's headers, searched just before the wheel's."""
     data = Path("site-packages/flashinfer/data")
     tvm = Path("site-packages/tvm_ffi/include")
+    first = ["-isystem", str(overlay)] if overlay is not None else []
     common = ["-DPy_LIMITED_API=0x03090000", "-D_GLIBCXX_USE_CXX11_ABI=1", f"-I{meta_dir}",
               f"-I{data}/cccl/cub", f"-I{data}/cccl/libcudacxx/include", f"-I{data}/cccl/thrust",
               "-isystem", f"{cuda}/include", "-isystem", str(tvm), "-isystem", str(tvm),
-              "-isystem", f"{data}/include", "-isystem", f"{data}/csrc",
+              *first, "-isystem", f"{data}/include", "-isystem", f"{data}/csrc",
               "-isystem", f"{data}/cutlass/include", "-isystem", f"{data}/cutlass/tools/util/include",
               "-isystem", f"{data}/spdlog/include"]
     cuda_flags = ["--compiler-options=-fPIC", "--expt-relaxed-constexpr", "-static-global-template-stub=false",
@@ -214,8 +257,16 @@ def build(args):
     meta_dir = Path(f"sources/fmha-{CUBIN_HASH[:8]}/include")
     (work / meta_dir).mkdir(parents=True)
     shutil.copyfile(metainfo, work / meta_dir / metainfo.name)
+    overlay, patches = None, []
+    if args.static_sparse:
+        # The whole header tree is copied, so every FlashInfer header comes from one place.
+        overlay = Path("include-overlay")
+        shutil.copytree(package / "include/flashinfer", work / overlay / "flashinfer")
+        header = work / overlay / STATIC_HEADER
+        header.write_text(static_patch(header.read_text()))
+        patches.append(STATIC_NAME)
     src = Path("site-packages/flashinfer/data/csrc")
-    flags = compile_flags(cuda, args.cxx, meta_dir)
+    flags = compile_flags(cuda, args.cxx, meta_dir, overlay)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
     objects = []
     for name in SOURCES:
@@ -243,6 +294,9 @@ def build(args):
               "device_digest": digest, "nvcc": NVCC_RELEASE, "cxx": cxx_version, "exports": list(SYMBOLS),
               "sources": SOURCES, "metainfo_sha256": META_SHA, "tvm_ffi_c_api_sha256": TVM_C_API_SHA,
               "builder": "hy4-serve/tools/build-fmha.py"}
+    if patches:
+        # Only a patched build names its patches: the default record stays as it was.
+        record["patches"] = patches
     args.out.mkdir(parents=True, exist_ok=True)
     for name, payload in (("libfmha.so", blob),
                           ("libfmha.so.json", (json.dumps(record, indent=1, sort_keys=True) + "\n").encode())):
@@ -300,6 +354,20 @@ def self_test():
     check(not [f for f in flags if f.startswith("/") and not f.startswith(("/opt/cuda", "/usr/bin/c++"))]
           and "-I/usr/include/python3.12" not in flags and "/usr/include/python3.12" not in flags,
           "the compile commands name no host path but the toolkit's and the compiler's")
+    plain = compile_flags(Path("/opt/cuda"), "/usr/bin/c++", Path("sources/m/include"), None)
+    over = compile_flags(Path("/opt/cuda"), "/usr/bin/c++", Path("sources/m/include"), Path("include-overlay"))
+    wheel = "site-packages/flashinfer/data/include"
+    check("include-overlay" not in plain and plain == flags, "the default build passes no header overlay")
+    i = plain.index(wheel) - 1
+    check(plain[i] == "-isystem" and over == plain[:i] + ["-isystem", "include-overlay"] + plain[i:],
+          "--static-sparse searches the patched headers just before the wheel's")
+    head = "  int totalNumCtas = numCtasX * numCtasZ * numCtasY;\n"
+    patched = static_patch("x\n" + head + STATIC_ANCHOR + "y\n")
+    check(patched == "x\n" + head + STATIC_PATCH + "y\n" and "TileScheduler::Static" in patched
+          and "TileScheduler::Persistent" in patched, "the static-scheduler patch replaces its anchor")
+    check(refused(lambda: static_patch(STATIC_ANCHOR + head), "anchor moved")
+          and refused(lambda: static_patch(head + STATIC_ANCHOR + STATIC_ANCHOR), "anchor moved")
+          and refused(lambda: static_patch(head), "anchor moved"), "a moved or missing anchor is refused")
     check(len(DEVICE_DIGEST) == 64 and all(c in "0123456789abcdef" for c in DEVICE_DIGEST),
           "the device digest is pinned")
     # The repository root is four levels above this directory (models/hy4/b200x8/hy4-serve/tools); the build
@@ -320,6 +388,8 @@ def main():
     parser.add_argument("--cxx", default=os.environ.get("CXX") or shutil.which("c++"))
     parser.add_argument("--cuda", type=lambda p: Path(os.path.abspath(p)), default=None,
                         help="the CUDA home of --nvcc (default: two levels above the resolved nvcc)")
+    parser.add_argument("--static-sparse", action="store_true",
+                        help="apply the static-scheduler patch to a copy of FlashInfer's FMHA headers")
     parser.add_argument("--emit-device-hashes", action="store_true")
     args = parser.parse_args()
     if not args.nvcc or not args.cxx:

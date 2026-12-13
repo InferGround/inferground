@@ -73,8 +73,8 @@ unpacked into a temporary directory and renamed into place, so an
 interrupted run never leaves a half-written artifact; rerunning skips every
 artifact whose recorded sha256 already matches.
 
-Shared crates (for example the device sampling crate) carry their own
-kernels.toml; pass them with --extra-manifest. Entries are merged by name:
+Other crates the build links (for example a model's device sampling crate)
+carry their own kernels.toml; pass them with --extra-manifest. Entries are merged by name:
 an identical entry listed twice is installed once, a conflicting one (same
 name or same destination, different content) is an error. The kernel stamp
 is computed from the model's --manifest only (the value the binary embeds).

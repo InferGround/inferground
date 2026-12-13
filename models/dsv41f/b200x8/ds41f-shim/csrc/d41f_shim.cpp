@@ -238,6 +238,28 @@ int32_t d41f_mega_mhc_ffn_validate(const d41f_tensor* const* inputs, int32_t num
     return d41f_mega_mhc_bridge_validate(inputs,num_inputs,outputs,num_outputs,hc_norm_eps,rmsnorm_eps,block_m);
 }
 
+int32_t d41f_mega_mhc_splits_validate(int32_t num_splits, int32_t hidden) {
+    char message[200];
+    if (hidden <= 0 || hidden % D41F_MEGA_MHC_BLOCK_K != 0) {
+        std::snprintf(message, sizeof(message), "mega mhc: hidden %d is not a positive multiple of %d",
+                      static_cast<int>(hidden), D41F_MEGA_MHC_BLOCK_K);
+        set_error(message);
+        return D41F_ERR_SHAPE;
+    }
+    const int32_t k_blocks = hidden / D41F_MEGA_MHC_BLOCK_K;
+    const int32_t limit = k_blocks < D41F_MEGA_MHC_MAX_SPLITS ? k_blocks : D41F_MEGA_MHC_MAX_SPLITS;
+    if (num_splits < 1 || num_splits > limit) {
+        std::snprintf(message, sizeof(message),
+                      "mega mhc: fixed split count %d is outside 1..%d (at most %d splits, "
+                      "and at most hidden/%d = %d K blocks)",
+                      static_cast<int>(num_splits), static_cast<int>(limit), D41F_MEGA_MHC_MAX_SPLITS,
+                      D41F_MEGA_MHC_BLOCK_K, static_cast<int>(k_blocks));
+        set_error(message);
+        return D41F_ERR_INVALID;
+    }
+    return D41F_OK;
+}
+
 #ifndef D41F_WITH_VENDOR
 /* Vendor-mode builds get this symbol from d41f_shim_vendor.cpp instead. */
 int32_t d41f_gemm_nt_bf16(const d41f_tensor *a, const d41f_tensor *b, d41f_tensor *d,
@@ -311,6 +333,22 @@ int32_t d41f_mega_mhc_bridge(const d41f_tensor* const* inputs, int32_t num_input
                                                   hc_norm_eps,rmsnorm_eps,block_m);
     if (valid != D41F_OK) return valid;
     set_error("mega mhc bridge requires the vendor backend");
+    return D41F_ERR_BACKEND;
+}
+
+int32_t d41f_mega_mhc_bridge_fixed_splits(const d41f_tensor* const* inputs, int32_t num_inputs,
+    d41f_tensor* const* outputs, int32_t num_outputs,
+    float hc_norm_eps, float rmsnorm_eps, int32_t block_m, int32_t num_splits, void* stream) {
+    (void)stream;
+    const auto valid = d41f_mega_mhc_bridge_validate(inputs,num_inputs,outputs,num_outputs,
+                                                  hc_norm_eps,rmsnorm_eps,block_m);
+    if (valid != D41F_OK) return valid;
+    const auto splits = d41f_mega_mhc_splits_validate(num_splits, static_cast<int32_t>(inputs[0]->shape[1]));
+    if (splits != D41F_OK) return splits;
+    char message[120];
+    std::snprintf(message, sizeof(message), "mega mhc bridge with %d fixed splits requires the vendor backend",
+                  static_cast<int>(num_splits));
+    set_error(message);
     return D41F_ERR_BACKEND;
 }
 

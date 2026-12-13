@@ -104,6 +104,13 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
     # Only for a perf-only run: suites that share the server and need the cache (cache, api, correctness)
     # keep it, and perf.mix restarts the server with it off for itself.
     mix_selected = suites == ["perf"] and (not args.only or any(core.only_match("perf.mix", [p]) for p in args.only))
+    # perf.agent runs with the prefix cache on ([cache.on], both sides): a perf run of it alone
+    # (--only perf.agent) is launched like the suites that need the cache; with the other perf cases
+    # (the default launch) it skips.
+    agent_only = suites == ["perf"] and bool(args.only) and all(p in ("perf.agent", "perf.agent.") for p in args.only)
+    robust_launch, robust_how = robust_launch_of(model, suites, args)
+    if agent_only:
+        mix_selected = False
     # --set perf.mix_prefix_cache=on: the cache-on arm of an A/B, the server launched as it is
     if str(_parse_sets(args.set).get("perf.mix_prefix_cache", "off")).lower() == "on":
         mix_selected = False
@@ -113,6 +120,10 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
         conc = max(int(model.get("perf.official_concurrency") or 0), int(model.get("perf.mix_soak_concurrency") or 0))
         if conc > 64:
             args.fake_args = list(getattr(args, "fake_args", None) or []) + ["--max-queued", str(conc)]
+    if (agent_only or robust_launch == "agent") and args.launch == "fake":
+        # agent prompts run to the model's served context (the fake's own default is far shorter)
+        args.fake_args = list(getattr(args, "fake_args", None) or []) + [
+            "--max-model-len", str(int(model.get("model.max_model_len") or 1048576))]
     if mix_selected and args.launch == "fake":
         args.fake_args = list(getattr(args, "fake_args", None) or []) + ["--no-prefix-cache"]
     elif mix_selected and args.launch:
@@ -138,10 +149,11 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
     stab_cache = str(sets.get("stability.cache", "default")).lower()
     if stab_cache not in ("default", "on"):
         raise SystemExit(f"testkit: stability.cache {stab_cache!r}: default (the release launch, cache off) or on")
-    default_suites = {"perf"} | ({"stability"} if stab_cache == "default" else set())
+    default_suites = {"perf"} | ({"stability"} if stab_cache == "default" else set()) \
+        | ({"robust"} if robust_how is not None and not robust_how["cache_on"] else set())
     plain = {"smoke"}   # runs on either launch
     cache_on = None
-    wants_on = bool(set(suites) - default_suites - plain) or mix_on_arm or (
+    wants_on = bool(set(suites) - default_suites - plain) or mix_on_arm or agent_only or (
         stab_cache == "on" and "stability" in suites)
     if args.launch and args.launch != "fake" and wants_on:
         from testkit.launch import deep_merge
@@ -151,6 +163,8 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
             if "perf" in suites and suites != ["perf"]:
                 raise SystemExit("testkit: run perf on its own: the other suites launch the server with the prefix "
                                  "cache on ([cache.on]), perf.official measures the default launch (cache off)")
+            if "robust" in suites and suites != ["robust"]:
+                raise SystemExit("testkit: run robust on its own: it runs on its own launch (robust.launch)")
             if "stability" in suites and stab_cache == "default":
                 raise SystemExit("testkit: run stability on its own: it runs on the default launch (cache off), the "
                                  "other suites on [cache.on]; --set stability.cache=on runs it with the cache on")
@@ -159,7 +173,27 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                 raise SystemExit(f"testkit: profile {model.id} has no [cache.on] config (how to start the server "
                                  "with the prefix cache on; it is off by default)")
             serve_cfg = deep_merge(dict(serve_cfg or {}), cache_on)
+            if robust_how is not None and robust_how["config"]:
+                serve_cfg = deep_merge(serve_cfg, robust_how["config"])
+                cache_on = deep_merge(dict(cache_on), robust_how["config"])
+            if agent_only:
+                agent_cfg = agent_launch_config(model, sets)
+                if agent_cfg:
+                    serve_cfg = deep_merge(serve_cfg, agent_cfg)
+                    cache_on = deep_merge(dict(cache_on), agent_cfg)   # recorded as the launch's cache config
+    if robust_how is not None and not robust_how["cache_on"] and robust_how["config"] and args.launch \
+            and args.launch != "fake":
+        from testkit.launch import deep_merge
+        from testkit.suites.perf_mix import built_model
+
+        if built_model(args.launch) != "mock":
+            serve_cfg = deep_merge(dict(serve_cfg or {}), robust_how["config"])
     server = build_launcher(args, model.get("model.served_name"), out, serve_config=serve_cfg)
+    if server and robust_how is not None and robust_how["env"]:
+        server.env.update(robust_how["env"])
+    if server and agent_only:
+        # perf.agent: the profile's [perf.agent_launch] env (e.g. a step log the case reads) on every launch
+        server.env.update({str(k): str(v) for k, v in (model.get("perf.agent_launch.env") or {}).items()})
     guard_gpu = args.guard_gpu or ("none" if args.launch == "fake" else "auto")
     env_info = {"git_sha": git_sha(), "launch": "managed" if server else "external",
                 "weights_sha256": model.get("model.weights_sha256") or None, **nvidia_env()}
@@ -167,6 +201,8 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
         env_info.update(binary_info(args.launch))
         env_info["serve_config"] = serve_config(args.launch, args.model_path, args.serve_args)
         env_info["prefix_cache_launch"] = {"cache.on": cache_on} if cache_on else "default"
+    if robust_how is not None:
+        env_info["robust_launch"] = {"name": robust_launch, **robust_how}
     else:
         env_info.update({"binary_sha256": None, "binary_info": None})
     if server:
@@ -210,6 +246,10 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                       baselines=Baselines(model.id, hw.id), mode="prewarm" if getattr(args, "prewarm", False) else mode,
                       quick=args.quick, dialect=args.dialect,
                       options=_parse_sets(args.set), data=store)
+            if robust_how is not None:
+                ctx.shared["robust_launch"] = robust_launch
+                ctx.shared["robust_cache_on"] = robust_how["cache_on"] if args.launch != "fake" else \
+                    "--no-prefix-cache" not in (getattr(args, "fake_args", None) or [])
             res = run_suite(suite, ctx, job_id=job_id, env_info=env_info, only=args.only or None,
                             guard_gpu=guard_gpu)
             client = ctx.client
@@ -731,6 +771,14 @@ def cmd_preflight(args) -> int:
                 problems.append(f"binary: `info --json` failed: {exc}")
     if args.model_path and not (Path(args.model_path) / "config.json").exists():
         problems.append(f"weights: no config.json under {args.model_path}")
+    elif args.launch and args.model_path and model.get("model.spec_config_key"):
+        from testkit.runner import serve_config, spec_mismatch
+
+        bad = spec_mismatch(model, serve_config(args.launch, args.model_path))
+        if bad:
+            problems.append(bad)
+        else:
+            notes.append(f"speculation: {model.get('model.spec_decode')}, as the binary's default")
     for s in suites:
         notes.append(f"budget {s}: {hw.get(f'budgets.{s}')}")
     for n in notes:
@@ -830,18 +878,41 @@ def cmd_round_summary(args) -> int:
         if suite in per_suite:
             cmp = [reference_comparison((root / e["path"]).parent, Path(ref_dir)) for e in per_suite[suite]["parts"]]
             per_suite[suite]["reference"] = cmp[0] if len(cmp) == 1 else cmp
-    overall = _overall([v["verdict"] for v in per_suite.values()]) if not missing else core.ERROR
+    # path coverage over every stage of the round (the model profile's [paths]): a required path no stage
+    # reached fails the round
+    paths, robust_missing = None, []
+    models = {json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text()).get("config", {}).get("model")
+              for es in suites.values() for e in es}
+    models.discard(None)
+    if len(models) == 1:
+        from testkit.suites.robust import collect_runs, coverage, missing_parts
+
+        pm = profiles.load_model(next(iter(models)))
+        if pm.get("paths") and "robust" in suites:
+            # one robust run must not stand for the others (default and agent launch, soak, pressure)
+            robust_missing = missing_parts(pm, [json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text())
+                                                for e in suites["robust"]])
+        if pm.get("paths"):
+            dirs = {((root / e["path"]) if "from" not in e else Path(e["path"])).parent for es in suites.values() for e in es}
+            paths = coverage(pm, collect_runs(sorted(dirs)))
+    overall = _overall([v["verdict"] for v in per_suite.values()] + ([paths["verdict"]] if paths else [])) \
+        if not missing and not robust_missing else core.ERROR
+    # --partial (development): what ran is listed with its own verdicts, the round itself is never judged
+    ran = None
+    if getattr(args, "partial", False):
+        ran = _overall([v["verdict"] for v in per_suite.values()])
+        overall = "PARTIAL"
     binaries = sorted({json.dumps(e["binary"], sort_keys=True) for es in suites.values() for e in es})
     summary = {"round": root.name, "verdict": overall, "missing_suites": missing,
-               "job_ids": sorted({e["job_id"] for es in suites.values() for e in es if e["job_id"]}),
+               "missing_robust_runs": robust_missing, "ran_verdict": ran, "job_ids": sorted({e["job_id"] for es in suites.values() for e in es if e["job_id"]}),
                "binaries": [json.loads(b) for b in binaries], "superseded": superseded,
-               "suites": per_suite}
+               "suites": per_suite, "paths": paths}
     # a stage run with a release promise overridden (--set of core.PROMISE_OVERRIDES): listed, and the
     # round is marked as no release evidence for it
     overrides = [{"stage": e["stage"], "suite": s, "job_id": e["job_id"], "overrides": e["promise_overrides"]}
                  for s, es in suites.items() for e in es if e.get("promise_overrides")]
     summary["promise_overrides"] = overrides
-    summary["release_evidence"] = not overrides
+    summary["release_evidence"] = not overrides and ran is None
     (root / "round.json").write_text(json.dumps(summary, indent=1) + "\n")
     for suite in core.SUITES:
         v = per_suite.get(suite)
@@ -849,6 +920,12 @@ def cmd_round_summary(args) -> int:
               f"{', '.join(str(e['job_id']) + ' @' + str(e['binary']['git_sha']) for e in v['parts']) if v else ''}")
     for e in superseded:
         print(f"superseded   {e['stage']:<10} {e['job_id']} @{e['binary']['git_sha']} -> {e['superseded_by']}")
+    for part in robust_missing:
+        print(f"MISSING      {part}")
+    if ran is not None:
+        print(f"PARTIAL      what ran: {ran}; not run: {', '.join([*missing, *robust_missing]) or 'nothing'}")
+    if paths:
+        _print_coverage(paths)
     adv = (per_suite.get("perf") or {}).get("advice")
     if adv:
         print(f"perf advice: {adv['note']}; readings "
@@ -860,7 +937,30 @@ def cmd_round_summary(args) -> int:
               + ": not release evidence for this promise")
     print(f"round {root.name}: {overall}  ({len(summary['job_ids'])} jobs) -> {root / 'round.json'}"
           + ("" if not overrides else "  [promise overridden: not release evidence]"))
-    return 0 if overall == core.PASS else 1
+    return 3 if ran is not None else 0 if overall == core.PASS else 1
+
+
+def cmd_path_coverage(args) -> int:
+    from testkit.suites.robust import collect_runs, coverage
+
+    model = profiles.load_model(args.model)
+    rep = coverage(model, collect_runs(args.dirs))
+    _print_coverage(rep)
+    if args.out:
+        Path(args.out).write_text(json.dumps(rep, indent=1) + "\n")
+    return {"PASS": 0, "FAIL": 1}.get(rep["verdict"], 2)
+
+
+def _print_coverage(rep: dict) -> None:
+    for r in rep["required"]:
+        print(f"path {'ok' if r['count'] else 'NOT REACHED':<12} {r['name']:<40} {r['count']:>12g}  {r['evidence']}")
+    for g in rep["gaps"]:
+        if g.get("metric"):
+            print(f"path gap          {g['name']:<40} {g.get('count', 0):>12g}  {g['metric']}, reported, not required: "
+                  f"{g.get('note', '')}")
+        else:
+            print(f"path gap          {g['name']:<40} (no counter: {g.get('where', '')})")
+    print(f"path coverage {rep['verdict']}  builds {rep['builds']}" + (f": {'; '.join(rep['reasons'])}" if rep["reasons"] else ""))
 
 
 def cmd_compare(args) -> int:
@@ -892,7 +992,8 @@ TRANSITION_KEYS = {"api.tools_forced_choice": "interim_400", "api.strict_tools":
 
 
 def cmd_profiles_check(args) -> int:
-    """List transition-only switches in product profiles; --release fails if any is still on."""
+    """List transition-only switches in product profiles; --release fails if any is still on. Known
+    perf.mix gaps (perf.mix_known_gaps) are listed too, never a failure."""
     bad = []
     for name in profiles.list_profiles("model"):
         if name in ("fake", "mock"):
@@ -901,6 +1002,8 @@ def cmd_profiles_check(args) -> int:
         for key, val in TRANSITION_KEYS.items():
             if prof.get(key) == val:
                 bad.append(f"{name}: {key} = {val!r}")
+        for key, reason in (prof.get("perf.mix_known_gaps") or {}).items():
+            print(f"KNOWN_GAP {name}: perf.mix {key}: {reason}")   # listed, never a failure
     for line in bad:
         print(f"TRANSITION_SWITCH {line}")
     print(f"profiles-check: {len(bad)} transition switch(es) on")
@@ -978,7 +1081,17 @@ def main(argv=None) -> int:
                     help="annotate SUITE with a reference engine run in DIR (repeatable)")
     rs.add_argument("--use", action="append", metavar="STAGE=DIR",
                     help="take STAGE from DIR (a re-run that supersedes the round's own; repeatable)")
+    rs.add_argument("--partial", action="store_true",
+                    help="development rounds: the verdict is PARTIAL (never PASS; exit 3), with the list of what "
+                         "was not run; without it a missing suite or robust run is an ERROR")
     rs.set_defaults(fn=cmd_round_summary)
+
+    pcv = sub.add_parser("path-coverage", help="fail when a required path of the model profile was never reached "
+                         "in the runs of one build (their metrics.final.json)")
+    pcv.add_argument("--model", required=True)
+    pcv.add_argument("dirs", nargs="+", help="result directories (searched recursively)")
+    pcv.add_argument("--out", default=None, help="write the report here (JSON)")
+    pcv.set_defaults(fn=cmd_path_coverage)
 
     cmp_ = sub.add_parser("compare", help="compare two result directories case by case")
     cmp_.add_argument("a")
@@ -1028,3 +1141,45 @@ def _exit_on_signal(signum, _frame):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def robust_launch_of(model, suites, args) -> tuple[str | None, dict | None]:
+    """The launch of a robust run: (name, {"config", "env", "cache_on"}); (None, None) without robust.
+    - "default": the release launch (cache off): robust.lifecycle's first lease;
+    - "agent": the C256 agent load's launch, perf.agent's ([cache.on] + [perf.agent_launch] config and env
+      + the c256 point's own config): the soak always, and robust.lifecycle's cache-on lease;
+    - any other name: the profile's [robust.launches.NAME] (config, env, cache_on), e.g. a switch that is off
+      by default and ships (a lease of its own)."""
+    if "robust" not in suites:
+        return None, None
+    sets = _parse_sets(args.set)
+    soak_only = suites == ["robust"] and bool(args.only) and all(core.only_match("robust.soak", [p]) or p == "robust.soak"
+                                                                 for p in args.only)
+    name = str(sets.get("robust.launch") or ("agent" if soak_only else "default"))
+    if name == "default":
+        return name, {"config": {}, "env": {}, "cache_on": False}
+    if name == "agent":
+        cfg = agent_launch_config(model, {**sets, "perf.agent_point": sets.get("robust.soak_point", "c256")})
+        env = {str(k): str(v) for k, v in (model.get("perf.agent_launch.env") or {}).items()}
+        return name, {"config": cfg, "env": env, "cache_on": True}
+    spec = model.get(f"robust.launches.{name}")
+    if not spec:
+        raise SystemExit(f"testkit: robust.launch {name!r}: default, agent, or a [robust.launches.NAME] of the profile")
+    return name, {"config": dict(spec.get("config") or {}), "env": {str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+                  "cache_on": bool(spec.get("cache_on", False))}
+
+
+def agent_launch_config(model, sets: dict) -> dict:
+    """perf.agent's server config on top of [cache.on]: the profile's [perf.agent_launch] config, then
+    the selected point's own config (perf.agent_point; a point with a config runs on its own launch)."""
+    from testkit.launch import deep_merge
+    from testkit.suites.perf_agent import point_specs
+
+    cfg = dict(model.get("perf.agent_launch.config") or {})
+    name = sets.get("perf.agent_point")
+    pts = model.get("perf.agent_points")
+    if name and pts:
+        spec = point_specs(pts).get(str(name))
+        if spec and spec["config"]:
+            cfg = deep_merge(cfg, dict(spec["config"]))
+    return cfg

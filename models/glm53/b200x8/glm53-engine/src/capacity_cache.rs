@@ -601,6 +601,20 @@ impl RankCache {
     pub(crate) fn evict(&mut self, tokens: usize, requests: &mut Requests) -> Result<usize> {
         each!(self, c => c.evict(tokens, requests))
     }
+    /// Room for a matched request of `reserved` tokens whose hit is `hit_blocks` cache-held
+    /// pages: evict unlocked cached pages for any shortfall of free pages, then whether its
+    /// own pages fit. False when locked cached pages (a host write-through in flight locks
+    /// its device pages until the copy lands) leave too few free and evictable pages; the
+    /// caller then leaves the request queued (upstream's prefill budget counts free plus
+    /// evictable pages only) instead of allocating.
+    pub(crate) fn make_room(&mut self, reserved: u32, hit_blocks: usize, requests: &mut Requests) -> Result<bool> {
+        let own = u64::from(reserved).div_ceil(PAGE as u64).saturating_sub(hit_blocks as u64);
+        let free = u64::from(requests.available_tokens()) / PAGE as u64;
+        if own > free {
+            self.evict(((own - free) * PAGE as u64) as usize, requests)?;
+        }
+        Ok(own <= u64::from(requests.available_tokens()) / PAGE as u64)
+    }
     /// `/flush_cache` of the device and/or host tier (see the inner `flush`).
     pub(crate) fn flush(&mut self, device: bool, host: bool, requests: &mut Requests, wait: Duration) -> Result<FlushOutcome> {
         each!(self, c => c.flush(device, host, requests, wait))
@@ -1196,6 +1210,47 @@ mod tests {
         assert!(matches!(cache.flush(true, false, &mut r, wait).unwrap(), FlushOutcome::Flushed { device: 256, .. }));
         assert_eq!(r.available_tokens(), 8192);
         r.check_cache_counts().unwrap();
+    }
+
+    /// A request short of pages only by cached pages a host write-through still locks:
+    /// eviction cannot free them, so allocating now fails with NOT_RESIDENT (an 8-rank
+    /// C256 run with the host tier on, where the worker treated it as fatal). `make_room`
+    /// says no instead, so the request can stay queued; once the copy lands the pages are
+    /// evictable and the request fits.
+    #[test]
+    fn a_write_through_in_flight_keeps_a_request_queued() {
+        for bigram in [false, true] {
+            let copier = Arc::new(MemoryCopier::default());
+            copier.hold.store(true, Ordering::Relaxed);
+            let mut r = requests(1024);
+            let mut cache = RankCache::new(bigram, Some(tier(&copier, 64, None))).unwrap();
+            let first: Vec<u32> = (0..300).collect();
+            run(&mut cache, &mut r, 1, &first, &[5]);
+            assert!(cache.pending() > 0);
+            assert_eq!(r.available_tokens(), 1024 - 256);
+            // A whole-pool request with no hit. The first request retired, so its
+            // reservation no longer counts, but two of the pool's eight pages are locked.
+            let second: Vec<u32> = (5000..5900).collect();
+            let reserved = 1024;
+            let a = cache.admit(2, None, &second, &mut r).unwrap();
+            assert_eq!(a.cached(), 0);
+            assert!(!cache.make_room(reserved, a.blocks.len(), &mut r).unwrap());
+            assert_eq!(r.available_tokens(), 1024 - 256, "bigram={bigram}");
+            // Allocating anyway, as the worker did before.
+            let e = r.admit_with_prefix(2, 16, reserved, &a.blocks).unwrap_err();
+            assert!(e.to_string().contains("NOT_RESIDENT"), "{e}");
+            cache.release(2, &mut r).unwrap();
+            // The copy lands: the pages unlock, eviction frees them and the request fits.
+            copier.hold.store(false, Ordering::Relaxed);
+            drain(&mut cache, &mut r);
+            let a = cache.admit(2, None, &second, &mut r).unwrap();
+            assert!(cache.make_room(reserved, a.blocks.len(), &mut r).unwrap());
+            r.admit_with_prefix(2, 16, reserved, &a.blocks).unwrap();
+            assert_eq!(r.available_tokens(), 0);
+            cache.release(2, &mut r).unwrap();
+            unsafe { r.retire_quiescent(2, 16) }.unwrap();
+            r.check_cache_counts().unwrap();
+        }
     }
 
     /// No free page but an evictable device prefix: the load-back evicts it and loads the

@@ -227,6 +227,7 @@ impl Configuration {
                             "decode_after",
                             "prefill_delay",
                             "mixed_steps",
+                            "aligned_prefill",
                             "lookup_drafts",
                             "adaptive_drafts",
                             "prefix_cache",
@@ -242,6 +243,7 @@ impl Configuration {
                             "decode_after",
                             "prefill_delay",
                             "mixed_steps",
+                            "aligned_prefill",
                             "lookup_drafts",
                             "adaptive_drafts",
                             "prefix_cache",
@@ -285,6 +287,10 @@ impl Configuration {
                     Some(value) => flag(value)?,
                     None => false,
                 };
+                let aligned_prefill = match s.get("aligned_prefill") {
+                    Some(value) => flag(value)?,
+                    None => false,
+                };
                 let lookup_drafts = match s.get("lookup_drafts") {
                     Some(value) => flag(value)?,
                     None => false,
@@ -318,6 +324,7 @@ impl Configuration {
                     decode_after,
                     prefill_delay,
                     mixed_steps,
+                    aligned_prefill,
                     lookup_drafts,
                     adaptive_drafts,
                     prefix_cache,
@@ -826,6 +833,17 @@ fn worker_in(config: Configuration, job_root: &Path) -> Result<()> {
     let (raw, compact, compared, raw_gain) = runtime.compact_retirement();
     // Device memory left after every owner opened (the MTP admission margin).
     let free_after_open = glm53_kernels::host::device_memory_info().map_err(error)?.0;
+    // The host tier is pinned before this rank reports ready, as SGLang allocates and
+    // registers its HiCache host pool inside scheduler start-up, before its ready message:
+    // the front's warm-up request never waits on a pin in progress. The front's ready wait
+    // covers the pin (`serve_launch::ready_timeout`).
+    let tier = match &config.service {
+        Some(service) => service::startup_host_tier(service, &runtime, config.options.rank)?,
+        None => None,
+    };
+    if tier.is_some() {
+        startup_mark("host_tier_pinned");
+    }
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
     emit(
@@ -840,7 +858,7 @@ fn worker_in(config: Configuration, job_root: &Path) -> Result<()> {
         "reservation_extra":service::reservation_extra(&config.options)}),
     )?;
     if let Some(service) = &config.service {
-        return service::serve(&config, service, requests, runtime, &mut writer);
+        return service::serve(&config, service, requests, runtime, tier, &mut writer);
     }
     let mut protocol = Protocol::new(config.session);
     let stdin = std::io::stdin();

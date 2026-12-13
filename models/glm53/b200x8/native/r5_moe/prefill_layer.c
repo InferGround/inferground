@@ -49,6 +49,9 @@ CUresult r5_moe_prefill_gather(const CUfunction kernels[3], CUstream stream,
  * kernel, bitwise equal to the activation kernel followed by the flat quantizer. */
 int r10_silu_mul_quant(void *stream, const void *input, void *output, void *scales,
                        unsigned rows, unsigned width);
+/* The same for a gate/up result whose gate and up columns are interleaved in runs of 8. */
+int r10_silu_mul_quant_interleaved(void *stream, const void *input, void *output, void *scales,
+                                   unsigned rows, unsigned width);
 
 static TVMFFIAny tensor(DLTensor *value) {
     return (TVMFFIAny){.type_index = kTVMFFIDLTensorPtr, .v_ptr = value};
@@ -149,10 +152,12 @@ static int grouped_gemm(const struct r5_moe_prefill_ops *ops, int rank, void *st
     return 0;
 }
 
-/* Scatter, the two grouped GEMMs around the activation, and gather, over `total` rows. */
+/* Scatter, the two grouped GEMMs around the activation, and gather, over `total` rows.
+ * `interleaved`: the bank's gate/up weight rows, and so the gate/up result's columns, are
+ * interleaved in runs of 8 (the layout of DeepGEMM's Mega MoE kernel). */
 static int grouped_layer(const struct r5_moe_prefill_ops *ops, int rank, void *stream,
                          const struct r5_ep_prefill_result *received, int64_t total, int64_t segment,
-                         const struct grouped_rows *rows, void *const bank[4],
+                         const struct grouped_rows *rows, void *const bank[4], int interleaved,
                          void *const scratch[15], struct r5_moe_prefill_error *error) {
     int rc = r5_moe_prefill_scatter(ops->init, ops->scatter, (CUstream)stream, received, total,
                                     rows->input, rows->scales, scratch[12], rows->groups, scratch[13]);
@@ -161,8 +166,8 @@ static int grouped_layer(const struct r5_moe_prefill_ops *ops, int rank, void *s
         rc = grouped_gemm(ops, rank, stream, total, segment, 2 * intermediate, hidden, rows->input,
                           rows->scales, scratch[3], bank[0], bank[1], rows->gate, rows->groups);
         if (rc) return fail(error, 5, rc);
-        rc = r10_silu_mul_quant(stream, rows->gate, rows->act, rows->act_scales, (unsigned)total,
-                                intermediate);
+        rc = (interleaved ? r10_silu_mul_quant_interleaved : r10_silu_mul_quant)(
+            stream, rows->gate, rows->act, rows->act_scales, (unsigned)total, intermediate);
         if (rc) return fail(error, 6, rc);
         rc = grouped_gemm(ops, rank, stream, total, segment, hidden, intermediate, rows->act,
                           rows->act_scales, scratch[8], bank[2], bank[3], rows->down, rows->groups);
@@ -178,7 +183,7 @@ static int launch_layer(const struct r5_moe_prefill_ops *ops, struct r5_ep_sessi
                         int rank, void *stream, uint64_t ticket, int64_t rows, int quantized,
                         int combine_sms, void *source,
                         const struct r5_ep_matrix *ids, const struct r5_ep_matrix *weights,
-                        void *const bank[4], void *const scratch[15],
+                        void *const bank[4], int interleaved, void *const scratch[15],
                         struct r5_ep_matrix *out, struct r5_moe_prefill_error *error) {
     const int64_t pitch = (rows + 3) & ~INT64_C(3);
     const struct r5_ep_matrix fp8 = {scratch[0], (uint64_t)(rows * hidden), rows, hidden, hidden, 1};
@@ -199,8 +204,8 @@ static int launch_layer(const struct r5_moe_prefill_ops *ops, struct r5_ep_sessi
     struct grouped_rows grouped = {scratch[2], scratch[3], scratch[6], scratch[7], scratch[8],
                                    scratch[9], scratch[11]};
     if (total <= capacity) {
-        if (grouped_layer(ops, rank, stream, &received, total, capacity, &grouped, bank, scratch,
-                          error))
+        if (grouped_layer(ops, rank, stream, &received, total, capacity, &grouped, bank,
+                          interleaved, scratch, error))
             return 1;
     } else {
         /* More expert-aligned rows than the workspace holds. The round runs in
@@ -216,7 +221,7 @@ static int launch_layer(const struct r5_moe_prefill_ops *ops, struct r5_ep_sessi
         CUresult status = allocate_rows(total, &block, &grouped);
         if (status != CUDA_SUCCESS) return fail(error, 10, (int)status);
         const int failed = grouped_layer(ops, rank, stream, &received, total, capacity, &grouped,
-                                         bank, scratch, error);
+                                         bank, interleaved, scratch, error);
         status = cuStreamSynchronize((CUstream)stream);
         const CUresult released = cuMemFree(block);
         if (failed) return 1;
@@ -238,7 +243,7 @@ static int prefill(const struct r5_moe_prefill_ops *ops, struct r5_ep_session *s
                    int rank, void *stream, uint64_t ticket, int64_t rows, int quantized,
                    int combine_sms, void *source,
                    const struct r5_ep_matrix *ids, const struct r5_ep_matrix *weights,
-                   void *const bank[4], void *const scratch[15],
+                   void *const bank[4], int interleaved, void *const scratch[15],
                    struct r5_ep_matrix *out, struct r5_moe_prefill_error *error) {
     if (!ops || !ops->dispatch || !ops->combine || !ops->set_stream || !ops->quant
         || !ops->grouped || !ops->silu || !session || rank < 0 || rank >= 8
@@ -253,7 +258,7 @@ static int prefill(const struct r5_moe_prefill_ops *ops, struct r5_ep_session *s
     void *previous = NULL;
     if (ops->set_stream(kDLCUDA, rank, stream, &previous)) return fail(error, 1, -1002);
     int status = launch_layer(ops, session, rank, stream, ticket, rows, quantized, combine_sms, source,
-                              ids, weights, bank, scratch, out, error);
+                              ids, weights, bank, interleaved, scratch, out, error);
     if (ops->set_stream(kDLCUDA, rank, previous, NULL)) return fail(error, 9, -1003);
     return status;
 }
@@ -263,7 +268,7 @@ int r5_moe_prefill_eager(const struct r5_moe_prefill_ops *ops, struct r5_ep_sess
                          const struct r5_ep_matrix *ids, const struct r5_ep_matrix *weights,
                          void *const bank[4], void *const scratch[15],
                          struct r5_ep_matrix *out, struct r5_moe_prefill_error *error) {
-    return prefill(ops, session, rank, stream, ticket, rows, 0, 0, source, ids, weights, bank,
+    return prefill(ops, session, rank, stream, ticket, rows, 0, 0, source, ids, weights, bank, 0,
                    scratch, out, error);
 }
 
@@ -273,7 +278,7 @@ int r10_moe_prefill_quantized(const struct r5_moe_prefill_ops *ops, struct r5_ep
                               const struct r5_ep_matrix *ids, const struct r5_ep_matrix *weights,
                               void *const bank[4], void *const scratch[15],
                               struct r5_ep_matrix *out, struct r5_moe_prefill_error *error) {
-    return prefill(ops, session, rank, stream, ticket, rows, 1, 0, NULL, ids, weights, bank,
+    return prefill(ops, session, rank, stream, ticket, rows, 1, 0, NULL, ids, weights, bank, 0,
                    scratch, out, error);
 }
 
@@ -288,7 +293,23 @@ int r10_moe_prefill_quantized_async(const struct r5_moe_prefill_ops *ops,
                                     struct r5_moe_prefill_error *error, int combine_sms) {
     if (combine_sms <= 0) return fail(error, 1, -1);
     return prefill(ops, session, rank, stream, ticket, rows, 1, combine_sms, NULL, ids, weights,
-                   bank, scratch, out, error);
+                   bank, 0, scratch, out, error);
+}
+
+/* The three entries above for a bank whose gate/up weight rows are interleaved in runs of 8
+ * (the layout of DeepGEMM's Mega MoE kernel): with `source` the BF16 rows as
+ * r5_moe_prefill_eager, without it the rows already quantized into scratch[0] and scratch[1]
+ * as r10_moe_prefill_quantized, and with `combine_sms` > 0 (quantized rows only) the combine
+ * left running as r10_moe_prefill_quantized_async. */
+int r10_moe_prefill_interleaved(const struct r5_moe_prefill_ops *ops, struct r5_ep_session *session,
+                                int rank, void *stream, uint64_t ticket, int64_t rows, void *source,
+                                const struct r5_ep_matrix *ids, const struct r5_ep_matrix *weights,
+                                void *const bank[4], void *const scratch[15],
+                                struct r5_ep_matrix *out, struct r5_moe_prefill_error *error,
+                                int combine_sms) {
+    if (combine_sms < 0 || (combine_sms > 0 && source)) return fail(error, 1, -1);
+    return prefill(ops, session, rank, stream, ticket, rows, source == NULL, combine_sms, source,
+                   ids, weights, bank, 1, scratch, out, error);
 }
 
 /* The flat FP8 quantization of `rows` x `columns` BF16 rows into `fp8` / `scales`

@@ -1,0 +1,84 @@
+{
+ "what": "R3-1 DiT attention fallback (SGLang DynamicCudnnSDPAImpl -> FlashAttentionImpl fa_ver 4): objects regenerated on the CPU by scripts/mxh3/r3/fa4_regen_dit.py (B200 SM count 148 for the persistent scheduler)",
+ "refiner_check": {
+  "shapes": "[1, L, 56, 128] views of qkv rows [L, 21504], L = 1 / 77 / 142",
+  "ref": "cache/gpu/sglang/cute_aot/27ac6240.../fwd (exported by the SGLang 0.5.23 server in job 20261206-140618-1984 after its refiner fell back)",
+  "lengths": {
+   "1": "1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca",
+   "77": "1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca",
+   "142": "38f3c21dd95c405be1d8eb5eae72b36955f31ebf3d64058b7406aef90b7479f1"
+  },
+  "objects": {
+   "1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca": {
+    "regen": "<tmp>/fa4-ref-regen-143019/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca.o",
+    "regen_sha256": "a1f085096a1f0aa947c51ad0ee7428ee62f658fa5bdc9e41bd7d3a68f3fef110",
+    "regen_size": 102696,
+    "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 1, False, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 1, 384, False, False, 100, None, None, False, False, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, True, True, None, None, None, False, True, 0)",
+    "ref": "<run>/cute_aot/27ac62400d03794341d19765b69f25c6ecd642107fe2b21facda87d92e57161a/fwd/1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca.o",
+    "regen_cubin_sha256": "0d118f68e45f5b0c81985a850827dd080a440a462b0d951622a6dab50085bde2",
+    "regen_cubin_size": 76056,
+    "ref_sha256": "a1f085096a1f0aa947c51ad0ee7428ee62f658fa5bdc9e41bd7d3a68f3fef110",
+    "object_identical": true,
+    "ref_cubin_sha256": "0d118f68e45f5b0c81985a850827dd080a440a462b0d951622a6dab50085bde2",
+    "cubin_identical": true
+   },
+   "38f3c21dd95c405be1d8eb5eae72b36955f31ebf3d64058b7406aef90b7479f1": {
+    "regen": "<tmp>/fa4-ref-regen-143019/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/38f3c21dd95c405be1d8eb5eae72b36955f31ebf3d64058b7406aef90b7479f1.o",
+    "regen_sha256": "c23f5610b66bd686c878612751f348e1a9a1bf55867d40a188b460dda367d006",
+    "regen_size": 120072,
+    "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 1, False, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 2, 384, False, False, 100, None, None, False, False, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, True, True, None, None, None, False, True, 0)",
+    "ref": "<run>/cute_aot/27ac62400d03794341d19765b69f25c6ecd642107fe2b21facda87d92e57161a/fwd/38f3c21dd95c405be1d8eb5eae72b36955f31ebf3d64058b7406aef90b7479f1.o",
+    "regen_cubin_sha256": "3f0fc686e5e58615435fd738366a259d35f4fff1fce6c07bdfa5af9b4af7bd97",
+    "regen_cubin_size": 93440,
+    "ref_sha256": "c23f5610b66bd686c878612751f348e1a9a1bf55867d40a188b460dda367d006",
+    "object_identical": true,
+    "ref_cubin_sha256": "3f0fc686e5e58615435fd738366a259d35f4fff1fce6c07bdfa5af9b4af7bd97",
+    "cubin_identical": true
+   }
+  },
+  "verdict": "PASS"
+ },
+ "dit": {
+  "shapes": "[1, len, 7, 128] views of the token-major [seq, 7, 3, 128] exchange buffer (strides 2688 / 384), len = 1 (pad segment) and used = L + 37710 for L = 49 mod 64",
+  "lengths": {
+   "1": "1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca",
+   "37759": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "37823": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "37887": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "37951": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "38015": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "38079": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "38143": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4",
+   "38207": "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4"
+  },
+  "objects": {
+   "0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4": {
+    "regen": "<tmp>/fa4-dit-regen-143033/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/0432cb64c8ef6e8b898893428682eaa0d7c043eea4cec1c63d97119bd7ddb1b4.o",
+    "regen_sha256": "66d83e7a9d42c296743491feaba0f401b8f555bb761104b2d3c692500e3f9ec8",
+    "regen_size": 128776,
+    "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 1, False, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 2, 384, False, False, 100, None, None, False, True, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, True, True, None, None, None, False, True, 0)",
+    "ref": null,
+    "regen_cubin_sha256": "ae2d8ba485560beeeb875116ca9484378506e74d6c7a81152b2cb9a64a425915",
+    "regen_cubin_size": 101920
+   },
+   "1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca": {
+    "regen": "<tmp>/fa4-dit-regen-143033/cute_aot/1779ae3529a5ab790649a4fbca5f6c965758991e0e48de370f10ae7f70a15af0/fwd/1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca.o",
+    "regen_sha256": "a1f085096a1f0aa947c51ad0ee7428ee62f658fa5bdc9e41bd7d3a68f3fef110",
+    "regen_size": 102696,
+    "key": "(<class 'cutlass.base_dsl.typing.BFloat16'>, 128, 128, 1, False, False, False, False, None, None, None, True, True, True, True, True, False, False, False, False, False, False, False, True, True, 128, 128, 1, 384, False, False, 100, None, None, False, False, None, True, True, False, True, False, False, False, None, None, None, False, 128, 0, False, None, False, None, True, True, None, None, None, False, True, 0)",
+    "ref": "<run>/cute_aot/27ac62400d03794341d19765b69f25c6ecd642107fe2b21facda87d92e57161a/fwd/1d3edaa2a071c5f81a3fa6d5c2e637f09e43bde54934f881918f88efda0348ca.o",
+    "regen_cubin_sha256": "0d118f68e45f5b0c81985a850827dd080a440a462b0d951622a6dab50085bde2",
+    "regen_cubin_size": 76056,
+    "ref_sha256": "a1f085096a1f0aa947c51ad0ee7428ee62f658fa5bdc9e41bd7d3a68f3fef110",
+    "object_identical": true,
+    "ref_cubin_sha256": "0d118f68e45f5b0c81985a850827dd080a440a462b0d951622a6dab50085bde2",
+    "cubin_identical": true
+   }
+  },
+  "note": "0432cb64 (2-CTA, q_stage 2) has no server export yet: J2's fresh SGLang servers at L = 49 / 113 export it; compared after J2 and reported"
+ },
+ "vendored": {
+  "fa4_fwd_1d3edaa2a071.o": "identical to the server export",
+  "fa4_fwd_0432cb64c8ef.o": "regenerated, server comparison pending (J2)"
+ }
+}

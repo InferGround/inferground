@@ -44,6 +44,14 @@ official_output_len = 64
 mix_tok_s_tolerance = 0.5
 mix_ttft_tolerance = 0.5
 
+# robust.lifecycle on the fake runs the unstarted point with a load of its own (as a release profile may)
+[lifecycle.unstarted]
+loaders = 10              # more than the fake runs at once: the point's prompts wait, unstarted
+loader_tokens = 400
+at_once = 8
+prompt_tokens = 100
+within_s = 0.2
+
 [gates]
 greedy_agreement_min = 0.96
 perf_regression_max = 0.5         # self-test only: CPU fake throughput is timing noise, not a product gate

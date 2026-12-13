@@ -15,7 +15,7 @@ values. Any key can be overridden in the `[scheduler]` table of `--config`:
 | `speculative_nextn` | `5` | DSpark draft block; `0` turns speculative decoding off (as does `--disable-speculative-decoding`). |
 | `yoco_keep` | `140` | Prompt rows that run the consumer layers (even, 140..=1024). |
 | `prefill_budget_tokens` | `65536` | Packed prefill budget per step (multiple of 1024). |
-| `alloc_pool_mb` | `0` (auto) | Device allocation pool per rank, MiB. `0` picks per launch from `max-model-len`, the prefix cache and `vision` (`tunables::alloc_pool`: `max-model-len` set to 32768 or less with `prefix_cache_mb = 0` and `vision = false` gets `ALLOC_POOL_MB_SHORT`, 46080, every other launch, the default 1048576 included, 40960). The larger pool is faster on short prompts, but with the prefix cache on it leaves no room for the Engram buffers, with vision on none for the vision tower and its image buffers, and on the 128K and 1M tiers it shrinks the KV block pool. Any other value is used as set; values other than 40960 and 46080 are untested and log a warning (61440, the benchmark recipe's value, ran out of memory in one run of four). `--print-config` and `/get_server_info` show the value in effect as `derived.alloc_pool_mb`, with `alloc_pool_mb_source` (`auto`, `user`, or `env` for an exported `DS41F_ALLOC_POOL_MB`) and `alloc_pool_mb_basis`; the start-up line `dsv41f alloc_pool_mb = …` says the same. |
+| `alloc_pool_mb` | `0` (auto) | Device allocation pool per rank, MiB. `0` picks per launch from `max-model-len`, the prefix cache and `vision` (`tunables::alloc_pool`: `max-model-len` set to 32768 or less with `prefix_cache_mb = 0` and `vision = false` gets `ALLOC_POOL_MB_SHORT`, 46080, every other launch, the default 1048576 included, 40960). The larger pool is faster on short prompts, but with the prefix cache on it leaves no room for the Engram buffers, with vision on none for the vision tower and its image buffers, and on the 128K and 1M tiers it shrinks the KV block pool. Any other value is used as set; values other than 40960 and 46080 are untested and log a warning (61440, the benchmark recipe's value, ran out of memory in one run of four). `--print-config` and `/get_server_info` show the value in effect as `derived.alloc_pool_mb`, with `alloc_pool_mb_source` (`auto`, `user`, or `env` for an exported `DS41F_ALLOC_POOL_MB`) and `alloc_pool_mb_basis`; the start-up line `dsv41f alloc_pool_mb = …` says the same. On the default launch (the 1M tier, prefix cache off, vision on, the 40960 pool) the pool also keeps up to 20480 MiB of the prefill's large blocks beyond its size instead of returning them to the driver (`tunables::keep_hot`: measured on that launch only, every other launch sets 0). An exported `DS41F_ALLOC_POOL_KEEP_HOT_MB` wins (`0`: off); `derived.alloc_pool_keep_hot_mb` with `_source` and `_basis`, and the start-up line `dsv41f alloc_pool_keep_hot_mb = …`, show the value in effect. |
 | `alloc_pool_geometric_min_mb` | `1` | Where the allocation pool's geometric size classes start, MiB (1..=64): variable-length prefill buffers reuse retained blocks instead of a device allocation and evictions per row count. `64` restores the engine's own classes. |
 | `short_prompt_max` | `2048` | Prompts of up to this many tokens run whole as one tail dispatch instead of a producer chunk and a tail (at most 8192); `0` turns it off. |
 | `producer_after_tail` | `true` | After a tail dispatch, one more producer dispatch in the same round when a rank still has producer work, so a waiting prompt does not miss the round; `false` turns it off. |
@@ -85,10 +85,10 @@ whose prompt starts with a cached prefix copies those pages instead of
 prefilling them and reports them in `usage.prompt_tokens_details.cached_tokens`.
 A hit covers whole pages and stops at the last page boundary before the
 prompt's final 144 tokens (the YOCO tail, which always runs), so prompts of
-272 tokens or fewer never hit. Prefixes are matched per `cache_salt`; with
-the cache on, the DP router sends a repeated prefix to the GPU that holds it
-(see Request routing). The least recently used prefixes are evicted when the
-pool is full. `--kv-host-cache-size` and the disk cache options do not apply
+272 tokens or fewer never hit. Prefixes are matched per `cache_salt`. Each
+GPU caches the prefixes of the requests it served, and with the cache on the
+router sends a request to the GPU that holds its prefix by default
+(`router_cache_threshold = 0.5`, see Request routing). The least recently used prefixes are evicted when the pool is full. `--kv-host-cache-size` and the disk cache options do not apply
 to this model yet.
 
 ### Request routing
@@ -102,7 +102,7 @@ prefix cache by default:
 | Prefix cache | `router_cache_threshold` | `--print-config` source |
 |---|---|---|
 | off (`prefix_cache_mb = 0`, the default) | `1.0`: no prefix affinity, least loaded | `default` |
-| on (`prefix_cache_mb > 0`) | `1.0`: no prefix affinity, least loaded (the cache still serves the hits each GPU holds) | `derived` |
+| on (`prefix_cache_mb > 0`) | `0.5`: prefix affinity, a request goes to the GPU that served the longest match of its prompt when that match covers more than half of it | `derived` |
 | set in `--config` | your value, with the cache on or off | `user` |
 
 With the cache off, affinity has nothing to reuse and only piles requests onto
@@ -114,14 +114,15 @@ send a request to the least-loaded GPU once the GPUs' loads differ by that
 much. Image requests work with any threshold: an earlier build could stop the
 server when prefix affinity (a value below 1.0) let the GPUs that do not hold
 a shared prefix queue their image requests and encode them all in one step;
-this is fixed, and the cache-on, 0.5, mixed text-and-image case passes. The
-default stays 1.0 with the cache on because on a load where every request
-shares one prefix, 1.0 hits more: 256 GSM8K 5-shot prompts at 256 concurrent
-with `prefix_cache_mb = 1024`, two runs each, hit on 248 and 247 requests
-(126,976 and 126,464 tokens) at 1.0 against 226 and 189 requests (115,968
-and 97,024 tokens) at 0.5. Loads with several prefixes, each reused many
-times, have not been measured; there prefix affinity may do better. To set
-the threshold yourself:
+this is fixed, and the cache-on, 0.5, mixed text-and-image case passes. With
+the cache on, each GPU holds only the prefixes it served, so without affinity
+a prompt seen before hits about one time in eight: sending 64 prompts and then
+the same 64 again hit on 7 of the 64 repeats at 1.0 and on all 64 at 0.5. The
+cost of 0.5 is on a load where every request shares one prefix, where 1.0
+spreads it over all GPUs and hits more: 256 GSM8K 5-shot prompts at 256
+concurrent with `prefix_cache_mb = 1024`, two runs each, hit on 248 and 247
+requests (126,976 and 126,464 tokens) at 1.0 against 226 and 189 requests
+(115,968 and 97,024 tokens) at 0.5. To set the threshold yourself:
 
 ```toml
 [scheduler]

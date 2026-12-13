@@ -681,10 +681,11 @@ impl Runtime {
             .iter()
             .flat_map(|r| i64::from(r.position).to_le_bytes())
             .collect();
+        // Row bounds are uploaded relative to their score chunk's key window (`DsaMetadata`).
         let arrays = [
             metadata.cu_key(),
-            metadata.row_starts(),
-            metadata.row_ends(),
+            metadata.window_starts(),
+            metadata.window_ends(),
             metadata.causal_lengths(),
             metadata.token_to_sequence(),
             metadata.page_table_64(),
@@ -760,7 +761,10 @@ pub struct Step<'r, 'p, 'a, D> {
     last_full: Option<usize>,
 }
 /// Caller-owned projected BF16 tensors and F32 normalization parameters.
-pub type ScoreObserver<'a> = dyn FnMut(std::ops::Range<usize>, u32, &DeviceBuf) -> Result<()> + 'a;
+/// Score observer: the chunk's rows, its logits row stride, its key window's first gathered-key
+/// column (logits column 0) and the logits.
+pub type ScoreObserver<'a> =
+    dyn FnMut(std::ops::Range<usize>, u32, u32, &DeviceBuf) -> Result<()> + 'a;
 
 pub struct Projection<'a> {
     pub query: &'a DeviceBuf,
@@ -1024,15 +1028,21 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                 unsafe { (r.ops.gather)(&gather) },
                 "same-stream historical K gather",
             )?;
-            for chunk in self.metadata.logits_chunks() {
+            let m = &self.metadata;
+            let windows = m.logits_keys().iter().zip(m.logits_strides());
+            for (chunk, (window, &stride)) in m.logits_chunks().iter().zip(windows) {
+                // The chunk's own key window: keys and scales from its first column on, and
+                // row bounds (uploaded) relative to it.
+                let first_key = window.start as usize;
+                let window_keys = (window.end - window.start) as u32;
                 let score = ScoreArgs {
                     stream,
                     rows: chunk.len() as u32,
-                    key_tokens: keys,
+                    key_tokens: window_keys,
                     budget: r.budget,
                     query: slice(&w.query, chunk.start * 32 * 128),
-                    keys: buffer(&w.keys),
-                    scales: buffer(&w.scales),
+                    keys: slice(&w.keys, first_key * 128),
+                    scales: slice(&w.scales, first_key * 4),
                     weights: slice(&w.weights, chunk.start * 32 * 4),
                     starts: slice(&w.starts, chunk.start * 4),
                     ends: slice(&w.ends, chunk.start * 4),
@@ -1045,13 +1055,13 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                 )?;
                 if let Some(observe) = observer.as_mut() {
                     r.drain(self.stream);
-                    observe(chunk.clone(), self.metadata.logits_stride(), &w.logits)?;
+                    observe(chunk.clone(), stride, window.start as u32, &w.logits)?;
                 }
                 let select = SelectArgs {
                     stream,
                     rows: chunk.len() as u32,
-                    key_tokens: keys,
-                    score_stride: self.metadata.logits_stride(),
+                    key_tokens: window_keys,
+                    score_stride: stride,
                     sequences: sequences.len() as u32,
                     page_stride: self.metadata.page_table_stride() as u32,
                     cache_tokens: r.cache_tokens,

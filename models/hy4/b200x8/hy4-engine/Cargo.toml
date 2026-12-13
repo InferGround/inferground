@@ -32,9 +32,9 @@ hy4-kernels = { path = "../hy4-kernels" }
 serde_json = "1"
 # The prefix cache: the radix tree and tiers, one per rank in the worker process.
 inferground-cache = { path = "../../../../crates/inferground-cache" }
-inferground-kvio-cuda = { path = "../../../../crates/inferground-kvio-cuda" }
+hy4-kvio-cuda = { path = "../hy4-kvio-cuda" }
 # Device sampling (FlashInfer / SGLang kernels), shared by the models.
-inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda" }
+hy4-sampling-cuda = { path = "../hy4-sampling-cuda" }
 # Grammar masks in the worker line protocol (base64 of little-endian u32 words).
 base64 = "0.22"
 # P6 image requests: the worker-side normalization and patching (hy4-image) and the vision tower

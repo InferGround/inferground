@@ -1,0 +1,15 @@
+{
+ "kernel": "fused_add_reciprocal_mul_sin_pow_mul_add",
+ "variant": 2,
+ "nvrtc": "13.0",
+ "libnvrtc": "<venv>/lib/python3.12/site-packages/nvidia/cu13/lib/libnvrtc.so.13",
+ "options": [
+  "--std=c++20",
+  "--gpu-architecture=sm_100",
+  "-default-device"
+ ],
+ "source_sha256": "ffd8c8b7061932fcae1e2d5a1450ed733be998c01d9f95fad1b9e42c5598977f",
+ "cubin_sha256": "0fc2a350c988f89c05ba0f74e26a1214560cb0dacf99f1e113eff9ead1cb8320",
+ "cubin_bytes": 18384,
+ "log": ""
+}

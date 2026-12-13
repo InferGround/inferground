@@ -68,6 +68,25 @@ type SubmitQuantizedAsync = unsafe extern "C" fn(
 ) -> i32;
 /// `r10_ep_combine_wait`: the compute stream waits for the asynchronous combine.
 type CombineWait = unsafe extern "C" fn(Raw, Raw, u64) -> i32;
+/// `r10_moe_prefill_interleaved_on_stream`: the three entries above for a bank whose gate/up
+/// weight rows are interleaved in runs of 8 (BF16 rows, or null for rows already quantized
+/// into the frame; a positive SM count leaves the combine running).
+type SubmitInterleaved = unsafe extern "C" fn(
+    *const Ops,
+    Raw,
+    i32,
+    Raw,
+    u64,
+    i64,
+    Raw,
+    *const Matrix,
+    *const Matrix,
+    *const [Raw; 4],
+    *const [Raw; 15],
+    *mut Matrix,
+    *mut LayerError,
+    i32,
+) -> i32;
 
 pub(super) struct Prefill {
     _modules: [Module; 2],
@@ -75,6 +94,7 @@ pub(super) struct Prefill {
     launch: Submit,
     quantized: Option<SubmitQuantized>,
     asynchronous: Option<(SubmitQuantizedAsync, CombineWait)>,
+    interleaved: Option<SubmitInterleaved>,
     extra: [DeviceBuf; 4],
     input: DeviceBuf,
     ids: DeviceBuf,
@@ -155,6 +175,10 @@ impl Config {
             .symbol(b"r10_moe_prefill_quantized_on_stream\0")
             .ok()
             .map(|raw| unsafe { std::mem::transmute::<Raw, SubmitQuantized>(raw) });
+        let interleaved = layer
+            .symbol(b"r10_moe_prefill_interleaved_on_stream\0")
+            .ok()
+            .map(|raw| unsafe { std::mem::transmute::<Raw, SubmitInterleaved>(raw) });
         let combine_async = transport.symbol(b"r10_ep_combine_async\0").unwrap_or(ptr::null_mut());
         let asynchronous = match (
             layer.symbol(b"r10_moe_prefill_quantized_async_on_stream\0"),
@@ -210,6 +234,7 @@ impl Config {
             launch,
             quantized,
             asynchronous,
+            interleaved,
             extra: [
                 alloc(geometry.grouped * 4)?,
                 alloc(LOCAL_EXPERTS * 4)?,
@@ -238,6 +263,27 @@ impl Prefill {
         self.asynchronous.is_some()
     }
 
+    /// The layer library reads banks whose gate/up weight rows are interleaved in runs of 8.
+    pub(super) fn accepts_interleaved(&self) -> bool {
+        self.interleaved.is_some()
+    }
+
+    /// The layer library's `r10_dense_gemm_on_stream`: runs a callback with a stream made
+    /// current for C10 and TVM (the stream DeepGEMM's tvm-ffi entries launch on).
+    pub(super) fn stream_scope(&self) -> Result<Raw> {
+        self._modules[0].symbol(b"r10_dense_gemm_on_stream\0")
+    }
+
+    /// The caller's scratch followed by this layer's own buffers.
+    fn pointers(&self, scratch: &[Raw; 11]) -> [Raw; 15] {
+        let mut pointers = [ptr::null_mut(); 15];
+        pointers[..scratch.len()].copy_from_slice(scratch);
+        for (slot, buffer) in pointers[scratch.len()..].iter_mut().zip(&self.extra) {
+            *slot = raw(buffer);
+        }
+        pointers
+    }
+
     /// The quantized prefill layer with its combine left on the communication
     /// stream (`sms` SMs); `wait` must follow before `result` is read.
     #[allow(clippy::too_many_arguments)]
@@ -255,15 +301,35 @@ impl Prefill {
         result: &mut Matrix,
         cause: &mut LayerError,
         sms: i32,
+        interleaved: bool,
     ) -> i32 {
+        let pointers = self.pointers(scratch);
+        if interleaved {
+            let Some(submit) = self.interleaved else {
+                return -1;
+            };
+            return unsafe {
+                submit(
+                    &self.ops,
+                    session.id as Raw,
+                    rank,
+                    stream,
+                    sequence,
+                    rows,
+                    ptr::null_mut(),
+                    ids,
+                    routes,
+                    weights,
+                    &pointers,
+                    result,
+                    cause,
+                    sms,
+                )
+            };
+        }
         let Some((submit, _)) = self.asynchronous else {
             return -1;
         };
-        let mut pointers = [ptr::null_mut(); 15];
-        pointers[..scratch.len()].copy_from_slice(scratch);
-        for (slot, buffer) in pointers[scratch.len()..].iter_mut().zip(&self.extra) {
-            *slot = raw(buffer);
-        }
         unsafe {
             submit(
                 &self.ops,
@@ -305,11 +371,31 @@ impl Prefill {
         scratch: &[Raw; 11],
         result: &mut Matrix,
         cause: &mut LayerError,
+        interleaved: bool,
     ) -> i32 {
-        let mut pointers = [ptr::null_mut(); 15];
-        pointers[..scratch.len()].copy_from_slice(scratch);
-        for (slot, buffer) in pointers[scratch.len()..].iter_mut().zip(&self.extra) {
-            *slot = raw(buffer);
+        let pointers = self.pointers(scratch);
+        if interleaved {
+            let Some(submit) = self.interleaved else {
+                return -1;
+            };
+            return unsafe {
+                submit(
+                    &self.ops,
+                    session.id as Raw,
+                    rank,
+                    stream,
+                    sequence,
+                    rows,
+                    bf16.map_or(ptr::null_mut(), raw),
+                    ids,
+                    routes,
+                    weights,
+                    &pointers,
+                    result,
+                    cause,
+                    0,
+                )
+            };
         }
         match (bf16, self.quantized) {
             (Some(bf16), _) => unsafe {

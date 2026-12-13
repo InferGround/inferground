@@ -1,0 +1,37 @@
+{
+ "nvcc": "Build cuda_13.0.r13.0/compiler.36424714_0",
+ "cuobjdump": "/usr/local/cuda/bin/cuobjdump",
+ "flags": [
+  "-Xcompiler",
+  "-fPIC",
+  "-gencode=arch=compute_100a,code=sm_100a",
+  "-DSGL_CUDA_ARCH=1000",
+  "-std=c++20",
+  "-O3",
+  "--expt-relaxed-constexpr",
+  "-I",
+  "<venv>/lib/python3.12/site-packages/tvm_ffi/include",
+  "-I",
+  "<venv>/lib/python3.12/site-packages/sglang/kernels/jit/include"
+ ],
+ "modules": {
+  "sgl_kernel_jit_qknorm_128_true_bf16_t_true": {
+   "cubin_sha256": "174a81a8299f30818040bc86e4f3f73af449f93f890131088eb247d43fb0645a",
+   "bytes": 17112,
+   "runtime_cubin_sha256": "174a81a8299f30818040bc86e4f3f73af449f93f890131088eb247d43fb0645a",
+   "identical_to_sglang_runtime_build": true,
+   "identical_modulo_anon_namespace_hash": true,
+   "anon_hash_ours_vs_runtime": null,
+   "wrapper_sha256": "d52e433c31cd1035a0a78f000882c2cb46b5b83aab1a0bba9d37540c825703e0",
+   "cuh": "elementwise/qknorm.cuh",
+   "cuh_sha256": "d7cdf1c52c5a2e8d433bd33867edfc8e6723732ec3c4cadff03f572653c89859",
+   "symbols": {
+    "qknorm": [
+     "_ZN6sglang17fused_qknorm_warpILl128ELb1E13__nv_bfloat16EEvNS_12QKNormParamsE",
+     "_ZN6sglang22fused_qknorm_half_warpILb1E13__nv_bfloat16EEvNS_12QKNormParamsE"
+    ]
+   },
+   "runtime_build": "~/.cache/sglang/jit/sm100a/sgl_kernel_jit_qknorm_128_true_bf16_t_true/build-b2a87f53a22e1b4a/deps-4f4a13a5d8815a66"
+  }
+ }
+}

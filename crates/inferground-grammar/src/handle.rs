@@ -38,6 +38,11 @@ pub enum GrammarSpec {
 /// Compiles constraints for one tokenizer; one per model.
 pub struct GrammarCompiler {
     factory: Arc<ParserFactory>,
+    /// For the regex and EBNF of a request: the non-special added tokens match
+    /// as their text.
+    text_factory: Arc<ParserFactory>,
+    /// The added tokens `text_factory` matches as text.
+    text_tokens: Vec<TokenId>,
     eos_tokens: Vec<TokenId>,
     vocab_size: usize,
     whitespace_flexible: bool,
@@ -53,8 +58,17 @@ impl GrammarCompiler {
             byte_tokenizer.set_eos_tokens(eos_tokens);
         }
         let eos_tokens = byte_tokenizer.eos_tokens();
-        let env: TokEnv = byte_tokenizer.into_tok_env(n_vocab)?;
-        Self::from_tok_env(env, eos_tokens)
+        let mut text_tokenizer = byte_tokenizer.clone();
+        let text_tokens = text_tokenizer.added_tokens_as_text();
+        let mut compiler = Self::from_tok_env(byte_tokenizer.into_tok_env(n_vocab)?, eos_tokens)?;
+        if !text_tokens.is_empty() {
+            let env: TokEnv = text_tokenizer.into_tok_env(n_vocab)?;
+            let mut factory = ParserFactory::new_simple(&env)?;
+            factory.quiet();
+            compiler.text_factory = Arc::new(factory);
+            compiler.text_tokens = text_tokens;
+        }
+        Ok(compiler)
     }
 
     pub fn from_tok_env(env: TokEnv, eos_tokens: Vec<TokenId>) -> Result<Self> {
@@ -69,8 +83,11 @@ impl GrammarCompiler {
         }
         let mut factory = ParserFactory::new_simple(&env)?;
         factory.quiet();
+        let factory = Arc::new(factory);
         Ok(Self {
-            factory: Arc::new(factory),
+            text_factory: Arc::clone(&factory),
+            text_tokens: Vec::new(),
+            factory,
             eos_tokens,
             vocab_size,
             whitespace_flexible: true,
@@ -100,6 +117,13 @@ impl GrammarCompiler {
     /// like) by its text, which a Lark grammar can reference as `<text>`.
     pub fn special_token(&self, text: &str) -> Option<TokenId> {
         self.factory.tok_env().tok_trie().get_special_token(text)
+    }
+
+    /// The added tokens that a regex or EBNF constraint matches by their text,
+    /// as xgrammar does (SGLang's default backend, and vLLM's); the other
+    /// constraints refer to them as special tokens.
+    pub fn text_tokens(&self) -> &[TokenId] {
+        &self.text_tokens
     }
 
     /// The id of the ordinary (non-special) token whose bytes are exactly
@@ -148,7 +172,11 @@ impl GrammarCompiler {
     /// Compile a constraint into a fresh per-request handle.
     pub fn compile(&self, spec: &GrammarSpec) -> Result<GrammarHandle> {
         let grammar = self.grammar(spec)?;
-        let matcher = Matcher::new(self.factory.create_parser(grammar));
+        let factory = match spec {
+            GrammarSpec::Regex(_) | GrammarSpec::Ebnf(_) => &self.text_factory,
+            GrammarSpec::JsonSchema(_) | GrammarSpec::JsonObject | GrammarSpec::Lark(_) => &self.factory,
+        };
+        let matcher = Matcher::new(factory.create_parser(grammar));
         if let Some(error) = matcher.get_error() {
             bail!("invalid grammar: {error}");
         }

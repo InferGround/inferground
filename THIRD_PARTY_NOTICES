@@ -132,9 +132,15 @@ Files:
     native/capacity/ wrappers, and Rust ports of the scheduler and cache
     design in models/glm53/b200x8/glm53-engine/src/.
   - Cross-request cache (crates/inferground-cache, v0.5.22): Rust port of
-    rust/sglang-radix-tree (Apache-2.0); host/device transfer kernels from
-    python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh; cache-aware
-    routing ported from sgl-model-gateway/src/policies/cache_aware.rs.
+    rust/sglang-radix-tree (Apache-2.0); cache-aware routing ported from
+    sgl-model-gateway/src/policies/cache_aware.rs.
+  - Host/device KV transfer kernels (models/dsv4/b200x8/dsv4pro-kvio-cuda,
+    models/glm53/b200x8/glm53-kvio-cuda, models/hy4/b200x8/hy4-kvio-cuda,
+    v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
+    hicache_tma.cuh and the sgl_kernel headers they include, vendored
+    unmodified in csrc/vendor/sglang/, and the device half of
+    python/sglang/kernels/aot/csrc/kvcacheio/transfer.cu in
+    csrc/vendor/sglang_aot/ (provenance in each crate's UPSTREAM.md).
   - Output parsing (crates/inferground-tokenizer): DSML tool-call detector and
     think parser ported from the sglang-processor crate at 297e54fd; the
     GLM-4.7 MoE tool-call detector (Glm47MoeDetector) ported from SGLang's
@@ -148,13 +154,23 @@ Files:
     (python/sglang/srt/parser/hunyuan_reasoning.py) and the key order of
     Tool/Function.model_dump (python/sglang/srt/entrypoints/openai/protocol.py)
     in crates/inferground-hf-tokenizer/src/chat/jinja_request.rs.
-  - Device sampling (crates/inferground-sampling-cuda/cuda/sampling.cu, used
-    by every model, v0.5.22): the token-bitmask kernel, ported from
+  - MiMo front end (297e54fd, the v0.5.23 tag): the MiMo tool-call detector
+    (python/sglang/srt/function_call/mimo_detector.py, MiMoDetector, whose
+    value conversion SGLang adapted from vLLM's qwen3coder parser) as
+    crates/inferground-hf-tokenizer/src/parse/tool/mimo.rs; and the mimo
+    reasoning detector (_MimoDetector in
+    python/sglang/srt/parser/reasoning_parser.py) in
+    crates/inferground-hf-tokenizer/src/parse/reasoning.rs.
+  - Device sampling (cuda/sampling.cu of models/dsv4/b200x8/dsv4pro-sampling-cuda,
+    models/dsv41f/b200x8/dsv41f-sampling-cuda,
+    models/glm53/b200x8/glm53-sampling-cuda and
+    models/hy4/b200x8/hy4-sampling-cuda, one copy per model, v0.5.22): the
+    token-bitmask kernel, ported from
     python/sglang/kernels/aot/csrc/grammar/apply_token_bitmask_inplace_cuda.cu;
     the TreeSpeculativeSamplingTargetOnly kernel of
     sgl_kernel/speculative/sampling.cuh, whose headers are fetched at build
-    time (release asset sampling-sglang-include, license text in
-    crates/inferground-sampling-cuda/LICENSES/).
+    time (release asset sampling-sglang-include, license text in each
+    copy's LICENSES/).
 Kind:       modified (CUDA), port (Triton to CUDA, Python to Rust, Rust)
 
 
@@ -198,12 +214,12 @@ Files:
     part of this repository and not used by the official configuration)
   - models/glm53/b200x8/native/capacity/fp8_main.cu, fp8_main_reference.cu and
     other thin wrappers over FlashInfer kernels
-  - crates/inferground-sampling-cuda/cuda/sampling.cu (every model): wrappers
+  - cuda/sampling.cu of the four device sampling crates (one per model, see
+    section 2): wrappers
     over the 0.7.1 sampling and top-k headers (OnlineSoftmax,
     TopKTopPSamplingFromProb, MinPSamplingFromProb, TopPRenormProb, the
     radix top-k kernels), fetched at build time (release asset
-    sampling-flashinfer-include, license text in
-    crates/inferground-sampling-cuda/LICENSES/)
+    sampling-flashinfer-include, license text in each copy's LICENSES/)
 Kind:       verbatim, wrapper
 
 
@@ -404,8 +420,11 @@ License:    Apache-2.0 (LICENSES/tvm-ffi.LICENSE, LICENSES/tvm-ffi.NOTICE)
 Version:    apache-tvm-ffi 0.1.11
 Files:      headers fetched at build time for models/glm53/b200x8/native/; the
             Hy4 line vendors the 0.1.11 headers unmodified in
-            models/hy4/b200x8/native/vendor/tvm_ffi/ (section 13d). No TVM FFI
-            source file is vendored.
+            models/hy4/b200x8/native/vendor/tvm_ffi/ (section 13d); the KV
+            transfer crates (dsv4pro-, glm53- and hy4-kvio-cuda, section 2)
+            vendor the 0.1.11 headers they include, with dlpack/dlpack.h,
+            unmodified in csrc/vendor/tvm_ffi/ next to the LICENSE and NOTICE.
+            No TVM FFI source file is vendored.
 
 11b. Apache TVM (TileLang fork)
 -------------------------------
@@ -433,8 +452,8 @@ Files:      crates/inferground-grammar/src/tool_tags.rs (port: the glm_4_7,
             deepseek_v4 and deepseek_v4_1 builtin structural tags of
             get_model_structural_tag and the glm_xml, deepseek_xml and
             deepseek_v4_1_xml parameter styles, rewritten as llguidance
-            Lark grammars); crates/inferground-sampling-cuda/cuda/sampling.cu
-            (the token-bitmask kernel, adapted from xgrammar v0.1.18 by
+            Lark grammars); cuda/sampling.cu of the four device sampling
+            crates (the token-bitmask kernel, adapted from xgrammar v0.1.18 by
             SGLang, see section 2; Copyright (c) 2025 NVIDIA CORPORATION &
             AFFILIATES)
 Kind:       port
@@ -448,6 +467,27 @@ Upstream:   https://github.com/sgl-project/sglang (Apache-2.0,
             https://github.com/openai/simple-evals (MIT,
             LICENSES/simple-evals.LICENSE, Copyright (c) 2024 OpenAI)
 Files:      testkit/testkit/evals/simple_evals.py (port)
+
+
+12c. CPython (Python standard library)
+--------------------------------------
+Upstream:   https://github.com/python/cpython
+License:    PSF-2.0, Python Software Foundation License Version 2
+            (LICENSES/cpython.LICENSE)
+Copyright:  Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008,
+            2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019,
+            2020, 2021, 2022, 2023 Python Software Foundation;
+            All Rights Reserved
+Version:    v3.12.3 (Lib/html/__init__.py,
+            sha256 923d82d821e75e8d235392c10c145ab8587927b3faf9c952bbd48081eebd8522;
+            Lib/html/entities.py,
+            sha256 d9c65fb2828dbc1f3e399058a341d51e9375ec5bca95a8e92599c41bd5b78bde)
+Files:      crates/inferground-hf-tokenizer/src/py_html.rs (html.unescape,
+            ported to Rust, which the MiMo tool-call detector applies to
+            argument values; its tables html.entities.html5,
+            _invalid_charrefs and _invalid_codepoints, generated from
+            CPython's)
+Kind:       port, generated
 
 
 12. NVIDIA CUDA samples
@@ -817,6 +857,155 @@ nvidia-cudnn-cu13 v9.24.0.43, nvidia-cusparselt-cu13 0.8.1); the CuTe DSL
 runtime libcute_dsl_runtime.so (nvidia-cutlass-dsl-libs-cu13 4.8.0, NVIDIA
 Software License Agreement); and the libjpeg-turbo 3.1.1 and libwebp 1.5.0
 release sources, whose decoders are built into the binary.
+
+13e. MiniMax-H3 (mxh3)
+----------------------
+Model weights: not part of InferGround and not distributed with it. The
+MiniMax-H3 weights, and the inference code MiniMax publishes with them, are
+licensed by MiniMax under the MiniMax H3 Community License Agreement
+(LICENSES/MiniMax-H3.LICENSE). That license covers only its "Applicable
+Territory": worldwide except the European Union, the United Kingdom, the
+Republic of Korea and the United States of America. Users there need a
+separate license from MiniMax (https://platform.minimax.io/h3-license). It
+also has commercial terms (section IV) and use restrictions (section V and
+Exhibit A) that bind whoever downloads and runs the weights. Users download
+the weights from Hugging Face (MiniMaxAI/MiniMax-H3) under MiniMax's license.
+The text encoder in that repository, Qwen3-VL-32B, is licensed under
+Apache-2.0.
+
+The mxh3 line's video VAE, audio VAE, packing and sampler code follows
+implementations that were themselves written against MiniMax's published
+modules (see vllm.cpp below). Its own code is distributed under InferGround's
+license, as SGLang, vLLM-Omni and vllm.cpp distribute theirs. As a precaution
+the notice text of section III.4 of the MiniMax license is carried as
+LICENSES/MiniMax-H3.NOTICE:
+
+  "MiniMax H3 is licensed under the MiniMax H3 Community License Agreement,
+  Copyright © 2026 MiniMax. All Rights Reserved."
+
+Source tree (models/mxh3/b200x8/, scripts/mxh3/). Third-party code in the
+mxh3 line's own directory; the line is independent of the other models and
+carries its own copies:
+
+  SGLang 0.5.23 (297e54fd): the host    Apache-2.0 (LICENSES/sglang.LICENSE);
+    pipeline, request handling and      see section 2
+    media preparation of
+    multimodal_gen's MiniMax-H3 path
+    (minimax_h3.py, canvas.py,
+    material_io.py,
+    reference_encoding.py), ported to
+    Rust as model/src/sgl_*.rs (derived);
+    the Triton, JIT and MXFP8 kernels
+    it builds, regenerated
+    byte-identical as
+    ig-kernels/vendor/sglang-0.5.23/
+    {triton,jit}/ (generated,
+    unmodified)
+  FlashAttention 4 (CuTe DSL), as       BSD-3-Clause
+    vendored in the SGLang 0.5.23       (LICENSES/flash-attention.LICENSE,
+    wheel (flash_attn/cute/): the       LICENSES/flash-attention.AUTHORS)
+    forward kernels of the text
+    encoder's attention, compiled
+    with nvidia-cutlass-dsl 4.8.0
+    (NVIDIA Software License
+    Agreement) as
+    ig-kernels/vendor/sglang-0.5.23/
+    cute/fa4_fwd_*.o (generated)
+  TensorRT-LLM d1166c72: the            Apache-2.0
+    trtllm-gen FMHA closure under       (LICENSES/TensorRT-LLM.LICENSE);
+    ig-kernels/cuda/fmha-kernels/       see section 1
+    (headers, runner sources, the
+    prebuilt libTrtLlmGen*.a archives
+    and 144 FMHA cubins, unmodified;
+    cubinAggregator.cpp and
+    kernelMetaInfo.h generated from
+    upstream's; third_party/cute and
+    third_party/cutlass are
+    InferGround-written stand-ins)
+  nlohmann/json (fmha-kernels/          MIT (LICENSES/nlohmann-json.LICENSE);
+    third_party/nlohmann/json.hpp,      see section 10
+    unmodified)
+  vllm.cpp 5e219659 (mudler/vllm.cpp):  Apache-2.0 (LICENSES/vllm.cpp.LICENSE,
+    the MiniMax-H3 C++ reference and    LICENSES/vllm.cpp.NOTICE)
+    golden generators, vendored
+    unmodified in scripts/mxh3/upstream/
+    (cpp/, gen-minimax-h3-*.py,
+    test_minimax_h3*.cpp); the video
+    VAE, audio VAE, packing and
+    scheduler code in model/src/vae/,
+    model/src/pack/ and model/src/dit/
+    is ported from it (derived)
+  vLLM-Omni 10906e3a: the MiniMax-H3    Apache-2.0
+    DiT reference                       (LICENSES/vllm-omni.LICENSE)
+    (scripts/mxh3/upstream/
+    minimax_h3_transformer.py,
+    unmodified), followed by the DiT
+    port in model/src/dit/ (derived)
+  PyTorch 5c488690: ATen and c10        BSD-3-Clause
+    sources and headers in              (ig-kernels/vendor/pytorch-
+    ig-kernels/vendor/pytorch-          5c4886908584/LICENSE and NOTICE,
+    5c4886908584/ (unmodified); the     LICENSES/pytorch.LICENSE)
+    uint8 antialiased bicubic resize
+    of _upsample_bicubic2d_aa as
+    model/src/sgl_image/tv_bicubic.rs
+    (derived); kernels generated by
+    torch 2.14.1's NNC fuser and its
+    Triton bmm override
+    (ig-kernels/vendor/torch-2.14.1-nnc/,
+    torch-2.14.1-triton/, generated;
+    Triton is MIT,
+    LICENSES/triton.LICENSE)
+  Pillow 11.3.0: the PNG, JPEG, WebP,   MIT-CMU (LICENSES/Pillow.LICENSE)
+    TIFF/EXIF and LANCZOS resample
+    paths SGLang's media preparation
+    runs, as model/src/sgl_image.rs and
+    model/src/sgl_image/ (derived)
+  zlib 1.3: inflate.c / inftrees.c,     Zlib (LICENSES/zlib.LICENSE)
+    as model/src/sgl_image/zinflate.rs
+    (derived)
+  torchaudio 2.11.0: the sinc           BSD-2-Clause
+    resampler, as                       (LICENSES/torchaudio.LICENSE)
+    model/src/sgl_resample.rs, with
+    the kernel tables torchaudio
+    computes recorded in
+    model/src/sgl_resample_kernels.bin
+    (derived)
+  Transformers 5.19.0: the              Apache-2.0
+    Qwen2VLImageProcessor steps         (LICENSES/transformers.LICENSE)
+    (smart_resize, patch layout,
+    normalization) as part of
+    model/src/sgl_image.rs (derived)
+
+Release assets: the mxh3 kernels (the TensorRT-LLM FMHA cubins and
+libTrtLlmGen*.a archives, the SGLang- and torch-generated cubins, and the FA4
+objects listed above) are published as the mxh3-kernels-<pin> asset of the
+InferGround asset release (tag `assets`), with the license texts listed for
+them in LICENSES/SOURCES.md.
+
+Not distributed, fetched by the build from its publisher and pinned by
+sha256 in kernels.toml (section 13):
+  imageio-ffmpeg 0.5.1 (PyPI wheel; the wheel's own code is BSD-2-Clause). It
+    carries a static ffmpeg 4.2.2 binary (johnvansickle.com build,
+    ffmpeg-linux64-v4.2.2) configured with --enable-gpl --enable-version3,
+    so that binary is GPL-3.0-or-later. The mxh3 server runs it as a separate
+    process to encode MP4 (H.264 via libx264, AAC); it is never linked into
+    InferGround. A different ffmpeg can be configured, but then the output is
+    not guaranteed to be byte-identical.
+  nvidia-cublas v13.1.1.3, nvidia-cuda-nvrtc 13.0.88,
+    nvidia-nccl-cu13 2.30.7, nvidia-cudnn-cu13 v9.24.0.43 and
+    nvidia-cutlass-dsl-libs-cu13 4.8.0 (the CuTe DSL runtime): NVIDIA
+    license terms.
+  apache-tvm-ffi 0.1.11: Apache-2.0 (LICENSES/tvm-ffi.LICENSE,
+    LICENSES/tvm-ffi.NOTICE).
+  Pillow 11.3.0 (wheel): the mxh3 server dlopens the libjpeg-turbo and libwebp
+    libraries bundled in it; their terms are in the wheel's LICENSE.
+  nvidia-cudnn-frontend 1.33.0: headers used at build time only
+    (Apache-2.0 AND MIT).
+
+Not distributed, host prerequisites: ffprobe and ffmpeg 6.0 or newer on the
+PATH, which the mxh3 server runs to decode reference videos and audio (as
+SGLang does); the user installs them, and their license (LGPL or GPL,
+depending on how they were built) stays with that installation.
 
 14. Test fixtures
 -----------------

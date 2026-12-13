@@ -111,6 +111,15 @@ pub enum Command {
     SetCachedPrefixes {
         prefixes: Vec<CachedPrefix>,
     },
+    /// The long prefix cache: `owners` found their long region short (`step`: the dispatched
+    /// step one of them refused, discarded everywhere); retract one request on each. The same
+    /// for `short_owners`, whose short region ran short (a request retracted, never ended).
+    RetractForLongRoom {
+        step: Option<StepId>,
+        owners: Vec<usize>,
+        #[serde(default)]
+        short_owners: Vec<usize>,
+    },
     /// R2 D-5 O-5b: may the workers continue the dispatched verify `step`?
     VerifyContinuation {
         step: StepId,
@@ -268,6 +277,32 @@ impl SlotPlanner {
         if ig_engine::pro_host::settings::on("IG_PRO_NO_MIXED_STEPS") {
             schedule(scheduler.enable_no_mixed_steps())?;
         }
+        // `[scheduler] full_wave_decode_every` (IG_PRO_FULL_WAVE_DECODE_EVERY): a whole-prompt
+        // wave decodes once after that many prefill passes in a row; unset or 0 keeps it back to back.
+        match ig_engine::pro_host::settings::var("IG_PRO_FULL_WAVE_DECODE_EVERY").as_deref() {
+            None | Some("0") => {}
+            Some(value) => {
+                let passes = value.parse::<usize>().ok().filter(|&passes| passes > 0)
+                    .ok_or_else(|| format!("IG_PRO_FULL_WAVE_DECODE_EVERY={value}: expected a pass count (0: off)"))?;
+                if !ig_engine::pro_host::settings::on("IG_PRO_NO_MIXED_STEPS") {
+                    return Err("IG_PRO_FULL_WAVE_DECODE_EVERY needs IG_PRO_NO_MIXED_STEPS (no_mixed_steps)".into());
+                }
+                schedule(scheduler.enable_full_wave_decode_every(passes))?;
+            }
+        }
+        // `[scheduler] full_wave_decode_passes` (IG_PRO_FULL_WAVE_DECODE_PASSES): the decode
+        // passes of each such yield; unset or 1 keeps one.
+        match ig_engine::pro_host::settings::var("IG_PRO_FULL_WAVE_DECODE_PASSES").as_deref() {
+            None | Some("1") => {}
+            Some(value) => {
+                let passes = value.parse::<usize>().ok().filter(|&passes| passes > 0)
+                    .ok_or_else(|| format!("IG_PRO_FULL_WAVE_DECODE_PASSES={value}: expected a pass count (1: one)"))?;
+                if matches!(ig_engine::pro_host::settings::var("IG_PRO_FULL_WAVE_DECODE_EVERY").as_deref(), None | Some("0")) {
+                    return Err("IG_PRO_FULL_WAVE_DECODE_PASSES needs IG_PRO_FULL_WAVE_DECODE_EVERY (full_wave_decode_every)".into());
+                }
+                schedule(scheduler.enable_full_wave_decode_passes(passes))?;
+            }
+        }
         // `[scheduler] defer_continued_chunks`: continued chunks wait for the next wave of new
         // prompts, at most `defer_cap_passes` decode passes (IG_PRO_DEFER_CAP_PASSES).
         if ig_engine::pro_host::settings::on("IG_PRO_DEFER_CONTINUED_CHUNKS") {
@@ -323,6 +358,11 @@ impl SlotPlanner {
         let long_pages = ig_engine::pro_geometry::long_pool_pages()?;
         if long_pages > 0 {
             schedule(scheduler.enable_long_requests(long_pages))?;
+            // `[scheduler] long_prefix_cache` (with the prefix cache): the workers' trees keep
+            // long pages, so a request retracted for the long region is matched again.
+            if ig_engine::pro_geometry::long_prefix_cache() && ig_engine::pro_host::settings::on("IG_PRO_PREFIX_CACHE") {
+                scheduler.enable_rematch_after_retract();
+            }
             // `[scheduler] long_prefill_interval`: decode passes between two long prefill chunks
             // while decode work waits (0 or unset: no limit; needs no_mixed_steps).
             let interval = ig_engine::pro_host::settings::var("R2_PRO_LONG_PREFILL_INTERVAL")
@@ -406,6 +446,10 @@ impl SlotPlanner {
                     return Err("Pro planner cancels nothing inside a verify continuation".into());
                 }
                 let mut retired = Vec::with_capacity(cancel.len());
+                // The retractions the long region asked for since the last pass.
+                if !continuation {
+                    retired.extend(scheduler.take_long_room_events().into_iter().map(event));
+                }
                 for id in cancel {
                     let Cancellation::Retired(cancelled) = schedule(scheduler.cancel(id))? else {
                         return Err("Pro planner cancels only between dispatched steps".into());
@@ -437,7 +481,9 @@ impl SlotPlanner {
                 // `admission`: the prefill delayer's reason for this pass (step traces).
                 json!({"type": "plan", "submitted": submitted, "rejected": rejected, "retired": retired,
                     "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(),
-                    "admission": format!("{:?}", decision.reason)})
+                    "admission": format!("{:?}", decision.reason),
+                    "unstarted_cancellations": scheduler.unstarted_cancellations(),
+                    "requeued_unstarted": scheduler.requeued_unstarted()})
             }
             Command::Complete { step, completions } => {
                 let events = schedule(scheduler.complete_step(step, &*completions))?;
@@ -459,6 +505,11 @@ impl SlotPlanner {
                     used.push(schedule(scheduler.set_cached_prefix(prefix.owner, prefix.request, prefix.cached))?);
                 }
                 json!({"type": "set_cached_prefixes", "used": used})
+            }
+            Command::RetractForLongRoom { step, owners, short_owners } => {
+                let outcome = schedule(scheduler.retract_for_room(step, &owners, &short_owners))?;
+                json!({"type": "retract_for_long_room", "retracted": outcome.retracted, "aborts": outcome.aborts,
+                    "requeued_unstarted": scheduler.requeued_unstarted()})
             }
             Command::VerifyContinuation { step } => {
                 let held = self.continue_held && self.delayer.holds_next_admission(scheduler);

@@ -214,7 +214,7 @@ impl Configuration {
                 "active_per_rank",
                 "artifacts",
             ],
-            &["service", "mtp", "mtp_drafts", "verify_graph", "verify_shared_overlap", "dfly", "step_rows", "cookie"],
+            &["service", "mtp", "mtp_drafts", "verify_graph", "verify_shared_overlap", "dfly", "step_rows", "pooled_prefill", "cookie"],
         )?;
         let service = match m.get("service") {
             None => None,
@@ -238,6 +238,9 @@ impl Configuration {
                             "disk_cache_bytes",
                             "host_cache_origin",
                             "batch_invariant",
+                            "share_qkv_gate_quant",
+                            "static_sparse_decode",
+                            "ihc_hpc",
                             "vision",
                             "vision_kernels",
                         ]
@@ -258,6 +261,9 @@ impl Configuration {
                             "disk_cache_bytes",
                             "host_cache_origin",
                             "batch_invariant",
+                            "share_qkv_gate_quant",
+                            "static_sparse_decode",
+                            "ihc_hpc",
                             "vision",
                             "vision_kernels",
                         ]
@@ -405,6 +411,17 @@ impl Configuration {
                 Some(value) => flag(value)?,
                 None => false,
             },
+            // Off writes no key; a harness-staged configuration (no key) turns it on with
+            // HY4_DEBUG_SHARE_QKV_GATE_QUANT=1, as HY4_DEBUG_PREFIX_CACHE does the cache.
+            share_qkv_gate_quant: match m.get("service").and_then(|s| s.get("share_qkv_gate_quant")) {
+                Some(value) => flag(value)?,
+                None => std::env::var("HY4_DEBUG_SHARE_QKV_GATE_QUANT").as_deref() == Ok("1"),
+            },
+            // The same for the single-launch sparse decode (HY4_DEBUG_STATIC_SPARSE_DECODE=1).
+            static_sparse_decode: match m.get("service").and_then(|s| s.get("static_sparse_decode")) {
+                Some(value) => flag(value)?,
+                None => std::env::var("HY4_DEBUG_STATIC_SPARSE_DECODE").as_deref() == Ok("1"),
+            },
             vision_reserve_bytes: match service.as_ref().and_then(|s| s.vision_kernels.as_ref()) {
                 Some(_) => crate::serve_vision::VisionBudget::for_largest_image().total(),
                 None => 0,
@@ -414,6 +431,11 @@ impl Configuration {
             step_rows: match m.get("step_rows") {
                 Some(value) => u32_value(value)?,
                 None => crate::serve_scheduler::MACHINE_STEP_ROWS as u32,
+            },
+            // Absent means off (every configuration written with it off carries no key).
+            pooled_prefill: match m.get("pooled_prefill") {
+                Some(value) => flag(value)?,
+                None => false,
             },
         };
         options.validate()?;
@@ -436,6 +458,13 @@ impl Configuration {
             &a["nn"],
             &["dense", "norm", "head", "router", "moe", "prefill", "stage_a"],
         )?;
+        // `[scheduler] ihc_hpc`: absent means off (off writes no key); on, the front end writes the
+        // hpc iHC kernel group's directory, and a configuration that has none (null) is refused.
+        let ihc_hpc = match m.get("service").and_then(|s| s.get("ihc_hpc")) {
+            None => None,
+            Some(Value::Null) => return Err(error("service ihc_hpc is on without the ihc kernel group")),
+            Some(value) => Some(path(value)?),
+        };
         Ok(Self {
             service,
             session,
@@ -452,6 +481,7 @@ impl Configuration {
                     moe: bundle(&nn["moe"])?,
                     prefill: bundle(&nn["prefill"])?,
                     stage_a: bundle(&nn["stage_a"])?,
+                    ihc_hpc,
                 },
                 leaves: path(&a["leaves"])?,
                 fp8: path(&a["fp8"])?,
@@ -932,6 +962,10 @@ fn worker_in(config: Configuration, job_root: &Path) -> Result<()> {
     startup_mark("worker_start");
     let limits = config.limits()?;
     let mut requests = Requests::new(config.options.rank, config.options.resident_tokens, limits)?;
+    // A start with pooled prefill that falls back meets the other ranks in the step-sync region.
+    if let Some(service) = config.service.as_ref().filter(|_| config.options.pooled_prefill) {
+        crate::cp_runtime::set_startup_sync(&service.sync);
+    }
     let mut runtime = unsafe {
         Runtime::open(
             &config.checkpoint,
@@ -1272,8 +1306,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: true,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: 0,
             step_rows: 8192,
+            pooled_prefill: false,
         };
         let mut ready = json!({"event":"ready"});
         let line = pool_fields(&mut ready, &options, 1_048_576, 60_000_000_000, 59_000_000_000);
@@ -1316,7 +1353,7 @@ mod tests {
             "artifacts": {"nn": {"dense": b("dense"), "norm": b("norm"), "head": b("head"),
                 "router": b("router"), "moe": b("moe"), "prefill": b("prefill"), "stage_a": b("stage-a")},
                 "leaves": "/x/leaves", "fp8": "/x/fp8", "sdk": "/x/sdk", "rope": "/x/rope",
-                "projection": "/x/projection", "vit": "/x/vit"},
+                "projection": "/x/projection", "vit": "/x/vit", "ihc": "/x/ihc"},
             "deepgemm": {"path": "/x/dg"}, "deepep": {"path": "/x/ep"},
             "preloads": [{"path": "/x/guard/no-compile.so"}, {"path": "/lib/libcuda.so.1"}],
             "library_directories": ["/l/a", "/l/b"],
@@ -1350,6 +1387,117 @@ mod tests {
         let mut typo = rank_config(&crate::serve_launch::B200X8);
         typo["service"]["batch_invariant"] = json!("true");
         assert!(Configuration::parse(&typo).is_err(), "a non-boolean value is refused, not read as off");
+    }
+    /// `share_qkv_gate_quant` (on by default) reaches the runtime options: the served default
+    /// writes the key and reads on; off writes no key and reads off; a non-boolean is refused.
+    #[test]
+    fn the_shared_quantization_switch_reaches_the_runtime_options() {
+        let layout = launch_layout();
+        let rank_config = |d: &crate::serve_launch::Defaults| {
+            let mut c = crate::serve_launch::worker_config(
+                &layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"),
+            );
+            c["cookie"] = json!("ab".repeat(128));
+            c
+        };
+        let mut off = crate::serve_launch::B200X8.clone();
+        off.share_qkv_gate_quant = false;
+        let off = rank_config(&off);
+        assert!(off["service"].get("share_qkv_gate_quant").is_none(), "off writes no key");
+        if std::env::var_os("HY4_DEBUG_SHARE_QKV_GATE_QUANT").is_none() {
+            assert!(!Configuration::parse(&off).unwrap().options.share_qkv_gate_quant);
+        }
+        let on = rank_config(&crate::serve_launch::B200X8);
+        assert_eq!(on["service"]["share_qkv_gate_quant"], json!(true), "the served default is on");
+        assert!(Configuration::parse(&on).unwrap().options.share_qkv_gate_quant);
+        let mut typo = on.clone();
+        typo["service"]["share_qkv_gate_quant"] = json!("true");
+        assert!(Configuration::parse(&typo).is_err(), "a non-boolean value is refused");
+    }
+    /// `static_sparse_decode` (on by default) reaches the runtime options the same way.
+    #[test]
+    fn the_single_launch_sparse_decode_switch_reaches_the_runtime_options() {
+        let layout = launch_layout();
+        let rank_config = |d: &crate::serve_launch::Defaults| {
+            let mut c = crate::serve_launch::worker_config(
+                &layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"),
+            );
+            c["cookie"] = json!("ab".repeat(128));
+            c
+        };
+        let mut off = crate::serve_launch::B200X8.clone();
+        off.static_sparse_decode = false;
+        let off = rank_config(&off);
+        assert!(off["service"].get("static_sparse_decode").is_none(), "off writes no key");
+        if std::env::var_os("HY4_DEBUG_STATIC_SPARSE_DECODE").is_none() {
+            assert!(!Configuration::parse(&off).unwrap().options.static_sparse_decode);
+        }
+        let on = rank_config(&crate::serve_launch::B200X8);
+        assert_eq!(on["service"]["static_sparse_decode"], json!(true), "the served default is on");
+        assert!(Configuration::parse(&on).unwrap().options.static_sparse_decode);
+        let mut typo = on.clone();
+        typo["service"]["static_sparse_decode"] = json!(1);
+        assert!(Configuration::parse(&typo).is_err(), "a non-boolean value is refused");
+    }
+    /// `[scheduler] ihc_hpc` reaches the NN bundles: off (the served default) writes no key and opens
+    /// no group; on, the installed layout's ihc group directory; on with a layout that has no
+    /// ihc group, the configuration is refused.
+    #[test]
+    fn the_hpc_ihc_switch_reaches_the_nn_bundles() {
+        let rank_config = |layout: &crate::serve_launch::Layout, d: &crate::serve_launch::Defaults| {
+            let mut c = crate::serve_launch::worker_config(
+                layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"),
+            );
+            c["cookie"] = json!("ab".repeat(128));
+            c
+        };
+        let mut layout = launch_layout();
+        layout.ihc = None;
+        let mut off = crate::serve_launch::B200X8.clone();
+        off.ihc_hpc = false;
+        let served_off = rank_config(&layout, &off);
+        assert!(served_off["service"].get("ihc_hpc").is_none(), "off writes no key");
+        assert_eq!(Configuration::parse(&served_off).unwrap().artifacts.nn.ihc_hpc, None);
+        assert!(!crate::serve_launch::B200X8.ihc_hpc, "the served default is off");
+        let mut on = crate::serve_launch::B200X8.clone();
+        on.ihc_hpc = true;
+        let without = rank_config(&layout, &on);
+        assert_eq!(without["service"]["ihc_hpc"], Value::Null);
+        assert!(Configuration::parse(&without).is_err(), "on without the group is refused");
+        layout.ihc = Some(PathBuf::from("/x/ihc"));
+        let with = rank_config(&layout, &on);
+        assert_eq!(with["service"]["ihc_hpc"], json!("/x/ihc"));
+        assert_eq!(Configuration::parse(&with).unwrap().artifacts.nn.ihc_hpc, Some(PathBuf::from("/x/ihc")));
+        assert!(rank_config(&layout, &off)["service"].get("ihc_hpc").is_none());
+        let mut relative = with.clone();
+        relative["service"]["ihc_hpc"] = json!("x/ihc");
+        assert!(Configuration::parse(&relative).is_err(), "a relative directory is refused");
+    }
+    /// Pooled prefill (`serve_launch::with_pooled_prefill`, off by default) reaches the runtime
+    /// options: on, the pool less the scratch region and the exchange buffers' share, every KV
+    /// allocation smaller than off by that share (the exchange buffers take its bytes); off (no key),
+    /// the switch stays off.
+    #[test]
+    fn the_pooled_prefill_switch_reaches_the_runtime_options() {
+        let layout = launch_layout();
+        let rank_config = |d: &crate::serve_launch::Defaults| {
+            let mut c = crate::serve_launch::worker_config(
+                &layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"),
+            );
+            c["cookie"] = json!("ab".repeat(128));
+            c
+        };
+        let off = Configuration::parse(&rank_config(&crate::serve_launch::B200X8)).unwrap().options;
+        assert!(!off.pooled_prefill);
+        let d = crate::serve_launch::with_pooled_prefill(crate::serve_launch::B200X8.clone(), true).unwrap();
+        let on = Configuration::parse(&rank_config(&d)).unwrap().options;
+        assert!(on.pooled_prefill);
+        let exchange = crate::cp_plan::CP_EXCHANGE_TOKENS as u32;
+        assert_eq!(on.resident_tokens + crate::cp_plan::CP_SCRATCH_TOKENS as u32 + exchange, off.resident_tokens);
+        assert_eq!(on.cache_tokens() + exchange, off.cache_tokens());
+        let mut bad = rank_config(&d);
+        bad["pooled_prefill"] = json!(1);
+        assert!(Configuration::parse(&bad).is_err());
     }
     /// DFly2 (`serve_launch::with_dfly`, on by default) reaches the runtime options: on, `dfly` with
     /// K drafts (1 to 5) and no MTP, the DFly2 pool, a valid configuration with 32 (1 + K) output rows
@@ -1588,7 +1736,9 @@ mod tests {
             let options = Options { rank: 0, resident_tokens: 1048576, chunk_rows: 1024,
                                     score_bytes: 32 << 20, active_per_rank, mtp: false, mtp_drafts: 1,
                                     verify_graph: false, verify_shared_overlap: false, dfly: false,
-                                    batch_invariant: false, vision_reserve_bytes: 0, step_rows: 8192 };
+                                    batch_invariant: false, share_qkv_gate_quant: false, static_sparse_decode: false,
+                                    vision_reserve_bytes: 0, step_rows: 8192,
+                                    pooled_prefill: false };
             assert_eq!(options.step_requests(), step_limit);
             for count in [step_limit, step_limit + 1] {
                 let chunks: Vec<_> = (0..count)

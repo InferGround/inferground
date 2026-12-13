@@ -24,7 +24,9 @@ from pathlib import Path
 
 TABLE = Path(__file__).resolve().parent.parent / "src" / "official.rs"
 # Sched switches on by default since after the freeze (see the module docstring).
-ON_AFTER_FREEZE = {"IG_PRO_SAMPLED_DRAFTS", "IG_PRO_PENALTY_DRAFTS", "IG_PRO_PAGED_COMPRESSOR_STATE"}
+ON_AFTER_FREEZE = {"IG_PRO_SAMPLED_DRAFTS", "IG_PRO_PENALTY_DRAFTS", "IG_PRO_PAGED_COMPRESSOR_STATE",
+                   "IG_PRO_SAMPLING_FANOUT", "IG_PRO_VARLEN_LAYER_NO_SYNC", "IG_PRO_PREBUILD_SLOTS",
+                   "IG_PRO_BONUS_FROM_GRAPH"}
 ENTRY = re.compile(r'\("([A-Z0-9_]+)", "([^"]*)", ([A-Za-z]+)(?:\("([a-z_]+)"\))?\)')
 
 

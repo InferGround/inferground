@@ -72,6 +72,37 @@ pub struct Defaults {
     /// loads the tower, and a request with an image is refused (HTTP 400). Written explicitly, on
     /// or off, into every rank configuration ([`worker_config`]).
     pub vision: bool,
+    /// The attention output gate's projection reuses q_a's quantization of the same normed rows
+    /// (hy4-serve `[scheduler] share_qkv_gate_quant`): the same bits, one quantization fewer per
+    /// layer. On by default; on writes the key, off writes none (the worker's absent-key reading
+    /// is off, or `HY4_DEBUG_SHARE_QKV_GATE_QUANT=1` for harness-staged runs).
+    pub share_qkv_gate_quant: bool,
+    /// Every row of a sparse MLA decode in one launch on the static tile scheduler of the patched
+    /// libfmha.so (hy4-serve `[scheduler] static_sparse_decode`), instead of at most one row per SM
+    /// per launch. The same bits. On by default; on writes the key, off writes none (the worker's
+    /// absent-key reading is off, or `HY4_DEBUG_STATIC_SPARSE_DECODE=1` for harness-staged runs).
+    pub static_sparse_decode: bool,
+    /// The iHC on hpc-ops' kernels ([`IHC_GROUP`]; hy4-serve `[scheduler] ihc_hpc`): its pre, its
+    /// fused post_pre between sublayers and its head, instead of the stage A pre and post. Another
+    /// reduction order, so the outputs change. Off by default; on writes the layout's ihc group
+    /// directory, off writes no key. Every launch path refuses it on without the group
+    /// ([`launch_ihc`]); a configuration written anyway has null, which the worker refuses.
+    pub ihc_hpc: bool,
+    /// Pooled prefill (hy4-serve `[scheduler] pooled_prefill`; `cp_plan`): the ranks compute
+    /// slices of each other's prompts in one step. Here `true` means the pool below already gave up
+    /// its share ([`B200X8`] has `false`, the pool before the cut); hy4-serve turns it on unless the
+    /// key says otherwise ([`POOLED_PREFILL_BY_DEFAULT`]). On ([`with_pooled_prefill`]),
+    /// every layer's KV allocation keeps its size and its last [`crate::cp_plan::CP_SCRATCH_TOKENS`]
+    /// slots hold a pooled step's foreign rows, and the exchange buffers take the bytes of
+    /// [`crate::cp_plan::CP_EXCHANGE_TOKENS`] more, so the KV pool per rank (`resident_tokens`) is
+    /// that much smaller. On writes the configuration's `pooled_prefill`; off writes no key.
+    pub pooled_prefill: bool,
+    /// Mega MoE (hy4-serve `[scheduler] mega_moe`, off by default: [`MEGA_MOE_BY_DEFAULT`]): the
+    /// routed experts of every MoE layer run DeepGEMM's fused kernel (dispatch, expert GEMMs,
+    /// combine); the shared expert runs before it. Here `true` means the pool below already gave
+    /// up the bytes it adds ([`with_mega_moe`], [`MEGA_MOE_ADDED_BYTES`]). On sets `HY4_MEGA_MOE=1` for every worker
+    /// ([`prepare_launch`]). Outputs are not bitwise equal to off.
+    pub mega_moe: bool,
     pub sync_timeout_ms: u64,
     /// Front end: requests submitted but not admitted before `Busy` (the CLI's `--max-queued-requests`).
     pub queue_capacity: usize,
@@ -410,7 +441,7 @@ pub fn with_step_rows(mut defaults: Defaults, step_rows: Option<u32>) -> Result<
 /// reserve of its machine step rows may not take more.
 fn check_served_context(defaults: &Defaults) -> Result<(), String> {
     let rows = defaults.step_rows;
-    if defaults.resident_tokens == default_pool(defaults.dfly, rows) && context_limit(defaults) < MIN_SERVED_CONTEXT {
+    if is_default_pool(defaults) && context_limit(defaults) < MIN_SERVED_CONTEXT {
         return Err(format!(
             "[scheduler] step_rows = {rows}: the prefill overflow reserve for its worst routing ({} B, {} expert-aligned \
              rows) leaves a KV pool of {} tokens per rank, a served context of {}, below {MIN_SERVED_CONTEXT}; lower step_rows",
@@ -421,6 +452,103 @@ fn check_served_context(defaults: &Defaults) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Slots of the scratch region each KV allocation keeps after the pool (0 with pooled prefill off).
+pub const fn scratch_tokens(defaults: &Defaults) -> u32 {
+    if defaults.pooled_prefill { crate::cp_plan::CP_SCRATCH_TOKENS as u32 } else { 0 }
+}
+
+/// Tokens the pool gives up with pooled prefill on: the scratch region and the exchange buffers'
+/// share (0 off).
+pub const fn pooled_cut_tokens(defaults: &Defaults) -> u32 {
+    if defaults.pooled_prefill { (crate::cp_plan::CP_SCRATCH_TOKENS + crate::cp_plan::CP_EXCHANGE_TOKENS) as u32 } else { 0 }
+}
+
+/// Most rows of a step on one rank with Mega MoE on: one call of the fused kernel
+/// (`r5_native_moe::MEGA_ROWS`).
+pub const MEGA_MOE_ROWS: u32 = crate::r5_native_moe::MEGA_ROWS as u32;
+/// Bytes Mega MoE adds on every rank before the KV pool opens: the symmetric buffer of 3,840
+/// tokens (1,516,298,624 B), the kernel's scales of 78 routed banks (one exponent per 32 columns,
+/// four times the release scales: 37,748,736 B a bank) and 64 MiB of slack.
+pub const MEGA_MOE_ADDED_BYTES: u64 =
+    1_516_298_624 + 78 * 4 * (32 * 4096 * 12 * 4 + 32 * 6144 * 4 * 4) + (64 << 20);
+const _: () = assert!(MEGA_MOE_ADDED_BYTES == 4_527_808_896);
+/// Tokens the pool gives up with Mega MoE on ([`MEGA_MOE_ADDED_BYTES`] in whole pool tiers,
+/// 94,720; 0 off).
+pub const fn mega_cut_tokens(defaults: &Defaults) -> u32 {
+    if defaults.mega_moe {
+        (MEGA_MOE_ADDED_BYTES.div_ceil(KV_BYTES_PER_TOKEN) as u32).div_ceil(KV_POOL_TIER) * KV_POOL_TIER
+    } else {
+        0
+    }
+}
+
+/// Whether `defaults` has its speculative mode's default pool at its step rows ([`default_pool`]),
+/// less what pooled prefill and Mega MoE take with them on ([`pooled_cut_tokens`],
+/// [`mega_cut_tokens`]).
+pub const fn is_default_pool(defaults: &Defaults) -> bool {
+    defaults.resident_tokens + pooled_cut_tokens(defaults) + mega_cut_tokens(defaults)
+        == default_pool(defaults.dfly, defaults.step_rows)
+}
+
+/// `defaults` with Mega MoE on or off ([`Defaults::mega_moe`]), applied last, after the
+/// speculative mode, the step rows, the chunk rows and pooled prefill have chosen the pool: on
+/// takes the bytes it adds out of the pool (named or default, [`mega_cut_tokens`]); off changes
+/// nothing. On needs every step in the extend mode (`batch_invariant`), no verify graph and at
+/// most [`MEGA_MOE_ROWS`] rows per rank and step. The default pool was held to
+/// [`MIN_SERVED_CONTEXT`] before this cut; with Mega MoE on the served context is lower by the
+/// cut (805,366 on the default pool with pooled prefill on), which this switch accepts.
+pub fn with_mega_moe(mut defaults: Defaults, on: bool) -> Result<Defaults, String> {
+    if !on || defaults.mega_moe {
+        return Ok(defaults);
+    }
+    if !defaults.batch_invariant || defaults.verify_graph {
+        return Err("[scheduler] mega_moe needs batch_invariant = true and no verify graph: every step runs the fused \
+                    kernel eagerly"
+            .to_owned());
+    }
+    if defaults.chunk_rows > MEGA_MOE_ROWS {
+        return Err(format!(
+            "[scheduler] mega_moe takes at most {MEGA_MOE_ROWS} rows of a step on a rank; chunk_rows = {}",
+            defaults.chunk_rows
+        ));
+    }
+    defaults.mega_moe = true;
+    let cut = mega_cut_tokens(&defaults);
+    if defaults.resident_tokens <= cut {
+        return Err(format!(
+            "[scheduler] mega_moe: a KV pool of {} tokens per rank cannot give up the symmetric buffer and the \
+             kernel's scales ({cut} tokens)",
+            defaults.resident_tokens
+        ));
+    }
+    defaults.resident_tokens -= cut;
+    Ok(defaults)
+}
+
+/// `defaults` with pooled prefill on or off ([`Defaults::pooled_prefill`]), applied after the
+/// speculative mode and the step rows have chosen the pool: on takes the scratch region and the
+/// exchange buffers' share out of the pool (named or default, [`pooled_cut_tokens`]), so the
+/// device allocations stay as large as off; off changes nothing. A pool no larger than that is
+/// refused, and the default pool is held to [`MIN_SERVED_CONTEXT`] as without it.
+pub fn with_pooled_prefill(mut defaults: Defaults, on: bool) -> Result<Defaults, String> {
+    if !on || defaults.pooled_prefill {
+        return Ok(defaults);
+    }
+    let cut = (crate::cp_plan::CP_SCRATCH_TOKENS + crate::cp_plan::CP_EXCHANGE_TOKENS) as u32;
+    if defaults.resident_tokens <= cut {
+        return Err(format!(
+            "[scheduler] pooled_prefill: a KV pool of {} tokens per rank cannot give up the scratch region and the \
+             exchange buffers ({cut} tokens)",
+            defaults.resident_tokens
+        ));
+    }
+    let pool = defaults.resident_tokens - cut;
+    defaults.resident_tokens = pool;
+    defaults.pooled_prefill = true;
+    check_served_context(&defaults)?;
+    Ok(defaults)
 }
 
 /// `defaults` (with DFly2 on or off, [`with_dfly`]) with DFly2's backlog-gated depth
@@ -490,6 +618,15 @@ pub fn pool_line(defaults: &Defaults, context: u32) -> String {
         line["prefill_drafts"] = json!(defaults.prefill_drafts);
         line["backlog_tokens"] = json!(defaults.backlog_tokens);
     }
+    if defaults.pooled_prefill {
+        line["pooled_prefill"] = json!(true);
+        line["scratch_tokens"] = json!(scratch_tokens(defaults));
+        line["exchange_tokens"] = json!(crate::cp_plan::CP_EXCHANGE_TOKENS);
+    }
+    if defaults.mega_moe {
+        line["mega_moe"] = json!(true);
+        line["mega_moe_tokens"] = json!(mega_cut_tokens(defaults));
+    }
     format!("HY4_KV_POOL {line}")
 }
 
@@ -545,6 +682,22 @@ pub fn yield_pool_to_layer_dump(defaults: &mut Defaults) -> String {
 }
 
 /// `hw-b200x8`: the official stage options (`tmp/r11d/stage.sh`, the tuning wrap-up report).
+/// Whether hy4-serve turns pooled prefill on when `[scheduler] pooled_prefill` is not set: on from
+/// 2026-12-08. [`B200X8`] keeps `pooled_prefill: false`, the pool before the cut, and the launch
+/// takes the cut ([`with_pooled_prefill`]), so a launch with Mega MoE off (the default) serves 900,086 tokens per
+/// request (917,110 with the key `false`; a launch with Mega MoE on also takes its cut). A start without room for the exchange serves on the same pool
+/// with pooled steps off.
+pub const POOLED_PREFILL_BY_DEFAULT: bool = true;
+
+/// Mega MoE's default: off ([`Defaults::mega_moe`]), so the default launch serves 900,086 tokens per
+/// request and its outputs are bitwise those of the 2026.12.7 configuration together with
+/// `ihc_hpc` off. [`B200X8`] keeps `mega_moe: false`, the pool before the cut; with the key `true`
+/// the launch takes the cut ([`with_mega_moe`]) and serves 805,366 tokens. The key on runs Mega MoE where it can
+/// serve: with `batch_invariant = false`, or with a named `chunk_rows` above [`MEGA_MOE_ROWS`], the
+/// launch runs without it. Speculation off's larger default chunk (4,096 rows) is capped at
+/// [`MEGA_MOE_ROWS`] while Mega MoE is on.
+pub const MEGA_MOE_BY_DEFAULT: bool = false;
+
 pub const B200X8: Defaults = Defaults {
     active_per_rank: 32,
     // The default speculative mode's rows per step ([`default_chunk_rows`]).
@@ -580,6 +733,14 @@ pub const B200X8: Defaults = Defaults {
     batch_invariant: true,
     // Text and image: the first release serves both.
     vision: true,
+    // On by default from 2026-12-07: share_qkv_gate_quant and static_sparse_decode keep the
+    // bits. ihc_hpc changes them at rounding level and is off by default, as Mega MoE is, so the
+    // default outputs are bitwise those of the 2026.12.7 configuration.
+    share_qkv_gate_quant: true,
+    static_sparse_decode: true,
+    ihc_hpc: false,
+    pooled_prefill: false,
+    mega_moe: false,
     sync_timeout_ms: 120_000,
     queue_capacity: 256,
     request_timeout: Duration::from_secs(1500),
@@ -661,6 +822,11 @@ pub struct Layout {
     /// [`check_vision`] refuses one without it. A measured stage names the manifest's optional
     /// `artifacts.vit`; `None` when it has none.
     pub vit: Option<PathBuf>,
+    /// The hpc iHC kernel group ([`IHC_GROUP`]). An installed build names where the build installs
+    /// it, present or not: only a launch with [`Defaults::ihc_hpc`] on needs it ([`launch_ihc`]
+    /// refuses one without it; each worker checks and opens it). A measured stage names the
+    /// manifest's optional `artifacts.ihc`.
+    pub ihc: Option<PathBuf>,
 }
 
 /// Dependency roots of the moe bundle (see [`Layout::roots`]).
@@ -838,6 +1004,15 @@ pub const KERNEL_GROUPS: &[&str] = &[
 /// input on needs it ([`check_vision`]).
 pub const VIT_GROUP: &str = "vit";
 
+/// The hpc iHC kernel group under `<exe_dir>/inferground-kernels/hy4/`: `libhy4_ihc_hpc.so` (hpc-ops'
+/// CUDA iHC behind its host shell) and its `manifest.json`, a release asset. Not one of
+/// [`KERNEL_GROUPS`]: only a launch with `[scheduler] ihc_hpc` on (off by default) needs it
+/// ([`launch_ihc`]).
+pub const IHC_GROUP: &str = crate::r5_ihc_hpc::GROUP;
+
+/// What to do when a launch with the hpc iHC on lacks its kernel group.
+pub const IHC_FIX: &str = "fetch the ihc asset with ./build.sh, or set [scheduler] ihc_hpc = false";
+
 /// What to do when a launch with image input on lacks the vit kernel group or the checkpoint's
 /// image path (such a launch refuses on every path, never falls back to text).
 pub const VISION_FIX: &str = "build the vit group with ./build.sh (native build), or set [scheduler] vision = false";
@@ -918,6 +1093,10 @@ impl Layout {
             vit: match &a["vit"] {
                 Value::Null => None,
                 v => Some(absolute(v, "vit")?),
+            },
+            ihc: match &a["ihc"] {
+                Value::Null => None,
+                v => Some(absolute(v, "ihc")?),
             },
         })
     }
@@ -1015,6 +1194,8 @@ impl Layout {
             guard_table: None,
             // Not checked here: a launch with image input off neither needs nor reads it.
             vit: Some(g.join(VIT_GROUP)),
+            // Likewise: only a launch with the hpc iHC on needs it ([`launch_ihc`]).
+            ihc: Some(g.join(IHC_GROUP)),
         })
     }
 
@@ -1080,6 +1261,30 @@ pub fn launch_vision(defaults: &Defaults, layout: &Layout) -> Result<(), String>
     }
 }
 
+/// The iHC check of a launch (every path: hy4-serve's `plan_launch`, `ig-hy4-serve
+/// --stage-manifest`): with [`Defaults::ihc_hpc`] on, the layout names the ihc kernel group, and
+/// for an installed build the group is there with its `manifest.json` (a measured stage's
+/// directories are not read here, as for its other artifacts; each worker checks the manifest
+/// and the library and opens it). A missing group refuses the start with [`IHC_FIX`]. Nothing
+/// with it off.
+pub fn launch_ihc(defaults: &Defaults, layout: &Layout) -> Result<(), String> {
+    if !defaults.ihc_hpc {
+        return Ok(());
+    }
+    let dir = layout.ihc.as_ref().ok_or_else(|| {
+        format!(
+            "Hy4 hpc iHC is on ([scheduler] ihc_hpc = true), but the stage manifest names no {IHC_GROUP} kernel group (artifacts.ihc): {IHC_FIX}"
+        )
+    })?;
+    if layout.roots.is_some() && !dir.join("manifest.json").is_file() {
+        return Err(format!(
+            "Hy4 hpc iHC is on ([scheduler] ihc_hpc = true), but the kernel group {IHC_GROUP} is not installed ({}): {IHC_FIX}",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
 /// One rank's worker configuration (`configurations` plus the `service` block of
 /// `launch_spec`). The NCCL id comes from the front end (`HY4_NCCL_COOKIE`).
 pub fn worker_config(
@@ -1123,6 +1328,15 @@ pub fn worker_config(
     // Always written: the served default is on, and the worker must not fall back to its
     // absent-key reading (off) for a configuration this front end wrote.
     service.insert("batch_invariant".into(), json!(defaults.batch_invariant));
+    if defaults.share_qkv_gate_quant {
+        service.insert("share_qkv_gate_quant".into(), json!(true));
+    }
+    if defaults.static_sparse_decode {
+        service.insert("static_sparse_decode".into(), json!(true));
+    }
+    if defaults.ihc_hpc {
+        service.insert("ihc_hpc".into(), json!(layout.ihc));
+    }
     // Image input: always written, as the switch says, so no worker reads an absent key; on, with
     // the vision tower's kernel group. Every launch path refuses image input on without the group
     // ([`check_vision`]) before it writes a configuration; a configuration that still had none
@@ -1156,6 +1370,11 @@ pub fn worker_config(
     // overflow block for them); 8,192 writes no key.
     if defaults.step_rows as usize != crate::serve_scheduler::MACHINE_STEP_ROWS {
         config["step_rows"] = json!(defaults.step_rows);
+    }
+    // Pooled prefill on writes `pooled_prefill` (the worker adds the scratch region to every KV
+    // allocation); off writes no key, so the configuration is byte for byte the one before it.
+    if defaults.pooled_prefill {
+        config["pooled_prefill"] = json!(true);
     }
     config
 }
@@ -1197,6 +1416,9 @@ fn listed_names(inherited: &[(String, String)]) -> Vec<&str> {
     }
     names
 }
+
+/// The worker switch of Mega MoE ([`Defaults::mega_moe`]), read by `r5_native_moe`.
+pub const MEGA_MOE_ENV: &str = "HY4_MEGA_MOE";
 
 /// One rank's environment (`environment` of `capacity_runtime.py`): the fixed backend
 /// switches, the frozen JIT caches and the preloads. `inherited` supplies `INHERITED`, the
@@ -1278,7 +1500,13 @@ pub fn prepare_launch(
             "--out".to_owned(),
             run_dir.join("workers").display().to_string(),
         ]);
-        workers.push(WorkerSpec { command, env: worker_env(layout, rank, inherited), cwd: run_dir.to_owned() });
+        let mut env = worker_env(layout, rank, inherited);
+        // The launch decides Mega MoE: an inherited value never reaches a worker.
+        env.retain(|(name, _)| name != MEGA_MOE_ENV);
+        if defaults.mega_moe {
+            env.push((MEGA_MOE_ENV.to_owned(), "1".to_owned()));
+        }
+        workers.push(WorkerSpec { command, env, cwd: run_dir.to_owned() });
     }
     let spec = Spec {
         workers,
@@ -1293,6 +1521,7 @@ pub fn prepare_launch(
         hold_submissions: defaults.hold_submissions,
         nccl_library: Some(layout.nccl_library.clone()),
         eos_token_ids: None,
+        pooled_prefill: defaults.pooled_prefill,
     };
     Prepared { spec, configs }
 }
@@ -1393,6 +1622,12 @@ mod tests {
         // refuses such a start before it writes a configuration, `check_vision`).
         assert_eq!(config["service"]["vision"], json!(true));
         assert!(config["service"].get("vision_kernels").is_none());
+        // The shared q_a / gate quantization, the single-launch sparse decode and the hpc iHC are
+        // keys the official stage predates, on by default (2026-12-07); this measured stage names
+        // no ihc kernel group, so null (every launch path refuses such a start, `launch_ihc`).
+        assert_eq!(config["service"]["share_qkv_gate_quant"], json!(true));
+        assert_eq!(config["service"]["static_sparse_decode"], json!(true));
+        assert_eq!(config["service"]["ihc_hpc"], Value::Null);
         // The KV pool gives up what the revert table's BF16 banks and DFly2 take
         // (B200X8_DFLY_RESIDENT_TOKENS), where the official stage holds 1,048,576.
         assert_eq!(config["resident_tokens"], json!(B200X8_DFLY_RESIDENT_TOKENS));
@@ -1412,6 +1647,9 @@ mod tests {
         config["service"].as_object_mut().unwrap().remove("prefix_cache");
         config["service"].as_object_mut().unwrap().remove("batch_invariant");
         config["service"].as_object_mut().unwrap().remove("vision");
+        for key in ["share_qkv_gate_quant", "static_sparse_decode", "ihc_hpc"] {
+            config["service"].as_object_mut().unwrap().remove(key);
+        }
         config["service"]["prefill_delay"] = json!(30);
         config["mtp"] = json!(true);
         config["mtp_drafts"] = json!(3);
@@ -1552,6 +1790,35 @@ mod tests {
         }
     }
 
+    /// With the hpc iHC on (`ihc_hpc = true`), a launch without its kernel group refuses on every path,
+    /// naming the missing part and the fix: a stage manifest that names no `artifacts.ihc`, an
+    /// installed build without `hy4/ihc/manifest.json`. With the group, or with the switch off,
+    /// the launch goes on.
+    #[test]
+    fn every_launch_path_refuses_the_hpc_ihc_without_its_group() {
+        const { assert!(!B200X8.ihc_hpc) };
+        let off = B200X8.clone();
+        let mut on = B200X8.clone();
+        on.ihc_hpc = true;
+        let stage_without = Layout::from_stage_manifest(&stage()).unwrap();
+        let e = launch_ihc(&on, &stage_without).unwrap_err();
+        assert!(e.contains("artifacts.ihc") && e.ends_with(IHC_FIX), "{e}");
+        launch_ihc(&off, &stage_without).unwrap();
+        let mut m = stage();
+        m["artifacts"]["ihc"] = json!("/x/ihc");
+        launch_ihc(&on, &Layout::from_stage_manifest(&m).unwrap()).unwrap();
+        let root = scratch("ihc-paths");
+        let (kernels, _) = installed(&root);
+        let installed_layout = Layout::from_installed(&kernels, Path::new("/w/Hy4-FP8")).unwrap();
+        let e = launch_ihc(&on, &installed_layout).unwrap_err();
+        assert!(e.contains("is not installed") && e.ends_with(IHC_FIX), "{e}");
+        launch_ihc(&off, &installed_layout).unwrap();
+        let group = kernels.join("hy4").join(IHC_GROUP);
+        std::fs::create_dir_all(&group).unwrap();
+        std::fs::write(group.join("manifest.json"), b"{}").unwrap();
+        launch_ihc(&on, &installed_layout).unwrap();
+    }
+
     /// With image input on, a launch without the vit kernel group refuses on
     /// every path, naming the missing key and the fix; with it off, the same launch starts text
     /// only and every rank is told so. The stage manifest path (hy4-serve's `hy4.stage_manifest`
@@ -1588,6 +1855,12 @@ mod tests {
     #[test]
     fn a_stage_manifest_s_vit_group_is_optional_and_an_absolute_path() {
         assert_eq!(Layout::from_stage_manifest(&stage()).unwrap().vit, None);
+        assert_eq!(Layout::from_stage_manifest(&stage()).unwrap().ihc, None);
+        let mut with_ihc = stage();
+        with_ihc["artifacts"]["ihc"] = json!("/x/ihc");
+        assert_eq!(Layout::from_stage_manifest(&with_ihc).unwrap().ihc, Some(PathBuf::from("/x/ihc")));
+        with_ihc["artifacts"]["ihc"] = json!("x/ihc");
+        assert!(Layout::from_stage_manifest(&with_ihc).is_err(), "a relative ihc directory is refused");
         for bad in [json!("x/vit"), json!("/x/../vit"), json!(3)] {
             let mut m = stage();
             m["artifacts"]["vit"] = bad.clone();
@@ -1885,16 +2158,22 @@ mod tests {
             hold_submissions,
             nccl_library,
             eos_token_ids,
+            pooled_prefill,
         } = spec;
         let workers: Vec<Value> =
             workers.iter().map(|WorkerSpec { command, env, cwd }| json!({"command": command, "env": env, "cwd": cwd})).collect();
         let nanos = |d: &Duration| u64::try_from(d.as_nanos()).unwrap();
-        json!({
+        let mut value = json!({
             "workers": workers, "sync": sync, "control": control, "port": port,
             "active_per_rank": active_per_rank, "resident_tokens": resident_tokens, "queue_capacity": queue_capacity,
             "request_timeout_ns": nanos(request_timeout), "ready_timeout_ns": nanos(ready_timeout),
             "hold_submissions": hold_submissions, "nccl_library": nccl_library, "eos_token_ids": eos_token_ids,
-        })
+        });
+        // A key only when on: the pinned launch digests stay those of the code before it.
+        if *pooled_prefill {
+            value["pooled_prefill"] = json!(true);
+        }
+        value
     }
 
     /// Every byte a launch hands over: the front spec ([`spec_value`]), then each rank's
@@ -1934,6 +2213,12 @@ mod tests {
         // The prefix cache on: the digests were taken while it was on by default
         // (`the_prefix_cache_key_appears_only_when_it_is_on` pins what it adds).
         defaults.prefix_cache = true;
+        // The shared gate quantization, the single-launch sparse decode and the hpc iHC off: the
+        // digests were taken before they existed (`a_rank_configuration_is_the_official_stage_configuration`
+        // and capacity_worker's switch tests pin what they add).
+        defaults.share_qkv_gate_quant = false;
+        defaults.static_sparse_decode = false;
+        defaults.ihc_hpc = false;
         defaults.hold_submissions = hold_count(value, &defaults).unwrap();
         let inherited = [("PATH".to_owned(), "/bin".to_owned())];
         prepare_launch(
@@ -2178,6 +2463,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         // The vision tower's group is named where the build installs it, though this tree has
         // none: a launch with image input off starts without it, one with it on is refused.
         assert_eq!(layout.vit, Some(g.join("vit")));
+        assert_eq!(layout.ihc, Some(g.join("ihc")));
         assert!(!g.join("vit").exists());
         let e = check_vision(&layout).unwrap_err();
         assert!(e.contains("the kernel group vit is not installed (") && e.ends_with(VISION_FIX), "{e}");
@@ -2337,8 +2623,11 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
             verify_shared_overlap: false,
             dfly: true,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: crate::serve_vision::VisionBudget::for_largest_image().total(),
             step_rows: 8192,
+            pooled_prefill: false,
         };
         options.validate().unwrap();
         assert_eq!(options.output_rows(), 32 * (1 + DFLY_DRAFTS));
@@ -2558,6 +2847,98 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         rest.as_object_mut().unwrap().remove("step_rows");
         assert_eq!(off["chunk_rows"], json!(4096));
         assert_eq!(rest, off);
+    }
+
+    #[test]
+    fn mega_moe_takes_its_bytes_out_of_the_pool_and_sets_the_worker_switch_only_when_on() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let launch = |d: &Defaults, inherited: &[(String, String)]| {
+            prepare_launch(
+                &layout,
+                d,
+                Path::new("/x/bin/ig-hy4-serve"),
+                &["worker"],
+                Path::new("/run/hy4"),
+                Path::new("/dev/shm/s"),
+                &"0".repeat(32),
+                &"1".repeat(40),
+                inherited,
+            )
+        };
+        let switch = |p: &Prepared| -> Vec<Option<String>> {
+            p.spec.workers.iter().map(|w| w.env.iter().find(|(k, _)| k == MEGA_MOE_ENV).map(|(_, v)| v.clone())).collect()
+        };
+        // Off (the default) changes nothing: no cut, no worker variable.
+        assert!(!B200X8.mega_moe && mega_cut_tokens(&B200X8) == 0);
+        assert_eq!(with_mega_moe(B200X8.clone(), false).unwrap().resident_tokens, B200X8.resident_tokens);
+        assert_eq!(switch(&launch(&B200X8, &[])), vec![None; RANKS]);
+        assert!(!pool_line(&B200X8, 0).contains("mega"));
+        // On: the buffer, the scales of 78 banks and the slack, in whole pool tiers.
+        let pooled = with_pooled_prefill(B200X8.clone(), true).unwrap();
+        let d = with_mega_moe(pooled.clone(), true).unwrap();
+        let cut = mega_cut_tokens(&d);
+        assert_eq!((MEGA_MOE_ADDED_BYTES, cut, MEGA_MOE_ROWS), (4_527_808_896, 94_720, 3840));
+        assert!(u64::from(cut) * KV_BYTES_PER_TOKEN >= MEGA_MOE_ADDED_BYTES && cut.is_multiple_of(KV_POOL_TIER));
+        assert!(d.mega_moe && is_default_pool(&d));
+        assert_eq!(d.resident_tokens, pooled.resident_tokens - cut);
+        assert_eq!((context_limit(&d), context_limit(&pooled) - context_limit(&d)), (805_366, cut));
+        assert_eq!(switch(&launch(&d, &[])), vec![Some("1".to_owned()); RANKS]);
+        assert!(pool_line(&d, 0).contains("\"mega_moe\":true") && pool_line(&d, 0).contains("\"mega_moe_tokens\":94720"));
+        // Applying it twice takes the bytes once.
+        assert_eq!(with_mega_moe(d.clone(), true).unwrap().resident_tokens, d.resident_tokens);
+        // The launch decides: a listed variable of the launching process never reaches a worker.
+        let listed = vec![
+            ("HY4_SERVE_INHERIT_ENV".to_owned(), MEGA_MOE_ENV.to_owned()),
+            (MEGA_MOE_ENV.to_owned(), "1".to_owned()),
+        ];
+        assert_eq!(switch(&launch(&B200X8, &listed)), vec![None; RANKS]);
+        // The worker configuration is the one off writes, but the pool.
+        let write = |d: &Defaults| worker_config(&layout, d, 2, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        let (mut on, off) = (write(&d), write(&pooled));
+        on["resident_tokens"] = off["resident_tokens"].clone();
+        assert_eq!(on, off);
+        // Refused: steps outside the extend mode, the verify graph, more rows than one call takes,
+        // and a pool no larger than the cut.
+        assert!(with_mega_moe(Defaults { batch_invariant: false, ..B200X8.clone() }, true).is_err());
+        assert!(with_mega_moe(Defaults { verify_graph: true, ..B200X8.clone() }, true).is_err());
+        let wide = with_mega_moe(Defaults { chunk_rows: 4096, ..B200X8.clone() }, true).unwrap_err();
+        assert!(wide.contains("3840") && wide.contains("4096"), "{wide}");
+        assert!(with_mega_moe(Defaults { chunk_rows: 3840, ..B200X8.clone() }, true).is_ok());
+        assert!(with_mega_moe(Defaults { resident_tokens: 94_720, ..B200X8.clone() }, true).is_err());
+        assert_eq!(with_mega_moe(Defaults { resident_tokens: 94_848, ..B200X8.clone() }, true).unwrap().resident_tokens, 128);
+    }
+
+    #[test]
+    fn pooled_prefill_takes_the_scratch_out_of_the_pool_and_writes_its_key_only_when_on() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let write = |d: &Defaults| worker_config(&layout, d, 2, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        let scratch = crate::cp_plan::CP_SCRATCH_TOKENS as u32;
+        let cut = scratch + crate::cp_plan::CP_EXCHANGE_TOKENS as u32;
+        // Off (the default) changes nothing.
+        assert!(!B200X8.pooled_prefill);
+        assert_eq!(with_pooled_prefill(B200X8.clone(), false).unwrap().resident_tokens, B200X8.resident_tokens);
+        let off = write(&B200X8);
+        assert!(off.get("pooled_prefill").is_none());
+        // On: the default pool less the scratch region, still the default pool for the served length.
+        let d = with_pooled_prefill(B200X8.clone(), true).unwrap();
+        assert!(d.pooled_prefill && is_default_pool(&d) && is_default_pool(&B200X8));
+        assert_eq!((d.resident_tokens, scratch_tokens(&d)), (B200X8_DFLY_RESIDENT_TOKENS - cut, scratch));
+        assert_eq!(context_limit(&d), context_limit(&B200X8) - cut);
+        assert!(context_limit(&d) >= MIN_SERVED_CONTEXT);
+        assert!(pool_line(&d, 0).contains("\"scratch_tokens\":16384") && !pool_line(&B200X8, 0).contains("scratch"));
+        // Applying it twice takes the region once.
+        assert_eq!(with_pooled_prefill(d.clone(), true).unwrap().resident_tokens, d.resident_tokens);
+        let on = write(&d);
+        assert_eq!(on["pooled_prefill"], json!(true));
+        // Everything else is the configuration off, but the pool.
+        let mut rest = on.clone();
+        rest.as_object_mut().unwrap().remove("pooled_prefill");
+        rest["resident_tokens"] = off["resident_tokens"].clone();
+        assert_eq!(rest, off);
+        // A named pool gives up the region too; one no larger than it is refused.
+        let named = Defaults { resident_tokens: 65_536, ..B200X8.clone() };
+        assert_eq!(with_pooled_prefill(named, true).unwrap().resident_tokens, 65_536 - cut);
+        assert!(with_pooled_prefill(Defaults { resident_tokens: cut, ..B200X8.clone() }, true).is_err());
     }
 
     #[test]

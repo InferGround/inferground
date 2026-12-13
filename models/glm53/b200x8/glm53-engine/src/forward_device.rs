@@ -6356,6 +6356,9 @@ impl EagerForwardDevice {
         {
             return Err(Error::new("native dense requires a fresh native trunk and an exclusive projection owner"));
         }
+        if crate::r5_native_moe::mega_requested()? {
+            return Err(Error::new("Mega MoE verify runs on the capacity NN path, not this native dense path"));
+        }
         let owner = self.r5_native_mla.as_ref().ok_or_else(|| Error::new("native dense requires a native rank stream"))?.stream.clone();
         let mut bank = Runtime::open(std::path::Path::new(&directory), owner.clone())?;
         if bf16_mlp {

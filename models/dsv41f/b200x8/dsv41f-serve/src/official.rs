@@ -28,6 +28,11 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     // evictions per row count. `[scheduler] alloc_pool_geometric_min_mb = 64` restores the
     // engine's own classes.
     ("DS41F_ALLOC_POOL_GEOMETRIC_MIN_MB", "1"),
+    // Serving default, picked per launch (`tunables::keep_hot`): the pool keeps up to 20480 MiB
+    // of the producer's large blocks beyond its ceiling instead of returning them to the driver,
+    // only on the launch it was measured on (the 1M tier, prefix cache off, vision on, the 40960
+    // pool); every other launch sets 0. This entry is the default launch's value.
+    ("DS41F_ALLOC_POOL_KEEP_HOT_MB", "20480"),
     // The freeze recipe runs 61440, which ran out of memory on the Engram buffers (with the
     // prefix cache's snapshots, and in one run of four without them). Serving picks the pool
     // per launch (`tunables::alloc_pool`, `[scheduler] alloc_pool_mb = 0`): the 32K tier and

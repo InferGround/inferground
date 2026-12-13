@@ -77,14 +77,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsv4pro-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "dsv4pro-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
 name = "dsv4pro-serve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dsv4pro-sampling-cuda",
  "ig-engine",
  "inferground-backend",
  "inferground-cache",
- "inferground-sampling-cuda",
  "libc",
  "ring",
  "serde",
@@ -169,10 +180,10 @@ dependencies = [
 name = "ig-engine"
 version = "0.1.0"
 dependencies = [
+ "dsv4pro-kvio-cuda",
+ "dsv4pro-sampling-cuda",
  "ig-kernels",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "libc",
  "mimalloc",
  "ring",
@@ -210,17 +221,6 @@ dependencies = [
  "sha2",
  "thiserror",
 ]
-
-[[package]]
-name = "inferground-kvio-cuda"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "inferground-sampling-cuda"
-version = "0.1.0"
 
 [[package]]
 name = "itoa"

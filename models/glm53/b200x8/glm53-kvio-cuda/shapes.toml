@@ -1,0 +1,7 @@
+# Row sizes (bytes copied per K or V row, per layer) the register kernel is
+# instantiated for. The TMA kernel takes the row size at run time and serves
+# every multiple of 16 on sm90+ when the page size allows (see
+# `ig_kvio_kernel_for`); the register kernel is the fallback and needs each
+# size at compile time. Only multiples of 128 can be instantiated (upstream
+# `_tiles_across_lanes` on CUDA). Sizes only, no model names.
+register_row_bytes = [128, 256, 512, 1024, 2048, 8448]

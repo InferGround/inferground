@@ -154,6 +154,14 @@ pub struct Config {
     pub prefill_tokens_per_owner: usize,
 }
 
+/// What [`ProScheduler::retract_for_long_room`] did: the requests it retracted and the
+/// owners' last long-page holders the serving layer ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LongRoomRetraction {
+    pub retracted: Vec<RequestId>,
+    pub aborts: Vec<RequestId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SequenceSpan {
@@ -543,6 +551,9 @@ pub struct RankCompletion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestEvent {
     pub request: RequestId,
+    /// The request's slot; with `finish`, the slot its owner retires. None for a request that
+    /// leaves before any step of it ran there (still waiting, or admitted but its first prefill
+    /// chunk not run): no worker holds it.
     pub slot: Option<SlotId>,
     pub token: Option<i32>,
     pub finish: Option<Finish>,
@@ -589,7 +600,10 @@ struct Request {
     /// R2 D (MTP): the NextN draft verified with `next_input` in the next decode.
     draft: Option<i32>,
     /// R3 9.36: the request's text for lookup drafts (prompt, then every
-    /// committed output token), when lookup drafts are on.
+    /// committed output token), when lookup drafts are on. Built at its first
+    /// committed token, not on submission: the index takes about 80 bytes of host
+    /// memory per token of text, and a request still waiting for its prefill has
+    /// no use for it (the drafts come from the same text either way).
     lookup: Option<crate::pro_lookup_draft::LookupHistory>,
     cancelled: bool,
     /// P2.3 (E2): finished (this way) in a step whose verify continuation the
@@ -600,6 +614,9 @@ struct Request {
     /// serving layer runs when the pass that admits it is about to be planned
     /// ([`ProScheduler::pending_admissions`]); never admitted while set.
     match_pending: bool,
+    /// Prefix cache: the request waited for a match ([`ProScheduler::defer_to_match`]); with
+    /// [`ProScheduler::enable_rematch_after_retract`] a retraction has it matched again.
+    deferred_match: bool,
 }
 
 #[derive(Default)]
@@ -740,6 +757,22 @@ pub struct ProScheduler {
     defer_cap: Option<usize>,
     /// Rank-local passes in a row that decoded while continued chunks waited.
     deferred_passes: usize,
+    /// `[scheduler] full_wave_decode_every` (default 0: off; under `no_mixed_steps`): a wave of
+    /// whole 8192-token prompts prefills back to back, but after this many prefill passes in a
+    /// row a pass with decode work decodes once ([`Self::full_wave_yields`]). The requests of a
+    /// wave then start decoding while the rest of it still prefills, and finish at different
+    /// times, so the requests that replace them do not arrive as one burst. 0 keeps the wave
+    /// back to back.
+    full_wave_decode_every: usize,
+    /// `[scheduler] full_wave_decode_passes` (default 1; with `full_wave_decode_every`): the
+    /// decode passes a whole-prompt wave yields each time, while decode work waits. More
+    /// than one spaces the groups of a wave apart by longer than the requests that replace a
+    /// group take to reach the planner, so the groups stay apart.
+    full_wave_decode_passes: usize,
+    /// Rank-local passes in a row that prefilled under `no_mixed_steps`.
+    prefill_run: usize,
+    /// Decode passes still owed to the current yield of a whole-prompt wave.
+    full_wave_gap_left: usize,
     /// An owner's prefill rows per step for variable-length prompts
     /// (128, or 1024: one 1024-row chunk, or chunks of at most 128 rows sharing
     /// the 1024 rows).
@@ -774,10 +807,23 @@ pub struct ProScheduler {
     /// Long geometry: book pages of each owner's long region; 0 admits no request past the
     /// short context ([`Self::enable_long_requests`]).
     long_region_pages: usize,
+    /// The long prefix cache ([`Self::enable_rematch_after_retract`]): a retracted request that
+    /// was matched is matched again before its new prefill.
+    rematch_retracted: bool,
     /// Long geometry: the current `new_token_ratio` of admission's output estimate.
     new_token_ratio: f64,
     /// Long geometry: requests retracted so far ([`Self::retract_over_owners`]).
     retractions: u64,
+    /// Requests cancelled after their admission to a slot and before their first prefill
+    /// chunk ran (they retire no slot), so far.
+    unstarted_cancellations: u64,
+    /// Long geometry: residents whose first prefill chunk had not run, taken out of their slot
+    /// for the long region and put back in their queue as before their admission, so far
+    /// ([`Self::retract_over_owners`]).
+    requeued_unstarted: u64,
+    /// The long prefix cache: the events of retractions an owner's long region asked for
+    /// ([`Self::retract_for_long_room`]), for the next pass to report.
+    long_room_events: Vec<RequestEvent>,
     /// `[scheduler] long_prefill_interval` ([`Self::enable_long_prefill_interval`]): while decode
     /// work waits, a long request's prefill chunk goes in only after this many decode passes
     /// since the last one (with long blocks, `long_block_wait` of them); 0: no limit.
@@ -860,6 +906,10 @@ impl ProScheduler {
             last_planned_prefill: false,
             defer_cap: None,
             deferred_passes: 0,
+            full_wave_decode_every: 0,
+            full_wave_decode_passes: 1,
+            prefill_run: 0,
+            full_wave_gap_left: 0,
             variable_rows: MAX_PACKED_BF16_PREFILL_ROWS,
             verify_drafts: true,
             continuation_granted: None,
@@ -873,8 +923,12 @@ impl ProScheduler {
             late_binding: false,
             late_bound: 0,
             long_region_pages: 0,
+            rematch_retracted: false,
             new_token_ratio: NEW_TOKEN_RATIO_INIT,
             retractions: 0,
+            unstarted_cancellations: 0,
+            requeued_unstarted: 0,
+            long_room_events: Vec::new(),
             long_prefill_interval: 0,
             decode_since_long_prefill: 0,
             long_block_wait: 0,
@@ -1018,6 +1072,16 @@ impl ProScheduler {
         Ok(())
     }
 
+    /// The long prefix cache (`[scheduler] long_prefix_cache`): a request retracted for the long
+    /// region ([`Self::retract_over_owners`]) that waited for a prefix-cache match on submit
+    /// ([`Self::defer_to_match`]) waits for one again at the front of its queue, so its new
+    /// prefill starts at the hit its owner's tree has for it (the workers' trees keep long
+    /// pages then); [`Self::set_cached_prefix`] takes the hit although the request has output.
+    /// Without it a retracted request prefills its prompt and output from position 0.
+    pub fn enable_rematch_after_retract(&mut self) {
+        self.rematch_retracted = true;
+    }
+
     /// Long prefill limit (`[scheduler] long_prefill_interval`): while any owner has decode
     /// work, a pass prefills a long request's chunk only after `passes` decode passes since the
     /// last such pass; the other prefill work and the decode passes in between are planned as
@@ -1155,6 +1219,18 @@ impl ProScheduler {
         self.retractions
     }
 
+    /// Requests cancelled after their admission to a slot and before their first prefill
+    /// chunk ran, so far: their cancellations name no slot.
+    pub fn unstarted_cancellations(&self) -> u64 {
+        self.unstarted_cancellations
+    }
+
+    /// Long geometry: residents taken out of their slot for the long region before their first
+    /// prefill chunk ran and put back in their queue (no retirement, no recomputation), so far.
+    pub fn requeued_unstarted(&self) -> u64 {
+        self.requeued_unstarted
+    }
+
     /// Long geometry: per owner, the long-region pages its residents may hold (the planner's
     /// bound; 0 without a long region).
     pub fn long_used_pages(&self) -> [usize; DP_OWNERS] {
@@ -1168,38 +1244,32 @@ impl ProScheduler {
     /// alone in the region). A retracted request leaves its slot (an event that retires the
     /// slot on the workers and publishes nothing) and returns to the front of its owner's
     /// queue with its committed output appended to its prompt: its next prefill samples its
-    /// next output token. Only while no step is in flight; a completion with a continuation
-    /// granted or a future dispatched leaves it to the next completion, which [`Self::long_over`]
-    /// keeps free of both.
+    /// next output token. A victim admitted whose first prefill chunk has not run holds no slot
+    /// on the workers (none of them ran a step of it at this slot generation; a retirement
+    /// naming it would be refused there), only its prefix match: its event names no slot and
+    /// releases the match, and it goes back to its queue unmatched ([`Self::retract_slot`]).
+    /// Only while no step is in flight; a completion with a continuation granted or a future
+    /// dispatched leaves it to the next completion, which [`Self::long_over`] keeps free of both.
     fn retract_over_owners(&mut self) -> Vec<RequestEvent> {
         let mut events = Vec::new();
         if self.long_region_pages == 0 || self.pending.is_some() || self.future.is_some() {
             return events;
         }
+        let mut requeued = 0;
         for owner in 0..DP_OWNERS {
             let mut retracted = Vec::new();
             while self.long_used(owner) > self.long_region_pages {
-                let holders: Vec<(usize, &Request)> = self.ranks[owner].slots.iter().enumerate()
-                    .filter_map(|(index, slot)| slot.request.as_ref().map(|request| (index, request)))
-                    .filter(|(_, request)| self.long_held(request) > 0)
-                    .collect();
-                let victim = holders.iter()
-                    .filter(|(_, request)| !request.cancelled && request.finishing.is_none())
-                    .min_by_key(|(_, request)| (
-                        request.sampling.as_ref().is_some_and(|sampling| sampling.penalizes()),
-                        request.prompt.len().max(request.position),
-                        std::cmp::Reverse(request.id.ordinal),
-                    ))
-                    .map(|&(index, _)| index)
-                    .filter(|_| holders.len() > 1);
-                let Some(index) = victim else { break };
-                let slot = &mut self.ranks[owner].slots[index];
-                let key = slot.key(owner, index);
-                let request = slot.request.take().expect("the victim is resident");
-                events.push(RequestEvent {
-                    request: request.id, slot: Some(key), token: None, finish: Some(Finish::Cancelled), release: true,
-                });
-                retracted.push(Self::reset_for_retract(request, index));
+                let Some(index) = self.long_victim(owner).filter(|_| self.long_holders(owner) > 1) else { break };
+                let (request, event) = self.retract_slot(owner, index);
+                match event {
+                    Some(event) if event.slot.is_some() => events.push(event),
+                    Some(event) => {
+                        requeued += 1;
+                        events.push(event);
+                    }
+                    None => {}
+                }
+                retracted.push(request);
             }
             // Back at the queue's front in arrival order.
             retracted.sort_by_key(|request| std::cmp::Reverse(request.id.ordinal));
@@ -1207,8 +1277,65 @@ impl ProScheduler {
                 self.ranks[owner].waiting.push_front(request);
             }
         }
-        if !events.is_empty() {
-            self.retractions += events.len() as u64;
+        self.note_retractions(&events, requeued);
+        events
+    }
+
+    /// Long geometry: the requests on `owner` that may hold long-region pages.
+    fn long_holders(&self, owner: usize) -> usize {
+        self.ranks[owner].slots.iter()
+            .filter_map(|slot| slot.request.as_ref())
+            .filter(|request| self.long_held(request) > 0)
+            .count()
+    }
+
+    /// Long geometry: the slot of the long-page holder on `owner` a retraction takes first, the
+    /// cheapest to prefill again (fewest positions, the newest on a tie; requests with
+    /// penalties last, whose counts stay with their slot); none cancelled or finishing.
+    fn long_victim(&self, owner: usize) -> Option<usize> {
+        self.ranks[owner].slots.iter().enumerate()
+            .filter_map(|(index, slot)| slot.request.as_ref().map(|request| (index, request)))
+            .filter(|(_, request)| self.long_held(request) > 0 && !request.cancelled && request.finishing.is_none())
+            .min_by_key(|(_, request)| (
+                request.sampling.as_ref().is_some_and(|sampling| sampling.penalizes()),
+                request.prompt.len().max(request.position),
+                std::cmp::Reverse(request.id.ordinal),
+            ))
+            .map(|(index, _)| index)
+    }
+
+    /// Long geometry: take the resident of `owner`'s slot `index` out for a retraction, as it
+    /// goes back to its queue (the caller puts it there) and the event that frees what it holds
+    /// on the workers. One that ran a step retires its slot (and is prefilled again from 0 with
+    /// its output appended, [`Self::reset_for_retract`]). One whose first prefill chunk has not
+    /// run holds no slot there, only its prefix match (lock and pin): the event names no slot
+    /// and releases that match (SGLang's `release_req` frees what the request holds either way),
+    /// and the request goes back to its queue unmatched ([`Self::reset_unstarted`]).
+    fn retract_slot(&mut self, owner: usize, index: usize) -> (Request, Option<RequestEvent>) {
+        let rematch = self.rematch_retracted;
+        let slot = &mut self.ranks[owner].slots[index];
+        let request = slot.request.take().expect("the victim is resident");
+        if unstarted(&request) {
+            let event = RequestEvent {
+                request: request.id, slot: None, token: None, finish: Some(Finish::Cancelled), release: true,
+            };
+            return (Self::reset_unstarted(request, rematch), Some(event));
+        }
+        let key = slot.key(owner, index);
+        let event = RequestEvent {
+            request: request.id, slot: Some(key), token: None, finish: Some(Finish::Cancelled), release: true,
+        };
+        (Self::reset_for_retract(request, index, rematch), Some(event))
+    }
+
+    /// Long geometry: count retractions (`events` that name a slot) and requeued unstarted
+    /// residents, and recompute `new_token_ratio` from the residents left (SGLang's
+    /// `retract_decode`).
+    fn note_retractions(&mut self, events: &[RequestEvent], requeued: usize) {
+        let retracted = events.iter().filter(|event| event.slot.is_some()).count();
+        self.requeued_unstarted += requeued as u64;
+        if retracted > 0 || requeued > 0 {
+            self.retractions += retracted as u64;
             let (decoded, max_new, count) = self.ranks.iter().flat_map(|rank| &rank.slots)
                 .filter_map(|slot| slot.request.as_ref())
                 .fold((0usize, 0usize, 0usize), |(decoded, max_new, count), request| {
@@ -1216,21 +1343,128 @@ impl ProScheduler {
                 });
             self.new_token_ratio = ((decoded + RETRACT_DECODE_STEPS * count) as f64 / (max_new + 1) as f64).min(1.0);
         }
-        events
+    }
+
+    /// The long prefix cache's last line of defence (SGLang's `retract_decode` when
+    /// `check_decode_mem` fails, then `FINISH_ABORT` of the last request): the workers of
+    /// `owners` found their long region short of what their residents' next steps take, even
+    /// after their trees' eviction. `refused`: the dispatched step one of them refused before it
+    /// launched anywhere (every owner discarded it); it is dropped as if never planned, its
+    /// requests staying in their slots where they were. Then on each of `owners` one long-page
+    /// holder is retracted ([`Self::retract_slot`]; its event comes with the next pass); an
+    /// owner with a single holder left names it under `aborts` instead, for the serving layer
+    /// to end (as a cancellation). Nothing while another step is in flight.
+    pub fn retract_for_long_room(&mut self, refused: Option<StepId>, owners: &[usize]) -> Result<LongRoomRetraction> {
+        self.retract_for_room(refused, owners, &[])
+    }
+
+    /// [`Self::retract_for_long_room`] for `owners`, and the prefix cache's last line of defence
+    /// for the short region and the SWA pool on `short_owners`: their free lists lacked the
+    /// refused step's pages even after their trees' eviction (tree pages a host write-through in
+    /// flight keeps locked, which the budget does not count). On each of those one resident is
+    /// retracted, the cheapest to prefill again ([`Self::room_victim`]); none is ended, since a
+    /// request alone always fits once the tree gives its pages back. An owner in both lists
+    /// gets one retraction.
+    pub fn retract_for_room(
+        &mut self, refused: Option<StepId>, owners: &[usize], short_owners: &[usize],
+    ) -> Result<LongRoomRetraction> {
+        self.check_healthy()?;
+        let mut outcome = LongRoomRetraction::default();
+        let owners = if self.long_region_pages == 0 { &[][..] } else { owners };
+        if owners.is_empty() && short_owners.is_empty() {
+            return Ok(outcome);
+        }
+        if let Some(step) = refused {
+            if self.future.is_some() || self.pending.as_ref().is_none_or(|pending| pending.plan.id() != step) {
+                return Err(ScheduleError::WrongStep);
+            }
+            self.pending = None;
+            let cancelled = self.retire_cancelled();
+            self.long_room_events.extend(cancelled);
+        } else if self.pending.is_some() || self.future.is_some() {
+            return Ok(outcome);
+        }
+        let mut events = Vec::new();
+        let mut requeued = 0;
+        let mut seen = [false; DP_OWNERS];
+        for &owner in owners {
+            if owner >= DP_OWNERS || std::mem::replace(&mut seen[owner], true) {
+                continue;
+            }
+            let Some(index) = self.long_victim(owner) else { continue };
+            if self.long_holders(owner) == 1 {
+                let request = self.ranks[owner].slots[index].request.as_ref().expect("the holder is resident");
+                outcome.aborts.push(request.id);
+                continue;
+            }
+            let (request, event) = self.retract_slot(owner, index);
+            outcome.retracted.push(request.id);
+            if let Some(event) = event {
+                requeued += usize::from(event.slot.is_none());
+                events.push(event);
+            }
+            self.ranks[owner].waiting.push_front(request);
+        }
+        for &owner in short_owners {
+            if owner >= DP_OWNERS || std::mem::replace(&mut seen[owner], true) {
+                continue;
+            }
+            let Some(index) = self.room_victim(owner) else { continue };
+            let (request, event) = self.retract_slot(owner, index);
+            outcome.retracted.push(request.id);
+            if let Some(event) = event {
+                requeued += usize::from(event.slot.is_none());
+                events.push(event);
+            }
+            self.ranks[owner].waiting.push_front(request);
+        }
+        self.note_retractions(&events, requeued);
+        self.long_room_events.extend(events);
+        Ok(outcome)
+    }
+
+    /// The slot of the resident on `owner` a short-region retraction takes, the cheapest to
+    /// prefill again (as [`Self::long_victim`], over every resident).
+    fn room_victim(&self, owner: usize) -> Option<usize> {
+        self.ranks[owner].slots.iter().enumerate()
+            .filter_map(|(index, slot)| slot.request.as_ref().map(|request| (index, request)))
+            .filter(|(_, request)| !request.cancelled && request.finishing.is_none())
+            .min_by_key(|(_, request)| (
+                request.sampling.as_ref().is_some_and(|sampling| sampling.penalizes()),
+                request.prompt.len().max(request.position),
+                std::cmp::Reverse(request.id.ordinal),
+            ))
+            .map(|(index, _)| index)
+    }
+
+    /// The events of [`Self::retract_for_long_room`] not reported yet.
+    pub fn take_long_room_events(&mut self) -> Vec<RequestEvent> {
+        std::mem::take(&mut self.long_room_events)
     }
 
     /// A retracted request as it returns to its queue: its committed output appended to its
     /// prompt, its prefill from position 0, no input or draft pending; its length limit, output
-    /// count, stops, sampling and id stay. `slot` is the slot it left.
-    fn reset_for_retract(mut request: Request, slot: usize) -> Request {
+    /// count, stops, sampling and id stay. `slot` is the slot it left. With `rematch` a request
+    /// that waited for a prefix-cache match on submit waits for one again.
+    fn reset_for_retract(mut request: Request, slot: usize, rematch: bool) -> Request {
         let outputs = std::mem::take(&mut request.outputs);
         request.prompt.extend(outputs);
         request.position = 0;
         request.prefill_start = 0;
         request.next_input = None;
         request.draft = None;
-        request.match_pending = false;
+        request.match_pending = rematch && request.deferred_match;
         request.preferred_slot = Some(slot);
+        request
+    }
+
+    /// An unstarted resident retracted (its first prefill chunk never ran) as it returns to its
+    /// queue: its prefix match released, so it starts from 0, or with `rematch` waits for a
+    /// match again when it waited for one on submit.
+    fn reset_unstarted(mut request: Request, rematch: bool) -> Request {
+        request.position = 0;
+        request.prefill_start = 0;
+        request.match_pending = rematch && request.deferred_match;
         request
     }
 
@@ -1488,6 +1722,36 @@ impl ProScheduler {
         Ok(())
     }
 
+    /// Decode once after `passes` prefill passes in a row of a whole-prompt wave (see
+    /// `full_wave_decode_every`). Needs `no_mixed_steps`; set before any request; 0 is refused
+    /// (leave it unset to keep the wave back to back).
+    pub fn enable_full_wave_decode_every(&mut self, passes: usize) -> Result<()> {
+        if self.request_ordinal != 0 || !self.no_mixed_steps || passes == 0 {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.full_wave_decode_every = passes;
+        Ok(())
+    }
+
+    /// Yield `passes` decode passes (instead of one) each time a whole-prompt wave yields (see
+    /// `full_wave_decode_passes`). Needs `full_wave_decode_every`; set before any request;
+    /// 0 is refused (1 is the default).
+    pub fn enable_full_wave_decode_passes(&mut self, passes: usize) -> Result<()> {
+        if self.request_ordinal != 0 || self.full_wave_decode_every == 0 || passes == 0 {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.full_wave_decode_passes = passes;
+        Ok(())
+    }
+
+    /// With `full_wave_decode_every`: that many prefill passes ran in a row, or a yield still
+    /// owes decode passes, so the next rank-local pass decodes when some owner has decode
+    /// work, even in a whole-prompt wave.
+    fn full_wave_yields(&self) -> bool {
+        self.full_wave_decode_every > 0
+            && (self.prefill_run >= self.full_wave_decode_every || self.full_wave_gap_left > 0)
+    }
+
     /// Whether a prefilling request of a resident slot has not started (see `defer_cap`).
     fn any_unstarted(&self) -> bool {
         self.ranks.iter().flat_map(|rank| &rank.slots).filter_map(|slot| slot.request.as_ref()).any(unstarted)
@@ -1623,7 +1887,6 @@ impl ProScheduler {
             epoch: self.epoch,
             ordinal: self.request_ordinal,
         };
-        let lookup = (self.verify_rows > 2).then(|| crate::pro_lookup_draft::LookupHistory::new(&prompt));
         queue.push_back(Request {
             id,
             prompt,
@@ -1639,10 +1902,11 @@ impl ProScheduler {
             generated: 0,
             next_input: None,
             draft: None,
-            lookup,
+            lookup: None,
             cancelled: false,
             finishing: None,
             match_pending: false,
+            deferred_match: false,
         });
         Ok(id)
     }
@@ -1664,6 +1928,7 @@ impl ProScheduler {
             return Err(ScheduleError::InvalidRequest);
         }
         req.match_pending = true;
+        req.deferred_match = true;
         Ok(())
     }
 
@@ -1715,12 +1980,16 @@ impl ProScheduler {
     /// 256-aligned prefix its owner's prefix cache matched. Returns whether
     /// the hit is used; a prompt that takes the full 8192-row prefill (or a
     /// Full8192 scheduler) recomputes from 0, as a miss. Call after submit and
-    /// before the request is admitted to a slot.
+    /// before the request is admitted to a slot. With
+    /// [`Self::enable_rematch_after_retract`], also for a retracted request
+    /// waiting for its new match (it has output then).
     pub fn set_cached_prefix(&mut self, owner: usize, request: RequestId, cached: usize) -> Result<bool> {
         let full_shape = matches!(self.prefill_shape, PrefillShape::Full8192);
+        let rematch = self.rematch_retracted;
         let queue = &mut self.ranks.get_mut(owner).ok_or(ScheduleError::InvalidRequest)?.waiting;
         let req = queue.iter_mut().find(|req| req.id == request).ok_or(ScheduleError::UnknownRequest)?;
-        if req.position != 0 || req.generated != 0 || req.cancelled {
+        let retracted = rematch && req.match_pending && req.preferred_slot.is_some();
+        if req.position != 0 || (req.generated != 0 && !retracted) || req.cancelled {
             return Err(ScheduleError::InvalidRequest);
         }
         // The match is in, hit or miss: the request may be admitted.
@@ -1767,9 +2036,11 @@ impl ProScheduler {
                         request.cancelled = true;
                         return Ok(Cancellation::AfterStep);
                     }
-                    let key = slot.key(owner, index);
-                    slot.request = None;
-                    return Ok(Cancellation::Retired(cancel_event(id, Some(key))));
+                    let request = slot.request.take().expect("the request is resident");
+                    // None when it was admitted but its first prefill chunk has not run.
+                    let key = slot.retired_key(owner, index, &request);
+                    self.unstarted_cancellations += u64::from(key.is_none());
+                    return Ok(Cancellation::Retired(cancel_event(id, key)));
                 }
             }
         }
@@ -1858,7 +2129,8 @@ impl ProScheduler {
             let prefill: [bool; DP_OWNERS] = std::array::from_fn(|owner| requests(owner).any(ready));
             // While decode work waits, prefill and decode steps alternate. Waves of
             // whole 8192-token prompts (each prefilled in one step) prefill back to
-            // back as before, which keeps the R2 E-19 prefill futures.
+            // back as before, which keeps the R2 E-19 prefill futures; with
+            // `full_wave_decode_every` such a wave decodes once after that many passes.
             let full_wave = self.ranks.iter().flat_map(|rank| &rank.slots)
                 .filter_map(|slot| slot.request.as_ref())
                 .filter(|request| ready(request))
@@ -1866,8 +2138,12 @@ impl ProScheduler {
             // With `defer_cap`, a prefill turn needs a wave: a resident prompt that has
             // not started (admitted by this pass or waiting since), or the cap reached.
             let wave = self.defer_cap.is_none_or(|cap| self.deferred_passes >= cap || self.any_unstarted());
+            // A yield of a whole-prompt wave that still owes decode passes holds the wave's
+            // prefill even after a decode pass (`full_wave_decode_passes`).
+            let gap_held = full_wave && self.full_wave_gap_left > 0;
+            let full_wave = full_wave && !self.full_wave_yields();
             let prefill_turn = prefill.contains(&true)
-                && (!decode.contains(&true) || full_wave || (!self.last_planned_prefill && wave));
+                && (!decode.contains(&true) || full_wave || (!self.last_planned_prefill && wave && !gap_held));
             rank_modes = std::array::from_fn(|owner| if prefill_turn {
                 prefill[owner].then_some(Phase::Prefill)
             } else {
@@ -1875,6 +2151,15 @@ impl ProScheduler {
             });
             if rank_modes.iter().any(Option::is_some) {
                 self.last_planned_prefill = prefill_turn;
+                // A decode pass that starts a yield owes the rest of `full_wave_decode_passes`.
+                self.full_wave_gap_left = if prefill_turn {
+                    0
+                } else if self.full_wave_decode_every > 0 && self.prefill_run >= self.full_wave_decode_every {
+                    self.full_wave_decode_passes - 1
+                } else {
+                    self.full_wave_gap_left.saturating_sub(1)
+                };
+                self.prefill_run = if prefill_turn { self.prefill_run.saturating_add(1) } else { 0 };
                 let waited = !prefill_turn && prefill.contains(&true);
                 self.deferred_passes = if waited && self.defer_cap.is_some() { self.deferred_passes + 1 } else { 0 };
                 if !prefill_turn {
@@ -2284,6 +2569,7 @@ impl ProScheduler {
         }
         let (continue_grammar, sampled_drafts, penalty_drafts) = (self.continue_grammar, self.sampled_drafts, self.penalty_drafts);
         let keep_outputs = self.long_region_pages > 0;
+        let lookup_drafts = self.verify_rows > 2;
         let mut events = Vec::new();
         for (owner, (rank, batch)) in ranks.iter().zip(plan.ranks()).enumerate() {
             let phase = plan.phase(owner);
@@ -2326,6 +2612,11 @@ impl ProScheduler {
                     request.next_input = Some(token);
                     if keep_outputs {
                         request.outputs.push(token);
+                    }
+                    // Before its first commit the prompt is still the one submitted (a
+                    // retraction appends committed tokens only).
+                    if lookup_drafts && request.lookup.is_none() {
+                        request.lookup = Some(crate::pro_lookup_draft::LookupHistory::new(&request.prompt));
                     }
                     if let Some(lookup) = request.lookup.as_mut() {
                         lookup.push(token);
@@ -2379,7 +2670,9 @@ impl ProScheduler {
         if !pending.dispatched {
             return Err(ScheduleError::NotDispatched);
         }
-        if self.future.is_some() || self.long_over()
+        // With `full_wave_decode_every` the pass after enough prefill passes in a row decodes:
+        // it is planned after the producer completes, as an ordinary pass.
+        if self.future.is_some() || self.long_over() || self.full_wave_yields()
             || !matches!(self.prefill_shape, PrefillShape::Full8192 | PrefillShape::Full8192WithPacked)
         {
             return Ok(false);
@@ -2808,7 +3101,9 @@ impl ProScheduler {
             for (index, slot) in rank.slots.iter_mut().enumerate() {
                 if slot.request.as_ref().is_some_and(|req| req.cancelled) {
                     let request = slot.request.take().expect("cancelled request was present");
-                    events.push(cancel_event(request.id, Some(slot.key(owner, index))));
+                    let key = slot.retired_key(owner, index, &request);
+                    self.unstarted_cancellations += u64::from(key.is_none());
+                    events.push(cancel_event(request.id, key));
                 }
             }
         }
@@ -2823,6 +3118,14 @@ impl Slot {
             index,
             generation: self.generation,
         }
+    }
+
+    /// The slot the workers retire when `request` leaves this one: none while the request
+    /// has run no step here (admitted, its first prefill chunk not committed yet), since no
+    /// worker holds this generation then. The slot is free either way; its next admission
+    /// takes a higher generation.
+    fn retired_key(&self, owner: usize, index: usize, request: &Request) -> Option<SlotId> {
+        (!unstarted(request)).then(|| self.key(owner, index))
     }
 }
 
@@ -2863,6 +3166,24 @@ fn next_counter(value: u64) -> Result<u64> {
 
 pub(crate) fn valid_token(token: i32) -> bool {
     (0..VOCAB_SIZE).contains(&token)
+}
+
+/// How many slot retirements among `events` (wire rows with `request`, `slot` and `finish`) name
+/// no span of the committed step `plan` (its wire form): the same request at the same slot and
+/// generation on the slot's owner. Inside a live verify episode the workers retire only spans of
+/// the step they just committed (their episode cohort), so any other retirement has to wait until
+/// the episode ends. A long-region retraction of a resident between its prefill chunks is one: it
+/// holds a slot and pages on its owner but runs in no decode step of the episode.
+pub fn retirements_outside_step(plan: &serde_json::Value, events: &[serde_json::Value]) -> usize {
+    events.iter()
+        .filter(|row| !row["slot"].is_null() && !row["finish"].is_null())
+        .filter(|row| {
+            let spans = row["slot"]["owner"].as_u64()
+                .and_then(|owner| plan["ranks"].get(usize::try_from(owner).ok()?))
+                .and_then(|batch| batch["sequences"].as_array());
+            !spans.is_some_and(|spans| spans.iter().any(|span| span["request"] == row["request"] && span["slot"] == row["slot"]))
+        })
+        .count()
 }
 
 fn cancel_event(request: RequestId, slot: Option<SlotId>) -> RequestEvent {

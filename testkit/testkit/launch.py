@@ -92,10 +92,17 @@ class ManagedServer:
     # Every process the server ever spawns inherits TESTKIT_RUN_ID=<run_id>. Engines that fork
     # out of the session (vLLM EngineCore) are still found and cleaned up by this marker; nothing
     # else is ever signalled (never a kill by process-name pattern).
+    # The marker alone misses a process that rewrote its environment (setproctitle overwrites the
+    # environ area: SGLang's sglang::scheduler), so a run's processes are also known by kernel ids:
+    # the session and process group of each server generation (start_new_session: both equal the
+    # leader's pid), and every process seen in the server's tree or session, kept as (pid, start
+    # time) so that a reused pid is never taken for it (see owned()).
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     # Seconds the reaper (testkit/reaper.py) waits between TERM and KILL.
     reaper_grace: float = 10.0
     _reaper: subprocess.Popen | None = field(default=None, init=False, repr=False)
+    _sessions: dict = field(default_factory=dict, init=False, repr=False)   # sid -> leader start time
+    _seen: dict = field(default_factory=dict, init=False, repr=False)       # pid -> start time
 
     @property
     def base_url(self) -> str:
@@ -127,6 +134,8 @@ class ManagedServer:
         self.proc = subprocess.Popen(self.argv(), stdout=log, stderr=subprocess.STDOUT, env=env,
                                      start_new_session=True)
         log.close()
+        st = proc_stat(self.proc.pid)
+        self._sessions[self.proc.pid] = st[3] if st else 0
         self._tell_reaper(f"pgid {self.proc.pid}")
         try:
             self._wait_ready(t0)
@@ -135,6 +144,7 @@ class ManagedServer:
             self.kill_group()
             raise
         self.startup_s = time.monotonic() - t0
+        self.track()
         return self.startup_s
 
     def _arm_reaper(self) -> None:
@@ -252,6 +262,7 @@ class ManagedServer:
         if not self.proc or self.proc.poll() is not None:
             return StopResult(self.proc.returncode if self.proc else None, 0.0, False)
         timeout = self.shutdown_timeout if timeout is None else timeout
+        self.track()
         t0 = time.monotonic()
         try:
             self.proc.send_signal(sig)
@@ -272,19 +283,58 @@ class ManagedServer:
         """SIGKILL the session, then clean up every marked process; returns what is left."""
         if not self.proc:
             return []
+        self.track()
         try:
             os.killpg(self.proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
         return self.cleanup()
 
-    def marked(self) -> list[int]:
-        """Live processes carrying this run's TESTKIT_RUN_ID (in or out of the session)."""
-        return marked_pids(self.run_id)
+    def track(self) -> None:
+        """Remember (pid, start time) of every process now in the server's tree, its sessions or
+        process groups, or carrying the marker: found later even if it left the session, lost its
+        parent or rewrote its environment and title."""
+        for pid in set(self.owned()) | (set(descendants(self.proc.pid)) if self.alive() else set()):
+            st = proc_stat(pid)
+            if st and st[0] != "Z":
+                self._seen[pid] = st[3]
 
-    def cleanup(self, grace: float = 10.0) -> list[dict]:
-        """TERM the session and every marked process, wait ``grace`` s, KILL the rest.
-        Returns the processes still alive afterwards (should be none)."""
+    def owned(self) -> list[int]:
+        """Live, non-zombie processes of this run, by kernel ids and the run marker, never by name:
+        in a server generation's session or process group (started no earlier than its leader, so a
+        reused id is not taken), tracked earlier with the same start time, or carrying the marker.
+        A session with no live member is forgotten, so its id cannot be matched once reused."""
+        me = os.getpid()
+        out, alive_in = [], set()
+        for d in os.listdir("/proc"):
+            if not d.isdigit() or int(d) == me:
+                continue
+            pid = int(d)
+            st = proc_stat(pid)
+            if not st or st[0] == "Z":
+                continue
+            state, pgid, sid, start = st
+            for g in (sid, pgid):
+                if g in self._sessions and start >= self._sessions[g]:
+                    alive_in.add(g)
+                    out.append(pid)
+                    break
+            else:
+                if self._seen.get(pid) == start or has_marker(pid, self.run_id):
+                    out.append(pid)
+        for g in [g for g in self._sessions if g not in alive_in and not (self.proc and self.proc.pid == g and self.alive())]:
+            del self._sessions[g]
+        return sorted(out)
+
+    def marked(self) -> list[int]:
+        """This run's live processes (in or out of the session): see owned()."""
+        return self.owned()
+
+    def cleanup(self, grace: float = 10.0, kill_wait: float = 30.0) -> list[dict]:
+        """TERM the session and every process of this run, wait ``grace`` s, KILL the rest, wait up to
+        30 s (a GPU process can take that long to go after SIGKILL). Returns the processes still alive
+        afterwards (should be none)."""
+        self.track()
         if self.proc is not None:
             try:
                 os.killpg(self.proc.pid, signal.SIGTERM)
@@ -299,7 +349,7 @@ class ManagedServer:
             pids = self.marked()
         for p in pids:
             _signal(p, signal.SIGKILL)
-        t_end = time.monotonic() + 10.0
+        t_end = time.monotonic() + kill_wait
         while pids and time.monotonic() < t_end:
             time.sleep(0.5)
             pids = self.marked()
@@ -312,8 +362,9 @@ class ManagedServer:
 
     def gpu_leftovers(self) -> list[dict]:
         """Read-only nvidia-smi check: GPU compute processes that belong to this run."""
+        mine = set(self.owned())
         return [dict(describe(pid), gpu_mem_mib=mem) for pid, mem in gpu_compute_pids()
-                if has_marker(pid, self.run_id)]
+                if pid in mine or has_marker(pid, self.run_id)]
 
     def alive(self) -> bool:
         return bool(self.proc) and self.proc.poll() is None
@@ -345,6 +396,16 @@ def _signal(pid: int, sig: int) -> None:
         os.kill(pid, sig)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def proc_stat(pid: int) -> tuple[str, int, int, int] | None:
+    """(state, process group, session, start time in clock ticks) of ``pid``, None if it is gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            f = fh.read().rsplit(")", 1)[1].split()
+        return f[0], int(f[2]), int(f[3]), int(f[19])
+    except (OSError, IndexError, ValueError):
+        return None
 
 
 def has_marker(pid: int, run_id: str) -> bool:

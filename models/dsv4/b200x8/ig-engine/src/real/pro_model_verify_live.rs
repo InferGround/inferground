@@ -238,6 +238,9 @@ impl ProModel {
                 if let Some(state) = replay.device_state.as_ref() {
                     check_device_state(&plan, &local, state)?;
                 }
+                // The long prefix cache: room for every resident's next steps, reported with
+                // this completion (the serving layer ends the episode without it).
+                packed.note_long_room()?;
                 timing.mark(1);
                 // R2 D-3e (`IG_PRO_VERIFY_EARLY_COMMIT=1`): report the completion and
                 // commit it locally while the coordinator plans; the eight-owner
@@ -289,7 +292,7 @@ impl ProModel {
                     // This rank's vacated spans leave the cohort now; their pages and
                     // slot stay until their retirement arrives.
                     let leaving = vacate_spans(&plan.ranks[owner], owner, &vacate, &mut journal.slots, &mut live_rows)?;
-                    prepare_verify_replay(&state.slots, &mut packed.pages, &plan, None, &local, &next, owner, context,
+                    prepare_verify_replay(&state.slots, &mut packed.pages, packed.prefix_cache.as_mut(), &plan, None, &local, &next, owner, context,
                         &leaving, geometry)?;
                     vacated.extend(leaving);
                     state.last_step = next.id.ordinal;
@@ -395,7 +398,7 @@ impl ProModel {
                     }
                 };
                 timing.mark(4);
-                prepare_verify_replay(&state.slots, &mut packed.pages, &plan, done.as_deref(), &local, &next, owner, context,
+                prepare_verify_replay(&state.slots, &mut packed.pages, packed.prefix_cache.as_mut(), &plan, done.as_deref(), &local, &next, owner, context,
                     &retired, geometry)?;
                 state.last_step = next.id.ordinal;
                 continued = false;
@@ -473,27 +476,122 @@ impl ProModel {
     }
 }
 
+/// `IG_PRO_BONUS_FROM_GRAPH=1` (off when unset; `inferground serve` sets it from
+/// `[scheduler] bonus_from_graph`, on by default): after a sampling replay, the
+/// spans the graph's sampling stage leaves alone (grammar spans) draw from the
+/// stage's FP32 head logits of this rank's 64 rows instead of a second TP8
+/// projection of the same rows (two AllGathers, the head GEMM, a drain). The
+/// draws are those of the projection when the two give the same logits.
+/// `IG_PRO_BONUS_FROM_GRAPH_CHECK=N` (diagnostic, with the switch only):
+/// every Nth such step also projects as before, compares the drawn rows'
+/// logits byte for byte and commits the projection's draws.
+/// Unset, empty or `0`: off. Anything else is refused.
+fn bonus_from_graph() -> Result<(bool, u64)> {
+    static SWITCH: std::sync::OnceLock<std::result::Result<(bool, u64), String>> = std::sync::OnceLock::new();
+    let parsed = SWITCH.get_or_init(|| {
+        let parsed = parse_bonus_from_graph(
+            std::env::var("IG_PRO_BONUS_FROM_GRAPH").ok().as_deref(),
+            std::env::var("IG_PRO_BONUS_FROM_GRAPH_CHECK").ok().as_deref(),
+        );
+        if let Ok((true, check)) = parsed {
+            // One line per process, so a run can confirm the switch reached every worker.
+            eprintln!("PRO_BONUS_FROM_GRAPH on check={check}");
+        }
+        parsed
+    });
+    parsed.clone().map_err(Into::into)
+}
+
+fn parse_bonus_from_graph(on: Option<&str>, check: Option<&str>) -> std::result::Result<(bool, u64), String> {
+    let on = match on {
+        None | Some("") | Some("0") => false,
+        Some("1") => true,
+        Some(text) => return Err(format!("IG_PRO_BONUS_FROM_GRAPH={text}: expected 0 or 1")),
+    };
+    let check = match check {
+        None | Some("") => 0,
+        Some(text) => text.parse::<u64>()
+            .map_err(|_| format!("IG_PRO_BONUS_FROM_GRAPH_CHECK={text}: expected 0 or N >= 1"))?,
+    };
+    if check > 0 && !on {
+        return Err("IG_PRO_BONUS_FROM_GRAPH_CHECK needs IG_PRO_BONUS_FROM_GRAPH=1".into());
+    }
+    Ok((on, check))
+}
+
+/// The bonus draws may read the graph's head logits: the replay was the
+/// sampling variant, and no span of any rank asks for min-p (the stage's min-p
+/// chain uses the logits as scratch). `sampling` is every span's sampling of
+/// the common plan, so every rank decides alike (the projection it replaces is
+/// a collective).
+fn bonus_from_graph_eligible<'a>(
+    sampling: impl IntoIterator<Item = &'a crate::pro_schedule::SpanSampling>, graph_step: bool,
+) -> bool {
+    graph_step && !sampling.into_iter().any(|sampling| sampling.min_p > 0.0)
+}
+
+/// Steps that drew bonus rows from the graph's head logits, and the checks.
+static BONUS_GRAPH_STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BONUS_GRAPH_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BONUS_GRAPH_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BONUS_GRAPH_MISMATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl ProModel {
     /// Device sampling: replace the argmax of every span sampled with parameters
     /// by a draw from its bonus-lane logits. The replay's NextN head pass has
     /// overwritten the TP head buffers, so every rank (the plan is common)
     /// projects the bonus lane's head input again on the replay stream, a
     /// collective in the captured order, then draws its own rows. Steps
-    /// without a sampled span skip this entirely.
+    /// without a sampled span skip this entirely. With
+    /// `IG_PRO_BONUS_FROM_GRAPH=1` a sampling replay's bonus rows draw from the
+    /// graph stage's FP32 head logits instead ([`bonus_from_graph`]).
     fn sample_verify_bonus(
         &mut self, bucket: &super::super::b32_graph::B32VerifyBucket, plan: &RankLocalStepPlan, owner: usize,
         local: &mut RankCompletion, graph_step: bool,
     ) -> Result<()> {
+        use std::sync::atomic::Ordering::Relaxed;
+        const GRAPH_ROWS: usize = super::super::device_sampling::GRAPH_ROWS;
         let lane: Vec<Option<i32>> = local.sequences.iter().map(|done| done.sampled_token).collect();
         let picks = super::super::device_sampling::lane_picks(&plan.ranks[owner], &lane, graph_step)?;
         let input = bucket.bonus_head_input()?;
-        let head = self.tp_head.as_mut().ok_or("Pro MTP verify sampling needs the TP8 head")?;
-        let projected = unsafe { head.enqueue_graph_projection(&self.transport, input, bucket.origin().raw()) };
-        let drained = bucket.drain_origin();
-        projected?;
-        drained?;
         let rows = input.rows;
-        let drawn = head.sample_rows(rows * DP_OWNERS, owner * rows, rows, &picks)?;
+        let (from_graph, check_every) = bonus_from_graph()?;
+        let spans = plan.ranks.iter().flat_map(|batch| batch.sampling.iter().flatten());
+        let graph_logits = if from_graph && bonus_from_graph_eligible(spans, graph_step) {
+            if rows != GRAPH_ROWS {
+                return Err("Pro verify bonus head rows differ from the graph's head pass".into());
+            }
+            bucket.drain_origin()?;
+            Some(bucket.graph_head_logits()?)
+        } else {
+            None
+        };
+        let head = self.tp_head.as_mut().ok_or("Pro MTP verify sampling needs the TP8 head")?;
+        let step = graph_logits.map(|_| BONUS_GRAPH_STEPS.fetch_add(1, Relaxed) + 1);
+        let check = step.is_some_and(|step| check_every > 0 && step % check_every == 0);
+        let drawn = match graph_logits {
+            Some(logits) if !check => head.sample_f32_rows(logits, GRAPH_ROWS, &picks)?,
+            _ => {
+                let projected = unsafe { head.enqueue_graph_projection(&self.transport, input, bucket.origin().raw()) };
+                let drained = bucket.drain_origin();
+                projected?;
+                drained?;
+                if let (Some(logits), Some(step)) = (graph_logits.filter(|_| check), step) {
+                    let differ = head.compare_projected_rows(rows * DP_OWNERS, owner * rows, logits, rows, &picks)?;
+                    let checks = BONUS_GRAPH_CHECKS.fetch_add(1, Relaxed) + 1;
+                    let compared = BONUS_GRAPH_ROWS.fetch_add(picks.len() as u64, Relaxed) + picks.len() as u64;
+                    let mismatched = BONUS_GRAPH_MISMATCHES.fetch_add(differ.len() as u64, Relaxed) + differ.len() as u64;
+                    if !differ.is_empty() && mismatched <= 64 {
+                        eprintln!("PRO_BONUS_FROM_GRAPH_MISMATCH step={step} rows={differ:?}");
+                    }
+                    eprintln!("PRO_BONUS_FROM_GRAPH_CHECK steps={step} checked={checks} rows={compared} mismatched_rows={mismatched}");
+                }
+                head.sample_rows(rows * DP_OWNERS, owner * rows, rows, &picks)?
+            }
+        };
+        if let Some(step) = step.filter(|step| step % 1024 == 0) {
+            eprintln!("PRO_BONUS_FROM_GRAPH_STEPS {step}");
+        }
         for (pick, drawn) in picks.iter().zip(drawn) {
             // D3: a grammar row repeats its drawn bonus as the next placeholder draft (the
             // planner keeps it only with `verify_continue_grammar`; its drafts never accept,
@@ -841,6 +939,7 @@ fn without_vacated(batch: &RankBatch, vacated: impl Fn(SlotId) -> bool) -> RankB
 fn prepare_verify_replay(
     slots: &[SlotCursor],
     pages: &mut PagedKv,
+    cache: Option<&mut crate::pro_prefix_cache::ProPrefixCache>,
     committed: &RankLocalStepPlan,
     done: Option<&[RankCompletion; DP_OWNERS]>,
     local: &RankCompletion,
@@ -898,8 +997,7 @@ fn prepare_verify_replay(
             return Err("Pro MTP verify replay cannot open a fresh slot".into());
         }
     }
-    pages.prepare(next)?;
-    Ok(())
+    super::packed_slots::prepare_continuation(pages, cache, next)
 }
 
 /// R2 E-4 F5a: retire finished spans of the committed step inside the live
@@ -1563,5 +1661,67 @@ mod continuation_tests {
             }
         }
         assert!(granted > 50 && vacating > 10, "granted {granted}, vacating {vacating}");
+    }
+}
+
+#[cfg(test)]
+mod bonus_from_graph_tests {
+    use super::*;
+    use crate::pro_schedule::SpanSampling;
+
+    #[test]
+    fn bonus_from_graph_switch_is_off_by_default_and_refuses_unknown_values() {
+        for off in [None, Some(""), Some("0")] {
+            assert_eq!(parse_bonus_from_graph(off, None), Ok((false, 0)));
+            assert_eq!(parse_bonus_from_graph(off, Some("0")), Ok((false, 0)));
+        }
+        assert_eq!(parse_bonus_from_graph(Some("1"), None), Ok((true, 0)));
+        assert_eq!(parse_bonus_from_graph(Some("1"), Some("")), Ok((true, 0)));
+        assert_eq!(parse_bonus_from_graph(Some("1"), Some("32")), Ok((true, 32)));
+        for bad in ["2", "on", "true", " 1", "1 "] {
+            assert!(parse_bonus_from_graph(Some(bad), None).is_err(), "{bad}");
+        }
+        for bad in ["x", "-1", "1.5"] {
+            assert!(parse_bonus_from_graph(Some("1"), Some(bad)).is_err(), "{bad}");
+        }
+        // The check compares against draws that only happen with the switch on.
+        assert!(parse_bonus_from_graph(None, Some("32")).is_err());
+        assert!(parse_bonus_from_graph(Some("0"), Some("1")).is_err());
+    }
+
+    #[test]
+    fn bonus_rows_read_the_graph_logits_only_after_a_sampling_replay_without_min_p() {
+        let hot = SpanSampling { temperature: 0.7, top_k: 40, top_p: 0.9, ..SpanSampling::default() };
+        let grammar = SpanSampling { grammar: true, temperature: 0.7, ..SpanSampling::default() };
+        let min_p = SpanSampling { min_p: 0.05, ..hot.clone() };
+        assert!(bonus_from_graph_eligible([&hot, &grammar], true));
+        // The plain variant replayed: the stage never wrote the logits.
+        assert!(!bonus_from_graph_eligible([&hot, &grammar], false));
+        // A min-p span anywhere (any rank): the stage's min-p chain may have used them as scratch.
+        assert!(!bonus_from_graph_eligible([&hot, &grammar, &min_p], true));
+        assert!(!bonus_from_graph_eligible([&min_p], true));
+        // The stage takes the min-p chain only for `min_p > 0`, so a NaN min-p leaves the logits alone.
+        let nan = SpanSampling { min_p: f32::NAN, ..hot.clone() };
+        assert!(bonus_from_graph_eligible([&nan, &grammar], true));
+        assert!(bonus_from_graph_eligible(std::iter::empty(), true));
+    }
+
+    /// Whenever the plan allows the graph's logits, the stage of every rank
+    /// staged without the min-p chain (the predicate covers the stage's rule).
+    #[test]
+    fn eligible_plans_never_stage_the_min_p_chain() {
+        use super::super::super::device_sampling::{GraphParams, GraphRow};
+        let request = crate::pro_schedule::RequestId { epoch: 1, ordinal: 1 };
+        let base = SpanSampling { temperature: 0.7, top_k: 40, top_p: 0.9, ..SpanSampling::default() };
+        for min_ps in [[0.0, 0.0], [0.0, 0.1], [0.2, 0.0], [f32::NAN, 0.0], [-0.1, 0.0]] {
+            let spans: Vec<SpanSampling> = min_ps.iter().map(|&min_p| SpanSampling { min_p, ..base.clone() }).collect();
+            let rows: Vec<GraphRow> = spans.iter().enumerate().map(|(row, sampling)| GraphRow {
+                row, sampling: sampling.clone(), position: 9, slot: row, request, draft: None,
+            }).collect();
+            let chain = GraphParams::new(&rows).unwrap().min_p_chain;
+            if bonus_from_graph_eligible(&spans, true) {
+                assert!(!chain, "{min_ps:?}");
+            }
+        }
     }
 }

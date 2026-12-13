@@ -1,0 +1,57 @@
+{
+ "triton": "3.8.0",
+ "ptxas": "/usr/local/cuda/bin/ptxas",
+ "source": "<venv>/lib/python3.12/site-packages/sglang/multimodal_gen/runtime/layers/attention/backends/aiter.py",
+ "source_sha256": "dd0dcfade89401e25ebbaed39637387a5480e715ed56240718f53388b5c96b11",
+ "kernel_lines": [
+  49,
+  118
+ ],
+ "kernel_source_sha256": "e691f0cae5e6089e4864d0eb8093fa2cef14bda4a3a544614790a501bb827881",
+ "constexprs": {
+  "INV_FP8_MAX": "0.002232142857142857",
+  "BLOCK": "16384",
+  "NUM_PROGRAMS": "148",
+  "MAX_SPIN": "100000000"
+ },
+ "num_warps": 4,
+ "num_stages": 1,
+ "kernels": {
+  "_per_tensor_quant_fp8_kernel.X45C2D74A4": {
+   "kernel": "_per_tensor_quant_fp8_kernel",
+   "int_args": {
+    "n_elements": "div16",
+    "gen": "==1"
+   },
+   "identical_to_sglang_runtime_build": null,
+   "file": "_per_tensor_quant_fp8_kernel.X45C2D74A4.cubin",
+   "shared": 16,
+   "num_warps": 4,
+   "cubin_sha256": "e320653a2060871f1e80733b15859db9e442f115468e5178a59f803d1487f18a"
+  },
+  "_per_tensor_quant_fp8_kernel.X4EE5C5507": {
+   "kernel": "_per_tensor_quant_fp8_kernel",
+   "int_args": {
+    "n_elements": "div16",
+    "gen": "div16"
+   },
+   "identical_to_sglang_runtime_build": null,
+   "file": "_per_tensor_quant_fp8_kernel.X4EE5C5507.cubin",
+   "shared": 16,
+   "num_warps": 4,
+   "cubin_sha256": "f8523f54b234f70c9efbf6c490b701fbfc34ec61b59b8d108ee5da8249af6f4a"
+  },
+  "_per_tensor_quant_fp8_kernel.X551F49EC2": {
+   "kernel": "_per_tensor_quant_fp8_kernel",
+   "int_args": {
+    "n_elements": "div16",
+    "gen": "any"
+   },
+   "identical_to_sglang_runtime_build": null,
+   "file": "_per_tensor_quant_fp8_kernel.X551F49EC2.cubin",
+   "shared": 16,
+   "num_warps": 4,
+   "cubin_sha256": "f8523f54b234f70c9efbf6c490b701fbfc34ec61b59b8d108ee5da8249af6f4a"
+  }
+ }
+}

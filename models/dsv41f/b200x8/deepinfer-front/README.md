@@ -1,7 +1,7 @@
 # DeepInfer front
 
 An OpenAI-compatible HTTP front for DeepInfer's offline engine. Every DeepInfer number in
-[PERFORMANCE.md](../PERFORMANCE.md) was measured through it.
+[PERFORMANCE-v2026.12.7.md](../PERFORMANCE-v2026.12.7.md) was measured through it.
 
 DeepInfer ([deepseek-ai/DeepInfer](https://github.com/deepseek-ai/DeepInfer)) has no HTTP server.
 `serve.py` only forwards; it computes nothing itself:
@@ -22,7 +22,7 @@ DeepInfer ([deepseek-ai/DeepInfer](https://github.com/deepseek-ai/DeepInfer)) ha
 |---|---|
 | `serve.py` | the front |
 | `engram_nvlink.py` | NVLink transport for DeepInfer's Engram fetch (see [Changes made to run DeepInfer](#changes-made-to-run-deepinfer)) |
-| `dp8ep8-dspark5.json` | the engine configuration of the DeepInfer rows in PERFORMANCE.md |
+| `dp8ep8-dspark5.json` | the engine configuration of the DeepInfer rows in PERFORMANCE-v2026.12.7.md |
 | `dp8ep8-dspark3.json` | the same with DSpark depth 3 |
 
 ## Requirements
@@ -74,8 +74,8 @@ python serve.py --config dp8ep8-dspark5.json \
 - **CPU rehearsal:** `--fake` replaces DeepInfer with a stand-in engine, to try the front on a machine
   without GPUs.
 
-Run the test kit against the running front with `--base-url`, as in PERFORMANCE.md's
-[how to reproduce](../PERFORMANCE.md#4-how-to-reproduce).
+Run the test kit against the running front with `--base-url`, as in PERFORMANCE-v2026.12.7.md's
+[how to reproduce](../PERFORMANCE-v2026.12.7.md#4-how-to-reproduce).
 
 The front is started outside the test kit for one reason. While loading, one of DeepInfer's kernel
 packages logs a recoverable traceback from a helper process: "MLOPart is unavailable; localization

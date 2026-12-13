@@ -338,16 +338,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsv41f-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
 name = "dsv41f-serve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "ds41f-cli",
  "ds41f-shim",
+ "dsv41f-sampling-cuda",
  "inferground-backend",
  "inferground-cache",
  "inferground-grammar",
- "inferground-sampling-cuda",
  "libc",
  "serde",
  "serde_json",
@@ -498,10 +502,6 @@ dependencies = [
  "sha2",
  "tokenizers",
 ]
-
-[[package]]
-name = "inferground-sampling-cuda"
-version = "0.1.0"
 
 [[package]]
 name = "itertools"

@@ -147,8 +147,14 @@ impl PackedSlotBackend {
         let (roles, views) = self.host_tier_views()?;
         let mtp = std::env::var("IG_PRO_NEXTN_MTP").as_deref() == Ok("1");
         let spec = ProCacheSpec::new(roles, mtp);
-        let (full, swa) = (u64::from(pages.layout(CachePool::C4).pages), u64::from(pages.layout(CachePool::Swa).pages));
-        let split = spec.host_pages(bytes, full, swa);
+        // A tree with long-region pages takes the fixed long split (a window per 128 Full pages);
+        // the short tree keeps SGLang's ratio over the short region's device pages.
+        let split = if pages.long_prefix_cache() {
+            spec.host_pages_long(bytes)
+        } else {
+            let (full, swa) = (u64::from(pages.layout(CachePool::C4).pages), u64::from(pages.layout(CachePool::Swa).pages));
+            spec.host_pages(bytes, full, swa)
+        };
         let copier = match &self.host_copier {
             Some(copier) => Arc::clone(copier),
             None => {
@@ -175,8 +181,7 @@ impl PackedSlotBackend {
         Ok(crate::pro_prefix_cache::HostTier {
             spec,
             host_bytes: bytes,
-            device_full_pages: full,
-            device_swa_pages: swa,
+            pages: split,
             copier: crate::pro_l2_backend::AnyCopier::new(copier),
             disk,
         })
@@ -240,6 +245,56 @@ pub(super) struct PackedEpoch {
     /// before its retirement hands the pages to the tree. Shared so the
     /// worker can note it while a B32 episode owns the model.
     pub(super) finished: FinishedSink,
+    /// The long prefix cache: whether the long free list holds what every resident's next
+    /// [`LONG_ROOM_ROWS`] positions take ([`PackedEpoch::note_long_room`]), as of the last
+    /// completed step. Shared so the worker reports it with each completion while a B32 episode
+    /// owns the model; always true without the long prefix cache.
+    pub(super) long_room: LongRoomFlag,
+}
+
+/// The long prefix cache: [`PackedEpoch::long_room`].
+pub type LongRoomFlag = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+/// Positions every resident may advance in the next two steps (a verify step takes up to
+/// `MTP_VERIFY_LANES`): two, since the serving layer grants a continuation one step ahead of the
+/// completion it follows.
+pub(super) const LONG_ROOM_ROWS: usize = 2 * crate::pro_schedule::MTP_VERIFY_LANES;
+
+/// The long prefix cache, at each completed step of a graph or verify episode, before the
+/// completion is reported: evict until the long free list holds what every
+/// resident's next [`LONG_ROOM_ROWS`] positions take, and note in `flag` whether it does. The
+/// serving layer continues an episode only while every owner noted room (SGLang checks
+/// `check_decode_mem` before each decode batch), so no step of an episode, which runs no eager
+/// stage, finds the long region short. Nothing (and no time) without the long prefix cache.
+pub(super) fn note_long_room(
+    pages: &mut PagedKv, cache: Option<&mut crate::pro_prefix_cache::ProPrefixCache>, flag: &LongRoomFlag,
+) -> Result<()> {
+    if !pages.long_prefix_cache() {
+        return Ok(());
+    }
+    let Some(cache) = cache else { return Ok(()) };
+    let room = cache.long_room(pages, &|pages: &PagedKv| pages.long_growth_need(LONG_ROOM_ROWS))?;
+    flag.store(room, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Prepare the next step of a graph or verify episode: with the long prefix cache, first evict
+/// until the long free list holds the long pages it takes (SGLang evicts for an allocation as it
+/// allocates). A retirement inside the episode hands its pages to the tree, not to the free
+/// lists, so pages the planner counts free may be the tree's.
+pub(super) fn prepare_continuation(
+    pages: &mut PagedKv, cache: Option<&mut crate::pro_prefix_cache::ProPrefixCache>, plan: &RankLocalStepPlan,
+) -> Result<()> {
+    if let Some(cache) = cache.filter(|_| pages.long_prefix_cache()) {
+        let spans = &plan.ranks[pages.config().owner].sequences;
+        cache.long_room(pages, &|pages: &PagedKv| pages.long_step_need(spans, |_| 0))?;
+    }
+    Ok(pages.prepare(plan)?)
+}
+
+/// A long-room flag that reports room until a check says otherwise.
+pub(super) fn long_room_flag() -> LongRoomFlag {
+    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))
 }
 
 /// Form B: finished requests' committed tokens, keyed by request ordinal.
@@ -277,7 +332,78 @@ impl PackedEpoch {
         // Long geometry: the C4 / C128 long region after the short one (IG_PRO_LONG_POOL_PAGES;
         // unset or 0 keeps the page book exactly as before).
         let pages = pages.with_long_region(crate::pro_geometry::long_pool_pages()?)?;
-        Ok(Self { pages, pending: None, prefix_cache: None, finished: Default::default() })
+        Ok(Self { pages, pending: None, prefix_cache: None, finished: Default::default(), long_room: long_room_flag() })
+    }
+
+    /// [`note_long_room`] on this epoch's pages.
+    pub(super) fn note_long_room(&mut self) -> Result<()> {
+        note_long_room(&mut self.pages, self.prefix_cache.as_mut(), &self.long_room)
+    }
+
+    /// The long prefix cache, at an eager stage before anything of it is staged: evict until the
+    /// long free list holds the long pages the step of `spans` takes (a span opening its slot from
+    /// the pages of its prefix-cache hit), and refuse the step ([`LongRoomShort`]) when it still
+    /// does not: the serving layer then drops the step and retracts a request on this owner
+    /// instead of this worker failing. Nothing (and no time) without the long prefix cache.
+    pub(super) fn check_eager_long_room(&mut self, spans: &[crate::pro_schedule::SequenceSpan]) -> Result<()> {
+        if !self.pages.long_prefix_cache() {
+            return Ok(());
+        }
+        let Some(cache) = self.prefix_cache.as_mut() else { return Ok(()) };
+        // A span opening its slot past 0 starts from its hit's pages; one from 0 declines its hit.
+        let adopted: Vec<usize> = spans.iter()
+            .map(|span| if span.positions.start == 0 { 0 } else {
+                cache.adoption_length(span.request.ordinal) / crate::pro_flashmla_v4::FULL_PAGE_TOKENS
+            })
+            .collect();
+        let adopted_of = |span: &crate::pro_schedule::SequenceSpan| spans.iter().position(|other| other == span)
+            .map_or(0, |index| adopted[index]);
+        if cache.long_room(&mut self.pages, &|pages: &PagedKv| pages.long_step_need(spans, adopted_of))? {
+            return Ok(());
+        }
+        let pages = &self.pages;
+        Err(Box::new(crate::pro_paged_kv::LongRoomShort {
+            owner: pages.config().owner,
+            requests: spans.iter()
+                .filter(|span| pages.long_step_need(std::slice::from_ref(*span), adopted_of) > 0)
+                .map(|span| span.request)
+                .collect(),
+        }))
+    }
+
+    /// The prefix cache, at an eager stage before anything of it is staged: evict until the free
+    /// lists hold the short-region and SWA pages the step of `spans` takes (a span opening its
+    /// slot from the pages of its prefix-cache hit), waiting a bounded time for host
+    /// write-throughs in flight, which lock their tree pages until they land and which the
+    /// planner's budget does not see. Refuse the step ([`ShortRoomShort`]) when the free lists
+    /// still lack them: the serving layer then drops the step and retracts a request on this
+    /// owner instead of `prepare` running out and this worker failing. Nothing without the tree.
+    ///
+    /// [`ShortRoomShort`]: crate::pro_paged_kv::ShortRoomShort
+    pub(super) fn check_eager_short_room(&mut self, spans: &[crate::pro_schedule::SequenceSpan]) -> Result<()> {
+        let Some(cache) = self.prefix_cache.as_mut() else { return Ok(()) };
+        // A span opening its slot past 0 starts from its hit's pages; one from 0 declines its hit.
+        let adopted: Vec<usize> = spans.iter()
+            .map(|span| if span.positions.start == 0 { 0 } else {
+                cache.adoption_length(span.request.ordinal) / crate::pro_flashmla_v4::FULL_PAGE_TOKENS
+            })
+            .collect();
+        let adopted_of = |span: &crate::pro_schedule::SequenceSpan| spans.iter().position(|other| other == span)
+            .map_or(0, |index| adopted[index]);
+        if cache.short_room(&mut self.pages, &|pages: &PagedKv| pages.short_step_need(spans, adopted_of))? {
+            return Ok(());
+        }
+        let pages = &self.pages;
+        Err(Box::new(crate::pro_paged_kv::ShortRoomShort {
+            owner: pages.config().owner,
+            requests: spans.iter()
+                .filter(|span| {
+                    let need = pages.short_step_need(std::slice::from_ref(*span), adopted_of);
+                    need.swa + need.c4 + need.c128 > 0
+                })
+                .map(|span| span.request)
+                .collect(),
+        }))
     }
 
     /// Retire an exact generation. Form B: with the tree, its pages go to the
@@ -297,11 +423,25 @@ impl PackedEpoch {
         }
     }
 
+    /// Prefix cache: release the match of `request`, cancelled before its first prefill step
+    /// ran here (its scheduler slot never reached this owner). Nothing with the cache off.
+    pub(super) fn release_unstarted(&mut self, request: crate::pro_schedule::RequestId) -> Result<()> {
+        match self.prefix_cache.as_mut() {
+            Some(cache) => cache.release_unstarted(request.ordinal, &mut self.pages),
+            None => Ok(()),
+        }
+    }
+
     /// Form B: size the pages for a prefix-cache tree and create it. Call
     /// before [`Self::with_b32_padding`]; a no-op when `enabled` is false.
+    /// With a long region and the long prefix cache switch, the tree keeps
+    /// long-region pages too ([`PagedKv::with_long_prefix_cache`]).
     pub(super) fn with_prefix_cache(mut self, enabled: bool) -> Result<Self> {
         if enabled {
             self.pages = self.pages.with_prefix_cache()?;
+            if self.pages.long_pages() > 0 && crate::pro_geometry::long_prefix_cache() {
+                self.pages = self.pages.with_long_prefix_cache()?;
+            }
             let bigram = std::env::var("IG_PRO_NEXTN_MTP").as_deref() == Ok("1");
             self.prefix_cache = Some(crate::pro_prefix_cache::ProPrefixCache::new(bigram)?.with_device_page_cap(device_page_cap()?));
         }
@@ -314,6 +454,9 @@ impl PackedEpoch {
         if self.prefix_cache.is_none() {
             return Err("Pro host tier needs the prefix cache (IG_PRO_PREFIX_CACHE=1)".into());
         }
+        // With the long prefix cache the tree holds long-region pages too: the copier's views
+        // cover the whole arena and a load-back borrows its pages by logical position
+        // (`PagedKv::lend_for_load`), so the host tier takes that tree as well.
         let bigram = std::env::var("IG_PRO_NEXTN_MTP").as_deref() == Ok("1");
         self.prefix_cache = Some(crate::pro_prefix_cache::ProPrefixCache::with_host_tier(bigram, tier)?.with_device_page_cap(device_page_cap()?));
         Ok(self)

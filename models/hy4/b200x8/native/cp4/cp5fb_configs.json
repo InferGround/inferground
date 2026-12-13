@@ -1,0 +1,9 @@
+{
+ "schema": "hy4-cp4s-configs/1",
+ "about": "The startup fallback check (scripts/hy4/cp4s.sh with CP4S_CONFIGS set to this file): C0 the binary's own fixed communicator configuration (no knob), which must fit and stay bitwise; F1 NCCL's defaults (about 3.3 GB per rank, past the room beside the pool), which must fall back at the startup bound to pooled steps off and still serve bitwise; fit_bytes is the most communicator bytes per rank a configuration may take to count as fitting.",
+ "fit_bytes": 900000000,
+ "configs": [
+  {"name": "C0", "comm": "fixed"},
+  {"name": "F1", "comm": "default", "expect": "fallback"}
+ ]
+}

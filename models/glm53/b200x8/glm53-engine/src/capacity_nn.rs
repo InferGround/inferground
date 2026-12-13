@@ -579,6 +579,11 @@ pub(super) struct Layers {
     observe_moe_boundary: bool,
     /// Verify passes fork the shared MLP onto the dense owner's shared stream.
     verify_shared_overlap: bool,
+    /// Debug only (`GLM53_DEBUG_MOE_LAYER_EVENTS`): the timing bracket of one layer's MLP half.
+    layer_events: Option<crate::debug_moe_layer_events::LayerEvents>,
+    /// Debug only (`GLM53_DEBUG_MOE_EXTEND_EVENTS`): the timing brackets of every routed trunk
+    /// layer's MLP half in extend passes.
+    extend_events: Option<crate::debug_moe_layer_events::ExtendEvents>,
     cold_retirement: (u64, u64),
     compact_retirement: (u64, u64, u64, u64),
 }
@@ -758,6 +763,15 @@ impl Layers {
                 moe.combine_overlap().unwrap_or(0)
             );
         }
+        // Mega MoE verify reads the shared experts of the routed trunk layers in its own
+        // layout; they are interleaved in place and the BF16 MLP follows (the MTP layer's
+        // stays as packed). The startup check of that layout runs the BF16 MLP, whose GEMMs
+        // need DeepGEMM, which the MoE runtime initializes; so this follows the MoE runtime
+        // and the process-wide DeepGEMM settings above.
+        if crate::r5_native_moe::mega_requested()? {
+            let stream = owner.lock().map_err(error)?;
+            dense.prepare_mega_shared(&stream, &bundles.prefill.directory, 3..78)?;
+        }
         if !f.trace.is_empty() || f.forward_id != 0 {
             return Err(error(
                 "legacy streaming history cannot enter capacity cold retirement",
@@ -838,6 +852,21 @@ impl Layers {
             }
             None => None,
         };
+        let layer_events = match crate::debug_moe_layer_events::layer()? {
+            Some(layer) => Some(crate::debug_moe_layer_events::LayerEvents::open(layer, rank.into(), moe.mega_enabled())?),
+            None => None,
+        };
+        let extend_events = match crate::debug_moe_layer_events::extend_directory()? {
+            Some(directory) => Some(crate::debug_moe_layer_events::ExtendEvents::open(rank.into(), &directory)?),
+            None => None,
+        };
+        let observe_moe_boundary = observation::requested()?;
+        if observe_moe_boundary && moe.mega_enabled() {
+            return Err(error("the MoE boundary observation and Mega MoE verify are exclusive"));
+        }
+        if observe_moe_boundary && extend_events.is_some() {
+            return Err(error("the MoE boundary observation and the extend MoE timing are exclusive"));
+        }
         Ok(Self {
             mtp,
             moe,
@@ -862,8 +891,10 @@ impl Layers {
             layer_end,
             head_done: false,
             mtp_ready: false,
-            observe_moe_boundary: observation::requested()?,
+            observe_moe_boundary,
             verify_shared_overlap: false,
+            layer_events,
+            extend_events,
             cold_retirement: (retired, gain),
             compact_retirement,
         })
@@ -1071,9 +1102,35 @@ impl Layers {
             ));
         }
         let n = self.rows;
+        let timed = !self.moe.extend_pass() && self.layer_events.as_ref().is_some_and(|e| e.layer() == layer);
+        let extend_timed = self.moe.extend_pass()
+            && self.extend_events.is_some()
+            && crate::debug_moe_layer_events::extend_layer(layer);
+        let compared = self.moe.mega_compares(layer);
         if n == 0 {
-            if layer >= 3 {
+            if timed {
+                self.layer_events.as_mut().expect("timed").begin(stream)?;
+            }
+            if compared {
+                self.moe.mega_probe_stage(stream, &view(&self.scratch.shared, 0), 0)?;
+            }
+            if extend_timed {
+                let mega = self.moe.mega_runs(layer);
+                self.extend_events.as_mut().expect("extend timed").begin(stream, layer, mega)?;
+            }
+            if self.moe.mega_runs(layer) {
+                self.mega_layer(stream, layer, 0)?;
+            } else if layer >= 3 {
                 self.moe.run(stream, layer, None)?;
+            }
+            if extend_timed {
+                self.extend_events.as_mut().expect("extend timed").end(stream, layer)?;
+            }
+            if compared {
+                self.mega_compare(stream, layer)?;
+            }
+            if timed {
+                self.layer_events.as_mut().expect("timed").end(stream)?;
             }
         } else {
             let mut since = std::time::Instant::now();
@@ -1147,13 +1204,85 @@ impl Layers {
                 self.norm.save_contribution(stream, n, &contribution)?;
                 super::capacity::host_mark(12, &mut since);
             } else {
+                if timed {
+                    self.layer_events.as_mut().expect("timed").begin(stream)?;
+                }
+                if compared {
+                    self.moe.mega_probe_stage(stream, &mlp, n)?;
+                }
+                if extend_timed {
+                    let mega = self.moe.mega_runs(layer);
+                    self.extend_events.as_mut().expect("extend timed").begin(stream, layer, mega)?;
+                }
                 self.mlp_bf16(stream, layer, n, &mlp, &mut since)?;
+                if extend_timed {
+                    self.extend_events.as_mut().expect("extend timed").end(stream, layer)?;
+                }
+                if compared {
+                    self.mega_compare(stream, layer)?;
+                }
+                if timed {
+                    self.layer_events.as_mut().expect("timed").end(stream)?;
+                }
             }
         }
         self.awaiting_attention = false;
         self.next_layer += 1;
         Ok(())
     }
+    /// A routed layer through Mega MoE (a verify layer, or an extend layer with
+    /// `GLM53_MEGA_MOE_EXTEND`), `n` live rows (none on an idle rank, which still runs it with
+    /// every other rank). The router writes the padded route of the call's rows, the routed
+    /// scaling factor folded into its weights, and Mega MoE writes the routed experts plus the
+    /// shared expert into the contribution buffer, whose first `n` rows hold its input (the
+    /// post-attention norm writes the MLP input there). Replaces the shared MLP, the MoE and
+    /// the merge.
+    fn mega_layer(&mut self, stream: &Stream, layer: u16, n: usize) -> Result<()> {
+        let rows = self.moe.mega_call_rows(n)?;
+        let buffer = self.norm.contribution_bf16(stream, rows)?;
+        self.mega_route(stream, layer, n, rows, &buffer)?;
+        let shared = self.dense.mega_shared(layer)?;
+        self.moe.run_mega(stream, layer, rows, &buffer, &buffer, shared)
+    }
+    /// The route of the first `n` rows of `buffer`, padded to `rows` and scaled, into the MoE
+    /// owner's Mega MoE route buffers.
+    fn mega_route(&mut self, stream: &Stream, layer: u16, n: usize, rows: usize, buffer: &DeviceBuf) -> Result<()> {
+        let input = view(buffer, n * HIDDEN * 2);
+        let (mut ids, mut weights, live) = self.moe.mega_route(n, rows)?;
+        self.router.route_padded_scaled(
+            stream,
+            &input,
+            &self.weights.view(layer, "mlp.gate.weight")?,
+            &self.weights.view(layer, "mlp.gate.e_score_correction_bias")?,
+            &mut weights,
+            &mut ids,
+            n,
+            rows,
+            &live,
+        )
+    }
+    /// Debug only (`GLM53_DEBUG_MEGA_COMPARE`): after the release path of an extend layer,
+    /// Mega MoE on the rows staged before it, compared with the release contribution.
+    fn mega_compare(&mut self, stream: &Stream, layer: u16) -> Result<()> {
+        let (rows, call, staged) = self.moe.mega_probe_staged()?;
+        self.mega_route(stream, layer, rows, call, &staged)?;
+        let shared = self.dense.mega_shared(layer)?;
+        let release = if rows == 0 { view(&self.scratch.shared, 0) } else { self.norm.contribution_bf16(stream, rows)? };
+        self.moe.mega_probe_run(stream, layer, &release, shared)
+    }
+    /// Debug only (`GLM53_DEBUG_MOE_LAYER_EVENTS`, `GLM53_DEBUG_MOE_EXTEND_EVENTS`): after the
+    /// final wait of a step, read the bracketed times (`graph`: 0 eager, 1 captured, 2
+    /// replayed).
+    pub(super) fn take_layer_events(&mut self, graph: u8, rows: usize, extend: bool) -> Result<()> {
+        if let Some(events) = self.layer_events.as_mut() {
+            events.take(graph, rows, extend)?;
+        }
+        if let Some(events) = self.extend_events.as_mut() {
+            events.take(self.epoch, rows, extend)?;
+        }
+        Ok(())
+    }
+
     /// The MLP half of a layer on BF16 operands. The shared (or dense) MLP writes
     /// BF16; on MoE layers the combine result is merged with it straight into the
     /// contribution buffer (`bf16(fma(routed, 2.5, shared))`), and on the dense layers the
@@ -1175,6 +1304,14 @@ impl Layers {
                 .project_bf16_mlp_to_bf16(stream, layer, n as u32, mlp, &mut contribution, true)?;
             super::capacity::host_mark(9, since);
             capacity_digest!(stream, layer, "merged_bf16", &contribution, n * HIDDEN * 2, n);
+            super::capacity::host_mark(12, since);
+            return Ok(());
+        }
+        if self.moe.mega_runs(layer) {
+            super::capacity::host_mark(9, since);
+            self.mega_layer(stream, layer, n)?;
+            super::capacity::host_mark(11, since);
+            capacity_digest!(stream, layer, "merged_bf16", &self.norm.contribution_bf16(stream, n)?, n * HIDDEN * 2, n);
             super::capacity::host_mark(12, since);
             return Ok(());
         }

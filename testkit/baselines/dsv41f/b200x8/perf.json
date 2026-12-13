@@ -1,6 +1,1146 @@
 {
  "entries": [
   {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    473.471,
+    514.563,
+    511.241,
+    469.07,
+    483.887,
+    487.587,
+    502.362,
+    495.777,
+    482.492,
+    487.193,
+    505.816,
+    481.707
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 18
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 21
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 8,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 489.81,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "interactive.intvty_p50",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c4, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-121214-0566"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "interactive"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 4.227596587491012
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    145.828,
+    161.375,
+    534.364,
+    82.213,
+    597.766,
+    411.078,
+    415.914,
+    345.105,
+    443.651,
+    454.256,
+    700.802,
+    691.223
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 18
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 21
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 8,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 415.3,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "interactive.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c4, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-121214-0566"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "interactive"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 59.05966901523207
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    10141.379,
+    9165.095,
+    22747.04,
+    24738.322,
+    86002.443,
+    91218.347,
+    60901.03,
+    60720.391,
+    42735.984,
+    54732.703,
+    52861.683,
+    77866.627
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 18
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 21
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 8,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 49485.9,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "interactive.total_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c4, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-121214-0566"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "interactive"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 8129.022924528968
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    0.26507,
+    0.27157,
+    0.39608,
+    0.22152,
+    0.33112,
+    0.57582,
+    0.36517,
+    0.36098,
+    0.31663,
+    0.31873,
+    1.0904,
+    0.98193
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 18
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 21
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 8,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 0.3657,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "interactive.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c4, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-121214-0566"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "interactive"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 0.08227629529779093
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    0.52965,
+    0.70033,
+    0.82714,
+    0.95146,
+    1.12352,
+    1.82643,
+    0.44082,
+    0.40427,
+    1.04909,
+    0.91578,
+    3.92102,
+    5.67649
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 18
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 21
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 8,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 1.8692,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "interactive.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c4, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-121214-0566"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "interactive"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 0.46663970090002055
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    450.309,
+    416.27,
+    478.57,
+    482.145,
+    367.338,
+    359.867,
+    336.287,
+    318.37,
+    328.58,
+    328.39,
+    336.415,
+    370.411
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 119
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 239
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 369.09,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput.intvty_p50",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c24, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-124119-1727"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "throughput"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 17.400908115597726
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    1087.396,
+    1877.835,
+    1452.474,
+    827.22,
+    1919.863,
+    2214.773,
+    2267.969,
+    3479.779,
+    3674.308,
+    3292.53,
+    2552.8,
+    1673.718
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 119
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 239
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 2193.4,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c24, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-124119-1727"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "throughput"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 265.06530085922753
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    145920.814,
+    196496.465,
+    138073.145,
+    161604.362,
+    259752.914,
+    341373.544,
+    310611.542,
+    326958.512,
+    262469.395,
+    281490.054,
+    325274.196,
+    161491.946
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 119
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 239
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 242626.4,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput.total_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c24, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-124119-1727"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "throughput"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 22372.81925701
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    0.59644,
+    0.591,
+    0.39807,
+    0.58205,
+    0.89089,
+    0.98176,
+    0.95746,
+    0.96977,
+    0.98252,
+    0.95737,
+    0.98851,
+    0.9476
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 119
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 239
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 0.8588,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c24, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-124119-1727"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "throughput"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 0.06151760381624865
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    1.69243,
+    1.58997,
+    0.85388,
+    138.80091,
+    4.05982,
+    7.48105,
+    2.51433,
+    2.73475,
+    7.65422,
+    3.81411,
+    4.50537,
+    8.31113
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 119
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 239
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "0",
+   "max_context": null,
+   "mean": 4.2018,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_tp4_c24, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-124119-1727"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key)",
+     "perf.agent_host_tier_bytes": 0,
+     "perf.agent_point": "throughput"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 11.24751499375141
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    249.146,
+    249.941,
+    250.359,
+    242.798,
+    211.632,
+    208.936,
+    214.377,
+    211.89,
+    214.979,
+    220.303,
+    225.097,
+    216.473
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 151
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 335
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "hicache-ratio-2",
+   "max_context": null,
+   "mean": 219.72,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput_hicache.intvty_p50",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, dp-aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_dep4_c48, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-164133-0608"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+     "perf.agent_host_tier_bytes": "hicache-ratio-2",
+     "perf.agent_point": "throughput_hicache"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 4.8151102829787265
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    975.495,
+    1571.905,
+    1419.404,
+    930.041,
+    3990.549,
+    3837.641,
+    3888.111,
+    3560.074,
+    3505.441,
+    4709.503,
+    2911.29,
+    3131.334
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 151
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 335
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "hicache-ratio-2",
+   "max_context": null,
+   "mean": 2869.2,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput_hicache.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, dp-aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_dep4_c48, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-164133-0608"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+     "perf.agent_host_tier_bytes": "hicache-ratio-2",
+     "perf.agent_point": "throughput_hicache"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 376.42789365885795
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    123380.191,
+    172128.471,
+    135654.08,
+    134209.828,
+    675919.049,
+    614371.927,
+    505318.606,
+    497386.075,
+    448170.22,
+    419761.463,
+    408961.572,
+    417533.59
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 151
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 335
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "hicache-ratio-2",
+   "max_context": null,
+   "mean": 379399.6,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput_hicache.total_tok_per_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, dp-aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_dep4_c48, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-164133-0608"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+     "perf.agent_host_tier_bytes": "hicache-ratio-2",
+     "perf.agent_point": "throughput_hicache"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 55707.29329753769
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    1.27925,
+    1.2418,
+    1.0546,
+    1.24692,
+    1.71479,
+    1.56634,
+    1.25465,
+    1.4769,
+    1.49917,
+    1.40933,
+    1.31331,
+    1.37412
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 151
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 335
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "hicache-ratio-2",
+   "max_context": null,
+   "mean": 1.4127,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput_hicache.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, dp-aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_dep4_c48, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-164133-0608"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+     "perf.agent_host_tier_bytes": "hicache-ratio-2",
+     "perf.agent_point": "throughput_hicache"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 0.05096904933537132
+  },
+  {
+   "acceptance_length": null,
+   "batch_count": 12,
+   "batches": [
+    2.94131,
+    1.9208,
+    1.95338,
+    2.13659,
+    2.62658,
+    2.53013,
+    2.36583,
+    2.38759,
+    2.46725,
+    2.36473,
+    2.33832,
+    2.23476
+   ],
+   "cache_hit_by_session": {
+    "after_first": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 151
+    },
+    "all_requests": {
+     "p10": 0.0,
+     "p50": 0.0,
+     "p90": 0.0,
+     "sessions": 335
+    }
+   },
+   "cache_hit_usage": 0.0,
+   "case": "perf.agent",
+   "concurrency": 64,
+   "corpus": "agentx-cc-traces-weka-062126",
+   "dp_routing": {
+    "declared": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+    "router_manager": true
+   },
+   "duration_s": 900.0,
+   "failed_share": 0.0,
+   "harness": "agentx-harness==1.0.14",
+   "host_tier_bytes": "hicache-ratio-2",
+   "max_context": null,
+   "mean": 2.43,
+   "method": "agentx-batch-means-2026-12-07",
+   "metric": "throughput_hicache.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "on",
+   "provenance": {
+    "commit": "e45e1d0c56265e6cdbeb6efd980a3f00e491c01e",
+    "config": "SGLang e45e1d0c (image lmsysorg/sglang:nightly-dev-cu13-20261107-e45e1d0c), two 4-GPU workers (GPUs 0-3, 4-7) behind sglang-router 0.3.2 (policy cache_aware, dp-aware, AgentX's frontend arguments); each worker: InferenceX dsv41flash/sglang/b200-fp4-mtp/agentic.yaml, base plus override_dep4_c48, served model name and port replaced",
+    "date": "2026-12-08",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261208-164133-0608"
+    ],
+    "options": {
+     "perf.agent_dp_routing": "sglang-router 0.3.2 cache_aware over two 4-GPU workers (session key: X-SMG-Routing-Key), dp-aware; per worker DP attention 4, load_balance_method total_requests",
+     "perf.agent_host_tier_bytes": "hicache-ratio-2",
+     "perf.agent_point": "throughput_hicache"
+    },
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "3ff30f6ce947a6ecd1fb5f6e6a5e5bc583c123179a361843b9643629d26bcce0"
+    },
+    "runs": 1,
+    "version": "0.0.0.dev1+ge45e1d0c5",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": 0.08138583889047632
+  },
+  {
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
@@ -1495,20 +2635,20 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 68.904,
+   "mean": 8.381,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.disconnect.ttft_p90_s",
-   "n": 85,
+   "n": 99,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -1528,10 +2668,10 @@
    },
    "stderr": null,
    "ttft_s": {
-    "n": 85,
-    "p50": 0.546,
-    "p90": 68.904,
-    "p99": 121.004
+    "n": 99,
+    "p50": 1.012,
+    "p90": 8.381,
+    "p99": 15.503
    },
    "window_s": 180.0
   },
@@ -1584,25 +2724,25 @@
    "case": "perf.mix",
    "concurrency": 256,
    "latency_s": {
-    "n": 197,
-    "p50": 10.2,
-    "p90": 100.655,
-    "p99": 130.027
+    "n": 260,
+    "p50": 8.307,
+    "p90": 55.301,
+    "p99": 63.552
    },
-   "mean": 100.655,
+   "mean": 55.301,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.long.latency_p90_s",
-   "n": 197,
+   "n": 260,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -1671,20 +2811,20 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 96.97,
+   "mean": 9.788,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
-   "n": 1097,
+   "n": 1248,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -1704,10 +2844,10 @@
    },
    "stderr": null,
    "ttft_s": {
-    "n": 1097,
-    "p50": 6.502,
-    "p90": 96.97,
-    "p99": 120.997
+    "n": 1248,
+    "p50": 1.444,
+    "p90": 9.788,
+    "p99": 18.621
    },
    "window_s": 180.0
   },
@@ -1760,25 +2900,25 @@
    "case": "perf.mix",
    "concurrency": 256,
    "latency_s": {
-    "n": 166,
-    "p50": 7.452,
-    "p90": 99.101,
-    "p99": 127.169
+    "n": 194,
+    "p50": 3.191,
+    "p90": 13.589,
+    "p99": 21.733
    },
-   "mean": 99.101,
+   "mean": 13.589,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.structured.latency_p90_s",
-   "n": 166,
+   "n": 194,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -1848,25 +2988,25 @@
    "case": "perf.mix",
    "concurrency": 256,
    "latency_s": {
-    "n": 154,
-    "p50": 9.177,
-    "p90": 100.575,
-    "p99": 132.498
+    "n": 200,
+    "p50": 6.372,
+    "p90": 50.156,
+    "p99": 59.725
    },
-   "mean": 100.575,
+   "mean": 50.156,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.tools.latency_p90_s",
-   "n": 154,
+   "n": 200,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -1992,22 +3132,22 @@
   {
    "batch_count": 12,
    "batches": [
-    35.15,
-    35.15,
-    35.15,
-    1011.25,
-    2121.871,
-    1631.499,
-    2501.558,
-    2640.425,
-    2800.736,
-    3086.341,
-    2819.829,
-    2676.561
+    648.541,
+    1666.052,
+    2082.84,
+    2695.391,
+    2634.677,
+    2935.221,
+    2620.878,
+    2785.323,
+    2821.385,
+    2886.576,
+    2631.784,
+    2333.008
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 1783.0,
+   "mean": 2395.1,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.output_tok_per_s",
    "n": 12,
@@ -2015,12 +3155,12 @@
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -2038,7 +3178,7 @@
     "version": "0.5.23",
     "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
    },
-   "stderr": 345.5099021995673,
+   "stderr": 190.79538700844427,
    "window_s": 180.0
   },
   {
@@ -2146,35 +3286,35 @@
   {
    "batch_count": 12,
    "batches": [
-    null,
-    null,
-    null,
-    96.27896,
-    0.183,
-    28.11881,
-    13.73453,
-    10.59115,
-    8.11248,
-    3.9264,
-    4.83545,
-    3.24712
+    3.06348,
+    1.72356,
+    1.80886,
+    1.52468,
+    2.0261,
+    1.01259,
+    1.24559,
+    0.90498,
+    1.35521,
+    1.02215,
+    0.93176,
+    1.17825
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 5.3664,
+   "mean": 1.4238,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.ttft_p50_s",
-   "n": 9,
+   "n": 12,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -2192,7 +3332,7 @@
     "version": "0.5.23",
     "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
    },
-   "stderr": 10.070453798470965,
+   "stderr": 0.1782888552001309,
    "window_s": 180.0
   },
   {
@@ -2300,35 +3440,35 @@
   {
    "batch_count": 12,
    "batches": [
-    null,
-    null,
-    null,
-    96.97286,
-    2.32104,
-    120.99537,
-    18.49654,
-    11.49569,
-    10.58007,
-    8.08447,
-    7.67065,
-    4.89035
+    12.54471,
+    5.90537,
+    8.27766,
+    7.79877,
+    9.27111,
+    8.61177,
+    11.82943,
+    8.21378,
+    14.48623,
+    16.19435,
+    14.61676,
+    17.98815
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 96.9696,
+   "mean": 9.6895,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.ttft_p90_s",
-   "n": 9,
+   "n": 12,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
     "commit": "",
-    "config": "sglang dp2tp4: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 4 --ep-size 4 --dp-size 2 --max-running-requests 128",
-    "date": "2026-12-01",
+    "config": "sglang dpattn8-dspark3: --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 20480 --disable-radix-cache --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600 --tp 8 --dp-size 8 --enable-dp-attention --ep-size 8 --max-running-requests 256 --chunked-prefill-size 65536 --enable-dp-lm-head --mem-fraction-static 0.8 --speculative-algorithm DSPARK --cuda-graph-max-bs-decode 64 --speculative-dspark-block-size 3",
+    "date": "2026-12-02",
     "engine": "sglang",
     "hw": "b200x8",
     "job_ids": [
-     "20261201-190307-1993"
+     "20261202-211023-3444"
     ],
     "options": {
      "perf.mix_phases": "soak_mix",
@@ -2346,7 +3486,7 @@
     "version": "0.5.23",
     "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
    },
-   "stderr": 14.8969568737648,
+   "stderr": 1.1113392595389646,
    "window_s": 180.0
   },
   {

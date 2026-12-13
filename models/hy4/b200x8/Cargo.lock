@@ -457,10 +457,10 @@ dependencies = [
  "base64 0.22.1",
  "hy4-image",
  "hy4-kernels",
+ "hy4-kvio-cuda",
+ "hy4-sampling-cuda",
  "hy4-vit",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "serde_json",
 ]
 
@@ -483,6 +483,17 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "hy4-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "hy4-sampling-cuda"
+version = "0.1.0"
 
 [[package]]
 name = "hy4-serve"
@@ -614,17 +625,6 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
-
-[[package]]
-name = "inferground-kvio-cuda"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "inferground-sampling-cuda"
-version = "0.1.0"
 
 [[package]]
 name = "itertools"

@@ -115,7 +115,10 @@ pub trait GrammarCompiler: Send + Sync {
     /// no constraint for it (e.g. a DSML model with tool_choice auto).
     /// `force_reasoning` says the answer starts inside a reasoning block, for
     /// constraints that only apply after it (the reasoning gate).
-    fn compile(&self, c: &Constraint, force_reasoning: bool) -> Result<Option<GrammarHandle>>;
+    /// `ignore_eos` says EOS must not end the reasoning block: a constrained
+    /// request ends at the EOS that ends its grammar, and the backend cannot
+    /// tell that one from an EOS before the grammar applies.
+    fn compile(&self, c: &Constraint, force_reasoning: bool, ignore_eos: bool) -> Result<Option<GrammarHandle>>;
 }
 
 /// The format layer of the served model.

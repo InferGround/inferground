@@ -87,6 +87,8 @@ struct Ops {
     /// The same append without the location check (P6c2), for every layer after a step's
     /// first; absent in older leaves, which then check in every layer.
     store_prechecked: Option<Store>,
+    /// The rows at given slots copied out (a pooled step's exchange); absent in older leaves.
+    gather: Option<Raw>,
 }
 
 /// Includes main caches, the fixed Q output and retained metadata, excluding weights and shared RoPE.
@@ -304,6 +306,9 @@ pub struct Runtime {
     actor: ThreadId,
     rank: u8,
     tokens: u32,
+    /// The allocation's last slots kept for a pooled prefill's foreign rows, outside the arena
+    /// (0 when pooling is off: the allocation is then exactly the arena's).
+    scratch_tokens: u32,
     max_rows: usize,
     layers: Vec<Layer>,
     /// 78, or 79 when the MTP layer's cache is hosted; every step runs all of them.
@@ -496,6 +501,7 @@ impl Runtime {
                         .symbol(b"hy4_capacity_main_store_prechecked\0")
                         .ok()
                         .map(|f| std::mem::transmute::<Raw, Store>(f)),
+                    gather: module.symbol(b"hy4_capacity_main_gather\0").ok(),
                 },
             )
         };
@@ -520,6 +526,7 @@ impl Runtime {
             actor: thread::current().id(),
             rank,
             tokens,
+            scratch_tokens: 0,
             max_rows,
             module,
             ops,
@@ -674,7 +681,7 @@ impl Runtime {
             return Err(error("actual arena or ownership object was replaced"));
         }
         if arena.geometry().block_tokens != 128
-            || arena.geometry().blocks.checked_mul(128) != Some(self.tokens)
+            || !crate::cp_plan::cache_extent_matches(arena.geometry().blocks, self.scratch_tokens, self.tokens)
         {
             return Err(error(
                 "actual local arena and main cache physical extents differ",
@@ -740,6 +747,30 @@ impl Runtime {
     }
     pub fn cache_tokens(&self) -> u32 {
         self.tokens
+    }
+    /// Keeps the allocation's last `tokens` slots as the scratch region of a pooled prefill: the
+    /// arena then has the slots before them. Only before the first step; never called with
+    /// pooling off.
+    pub(crate) fn set_scratch_tokens(&mut self, tokens: u32) -> Result<()> {
+        if self.identity.is_some() || !crate::cp_plan::scratch_fits(tokens, self.tokens) {
+            return Err(error("the main cache's scratch region is refused"));
+        }
+        self.scratch_tokens = tokens;
+        Ok(())
+    }
+    /// The row copies of a pooled step's exchange (`cp_runtime`): the FP8 cache's gather and its
+    /// checked and prechecked stores, at most the runtime's rows a call. Refused without the gather
+    /// or the prechecked store, or for a BF16 cache.
+    pub(crate) fn exchange_copies(&self) -> Result<crate::cp_runtime::MainCopies> {
+        match (self.ops.gather, self.ops.store_prechecked, self.format) {
+            (Some(gather), Some(prechecked), MainCacheFormat::Fp8E4m3) => Ok(crate::cp_runtime::MainCopies {
+                gather: gather as usize,
+                store: self.ops.store as usize,
+                store_prechecked: prechecked as usize,
+                max_rows: self.max_rows,
+            }),
+            _ => Err(error("the pooled exchange needs the FP8 cache, its gather and its prechecked store")),
+        }
     }
     /// Device base address of every layer's KV rows (token slot `s` at `base + s * row_bytes`),
     /// and the row size: the host tier copies whole pages of them.
@@ -964,7 +995,9 @@ fn checked_prefixes<D: ArenaDevice>(
 ) -> Result<Vec<(u32, Prefix, u32, u32)>> {
     let rank = usize::from(runtime.rank);
     let mut prefixes = Vec::new();
-    for sequence in &plan.sequences()[plan.rank_sequences()[rank].clone()] {
+    // A pooled step's foreign sequences hold no slot here: their rows go to the scratch region,
+    // which no ledger tracks. A local sequence that received rows starts from its committed prefix.
+    for sequence in plan.sequences()[plan.rank_sequences()[rank].clone()].iter().filter(|s| s.foreign.is_none()) {
         let live = plan
             .arena(rank)?
             .pool()
@@ -974,7 +1007,7 @@ fn checked_prefixes<D: ArenaDevice>(
             request: sequence.request_id,
             epoch: sequence.epoch,
             blocks: live.blocks.clone(),
-            length: sequence.prefix_len,
+            length: sequence.committed(),
         };
         runtime.layers[usize::from(layer)]
             .ledger
@@ -983,9 +1016,26 @@ fn checked_prefixes<D: ArenaDevice>(
         let speculative = sequence.speculative_rows();
         prefixes.push((sequence.slot, prefix, end, speculative));
     }
+    // Local requests that only received rows in a pooled step.
+    for span in plan.received_only() {
+        let live = plan
+            .arena(rank)?
+            .pool()
+            .owned(span.slot)
+            .ok_or_else(|| error("missing live request slot"))?;
+        let prefix = Prefix { request: span.request_id, epoch: span.epoch, blocks: live.blocks.clone(), length: span.from };
+        runtime.layers[usize::from(layer)].ledger.check(span.slot, &prefix)?;
+        prefixes.push((span.slot, prefix, span.to, 0));
+    }
     Ok(prefixes)
 }
 impl<D: ArenaDevice> Step<'_, '_, '_, D> {
+    /// A view of `layer`'s main cache allocation (not owning it) and its slots, for the pooled
+    /// exchange of that layer.
+    pub(crate) fn cache_view(&self, layer: u16) -> Result<(DeviceBuf, u32)> {
+        let cache = &self.runtime.layers.get(usize::from(layer)).ok_or_else(|| error("no such main cache layer"))?.cache;
+        Ok((DeviceBuf::from_dev_ptr(cache.ptr().cast_mut(), cache.bytes()), self.runtime.tokens))
+    }
     /// Prepare one actual model layer and publish only a completed cache append.
     ///
     /// # Safety
@@ -1001,6 +1051,10 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
         let rank = usize::from(self.runtime.rank);
         let rows = self.plan.rank_rows()[rank].len();
         if rows == 0 {
+            // A rank without rows may still receive rows of its prompts in a pooled step.
+            for (slot, prefix, end, speculative) in checked_prefixes(self.runtime, self.plan, layer)? {
+                self.runtime.layers[usize::from(layer)].ledger.commit_speculative(slot, prefix, end, speculative);
+            }
             self.next_layer += 1;
             return Ok(View {
                 owner: self.runtime,

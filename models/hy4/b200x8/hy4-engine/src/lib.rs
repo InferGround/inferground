@@ -129,6 +129,15 @@ pub mod serving_mla;
 pub mod serve_wire;
 /// Per-rank scheduler of the Rust capacity service (compatible policy).
 pub mod serve_scheduler;
+/// Pooled prompt planning across ranks (context-parallel prefill; off by default).
+pub mod cp_exchange;
+pub mod cp_plan;
+pub mod cp_runtime;
+/// The service side of a pooled step: descriptors, the shared decision, and a rank's part.
+pub mod cp_step;
+/// The pooled plan's shared-memory descriptors and prompt store.
+pub mod cp_sync;
+pub mod dsa_groups;
 /// Cross-rank step synchronization over shared memory.
 pub mod serve_sync;
 /// OSS M-HY4: the eight service workers from compiled-in defaults.
@@ -946,6 +955,9 @@ pub mod r5_native_moe;
 /// fused_sigmoid_mul as Triton AOT cubins with their host launch wrapper.
 #[allow(dead_code)] // loaded and launched only once the output gate and the iHC runtime wire it
 pub(crate) mod r5_native_stage_a;
+/// Hy4's hpc iHC kernel group: hpc-ops' CUDA iHC (pre, fused post_pre, head) behind its host shell,
+/// used with `[scheduler] ihc_hpc` on.
+pub(crate) mod r5_ihc_hpc;
 pub mod verify_graph;
 pub(crate) mod r4_device_library_ids;
 pub(crate) mod r4_device_atlas;

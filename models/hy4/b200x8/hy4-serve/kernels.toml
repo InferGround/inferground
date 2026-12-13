@@ -399,9 +399,9 @@ strip_components = 1
 # license: MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "deepgemm"
 kind = "kernel"
-version = "9ba514b1edda"
-url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-deepgemm-9ba514b1edda.tar.gz"
-sha256 = "442e687d9a94f74dc46ec98adbc7ff5bda1e42fbc00faaf1be54dc9ed8b1b282"
+version = "7ebf62028ed9"
+url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-deepgemm-7ebf62028ed9.tar.gz"
+sha256 = "51d78922ac9f16f112ea70f62faeb842c0a191f68c2b48b52540513017cb4da5"
 dest = "hy4/deepgemm"
 unpack = "tar"
 strip_components = 1
@@ -447,6 +447,17 @@ version = "bd8efc9793c5"
 url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-stage-a-bd8efc9793c5.tar.gz"
 sha256 = "d70cb955ca7f6b9a2cdcee3252129d21b0aa2c5f5fb949e4ffa25983b8042d16"
 dest = "hy4/stage-a"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
+name = "ihc"
+kind = "kernel"
+version = "e31c763a38ad"
+url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-ihc-e31c763a38ad.tar.gz"
+sha256 = "4be432edba00c4e0553a438792194ae920deba19f288d92316e8e9491ae57a3a"
+dest = "hy4/ihc"
 unpack = "tar"
 strip_components = 1
 

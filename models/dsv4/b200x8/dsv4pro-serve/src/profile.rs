@@ -74,6 +74,14 @@ pub fn sched_defaults() -> ConfigTable {
     // (c4_device_plan needs varlen_resident_meta).
     set("varlen_resident_meta", true.into());
     set("c4_device_plan", true.into());
+    // Sampling draw fan-out, no drains inside a queued varlen layer, wide slots built at the
+    // epoch's start: host-side only, results unchanged bit for bit, on by default.
+    set("sampling_fanout", true.into());
+    set("varlen_layer_no_sync", true.into());
+    set("prebuild_slots", true.into());
+    // Grammar spans after a sampling replay draw from the graph's head logits instead of a second
+    // projection of the same rows: results unchanged bit for bit, on by default.
+    set("bonus_from_graph", true.into());
     set("episode_retire", true.into());
     // Busy-wait on the worker and planner hot loops (host clock and pinning
     // are what the official throughput rests on).
@@ -82,6 +90,7 @@ pub fn sched_defaults() -> ConfigTable {
     set("idle_delay_ms", 2.into());
     // Resident C4 journal (about 157 MB per GPU).
     set("journal_resident", true.into());
+    set("layout_switch_legacy", false.into());
     // Asynchronous prefill; kernel errors surface at the end of the step.
     set("prefill_async", true.into());
     // E-19c prefill chain: serving batcher and worker read-ahead together.
@@ -127,6 +136,15 @@ pub fn sched_defaults() -> ConfigTable {
     // `official::resolve_variable_cuts`); on by default after its mixed-load comparison.
     set("variable_rows_2048_without_prefix_cache", true.into());
     set("no_mixed_steps", true.into());
+    // Whole-prompt waves under no_mixed_steps: 0 prefills a wave back to back; a pass count
+    // decodes once after that many prefill passes in a row while decode work waits (the
+    // planner's `ProScheduler::enable_full_wave_decode_every`). 8 by default; a table with
+    // no_mixed_steps = false gets 0 when it leaves the key out (`official::fill_full_wave_keys`).
+    set("full_wave_decode_every", 8.into());
+    // Decode passes per yield of such a wave (the planner's
+    // `ProScheduler::enable_full_wave_decode_passes`); more than 1 needs full_wave_decode_every.
+    // 4 by default; 1 when the table leaves it out and full_wave_decode_every is 0.
+    set("full_wave_decode_passes", 4.into());
     // Continued chunks wait for the next wave, at most `defer_cap_passes` decode passes (the
     // planner's `ProScheduler::enable_defer_continued_chunks`); needs no_mixed_steps. Off by
     // default: no mixed-load gain on 8x B200 (soak_mix 0.99x of off at concurrency 256).
@@ -134,13 +152,20 @@ pub fn sched_defaults() -> ConfigTable {
     set("defer_cap_passes", ig_engine::pro_schedule::DEFAULT_DEFER_CAP_PASSES.into());
     set("variable_prefill_rows", 1024.into());
     // Long context: the workers' long region in book pages per owner ("auto": the fewest that
-    // admit a request of `--max-model-len` positions, 0 within the short context; see
+    // admit a request of `--max-model-len` positions, 0 within the short context, and at the full
+    // context with the long prefix cache in effect at least
+    // `official::LONG_POOL_PAGES_WITH_LONG_PREFIX_CACHE`; see
     // `official::resolve_long_pool`), the decode passes between two long prefill chunks while
     // decode work waits (0: no limit), and with the long prefill blocks (8192 rows past the short
     // context) the decode passes after each long chunk instead.
     set("long_pool_pages", "auto".into());
     set("long_prefill_interval", 16.into());
     set("long_block_wait", ig_engine::pro_schedule::LONG_BLOCK_WAIT.into());
+    // Long prefix cache: with the prefix cache and a long region, the workers' trees keep long
+    // requests' long-region pages too, evicted when the long region runs short, and a retracted
+    // request is matched again. On by default where it applies: the prefix cache off, or no long
+    // region, turns it off (`official::resolve_long_context`); `false` turns it off.
+    set("long_prefix_cache", true.into());
     table
 }
 
@@ -154,7 +179,7 @@ pub fn profile(weights: &WeightsInfo) -> Result<ModelProfile> {
         reasoning_parser: Some("deepseek-v4"),
         max_model_len: MAX_MODEL_LEN,
         sched_defaults: sched_defaults(),
-        default_max_queued_requests: (crate::backend::OWNERS * 2 * crate::backend::SLOTS_PER_OWNER) as u32,
+        default_max_queued_requests: crate::backend::DEFAULT_MAX_QUEUED as u32,
         default_kv_host_cache_bytes: KV_HOST_CACHE_BYTES,
     })
 }

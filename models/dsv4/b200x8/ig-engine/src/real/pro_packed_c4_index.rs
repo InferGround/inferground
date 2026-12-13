@@ -527,9 +527,10 @@ struct LongIndex {
 
 impl IndexCache {
     /// Host tier: the indexer pages as a host-tier view, `(base, page
-    /// stride, pages)`, one `PAGE_BYTES` page per Full page.
+    /// stride, pages)`, one `PAGE_BYTES` page per Full page, over the whole
+    /// arena (short region first) as the attention pools' views.
     pub(super) fn host_tier_buffer(&self) -> (u64, u64, u64) {
-        (self.bytes.ptr() as u64, PAGE_BYTES as u64, self.pages as u64)
+        (self.bytes.ptr() as u64, PAGE_BYTES as u64, self.arena_pages as u64)
     }
 
     #[allow(dead_code)] // The workers allocate with the page book's arena (allocate_with_arena).

@@ -140,19 +140,21 @@ pub(crate) fn build_params<B: ModelBackend>(app: &App<B>, input_ids: Vec<u32>, k
         }
         Some(t) => Some(t as u8),
     };
-    let mut stop_ids = k.stop_token_ids;
-    if !k.ignore_eos {
-        stop_ids.extend(app.profile.eos_token_ids.iter().copied());
-    }
-    stop_ids.sort_unstable();
-    stop_ids.dedup();
     let grammar = match k.constraint {
         None => None,
         Some(c) => match &app.format.grammar {
             None => return Err(bad("structured output is not available in this build")),
-            Some(g) => g.compile(&c, k.force_reasoning).map_err(|e| bad(format!("invalid constraint: {e:#}")))?,
+            Some(g) => g.compile(&c, k.force_reasoning, k.ignore_eos).map_err(|e| bad(format!("invalid constraint: {e:#}")))?,
         },
     };
+    let mut stop_ids = k.stop_token_ids;
+    // A grammar allows EOS only where it may end, and that EOS ends the request
+    // with `ignore_eos` too, as SGLang ends one whose grammar terminated.
+    if !k.ignore_eos || grammar.is_some() {
+        stop_ids.extend(app.profile.eos_token_ids.iter().copied());
+    }
+    stop_ids.sort_unstable();
+    stop_ids.dedup();
     Ok(GenParams {
         input_ids,
         max_new_tokens: max_new,
@@ -723,8 +725,9 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
                             }
                         }
                     }
-                    Step::Done { tail, finish, usage } => {
-                        if let Some(ev) = emit(shaper.finish(&tail), None) {
+                    Step::Done { tail, logprobs, finish, usage } => {
+                        let lp = (!logprobs.is_empty()).then(|| chat_logprobs(&logprobs));
+                        if let Some(ev) = emit(shaper.finish(&tail), lp) {
                             let _ = tx.send(ev).await;
                         }
                         log_done(&app, "chat", &g, &finish);
@@ -786,8 +789,9 @@ async fn chat_collect<B: ModelBackend>(
                 lps.extend(logprobs);
                 absorb(shaper.feed(&delta), &mut reasoning, &mut content);
             }
-            Some(Step::Done { tail, finish, usage }) => {
+            Some(Step::Done { tail, logprobs, finish, usage }) => {
                 absorb(shaper.finish(&tail), &mut reasoning, &mut content);
+                lps.extend(logprobs);
                 log_done(app, "chat", &g, &finish);
                 if let FinishOut::Error(e) = &finish {
                     return Err((500, format!("generation failed: {e}")));
@@ -874,12 +878,14 @@ fn ranked_top(top: &[(String, f32)]) -> Value {
     Value::Object(m)
 }
 
+/// `text_offset` counts characters (Unicode code points), as vLLM's does; `offset0` is the
+/// offset of the first token.
 fn completion_logprobs(lps: &[LpEntry], offset0: usize) -> Value {
     let mut off = offset0;
     let mut offsets = Vec::new();
     for l in lps {
         offsets.push(off);
-        off += l.token.len();
+        off += l.token.chars().count();
     }
     json!({
         "tokens": lps.iter().map(|l| l.token.clone()).collect::<Vec<_>>(),
@@ -963,14 +969,15 @@ async fn completions_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> R
                     text.push_str(&delta);
                     lps.extend(logprobs);
                 }
-                Some(Step::Done { tail, finish, usage }) => {
+                Some(Step::Done { tail, logprobs, finish, usage }) => {
                     text.push_str(&tail);
+                    lps.extend(logprobs);
                     log_done(app, "completions", &g, &finish);
                     if let FinishOut::Error(e) = &finish {
                         return Err((500, format!("generation failed: {e}")));
                     }
                     let mut choice = json!({"index": 0, "text": text, "finish_reason": finish.openai(),
-                        "logprobs": if want_lp { completion_logprobs(&lps, echo_text.len()) } else { Value::Null }});
+                        "logprobs": if want_lp { completion_logprobs(&lps, echo_text.chars().count()) } else { Value::Null }});
                     if let FinishOut::Stop(Some(m)) = &finish {
                         choice["matched_stop"] = m.clone();
                     }
@@ -993,7 +1000,7 @@ async fn completions_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> R
             };
             let mut offset = 0usize;
             if !echo_text.is_empty() {
-                offset = echo_text.len();
+                offset = echo_text.chars().count();
                 if tx.send(chunk(&echo_text, None, None)).await.is_err() {
                     return;
                 }
@@ -1003,17 +1010,24 @@ async fn completions_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> R
                 match step {
                     Step::Text { delta, logprobs } => {
                         let lp = want_lp.then(|| completion_logprobs(&logprobs, offset));
-                        offset += delta.len();
+                        offset += delta.chars().count();
                         if tx.send(chunk(&delta, None, lp)).await.is_err() {
                             return;
                         }
                     }
-                    Step::Done { tail, finish, usage } => {
+                    Step::Done { tail, logprobs, finish, usage } => {
+                        // The entries of a stop-string end belong to the tail's text, the
+                        // stop token's follows it.
+                        let mut lp = (!logprobs.is_empty()).then(|| completion_logprobs(&logprobs, offset));
                         if !tail.is_empty() {
-                            let _ = tx.send(chunk(&tail, None, None)).await;
+                            let with_tail = matches!(&finish, FinishOut::Stop(Some(Value::String(_))));
+                            let tail_lp = if with_tail { lp.take() } else { None };
+                            let _ = tx.send(chunk(&tail, None, tail_lp)).await;
+                            offset += tail.len();
+                            lp = lp.map(|_| completion_logprobs(&logprobs, offset));
                         }
                         log_done(&app, "completions", &g, &finish);
-                        let _ = tx.send(chunk("", Some(finish.openai()), None)).await;
+                        let _ = tx.send(chunk("", Some(finish.openai()), lp)).await;
                         if include_usage {
                             let v = json!({"id": id, "object": "text_completion", "created": created, "model": model,
                                 "choices": [], "usage": usage_json(&usage)});
@@ -1069,6 +1083,12 @@ mod logprobs_tests {
         assert_eq!(top["\u{fffd}"].as_f64().unwrap() as f32, -0.2);
         let (keys, text) = written_keys(&[lp]);
         assert_eq!(keys, ["\u{fffd}", "b", "a"], "{text}");
+    }
+
+    #[test]
+    fn completion_text_offset_counts_characters() {
+        let lps: Vec<LpEntry> = ["\u{4f60}\u{597d}", "\u{ff0c}", "a", "\u{1f600}", "\u{4e16}\u{754c}"].iter().map(|t| entry(&[(t, -0.5)])).collect();
+        assert_eq!(completion_logprobs(&lps, 2)["text_offset"], serde_json::json!([2, 4, 5, 6, 7]));
     }
 
     #[test]

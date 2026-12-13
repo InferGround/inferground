@@ -343,6 +343,16 @@ struct CombineOverlap {
     set_sms_entry: Raw,
 }
 
+/// The GEMM-only entry [`Runtime::project_capacity_pair_bf16_to`] runs its second projection on:
+/// the prefill bundle's `libprefill.so` `r10_dense_gemm_on_stream` (the C10 and TVM stream set as
+/// `r5_deepgemm_quant_dense_on_stream` sets them) over libdense's `r5_deepgemm_dense`, the GEMM that
+/// entry calls after its quantizer.
+struct GemmOnly {
+    _module: Module,
+    gemm: DenseGemmOnStream,
+    dense: DenseGemm,
+}
+
 struct Scratch {
     bf16: DeviceBuf,
     fp8: DeviceBuf,
@@ -394,6 +404,7 @@ pub(super) struct Runtime {
     launch: Launch,
     activation: Option<Activation>,
     overlap: Option<CombineOverlap>,
+    gemm_only: Option<GemmOnly>,
     pack: Pack,
     pack_error: LastError,
     quant: Raw,
@@ -510,6 +521,7 @@ impl Runtime {
             launch,
             activation: None,
             overlap: None,
+            gemm_only: None,
             pack,
             pack_error,
             quant,
@@ -574,6 +586,26 @@ impl Runtime {
             }
         };
         self.overlap = Some(overlap);
+        Ok(())
+    }
+
+    /// Load the GEMM-only entry [`Self::project_capacity_pair_bf16_to`] shares a quantization with
+    /// (once).
+    pub(super) fn configure_gemm_only(&mut self, directory: &Path) -> Result<()> {
+        if self.gemm_only.is_some() {
+            return Err(error("the GEMM-only entry is configured once"));
+        }
+        let manifest = std::fs::read(directory.join("manifest.json")).map_err(error)?;
+        let manifest = serde_json::from_slice(&manifest).map_err(error)?;
+        let layer = module(directory, &manifest, "libprefill.so")?;
+        let gemm_only = unsafe {
+            GemmOnly {
+                gemm: std::mem::transmute::<Raw, DenseGemmOnStream>(layer.symbol(b"r10_dense_gemm_on_stream\0")?),
+                dense: std::mem::transmute::<Raw, DenseGemm>(self._modules[0].symbol(b"r5_deepgemm_dense\0")?),
+                _module: layer,
+            }
+        };
+        self.gemm_only = Some(gemm_only);
         Ok(())
     }
 
@@ -1427,6 +1459,20 @@ impl Runtime {
         input: &DeviceBuf,
         output: &DeviceBuf,
     ) -> Result<()> {
+        let bank = self.capacity_bank(stream, layer, role, rows, input, output)?;
+        self.launch_bf16_to(stream, &self.scratch, bank, rows, input, output)
+    }
+
+    /// The bank of a direct capacity projection, its geometry and the stream checked.
+    fn capacity_bank(
+        &self,
+        stream: &Stream,
+        layer: u16,
+        role: Role,
+        rows: usize,
+        input: &DeviceBuf,
+        output: &DeviceBuf,
+    ) -> Result<&Weight> {
         let (n, k) = capacity_projection_geometry_with_limit(
             role,
             rows,
@@ -1449,7 +1495,64 @@ impl Runtime {
                 "capacity projection role and actual checkpoint bank disagree",
             ));
         }
-        self.launch_bf16_to(stream, &self.scratch, bank, rows, input, output)
+        Ok(bank)
+    }
+
+    /// Two direct capacity projections of the same BF16 rows `input`, `first` then `second`
+    /// ((role, output) each, as [`Self::project_capacity_bf16_to`] takes them). With `share`, both
+    /// banks FP8 packs of the same width and the GEMM-only entry configured, the second projection
+    /// is the GEMM alone on the FP8 rows and scales the first one's quantization left in the scratch:
+    /// the same quantizer on the same rows and the same GEMM call, so the bits of two projections
+    /// with one quantization fewer. Otherwise two projections. Returns whether the quantization was
+    /// shared.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn project_capacity_pair_bf16_to(
+        &self,
+        stream: &Stream,
+        layer: u16,
+        rows: usize,
+        input: &DeviceBuf,
+        first: (Role, &DeviceBuf),
+        second: (Role, &DeviceBuf),
+        share: bool,
+    ) -> Result<bool> {
+        let a = self.capacity_bank(stream, layer, first.0, rows, input, first.1)?;
+        let b = self.capacity_bank(stream, layer, second.0, rows, input, second.1)?;
+        let shared = self
+            .gemm_only
+            .as_ref()
+            .filter(|_| share && a.scales.is_some() && b.scales.is_some() && a.k == b.k);
+        let Some(entry) = shared else {
+            self.launch_bf16_to(stream, &self.scratch, a, rows, input, first.1)?;
+            self.launch_bf16_to(stream, &self.scratch, b, rows, input, second.1)?;
+            return Ok(false);
+        };
+        self.launch_bf16_quantizing(stream, (&self.scratch.fp8, &self.scratch.scale), a, rows, input, first.1)?;
+        let n = b.left + b.right;
+        let operands = [
+            raw(&self.scratch.fp8),
+            raw(&self.scratch.scale),
+            raw(&b.weight),
+            raw(b.fp8_scales()?),
+            raw(second.1),
+        ];
+        let status = unsafe {
+            (entry.gemm)(
+                entry.dense,
+                self.gemm,
+                self.set_stream,
+                &operands,
+                self.rank,
+                rows as i64,
+                n as i64,
+                b.k as i64,
+                stream.as_raw(),
+            )
+        };
+        if status != 0 {
+            return Err(error(format!("FP8 projection {rows}x{n}x{} from the shared quantization returned {status}", b.k)));
+        }
+        Ok(true)
     }
 
     pub(super) fn project_query_b_from_bf16(

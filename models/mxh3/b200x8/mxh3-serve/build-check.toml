@@ -1,0 +1,19 @@
+# What the official mxh3 build compiles in. A release-profile `inferground serve` refuses to start
+# when a value differs, and `inferground info --check` reports it.
+[caps]
+serve = "true"
+world = "8"
+merged_service = "true"
+
+# The binary itself (scripts/build/check-binary.py): the libraries it links resolve, from its DT_RPATH, in the
+# installed inferground-kernels/runtime layout (the `# lib:` directories of kernels.toml), so a serving host needs no
+# CUDA toolkit.
+[binary]
+needed = ["libnccl.so.2", "libcublas.so.13", "libcublasLt.so.13", "libcudnn.so.9", "libnvrtc.so.13"]
+rpath = [
+    "$ORIGIN/inferground-kernels/runtime/nccl/nvidia/nccl/lib",
+    "$ORIGIN/inferground-kernels/runtime/cudnn/nvidia/cudnn/lib",
+    "$ORIGIN/inferground-kernels/runtime/cublas/nvidia/cu13/lib",
+    "$ORIGIN/inferground-kernels/runtime/nvrtc/nvidia/cu13/lib",
+]
+resolve_under = "inferground-kernels"

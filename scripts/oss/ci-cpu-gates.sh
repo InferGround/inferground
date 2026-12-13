@@ -27,6 +27,10 @@
 #              public tree (no scripts/oss/snapshot.py) --all: every file English,
 #              with the exceptions of scripts/oss/english-exceptions.toml
 #   isolation  scripts/model-isolation-check.sh --strict
+#   devicefree the shared crates hold no device code: no CUDA source, no nvcc
+#              in a build.rs, no architecture setting
+#              (scripts/oss/check-crates-device-free.py); device code lives in
+#              each model's hardware layer, models/<model>/<hw>/
 #   root       IG_NO_CUDA=1 `cargo check`, `cargo clippy`, `cargo test` of the
 #              root workspace's default members (everything but crates/inferground)
 #   mock       the inferground binary with the CPU mock backend (model-mock),
@@ -38,6 +42,9 @@
 #              model's serve crate), `./build.sh --model <m> --profile dev
 #              --no-fetch` (dsv41f with `--fa4 off`: its build has no FA4
 #              default), then the model's sub-workspace
+#   mxh3       MiniMax-H3 (video): its inferground binary is built from its own
+#              sub-workspace (mxh3-serve), so the leg is `./build.sh --model mxh3
+#              --profile dev --no-fetch` and the sub-workspace's check, clippy and test
 #
 #   --only cargo     the legs the public CI runs: root, mock and every model
 #                    (check, clippy and test with IG_NO_CUDA=1, and the dev builds);
@@ -61,10 +68,10 @@ if [ "${CI_NICE:-1}" = 1 ] && [ -z "${CI_GATES_NICED:-}" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ONLY="tools,buildenv,scan,licenses,english,isolation,root,mock,glm53,dsv4pro,dsv41f,hy4"
+ONLY="tools,buildenv,scan,licenses,english,isolation,devicefree,root,mock,glm53,dsv4pro,dsv41f,hy4,mxh3"
 NO_RUN=0
 ALLOW_MISSING=0
-MODELS=(glm53 dsv4pro dsv41f hy4)
+MODELS=(glm53 dsv4pro dsv41f hy4 mxh3)
 HW="hw-b200x8"
 
 while [ $# -gt 0 ]; do
@@ -169,6 +176,7 @@ if want tools; then
   gate tools-native-build python3 scripts/build/native-build-selftest.py
   gate tools-build-fa4 python3 scripts/build/build-sh-fa4-selftest.py
   gate tools-target-owner bash scripts/oss/ci-cpu-gates-target-selftest.sh
+  gate tools-devicefree python3 scripts/oss/check-crates-device-free.py --self-test
 fi
 
 if want buildenv; then
@@ -239,6 +247,10 @@ if want isolation; then
   else missing isolation scripts/model-isolation-check.sh; fi
 fi
 
+if want devicefree; then
+  gate devicefree python3 scripts/oss/check-crates-device-free.py --root "$ROOT"
+fi
+
 # Known failures skipped in CI: one "--skip <test>" per entry, each with an
 # owner and a deadline. All are must-fix; release gate: both lists are empty.
 skips_of() {
@@ -255,7 +267,19 @@ clippy_allows_of() {
 }
 
 subws_of() {
-  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; esac
+  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; mxh3) echo models/mxh3/b200x8 ;; esac
+}
+
+# Models whose inferground binary is built from their own sub-workspace (not on the
+# crates/inferground model axis).
+own_binary() {
+  case "$1" in mxh3) return 0 ;; *) return 1 ;; esac
+}
+
+# Features of the sub-workspace's check, clippy and test. mxh3's engine has its service path,
+# and most of its tests, behind features that also build without CUDA.
+subws_features_of() {
+  case "$1" in mxh3) echo "--features mxh3-engine/sgl-gate,mxh3-engine/nccl-a2a" ;; *) echo "" ;; esac
 }
 
 # A model feature counts as wired once it pulls in its serve crate.
@@ -309,7 +333,9 @@ fi
 for m in "${MODELS[@]}"; do
   want "$m" || continue
   feats="model-$m,$HW"
-  if feature_wired "$m"; then
+  if own_binary "$m"; then
+    gate "buildsh-$m" ./build.sh --model "$m" --hw "${HW#hw-}" --profile dev --no-fetch -j "$CI_JOBS"
+  elif feature_wired "$m"; then
     gate "check-$m" cargo check -p inferground --no-default-features --features "$feats" --all-targets
     gate "clippy-$m" cargo clippy -p inferground --no-default-features --features "$feats" --all-targets
     # shellcheck disable=SC2046
@@ -322,13 +348,14 @@ for m in "${MODELS[@]}"; do
     missing "inferground-$m" "a wired model-$m feature in crates/inferground"
   fi
   ws="$(subws_of "$m")"
+  wsf="$(subws_features_of "$m")"
   if [ ! -f "$ws/Cargo.toml" ]; then missing "$ws" "$ws"; continue; fi
-  gate "check-$ws" bash -c "cd '$ws' && cargo check --workspace --all-targets"
-  gate "clippy-$ws" bash -c "cd '$ws' && cargo clippy --workspace --all-targets -- $(clippy_allows_of "$m")"
+  gate "check-$ws" bash -c "cd '$ws' && cargo check --workspace $wsf --all-targets"
+  gate "clippy-$ws" bash -c "cd '$ws' && cargo clippy --workspace $wsf --all-targets -- $(clippy_allows_of "$m")"
   if [ "$NO_RUN" = 1 ]; then
-    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace --no-run"
+    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace $wsf --no-run"
   else
-    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace --no-fail-fast -- --test-threads=$CI_TEST_THREADS $(skips_of "$m")"
+    gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace $wsf --no-fail-fast -- --test-threads=$CI_TEST_THREADS $(skips_of "$m")"
   fi
 done
 

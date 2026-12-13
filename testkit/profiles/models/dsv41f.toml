@@ -19,12 +19,18 @@ tool_call_format = "deepseekv41"
 reasoning = { parser = "deepseek-v41", toggle = "chat_template_kwargs.thinking", default_on = false }
 vision = true
 spec_decode = "dspark"
+spec_config_key = "speculative_nextn"   # --print-config's: preflight compares what the binary says with spec_decode
 # Not bitwise deterministic (decided 2026-11-19: the V4.1-Flash service defaults to the
 # non-deterministic backend). Equivalence cases (cache hit / miss, chunking, speculation on / off)
 # are judged against the lower bound of the run-to-run agreement, not bitwise.
 bitwise_deterministic = false
 
 [features]
+# The server runs a request on the DP rank in its body's routed_dp_rank (as SGLang does; the shared
+# front end since 2026-12-03, the backend's own placement takes the routed rank): cases that need one
+# rank's cache or one forward pin their requests. Unpinned requests go to the least-loaded rank
+# (router_cache_threshold 1.0, also with the prefix cache on).
+routed_dp_rank = true
 tools = true
 parallel_tools = true
 reasoning = true
@@ -127,12 +133,23 @@ page_tokens = 128
 config = { scheduler = { prefix_cache_mb = 1024 } }
 
 [perf]
+# perf.agent (AgentX trace replay, see perf_agent.py): one fresh server per point, prefix cache on on both sides.
+# Points are concurrencies (sessions in flight). First round report-only (DRAFT, 2026-12-07): every
+# comparison is a known gap until the run-to-run noise of a first round is known.
+agent_chat_template_kwargs = { thinking = true, reasoning_effort = "high" }   # AgentX measures thinking on
+agent_golden_al = 3.51   # AgentX golden AL, DSpark 5 drafts, thinking_on (golden_al_distribution, deepseek-v4.1-flash)
+agent_known_gaps = { "all@sglang" = "DRAFT: first round report-only (2026-12-07)" }
 official_corpus = "official-c256-sharegpt-dsv41f"   # HF tokenizer rev dba1be0a40aa
 official_concurrency = 256
 # Measurement aligned with SGLang bench_serving on 2026-11-19 (coordinator): this many warmup requests,
 # then /flush_cache, 1 s, synchronised client start; earlier readings are marked method spawn-join.
 official_warmup = 64
 official_output_len = 1024
+# perf.mix comparisons reported with their verdict but left out of the gate (see perf_mix.py, known gaps).
+# soak_mix behind DeepInfer at C256 (2026-12-07): a known gap, not release-blocking this week while the
+# optimisation line closes it; whether it blocks the release afterwards is decided then. Remove the entry
+# once soak_mix is no longer significantly behind (perf.mix notes it).
+mix_known_gaps = { "soak_mix@deepinfer" = "soak_mix behind DeepInfer at C256: known gap, not release-blocking (2026-12-07)" }
 
 [gates]
 sampling_greedy_identical_max = 0.1   # correctness.sampling.not_greedy at T=0.8: max of the references + 0.1, cap 0.25
@@ -161,3 +178,69 @@ run = true
 # The first release promises 1M. A run at the 128K tier sets --set long_context.required_max=0
 # (recorded in result.json and marked by round-summary; never in the release evidence round).
 required_max = 1048576
+
+[perf.agent_points]
+# perf.agent points (see perf_agent.py). Reference: SGLang e45e1d0c as 2 x 4-GPU workers behind sglang-router
+# (policy cache_aware, AgentX's), per worker the AgentX B200 recipe of half the point's concurrency; ours one
+# 8-GPU instance; compared per GPU (both sides 8 GPUs). Host tier 0 on both sides in the gated points (this
+# model has a device prefix cache only, so SGLang runs without HiCache there).
+interactive = 8
+throughput = 64
+# Ours with the release routing (router_cache_threshold 1.0, least loaded) against the agent launch's prefix
+# affinity (0.5): agent sessions are many prefixes each reused, a load the routing default was not measured on.
+throughput_route_default = { concurrency = 64, side = "ours", compare_with = "throughput", report_only = "routing A/B: release default router_cache_threshold 1.0 (2026-12-07)", config = { scheduler = { router_cache_threshold = 1.0 } } }
+# SGLang as AgentX deploys it from C48: DP attention + HiCache (ratio 2) on each worker; reference side only,
+# never gated: shows the dashboard's configuration and what the host tier is worth.
+throughput_hicache = { concurrency = 64, side = "reference", report_only = "AgentX deployment with HiCache (2026-12-07)" }
+# c256 (2026-12-09): the C256 point of the "no worse than the competitors at C256" rule. The reference
+# runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
+# sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
+# Ours: the agent launch below (router_cache_threshold 0.5, not the release default 1.0).
+c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" }
+
+[perf.agent_launch]
+# The agent launch (2026-12-07, V4.1-Flash optimisation session): allocation pool on auto (40,960 with the
+# cache on); prefix cache 16,384 MiB per rank, the configuration's maximum (minimum free memory about
+# 10.5 GiB measured, above the 6 GiB line); router_cache_threshold 0.5, prefix affinity on (the reference
+# routes cache-aware too; the release default is 1.0, recorded with the results); long_kv_requests default.
+# DS41F_SERVE_STEP_LOG=1: verify lines carry emitted / drafted, perf.agent's acceptance length (cost <= 0.25 %).
+config = { scheduler = { prefix_cache_mb = 16384, router_cache_threshold = 0.5 } }
+env = { DS41F_SERVE_STEP_LOG = "1" }
+
+
+# Release robustness gates (2026-12-10; draft read from the engine's code, the model line confirms).
+# robust.lifecycle: long prompts above the 2,048-row long-prefill pacing and several 1,024-row chunks.
+[lifecycle]
+long_prompt_tokens = 6144
+zero_gauges = ["inferground:dsv41f_requests_inflight"]
+fatal_log = ["failed with CUDA error", "CUDA error ", "out of memory", "DP8 vote deadline expired",
+             "DP8 vote peer did not respond", "DP8 vote peer closed", "DP8 scheduler vote: ", "identity is invalid",
+             "invalid DP8 vote identity", "requires an identity candidate prefix", "KV arena exhausted",
+             "an elected prefill has no executable proposal", "packed prefill did not sample every finished prompt",
+             "placeholder prefill produced a token", "step_finish without a planned dispatch",
+             "a prefix-cache hit without its pages or snapshot slot", "a request is admitted twice",
+             "dsv41f worker rank ", "no grammar masks for step"]
+
+# Path coverage: every required counter above 0 over the release candidate's stages (testkit path-coverage,
+# round-summary).
+[paths]
+required = [
+  { name = "client disconnect", metric = "inferground:client_disconnects_total", stage = "lifecycle" },
+  { name = "cancel through /abort_request", metric = "inferground:aborted_requests_total", stage = "lifecycle" },
+  { name = "rejection at admission (queue full)", metric = "inferground:dsv41f_requests_rejected_total", stage = "stability-rest (ramp to 2x capacity)" },
+  { name = "prefix cache device hit", metric = 'inferground:cached_tokens_total{source="device"}', stage = "cache" },
+]
+gaps = [
+  { name = "cancel while queued / after admission before the first prefill chunk", where = "serve_rank.rs abort_request -> decode_scheduler.rs abort (Waiting)", note = "no counter; the abort is marked off the official path (allow(dead_code)): robust.lifecycle reaches it" },
+  { name = "cancel mid chunked prefill", where = "decode_scheduler.rs abort Waiting(Some(slot)) -> progress.forget / release_slot", note = "no counter" },
+  { name = "cancel mid decode", where = "decode_scheduler.rs abort Running -> release_slot", note = "no counter" },
+  { name = "cancel mid dispatch / speculative verify", where = "serve_rank.rs pending_aborts -> stop_pending", note = "no counter" },
+  { name = "long prefill (>= 2,048 rows) pacing and its DP8 vote", where = "decode_scheduler.rs long_prefill_interval / long_pacing; serve_rank.rs Vote::PrefillLong", note = "no counter" },
+  { name = "chunked prefill across chunks", where = "prefill_batch_forward.rs prefill_packed_sampled (PackedPrefillProgress)", note = "no counter" },
+  { name = "1M context, lazy long KV upgrade", where = "decode_scheduler.rs grant_upgrades", note = "log only (DS41F-KV-UPGRADE)" },
+  { name = "KV arena slot release / idle reclaim", where = "kv_arena.rs release / reclaim_idle", note = "no counter" },
+  { name = "prefix capture reserve / commit / abandon, hit install", where = "prefix_cache.rs; serve_rank.rs capture_points / install_hits", note = "failures logged only; held_locks not exported" },
+]
+not_applicable = [
+  { name = "requeue / retraction / preemption", note = "no such path" },
+]

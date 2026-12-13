@@ -24,7 +24,7 @@ const FAMILIES: &[(&str, &str)] = &[
 
 /// Families checked only against their own reference fixtures (not SGLang's
 /// generators): Hy4 against vLLM (`gen_chat_hy4.py`).
-const OTHER_FAMILIES: &[(&str, &str)] = &[("hy4", "IG_PARITY_HY4_DIR")];
+const OTHER_FAMILIES: &[(&str, &str)] = &[("hy4", "IG_PARITY_HY4_DIR"), ("mimo", "IG_PARITY_MIMO_DIR")];
 
 /// The checkpoint directory named by `var`. An unset variable skips the
 /// family, unless `IG_PARITY_REQUIRE=1` asks for every family to be present.
@@ -240,6 +240,13 @@ fn hy4_chat_matches_sglang() {
     check_chat_fixture("hy4", "chat_hy4.json");
 }
 
+/// MiMo-V2.6-Flash requests against SGLang 0.5.23 (`gen_chat_mimo.py`): the
+/// checkpoint's own template, with `--reasoning-parser mimo`.
+#[test]
+fn mimo_chat_matches_sglang() {
+    check_chat_fixture("mimo", "chat_mimo.json");
+}
+
 fn check_chat_fixture(family: &str, name: &str) {
     {
         let fx = fixture(name);
@@ -253,6 +260,7 @@ fn check_chat_fixture(family: &str, name: &str) {
             "glm" => "glm45",
             "deepseek_v4" => "deepseek-v4",
             "hy4" => "hunyuan",
+            "mimo" => "mimo",
             _ => "deepseek-v41",
         };
         let mut formatter = ChatFormatter::new(format, &tok, Some(reasoning)).expect("formatter");

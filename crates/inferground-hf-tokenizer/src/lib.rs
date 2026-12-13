@@ -10,6 +10,7 @@ pub mod detok;
 pub mod jinja;
 pub mod parse;
 pub(crate) mod py;
+pub(crate) mod py_html;
 pub mod tokenizer;
 
 pub use chat::{ChatFormat, ChatFormatter, RenderedPrompt};

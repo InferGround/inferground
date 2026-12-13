@@ -106,6 +106,30 @@ fn legacy_estimate() -> bool {
     *LEGACY.get_or_init(|| crate::pro_host::settings::on("IG_PRO_DELAYER_LEGACY_ESTIMATE"))
 }
 
+/// `IG_PRO_HELD_LAST_DELAY=1` (off by default): [`ProPrefillDelayer::holds_next_admission`]
+/// offers a held continuation pass up to the last delayed pass before WaitLimit (a margin of
+/// one pass) instead of keeping one more ordinary delayed pass after it (two). The held pass
+/// then runs at a count of at most `MAX_DELAY_PASSES - 2` and raises it to at most
+/// `MAX_DELAY_PASSES - 1`, so it never takes the place of the WaitLimit release, and the
+/// release pass number is the same.
+pub(crate) fn held_last_delay() -> bool {
+    #[cfg(test)]
+    if let Some(on) = tests::HELD_LAST_DELAY.with(|cell| cell.get()) {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::pro_host::settings::on("IG_PRO_HELD_LAST_DELAY"))
+}
+
+/// `MAX_DELAY_PASSES`; the exhaustive pass-sequence tests also use smaller bounds.
+fn max_delay_passes() -> usize {
+    #[cfg(test)]
+    if let Some(bound) = tests::MAX_DELAY.with(|cell| cell.get()) {
+        return bound;
+    }
+    MAX_DELAY_PASSES
+}
+
 impl ProPrefillDelayer {
     /// Take the planner's local snapshots before queue admission. The caller
     /// supplies per-rank readiness for new requests from its KV/memory budget.
@@ -224,7 +248,7 @@ impl ProPrefillDelayer {
     }
 
     fn delay(&mut self, reason: AdmissionReason) -> AdmissionReason {
-        if self.delayed < MAX_DELAY_PASSES - 1 {
+        if self.delayed < max_delay_passes() - 1 {
             self.delayed += 1;
             reason
         } else {
@@ -284,10 +308,18 @@ impl ProPrefillDelayer {
     /// delays no prefill the policy would admit: the continuation pass counts as one of
     /// the delayed passes ([`Self::prepare_held_step`]), so the bound of
     /// MAX_DELAY_PASSES holds as before.
+    /// By default the held pass also leaves room for one more ordinary delayed pass after
+    /// it; [`held_last_delay`] drops that pass.
     pub fn holds_next_admission(&self, scheduler: &ProScheduler) -> bool {
+        self.holds_next(&Self::observe(scheduler, [true; DP_OWNERS]))
+    }
+
+    /// [`Self::holds_next_admission`] for observed `ranks`.
+    fn holds_next(&self, ranks: &[RankObservation; DP_OWNERS]) -> bool {
+        let margin = if held_last_delay() { 1 } else { 2 };
         self.pending.is_none()
-            && self.would_delay(&Self::observe(scheduler, [true; DP_OWNERS])) == Some(true)
-            && self.delayed + 2 < MAX_DELAY_PASSES
+            && self.would_delay(ranks) == Some(true)
+            && self.delayed + margin < max_delay_passes()
     }
 
     /// The pass of a verify continuation granted under
@@ -307,7 +339,14 @@ impl ProPrefillDelayer {
             return Err(ScheduleError::InFlight);
         }
         let step = scheduler.next_step_id()?;
-        let ranks = Self::observe(scheduler, [true; DP_OWNERS]);
+        let decision = self.begin_held_pass(step, Self::observe(scheduler, [true; DP_OWNERS]));
+        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
+        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        Ok((decision, plan?))
+    }
+
+    /// [`Self::prepare_held_step`]'s decision and bookkeeping for observed `ranks`.
+    fn begin_held_pass(&mut self, step: StepId, ranks: [RankObservation; DP_OWNERS]) -> AdmissionDecision {
         let reason = match self.would_delay(&ranks) {
             None => {
                 self.delayed = 0;
@@ -317,10 +356,7 @@ impl ProPrefillDelayer {
             Some(false) => AdmissionReason::Ready,
         };
         self.pending = Some(Pending { step, attempted: ranks.map(RankObservation::attempted) });
-        let decision = AdmissionDecision { allow_new_prefill: [false; DP_OWNERS], reason };
-        let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
-        self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
-        Ok((decision, plan?))
+        AdmissionDecision { allow_new_prefill: [false; DP_OWNERS], reason }
     }
 
     /// Prefix cache: [`Self::prepare_step`], except that a pass whose admissions include
@@ -383,6 +419,10 @@ mod tests {
     thread_local! {
         /// Overrides `IG_PRO_DELAYER_LEGACY_ESTIMATE` on this test thread.
         pub(super) static LEGACY_ESTIMATE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+        /// Overrides `IG_PRO_HELD_LAST_DELAY` on this test thread.
+        pub(super) static HELD_LAST_DELAY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+        /// Overrides `MAX_DELAY_PASSES` on this test thread.
+        pub(super) static MAX_DELAY: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     }
     use crate::pro_schedule::{Config, Finish, RankCompletion, RankLocalMode, SequenceCompletion};
 
@@ -409,6 +449,7 @@ mod tests {
     /// only with room for one more delay after it.
     #[test]
     fn held_continuation_passes_count_as_delays_and_keep_the_release_bound() {
+        HELD_LAST_DELAY.with(|cell| cell.set(Some(false)));
         let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
         scheduler.enable_variable_full_prefill().unwrap();
         scheduler.submit(0, vec![5; 40], 8).unwrap();
@@ -433,6 +474,215 @@ mod tests {
         };
         assert_eq!(passes, MAX_DELAY_PASSES);
         assert_eq!(admitted.rank_modes[0], Some(Phase::Prefill));
+    }
+
+    /// `IG_PRO_HELD_LAST_DELAY=1`: held passes run up to the last delayed pass, and the
+    /// prompt is still admitted on the thirtieth pass, now the first ordinary one.
+    #[test]
+    fn with_the_last_delay_held_continuations_run_up_to_the_release_pass() {
+        HELD_LAST_DELAY.with(|cell| cell.set(Some(true)));
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.submit(0, vec![5; 40], 8).unwrap();
+        let mut policy = ProPrefillDelayer::default();
+        let mut passes = 0;
+        while policy.holds_next_admission(&scheduler) {
+            let (decision, plan) = policy.prepare_held_step(&mut scheduler).unwrap();
+            assert_eq!(decision.allow_new_prefill, [false; DP_OWNERS]);
+            assert_eq!(decision.reason, AdmissionReason::MixedRanks);
+            assert!(plan.is_none());
+            passes += 1;
+        }
+        assert_eq!((passes, policy.delayed), (MAX_DELAY_PASSES - 1, MAX_DELAY_PASSES - 1));
+        let (decision, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+        assert_eq!(decision.reason, AdmissionReason::WaitLimit);
+        assert_eq!(plan.unwrap().rank_modes[0], Some(Phase::Prefill));
+        assert_eq!(passes + 1, MAX_DELAY_PASSES);
+        HELD_LAST_DELAY.with(|cell| cell.set(None));
+    }
+
+    /// What a query or a pass of [`Walk`] sees, by the class `negotiate` gives it. Rank 0
+    /// always has a prompt waiting that it can admit.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Seen {
+        /// Rank 1 decodes with no prompt waiting: MixedRanks.
+        Mixed,
+        /// Every rank waits, with fewer free slots than the recent attempts: SlotPressure
+        /// (FirstSlotPressure while the bypass is unused).
+        Pressure,
+        /// Every rank waits with the slots free: Ready.
+        Ready,
+    }
+
+    impl Seen {
+        const ALL: [Seen; 3] = [Seen::Mixed, Seen::Pressure, Seen::Ready];
+
+        fn ranks(self) -> [RankObservation; DP_OWNERS] {
+            let waiting = |running| RankObservation {
+                running, waiting: 4, can_admit: true, admissible: WINDOW, ..RankObservation::default()
+            };
+            let mut ranks = [RankObservation::default(); DP_OWNERS];
+            match self {
+                Seen::Mixed => ranks[1].running = MAX_PLANNER_SLOTS_PER_OWNER - 1,
+                Seen::Pressure => ranks = [waiting(MAX_PLANNER_SLOTS_PER_OWNER - 1); DP_OWNERS],
+                Seen::Ready => ranks = [waiting(0); DP_OWNERS],
+            }
+            ranks[0] = waiting(0);
+            ranks
+        }
+
+        /// Whether a continuation chain that saw `self` can see `next` at its next query or
+        /// pass. Only decode steps run in a chain: waiting prompts and free slots only grow,
+        /// so a candidate rank stays one. The recent attempts can grow (the held pass records
+        /// its attempts), so a chain can go from Ready back to SlotPressure.
+        fn in_chain_to(self, next: Seen) -> bool {
+            match self {
+                Seen::Mixed => true,
+                Seen::Pressure | Seen::Ready => matches!(next, Seen::Pressure | Seen::Ready),
+            }
+        }
+    }
+
+    /// The recent-attempt window [`Walk`] pins: each [`Seen`] then has the class it names.
+    const WINDOW: usize = 4;
+    /// The held passes a [`Walk`] path may have that find a state the policy would admit.
+    /// Each one leaves the count alone, so nothing in the delayer bounds them; in the
+    /// serving loop each needs more free slots than the recent attempts after the
+    /// previous one, and free slots only grow inside a chain.
+    const MAX_UNCOUNTED: usize = 2;
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Worst {
+        /// The latest admission on a path without held passes that found an admitting state.
+        strict: usize,
+        /// The latest admission on any path.
+        any: usize,
+        /// The highest count a held pass ran at.
+        held_at: Option<usize>,
+    }
+
+    /// Every pass sequence a prompt waiting on rank 0 can meet, from every count and bypass
+    /// state, through the delayer's own decisions (`negotiate`, `holds_next`,
+    /// `begin_held_pass`, `finish_pass`) under the current switches and bound. At each pass
+    /// the serving loop runs an ordinary pass (no continuation asked, or one refused), or
+    /// asks for a continuation and, when granted, runs the held pass. With `memo`, a state
+    /// already walked (count, bypass, chain, passes, uncounted held passes: everything the
+    /// asserted properties depend on) is not walked again; without it every path is walked.
+    struct Walk {
+        bound: usize,
+        memo: Option<std::collections::HashSet<(usize, bool, Option<Seen>, usize, usize)>>,
+        worst: Worst,
+        paths: u64,
+    }
+
+    impl Walk {
+        fn run(bound: usize, memo: bool) -> (Worst, u64) {
+            let mut walk = Walk { bound, memo: memo.then(Default::default), worst: Worst::default(), paths: 0 };
+            for delayed in 0..bound {
+                for bypassed in [false, true] {
+                    walk.walk(delayed, bypassed, None, 0, 0);
+                }
+            }
+            (walk.worst, walk.paths)
+        }
+
+        fn policy(delayed: usize, bypassed: bool) -> ProPrefillDelayer {
+            let mut policy =
+                ProPrefillDelayer { delayed, bypassed_first_slot_pressure: bypassed, ..ProPrefillDelayer::default() };
+            policy.recent[0].push_back(WINDOW);
+            policy
+        }
+
+        /// `passes` passes have not admitted the prompt, `uncounted` of them held passes that
+        /// found an admitting state; `chain`: what the running continuation chain saw last.
+        fn walk(&mut self, delayed: usize, bypassed: bool, chain: Option<Seen>, passes: usize, uncounted: usize) {
+            if let Some(memo) = &mut self.memo {
+                if !memo.insert((delayed, bypassed, chain, passes, uncounted)) {
+                    return;
+                }
+            }
+            // Every pass but the uncounted held ones raises the count, which stops below the bound.
+            assert!(passes < self.bound + uncounted, "not admitted after {passes} passes ({uncounted} uncounted)");
+            const STEP: StepId = StepId { epoch: 1, ordinal: 1 };
+            for seen in Seen::ALL.into_iter().filter(|&seen| chain.is_none_or(|at| at.in_chain_to(seen))) {
+                let mut policy = Self::policy(delayed, bypassed);
+                let decision = policy.negotiate(STEP, seen.ranks()).unwrap();
+                policy.finish_pass(None).unwrap();
+                if decision.allow_new_prefill[0] {
+                    self.admitted(passes + 1, uncounted);
+                } else {
+                    assert!(matches!(decision.reason, AdmissionReason::MixedRanks | AdmissionReason::SlotPressure));
+                    assert_eq!(policy.delayed, delayed + 1);
+                    self.walk(policy.delayed, policy.bypassed_first_slot_pressure, None, passes + 1, uncounted);
+                }
+
+                if !Self::policy(delayed, bypassed).holds_next(&seen.ranks()) {
+                    continue;
+                }
+                for held in Seen::ALL.into_iter().filter(|&held| seen.in_chain_to(held)) {
+                    // Never in place of the pass where `delay` gives WaitLimit.
+                    assert!(delayed + 1 < self.bound, "a held pass at count {delayed}");
+                    let mut policy = Self::policy(delayed, bypassed);
+                    let decision = policy.begin_held_pass(STEP, held.ranks());
+                    policy.finish_pass(None).unwrap();
+                    assert_eq!(decision.allow_new_prefill, [false; DP_OWNERS]);
+                    assert_ne!(decision.reason, AdmissionReason::WaitLimit);
+                    self.worst.held_at = self.worst.held_at.max(Some(delayed));
+                    // It counts exactly when an ordinary pass would delay; one that would
+                    // admit leaves the count and the bypass alone.
+                    let holds = match held {
+                        Seen::Mixed => true,
+                        Seen::Pressure => bypassed,
+                        Seen::Ready => false,
+                    };
+                    assert_eq!(policy.delayed, delayed + usize::from(holds), "held pass at {held:?}");
+                    assert_eq!(policy.bypassed_first_slot_pressure, bypassed);
+                    let uncounted = uncounted + usize::from(!holds);
+                    if uncounted <= MAX_UNCOUNTED {
+                        self.walk(policy.delayed, policy.bypassed_first_slot_pressure, Some(held), passes + 1, uncounted);
+                    }
+                }
+            }
+        }
+
+        fn admitted(&mut self, pass: usize, uncounted: usize) {
+            assert!(pass <= self.bound + uncounted, "admitted on pass {pass} ({uncounted} uncounted)");
+            if uncounted == 0 {
+                self.worst.strict = self.worst.strict.max(pass);
+            }
+            self.worst.any = self.worst.any.max(pass);
+            self.paths += 1;
+        }
+    }
+
+    /// Every pass sequence, with each switch setting and bound: the prompt is admitted by pass
+    /// `bound` unless held passes found an admitting state (then one pass later for each), a
+    /// held pass never runs where `delay` gives WaitLimit, and no path goes on without the
+    /// admission. The margin switch moves the last held pass from count bound - 3 to bound - 2
+    /// and leaves the latest admission as it was. Bounds 2..=6 and MAX_DELAY_PASSES with the
+    /// memo; bounds 2..=4 also path by path, which must find the same worst cases.
+    #[test]
+    fn every_pass_sequence_admits_by_the_bound_and_never_holds_the_release_pass() {
+        for last_delay in [false, true] {
+            HELD_LAST_DELAY.with(|cell| cell.set(Some(last_delay)));
+            let margin = if last_delay { 1 } else { 2 };
+            for bound in (2..=6).chain([MAX_DELAY_PASSES]) {
+                MAX_DELAY.with(|cell| cell.set(Some(bound)));
+                let (worst, _) = Walk::run(bound, true);
+                let context = format!("last delay {last_delay}, bound {bound}");
+                let grants = bound > margin;
+                assert_eq!(worst.strict, bound, "{context}");
+                assert_eq!(worst.any, if grants { bound + MAX_UNCOUNTED } else { bound }, "{context}");
+                assert_eq!(worst.held_at, grants.then(|| bound - margin - 1), "{context}");
+                if bound <= 4 {
+                    let (every, paths) = Walk::run(bound, false);
+                    assert_eq!(every, worst, "{context}");
+                    assert!(paths > 0, "{context}");
+                }
+            }
+        }
+        MAX_DELAY.with(|cell| cell.set(None));
+        HELD_LAST_DELAY.with(|cell| cell.set(None));
     }
 
     #[test]
@@ -789,6 +1039,176 @@ mod tests {
         assert!(plans.windows(2).all(|pair| !(pair[0].mode == RankLocalMode::Prefill && pair[1].mode == RankLocalMode::Prefill)));
         // Prefill steps idle the owners without prefill work.
         assert!(prefill.iter().all(|plan| plan.rank_modes[2..].iter().all(Option::is_none)));
+    }
+
+    fn plan_letters(plans: &[std::sync::Arc<RankLocalStepPlan>]) -> String {
+        plans.iter().map(|plan| match plan.mode {
+            RankLocalMode::Prefill => 'P',
+            RankLocalMode::Decode => 'D',
+            RankLocalMode::Mixed => 'M',
+        }).collect()
+    }
+
+    /// Five whole prompts on every owner under no mixed steps, with `full_wave_decode_every`
+    /// set to `every` and `full_wave_decode_passes` to `passes` (None: unset).
+    fn full_wave_planner(every: Option<usize>, passes: Option<usize>) -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        if let Some(every) = every {
+            scheduler.enable_full_wave_decode_every(every).unwrap();
+        }
+        if let Some(passes) = passes {
+            scheduler.enable_full_wave_decode_passes(passes).unwrap();
+        }
+        for request in 0..5 {
+            for owner in 0..DP_OWNERS {
+                scheduler.submit(owner, vec![(request * DP_OWNERS + owner) as i32; 8192], 64).unwrap();
+            }
+        }
+        scheduler
+    }
+
+    /// The first `count` passes of [`full_wave_planner`], planned step by step.
+    fn full_wave_steps(every: Option<usize>, passes: Option<usize>, count: usize) -> Vec<std::sync::Arc<RankLocalStepPlan>> {
+        let mut scheduler = full_wave_planner(every, passes);
+        let mut policy = ProPrefillDelayer::default();
+        (0..count).map(|_| {
+            let (_, plan) = policy.prepare_step(&mut scheduler, [true; DP_OWNERS]).unwrap();
+            let plan = plan.unwrap();
+            scheduler.mark_dispatched(plan.id).unwrap();
+            scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap();
+            plan
+        }).collect()
+    }
+
+    /// The passes of [`full_wave_planner`] with chained prefill futures wherever the planner
+    /// grants one, as many as `expected`: asserts they equal `expected` and returns the number
+    /// of futures granted.
+    fn full_wave_chained(every: Option<usize>, passes: Option<usize>, expected: &[std::sync::Arc<RankLocalStepPlan>]) -> usize {
+        let mut chained = full_wave_planner(every, passes);
+        let mut policy = ProPrefillDelayer::default();
+        let (_, first) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+        let mut plan = first.unwrap();
+        chained.mark_dispatched(plan.id).unwrap();
+        let mut planned = Vec::new();
+        let mut futures = 0;
+        while planned.len() < expected.len() {
+            let done = full_completions(&plan);
+            let next = match policy.prefill_future(&mut chained, plan.id).unwrap() {
+                Some(_) => {
+                    futures += 1;
+                    chained.complete_with_prefill_future(plan.id, &done).unwrap().1
+                }
+                None => {
+                    chained.complete_step(plan.id, &done).unwrap();
+                    let (_, next) = policy.prepare_step(&mut chained, [true; DP_OWNERS]).unwrap();
+                    let next = next.unwrap();
+                    chained.mark_dispatched(next.id).unwrap();
+                    next
+                }
+            };
+            planned.push(plan);
+            plan = next;
+        }
+        assert_eq!(planned, expected);
+        futures
+    }
+
+    /// `full_wave_decode_every`: unset, a wave of whole prompts prefills back to back; at 2 it
+    /// decodes once after every two prefill passes while decode work exists. Chained prefill
+    /// futures plan exactly the passes planned step by step and stop before each such decode
+    /// pass (a future there would poison the planner).
+    #[test]
+    fn full_wave_decode_every_decodes_between_wave_passes_and_futures_stop_before_it() {
+        assert_eq!(plan_letters(&full_wave_steps(None, None, 9)), "PPPPPDDDD");
+        let expected = full_wave_steps(Some(2), None, 9);
+        assert_eq!(plan_letters(&expected), "PPDPPDPDD");
+        // The second pass of each run of two: the first and the fourth pass's futures.
+        assert_eq!(full_wave_chained(Some(2), None, &expected), 2);
+    }
+
+    /// `full_wave_decode_passes`: 1 plans as unset; at 3 each yield of the wave decodes three
+    /// passes before the wave prefills again, and the futures still stop before every yield.
+    #[test]
+    fn full_wave_decode_passes_decodes_that_many_passes_per_yield() {
+        let single = full_wave_steps(Some(2), None, 12);
+        assert_eq!(full_wave_steps(Some(2), Some(1), 12), single);
+        let expected = full_wave_steps(Some(2), Some(3), 12);
+        assert_eq!(plan_letters(&expected), "PPDDDPPDDDPD");
+        assert_eq!(full_wave_chained(Some(2), Some(3), &expected), 2);
+        // K = 1, four passes per yield: one prefill pass, then four decode passes.
+        assert_eq!(plan_letters(&full_wave_steps(Some(1), Some(4), 9)), "PDDDDPDDD");
+    }
+
+    /// `full_wave_decode_every` needs no mixed steps and a pass count of at least 1, before any
+    /// request.
+    #[test]
+    fn full_wave_decode_every_needs_no_mixed_steps_and_a_pass_count() {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_every(2), Err(ScheduleError::InvalidConfig));
+        scheduler.enable_no_mixed_steps().unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_every(0), Err(ScheduleError::InvalidConfig));
+        scheduler.enable_full_wave_decode_every(2).unwrap();
+        scheduler.submit(0, vec![1; 8192], 4).unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_every(3), Err(ScheduleError::InvalidConfig));
+    }
+
+    /// `full_wave_decode_passes` needs `full_wave_decode_every` and a pass count of at least 1,
+    /// before any request.
+    #[test]
+    fn full_wave_decode_passes_needs_full_wave_decode_every_and_a_pass_count() {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_passes(4), Err(ScheduleError::InvalidConfig));
+        scheduler.enable_full_wave_decode_every(8).unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_passes(0), Err(ScheduleError::InvalidConfig));
+        scheduler.enable_full_wave_decode_passes(4).unwrap();
+        scheduler.submit(0, vec![1; 8192], 4).unwrap();
+        assert_eq!(scheduler.enable_full_wave_decode_passes(6), Err(ScheduleError::InvalidConfig));
+    }
+
+    /// `full_wave_decode_every` acts on whole-prompt waves only: with variable prompts arriving
+    /// while full-prompt requests decode (the mixed-load shape), every pass is planned as without
+    /// it, even at 1, and with any `full_wave_decode_passes`.
+    #[test]
+    fn full_wave_decode_every_leaves_variable_arrivals_unchanged() {
+        let run = |every: Option<usize>, passes: Option<usize>| {
+            let mut scheduler = ProScheduler::new_full_prefill_8192(1, 64).unwrap();
+            scheduler.enable_variable_full_prefill().unwrap();
+            scheduler.enable_variable_tail_padding().unwrap();
+            scheduler.enable_variable_prefill_rows(1024).unwrap();
+            scheduler.enable_no_mixed_steps().unwrap();
+            if let Some(every) = every {
+                scheduler.enable_full_wave_decode_every(every).unwrap();
+            }
+            if let Some(passes) = passes {
+                scheduler.enable_full_wave_decode_passes(passes).unwrap();
+            }
+            for owner in 0..DP_OWNERS {
+                scheduler.submit(owner, vec![owner as i32 + 1; 8192], 200).unwrap();
+            }
+            let mut policy = ProPrefillDelayer::default();
+            let mut step = |scheduler: &mut ProScheduler| {
+                let (_, plan) = policy.prepare_step(scheduler, [true; DP_OWNERS]).unwrap();
+                let plan = plan.unwrap();
+                scheduler.mark_dispatched(plan.id).unwrap();
+                scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap();
+                plan
+            };
+            let mut plans = vec![step(&mut scheduler), step(&mut scheduler)];
+            for index in 0..20 {
+                scheduler.submit(index % DP_OWNERS, vec![100 + index as i32; 34 + 97 * index], 3).unwrap();
+            }
+            scheduler.submit(1, (0..2500).map(|t| 100 + t % 50).collect(), 3).unwrap();
+            plans.extend((0..60).map(|_| step(&mut scheduler)));
+            plans
+        };
+        let plain = run(None, None);
+        assert!(plain.iter().filter(|plan| plan.mode == RankLocalMode::Prefill).count() > 3);
+        assert_eq!(run(Some(1), None), plain);
+        assert_eq!(run(Some(8), None), plain);
+        assert_eq!(run(Some(1), Some(6)), plain);
+        assert_eq!(run(Some(8), Some(4)), plain);
     }
 
     /// R2 E-19: no future without a queued prompt on every rank; a refusal

@@ -85,6 +85,22 @@ varlen_resident_meta = true
 # phase, prefill unchanged bit for bit, no difference in the paired GSM8K-1000 and codeline4k
 # comparisons, official throughput unchanged (8x B200).
 c4_device_plan = true
+# Host-side only, every result unchanged bit for bit: a sampling pass's per-row draws run on 16
+# side streams in parallel (sampling_fanout); the drains left inside a queued varlen layer
+# follow the layer drain rule (varlen_layer_no_sync); a wide epoch builds every slot's packed
+# attention state when it starts instead of on the slot's first prepare (prebuild_slots). On by
+# default: +4.6% soak and +1.8% official output, every other mixed-load phase +1.8% to +4.7%,
+# soak latency p90 lower for every request kind, greedy outputs at concurrency 1 identical (a
+# 4-vs-4 comparison together with the held prefill delay, which stays off; 8x B200).
+sampling_fanout = true
+varlen_layer_no_sync = true
+prebuild_slots = true
+# After a sampling replay, grammar spans draw from the graph's FP32 head logits instead of a second
+# projection of the same rows (two AllGathers, the head GEMM and a drain fewer). On by default:
+# shadow checks found no row whose logits differ, steady decode cycle 0.38-0.44 ms shorter, soak
+# output +0.8%, every other mixed-load phase, official output and soak latency p90 within bounds
+# (4-vs-4 against the defaults above; 8x B200).
+bonus_from_graph = true
 # Varlen prefill's query head norm + RoPE through SGLang's fused kernel (the one the decode graphs
 # and the full prefill already run) instead of the checkpoint-BF16 query norm and the BF16 RoPE; it
 # changes the varlen prefill numerics; needs varlen_prefill. On by default: +1.2% to +3.7% output on
@@ -106,6 +122,9 @@ episode_retire = true
 spin_wait = true
 idle_delay_ms = 2
 journal_resident = true
+# Decode <-> full-prefill weight layout switch: true restores the previous kernels and drains
+# (same bytes, about twice the switch time).
+layout_switch_legacy = false
 prefill_async = true
 prefill_chain = true
 main_cpus = "auto"
@@ -152,6 +171,17 @@ variable_rows_2048_without_prefix_cache = true
 # Never mix prefill and decode owners in one step: a prefill step idles the owners
 # without prefill work and alternates with graph decode steps.
 no_mixed_steps = true
+# Under no_mixed_steps a wave of whole 8192-token prompts prefills back to back, so its requests
+# start decoding together and finish together, and the requests that replace them arrive as one
+# burst. A pass count K decodes once after every K prefill passes in a row while decode work
+# waits; needs no_mixed_steps. 8 by default: a wave's first requests reach their first token
+# sooner, for less output throughput. 0 keeps the wave back to back and the planner plans as
+# without the key; no_mixed_steps = false makes it 0 when not set.
+full_wave_decode_every = 8
+# The decode passes of each such yield. More than one spaces the groups of a wave apart by longer
+# than their replacement requests take to reach the planner, so the groups stay apart; more than
+# 1 needs full_wave_decode_every > 0. 4 by default; 1 when not set and full_wave_decode_every is 0.
+full_wave_decode_passes = 4
 # Under no_mixed_steps, the second and later prefill chunks of a long prompt wait for the next
 # wave of new prompts instead of taking a prefill step of their own between decode steps (every
 # prefill step stops the decode of all owners), at most defer_cap_passes decode passes (15, about
@@ -165,8 +195,11 @@ defer_cap_passes = 15
 # buckets nor unpadded tails (variable_rows_2048_without_prefix_cache sets that with the cache off).
 variable_prefill_rows = 1024
 # Long context: the workers' long region in book pages per owner. "auto" is the fewest pages that
-# admit a request of --max-model-len positions (0 within the short context of 9472); a smaller number
-# with a longer --max-model-len stops serve. --print-config shows the pages in effect under "derived".
+# admit a request of --max-model-len positions (0 within the short context of 9472), and at the
+# full context (1048576) with the long prefix cache in effect (below) at least 9068; a smaller
+# number than the fewest pages
+# with a longer --max-model-len stops serve. A page count goes in quotes, as the default does
+# (long_pool_pages = "12000"). --print-config shows the pages in effect under "derived".
 long_pool_pages = "auto"
 # Decode passes between two long prefill chunks while decode work waits (0: no limit); only with a
 # long region.
@@ -176,3 +209,12 @@ long_prefill_interval = 16
 # in place of long_prefill_interval's count (at least 1). A smaller count gives the long prompt its
 # first token sooner and slows the other requests more meanwhile.
 long_block_wait = 4
+# Long prefix cache: with prefix_cache = true and a long region, the workers' prefix-cache trees
+# keep a long request's whole context (its long-region pages too) instead of its first 9472
+# positions, so the next turn of a long session starts at its previous context; those pages are
+# evicted when the long region runs short, and a request the long region retracts is matched
+# again; with --kv-host-cache-size the host tier backs up and loads back those pages too. On where
+# it applies: with prefix_cache = true and a long region; otherwise off, whatever this says
+# (--print-config shows the value in effect under "derived"). false turns it off, and "auto" pages
+# back to the fewest.
+long_prefix_cache = true

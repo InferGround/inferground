@@ -37,6 +37,11 @@ def _soak(tmp_path: Path, name: str, faults: list[str]) -> dict:
     return json.loads((out / "result.json").read_text())["cases"][0]
 
 
+def _why(c: dict) -> str:
+    """The whole case, its notes (a traceback) untruncated: a rare ERROR here must be diagnosable from the log."""
+    return json.dumps(c, indent=1, default=str)
+
+
 def test_soak_output_counts(tmp_path):
     runs = {"usage": [], "no_stream_usage": ["no_include_usage"],
             "no_usage_at_all": ["no_include_usage", "missing_usage"]}
@@ -45,7 +50,7 @@ def test_soak_output_counts(tmp_path):
         res = {k: f.result() for k, f in futs.items()}
 
     c = res["usage"]
-    assert c["verdict"] == "PASS", c
+    assert c["verdict"] == "PASS", _why(c)
     kinds = c["metrics"]["by_kind"]
     assert {"sharegpt", "long", "disconnect"} <= set(kinds), kinds
     for k, v in kinds.items():
@@ -57,7 +62,7 @@ def test_soak_output_counts(tmp_path):
 
     # streams without usage fall back to the chunk count, never 0
     c = res["no_stream_usage"]
-    assert c["verdict"] == "PASS", c
+    assert c["verdict"] == "PASS", _why(c)
     sg = c["metrics"]["by_kind"]["sharegpt"]
     assert sg["n_out_from_chunks"] == sg["ok"] and sg["output_tokens"] > 0, sg
 

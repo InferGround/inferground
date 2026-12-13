@@ -1,0 +1,95 @@
+{
+ "nvcc": "Build cuda_13.0.r13.0/compiler.36424714_0",
+ "cuobjdump": "/usr/local/cuda/bin/cuobjdump",
+ "flags": [
+  "-Xcompiler",
+  "-fPIC",
+  "-gencode=arch=compute_100a,code=sm_100a",
+  "-DSGL_CUDA_ARCH=1000",
+  "-std=c++20",
+  "-O3",
+  "--expt-relaxed-constexpr",
+  "-I",
+  "<venv>/lib/python3.12/site-packages/tvm_ffi/include",
+  "-I",
+  "<venv>/lib/python3.12/site-packages/sglang/kernels/jit/include"
+ ],
+ "modules": {
+  "sgl_kernel_jit_qknorm_rope_64_48_true_true_fp16_t_fp16_t_true_false_true": {
+   "cubin_sha256": "0e56941b3f7e5baba44c8d50b16a184b2d8802d78ce8c318aa49e6460fccf89f",
+   "bytes": 20392,
+   "runtime_cubin_sha256": "0e56941b3f7e5baba44c8d50b16a184b2d8802d78ce8c318aa49e6460fccf89f",
+   "identical_to_sglang_runtime_build": true,
+   "identical_modulo_anon_namespace_hash": true,
+   "anon_hash_ours_vs_runtime": null,
+   "wrapper_sha256": "420b8a9f514ae4546981efc1b21e3a7427ee71e84e6bd70699425127841e42d7",
+   "cuh": "diffusion/qknorm_rope.cuh",
+   "cuh_sha256": "214a3bad8982431071f288423d8f09f050f2e637f53d46f528a7ff9d2d87f1b0",
+   "symbols": {
+    "fused_qknorm_rope": [
+     "_ZN6sglang22fused_qknorm_rope_warpILl64ELl48ELb1ELb1E6__halfS1_Lb1ELb0ELb0EiLb0EEEvNSt11conditionalIXT6_ENS_22QKNormRopePackKVParamsENS2_IXT9_ENS_26QKNormRopeOutOfPlaceParamsENS_16QKNormRopeParamsEE4typeEE4typeE",
+     "_ZN6sglang22fused_qknorm_rope_warpILl64ELl48ELb1ELb1E6__halfS1_Lb1ELb0ELb0ElLb0EEEvNSt11conditionalIXT6_ENS_22QKNormRopePackKVParamsENS2_IXT9_ENS_26QKNormRopeOutOfPlaceParamsENS_16QKNormRopeParamsEE4typeEE4typeE"
+    ]
+   },
+   "runtime_build": "~/.cache/sglang/jit/sm100a/sgl_kernel_jit_qknorm_rope_64_48_true_true_fp16_t_fp16_t_true_false_true/build-b0e4ca53ec5c60b6/deps-c3cca61ea38feac5"
+  },
+  "sgl_kernel_jit_rounded_activation_fp16_t_true": {
+   "cubin_sha256": "fb2628c375c39adcc49fe582e3f5bef5d64e3c2e2bf433548f73c96860680751",
+   "bytes": 301776,
+   "runtime_cubin_sha256": "fb2628c375c39adcc49fe582e3f5bef5d64e3c2e2bf433548f73c96860680751",
+   "identical_to_sglang_runtime_build": true,
+   "identical_modulo_anon_namespace_hash": true,
+   "anon_hash_ours_vs_runtime": null,
+   "wrapper_sha256": "f99753b3b7965ca75ae67f4e03313b202bcbde56e0fe63696f18a68abd200f2b",
+   "cuh": "elementwise/activation.cuh",
+   "cuh_sha256": "1f2274f0fab1538a632869ab2f857a6ddc42dfbd8ba56bf5c26adbeb6289a0f3",
+   "symbols": {
+    "act_and_mul_kernel": [
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb0ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb0ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb0ELb1ELb0ELb1ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb0ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb1ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb1ELb0ELb0ELb0ELb1EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb1ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE0ELb1ELb1ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb0ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb0ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb0ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb1ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb1ELb0ELb0ELb0ELb1EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb1ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE1ELb1ELb1ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb0ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb0ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb0ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb1ELb0ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb1ELb0ELb0ELb0ELb1EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb1ELb1ELb0ELb0ELb0EEEvNS_16ActivationParamsE",
+     "_ZN6sglang18act_and_mul_kernelI6__halfLNS_14ActivationKindE2ELb1ELb1ELb1ELb1ELb0ELb0EEEvNS_16ActivationParamsE"
+    ]
+   },
+   "runtime_build": "~/.cache/sglang/jit/sm100a/sgl_kernel_jit_rounded_activation_fp16_t_true/build-fe44257a472e6fe0/deps-8b19f91fd88e86e1"
+  },
+  "sgl_kernel_jit_diffusion_minimax_h3_vae_output_true": {
+   "cubin_sha256": "ac3d650a833b7e42f9f8dd357e8c3f7db8992ae8f59492531cd23eee65bb1476",
+   "bytes": 22256,
+   "runtime_cubin_sha256": "ac3d650a833b7e42f9f8dd357e8c3f7db8992ae8f59492531cd23eee65bb1476",
+   "identical_to_sglang_runtime_build": true,
+   "identical_modulo_anon_namespace_hash": true,
+   "anon_hash_ours_vs_runtime": null,
+   "wrapper_sha256": "d691ddfbdc225e673ad1da2cb2892773ac1386d2bc4659c1a12d12ed6583bfda",
+   "cuh": "diffusion/minimax_h3_vae_output.cuh",
+   "cuh_sha256": "c40d378a89900704b2dc92895b9290eea4517f1cf44218f88b9004910dc203a5",
+   "symbols": {
+    "temporal_blend_write": [
+     "_ZN6sglang21minimax_h3_vae_output27temporal_blend_write_kernelILb1EEEvPKfS3_PfNS0_6LayoutILi5EEES6_S6_jjjj"
+    ],
+    "denorm_clamp": [
+     "_ZN6sglang21minimax_h3_vae_output19denorm_clamp_kernelILb1EEEvPKfPfNS0_6LayoutILi5EEENS0_12ChannelStatsEj"
+    ]
+   },
+   "runtime_build": "~/.cache/sglang/jit/sm100a/sgl_kernel_jit_diffusion_minimax_h3_vae_output_true/build-b74baeb8676d90de/deps-98d9281f08e53f5a"
+  }
+ }
+}

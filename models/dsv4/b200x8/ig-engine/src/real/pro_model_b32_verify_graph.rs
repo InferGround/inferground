@@ -1376,6 +1376,15 @@ impl B32VerifyBucket {
         self.sampling_step
     }
 
+    /// After a drained sampling replay: the head pass's FP32 logits of this
+    /// rank's rows (`VerifyGraphSampler::head_logits`).
+    pub(in crate::real::pro_model) fn graph_head_logits(&self) -> Result<&DeviceBuf> {
+        if !self.sampling_step {
+            return Err("Pro verify graph head logits exist only after a sampling replay".into());
+        }
+        self.graph_sampler.as_ref().ok_or("Pro verify graph sampling variant lacks its sampler")?.head_logits()
+    }
+
     /// P2.1c: after the drained sampling replay, check its draws and give
     /// `wanted` (local row, committed token, top count) their logprobs.
     pub(in crate::real::pro_model) fn graph_logprobs(&mut self, wanted: &[(usize, i32, u8)]) -> Result<Vec<crate::pro_schedule::TokenLogprob>> {

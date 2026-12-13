@@ -212,6 +212,107 @@ impl AllocPool {
     }
 }
 
+/// The engine variable of the hot-block reserve: MiB a rank may keep beyond the pool size for
+/// the large blocks the latest producer dispatch handed out, instead of returning them to the
+/// driver (`0`: off, the pool as before). Serving sets it per launch ([`keep_hot`]); an
+/// exported value wins in every worker (`0` turns the reserve off).
+pub const ALLOC_POOL_KEEP_HOT_ENV: &str = "DS41F_ALLOC_POOL_KEEP_HOT_MB";
+/// The reserve serving sets on the one launch it was measured on, MiB: the default launch (the
+/// 1M tier, prefix cache off, vision on) with the 40960 pool. Under the official load the
+/// largest hot set beyond that pool reached 15,872 MiB at a 16,384 budget, and one more 4 GiB
+/// block needed 20,480; the worst case (the measured peak plus the whole reserve) still leaves
+/// 7,083 MiB free on the tightest GPU, and one more 1 GiB block would leave less than 6 GiB.
+pub const ALLOC_POOL_KEEP_HOT_MB_MEASURED: u64 = 20_480;
+/// The engine model length the reserve was measured at (the 1M tier).
+pub const ALLOC_POOL_KEEP_HOT_TIER: u32 = crate::geometry::ENGINE_MAX_MODEL_LEN;
+
+/// The reserve serving picks for a launch's pool: [`ALLOC_POOL_KEEP_HOT_MB_MEASURED`] on the
+/// measured launch (engine model length [`ALLOC_POOL_KEEP_HOT_TIER`], prefix cache off, vision
+/// on, a pool of [`ALLOC_POOL_MB_LONG`] from any source), `0` on every other: the 32K and 128K
+/// tiers, the prefix cache on, vision off and any other pool size were not measured with it.
+pub fn keep_hot_auto(pool: &AllocPool) -> u64 {
+    let measured = pool.model_len == ALLOC_POOL_KEEP_HOT_TIER
+        && pool.prefix_cache_mb == 0
+        && pool.vision
+        && pool.mb == ALLOC_POOL_MB_LONG.to_string();
+    if measured {
+        ALLOC_POOL_KEEP_HOT_MB_MEASURED
+    } else {
+        0
+    }
+}
+
+/// The hot-block reserve of a launch and what it was picked from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeepHot {
+    /// The value the engine gets, MiB (as exported when `exported`).
+    pub mb: String,
+    /// `true`: an exported [`ALLOC_POOL_KEEP_HOT_ENV`]; `false`: [`keep_hot_auto`].
+    pub exported: bool,
+    /// The launch values the automatic pick reads.
+    pub basis: String,
+}
+
+/// The reserve of a launch: an exported [`ALLOC_POOL_KEEP_HOT_ENV`] (`env_override`) wins,
+/// else [`keep_hot_auto`] of the pool in effect (an exported pool size included).
+pub fn keep_hot(pool: &AllocPool, env_override: Option<&str>) -> KeepHot {
+    let basis = format!(
+        "max_model_len {}, prefix_cache_mb {}, vision {}, alloc_pool_mb {}",
+        pool.model_len, pool.prefix_cache_mb, pool.vision, pool.mb
+    );
+    match env_override.filter(|v| !v.is_empty()) {
+        Some(value) => KeepHot { mb: value.to_string(), exported: true, basis },
+        None => KeepHot { mb: keep_hot_auto(pool).to_string(), exported: false, basis },
+    }
+}
+
+impl KeepHot {
+    /// The value as a whole number of MiB, checked before any worker starts: a refusal for an
+    /// exported value that is not one (the engine refuses it too, once per rank). The reserve is
+    /// not part of the KV arena's sizing (free memory less the pool and 16 GiB): its bytes come
+    /// out of that margin.
+    pub fn check(&self) -> Result<u64, String> {
+        self.mb
+            .parse::<u64>()
+            .map_err(|_| format!("{ALLOC_POOL_KEEP_HOT_ENV} must be a whole number of MiB, got {:?}", self.mb))
+    }
+
+    /// `auto` or `env`.
+    pub fn source_name(&self) -> &'static str {
+        if self.exported {
+            "env"
+        } else {
+            "auto"
+        }
+    }
+
+    /// The start-up line: the value, its source and the launch it was picked for.
+    pub fn log_line(&self) -> String {
+        let (mb, basis) = (&self.mb, &self.basis);
+        if self.exported {
+            format!("inferground: dsv41f alloc_pool_keep_hot_mb = {mb} (env {ALLOC_POOL_KEEP_HOT_ENV}; {basis})")
+        } else if mb != "0" {
+            format!("inferground: dsv41f alloc_pool_keep_hot_mb = {mb} (auto: the measured launch, {basis}; kept beyond alloc_pool_mb)")
+        } else {
+            format!(
+                "inferground: dsv41f alloc_pool_keep_hot_mb = 0 (auto: off, measured only at max_model_len \
+                 {ALLOC_POOL_KEEP_HOT_TIER}, prefix_cache_mb 0, vision true, alloc_pool_mb {ALLOC_POOL_MB_LONG}; {basis})"
+            )
+        }
+    }
+
+    /// The `"derived"` entries: the value in effect (a number; an exported value that is not one
+    /// stays a string), its source and basis.
+    pub fn derived(&self) -> ConfigTable {
+        let value = self.mb.parse::<u64>().map(Value::from).unwrap_or_else(|_| Value::from(self.mb.clone()));
+        let mut out = ConfigTable::new();
+        out.insert("alloc_pool_keep_hot_mb".into(), value);
+        out.insert("alloc_pool_keep_hot_mb_source".into(), Value::from(self.source_name()));
+        out.insert("alloc_pool_keep_hot_mb_basis".into(), Value::from(self.basis.clone()));
+        out
+    }
+}
+
 /// `[scheduler] persistent_jit`: where serve's own DeepGEMM / DeepEP JIT compiles land.
 /// `true` (default): `<--cache-dir>/dsv41f/serve-jit`, which survives restarts; the start-up
 /// preload loads what earlier launches compiled before the server reports ready. `false`:
@@ -344,7 +445,11 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
 /// variables, in the order the worker applies them. `model_len` is the engine model
 /// length (the allocation pool's tier).
 pub fn engine_env(sched: &ConfigTable, speculative_enabled: bool, model_len: u32) -> Vec<(&'static str, String)> {
-    let mut out = vec![(ALLOC_POOL_ENV, alloc_pool(sched, model_len, None).mb)];
+    let pool = alloc_pool(sched, model_len, None);
+    // Always set: the official constants carry the default launch's reserve, so off must
+    // override it.
+    let keep_hot_mb = keep_hot_auto(&pool).to_string();
+    let mut out = vec![(ALLOC_POOL_ENV, pool.mb), (ALLOC_POOL_KEEP_HOT_ENV, keep_hot_mb)];
     // Always set: the official constants carry the default (on), so off must override it.
     out.push((VISION_ENV, if vision(sched) { "1" } else { "0" }.into()));
     for t in TUNABLES {
@@ -469,6 +574,80 @@ mod tests {
         assert_eq!(alloc_pool(&defaults(), TIER_32K, Some("x")).log_lines().len(), 2);
     }
 
+    /// The hot-block reserve is on (20480) only on the measured launch, whatever source its 40960
+    /// pool came from; off on the shorter tiers, with the prefix cache on, vision off or another
+    /// pool size. An exported value wins (`0`: off); one that is not a whole number of MiB is
+    /// refused before a worker starts.
+    #[test]
+    fn keep_hot_is_on_only_on_the_measured_launch() {
+        let auto = |sched: &ConfigTable, len: u32, pool_env: Option<&str>| {
+            let k = keep_hot(&alloc_pool(sched, len, pool_env), None);
+            assert!(!k.exported);
+            k.mb
+        };
+        assert_eq!(auto(&defaults(), DEFAULT_LEN, None), "20480");
+        assert_eq!(auto(&table(r#"{"alloc_pool_mb": 40960}"#), DEFAULT_LEN, None), "20480");
+        assert_eq!(auto(&defaults(), DEFAULT_LEN, Some("40960")), "20480");
+        assert_eq!(auto(&defaults(), TIER_32K, None), "0");
+        assert_eq!(auto(&defaults(), 131_072, None), "0");
+        assert_eq!(auto(&table(r#"{"prefix_cache_mb": 1024}"#), DEFAULT_LEN, None), "0");
+        assert_eq!(auto(&table(r#"{"vision": false}"#), DEFAULT_LEN, None), "0");
+        assert_eq!(auto(&table(r#"{"alloc_pool_mb": 46080}"#), DEFAULT_LEN, None), "0");
+        assert_eq!(auto(&defaults(), DEFAULT_LEN, Some("46080")), "0");
+        let pool = alloc_pool(&defaults(), DEFAULT_LEN, None);
+        for (env, mb) in [("0", 0), ("8192", 8192)] {
+            let k = keep_hot(&pool, Some(env));
+            assert_eq!((k.exported, k.check()), (true, Ok(mb)), "{env}");
+        }
+        let empty = keep_hot(&pool, Some(""));
+        assert_eq!((empty.exported, empty.check()), (false, Ok(20_480)));
+        for bad in ["abc", "-1", "1.5", " 8192", "8192 ", "8G", "0x10"] {
+            assert_eq!(
+                keep_hot(&pool, Some(bad)).check(),
+                Err(format!("DS41F_ALLOC_POOL_KEEP_HOT_MB must be a whole number of MiB, got {bad:?}")),
+                "{bad}"
+            );
+        }
+        let engine = |sched: &ConfigTable, len| {
+            engine_env(sched, true, len).into_iter().find(|(k, _)| *k == ALLOC_POOL_KEEP_HOT_ENV).map(|(_, v)| v)
+        };
+        assert_eq!(engine(&defaults(), DEFAULT_LEN).as_deref(), Some("20480"));
+        assert_eq!(engine(&defaults(), TIER_32K).as_deref(), Some("0"));
+        assert_eq!(engine(&table(r#"{"prefix_cache_mb": 1024}"#), DEFAULT_LEN).as_deref(), Some("0"));
+    }
+
+    /// The start-up line and the `"derived"` entries name the value, its source and the launch.
+    #[test]
+    fn keep_hot_log_and_derived_name_value_source_and_basis() {
+        let measured = "max_model_len 1048576, prefix_cache_mb 0, vision true, alloc_pool_mb 40960";
+        let on = keep_hot(&alloc_pool(&defaults(), DEFAULT_LEN, None), None);
+        assert_eq!(
+            on.log_line(),
+            format!("inferground: dsv41f alloc_pool_keep_hot_mb = 20480 (auto: the measured launch, {measured}; kept beyond alloc_pool_mb)")
+        );
+        let off = keep_hot(&alloc_pool(&defaults(), TIER_32K, None), None);
+        assert_eq!(
+            off.log_line(),
+            format!(
+                "inferground: dsv41f alloc_pool_keep_hot_mb = 0 (auto: off, measured only at {measured}; \
+                 max_model_len 32768, prefix_cache_mb 0, vision true, alloc_pool_mb 40960)"
+            )
+        );
+        let env = keep_hot(&alloc_pool(&defaults(), DEFAULT_LEN, None), Some("0"));
+        assert_eq!(
+            env.log_line(),
+            format!("inferground: dsv41f alloc_pool_keep_hot_mb = 0 (env DS41F_ALLOC_POOL_KEEP_HOT_MB; {measured})")
+        );
+        let d = |k: &KeepHot| serde_json::Value::Object(k.derived());
+        assert_eq!(
+            d(&on),
+            serde_json::json!({"alloc_pool_keep_hot_mb": 20480, "alloc_pool_keep_hot_mb_source": "auto",
+                               "alloc_pool_keep_hot_mb_basis": measured})
+        );
+        assert_eq!((d(&env)["alloc_pool_keep_hot_mb"].as_u64(), d(&env)["alloc_pool_keep_hot_mb_source"].as_str()), (Some(0), Some("env")));
+        assert_eq!(d(&keep_hot(&alloc_pool(&defaults(), DEFAULT_LEN, None), Some("x")))["alloc_pool_keep_hot_mb"], "x");
+    }
+
     /// The `"derived"` map reads back the value in effect, its source and basis.
     #[test]
     fn alloc_pool_derived_reads_back_the_value_in_effect() {
@@ -484,9 +663,11 @@ mod tests {
         assert_eq!(d(&defaults(), TIER_32K, Some("x"))["alloc_pool_mb"], "x");
     }
 
+    /// The default launch (the 1M tier: the pool's and the hot reserve's tier-dependent values)
+    /// sets what the official table carries.
     #[test]
     fn official_values_match_the_official_env() {
-        for (env, value) in engine_env(&defaults(), true, TIER_32K) {
+        for (env, value) in engine_env(&defaults(), true, DEFAULT_LEN) {
             let official = crate::official::OFFICIAL_ENV.iter().find(|(k, _)| *k == env).map(|(_, v)| *v);
             assert_eq!(official, Some(value.as_str()), "{env}");
         }

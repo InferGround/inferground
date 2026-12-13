@@ -1,0 +1,363 @@
+{
+ "source": {
+  "tokenizer_json_sha256": "a5d85b6dcc535e6b93115a9ef287e6132fdbf30270da6218194ba742261173c7",
+  "tokenizer_config_sha256": "a07e942ac874baa13758de8d1fbdb186683cc03416b5589e1b6671c6b3057c68",
+  "transformers": "5.19.0",
+  "how": "AutoTokenizer.from_pretrained(<Ref2VA>/tokenizer)(p, add_special_tokens=False)"
+ },
+ "config": {
+  "bos_token": null,
+  "eos_token": "<|im_end|>",
+  "pad_token": "<|endoftext|>",
+  "unk_token": null,
+  "additional_special_tokens": [
+   "<|im_start|>",
+   "<|im_end|>",
+   "<|object_ref_start|>",
+   "<|object_ref_end|>",
+   "<|box_start|>",
+   "<|box_end|>",
+   "<|quad_start|>",
+   "<|quad_end|>",
+   "<|vision_start|>",
+   "<|vision_end|>",
+   "<|vision_pad|>",
+   "<|image_pad|>",
+   "<|video_pad|>",
+   "<d>",
+   "</d>",
+   "<|cutoff|>",
+   "<|lyrics_start|>",
+   "<|lyrics_end|>",
+   "<|caption_start|>",
+   "<|caption_end|>"
+  ]
+ },
+ "added_tokens": [
+  {
+   "id": 151643,
+   "content": "<|endoftext|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 151644,
+   "content": "<|im_start|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 151645,
+   "content": "<|im_end|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 151646,
+   "content": "<|object_ref_start|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151647,
+   "content": "<|object_ref_end|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151648,
+   "content": "<|box_start|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151649,
+   "content": "<|box_end|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151650,
+   "content": "<|quad_start|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151651,
+   "content": "<|quad_end|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151652,
+   "content": "<|vision_start|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151653,
+   "content": "<|vision_end|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151654,
+   "content": "<|vision_pad|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151655,
+   "content": "<|image_pad|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151656,
+   "content": "<|video_pad|>",
+   "normalized": false,
+   "lstrip": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": true
+  },
+  {
+   "id": 151657,
+   "content": "<tool_call>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151658,
+   "content": "</tool_call>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151659,
+   "content": "<|fim_prefix|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151660,
+   "content": "<|fim_middle|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151661,
+   "content": "<|fim_suffix|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151662,
+   "content": "<|fim_pad|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151663,
+   "content": "<|repo_name|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151664,
+   "content": "<|file_sep|>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151665,
+   "content": "<tool_response>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151666,
+   "content": "</tool_response>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151667,
+   "content": "<think>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  },
+  {
+   "id": 151668,
+   "content": "</think>",
+   "lstrip": false,
+   "normalized": false,
+   "rstrip": false,
+   "single_word": false,
+   "special": false
+  }
+ ],
+ "vocab_max_id": 151642,
+ "appended": {
+  "<d>": 151669,
+  "</d>": 151670,
+  "<|cutoff|>": 151671,
+  "<|lyrics_start|>": 151672,
+  "<|lyrics_end|>": 151673,
+  "<|caption_start|>": 151674,
+  "<|caption_end|>": 151675
+ },
+ "cases": [
+  {
+   "prompt": "<Subject 1> turns and says, <d>[English] Stay close, the festival is about to begin.</d> <Subject 2> answers brightly, <d>[English] I can already hear the drums.</d> [Shot 3]",
+   "ids": [
+    27,
+    13019,
+    220,
+    16,
+    29,
+    10577,
+    323,
+    2727,
+    11,
+    220,
+    151669,
+    58,
+    22574,
+    60,
+    28737,
+    3265,
+    11,
+    279,
+    18780,
+    374,
+    911,
+    311,
+    3161,
+    13,
+    151670,
+    366,
+    13019,
+    220,
+    17,
+    29,
+    11253,
+    75289,
+    11,
+    220,
+    151669,
+    58,
+    22574,
+    60,
+    358,
+    646,
+    2669,
+    6723,
+    279,
+    46289,
+    13,
+    151670,
+    508,
+    36402,
+    220,
+    18,
+    60
+   ]
+  },
+  {
+   "prompt": "a<d>b</d>c <|cutoff|> <|lyrics_start|>la la<|lyrics_end|><|caption_start|>cap<|caption_end|> <d></d>",
+   "ids": [
+    64,
+    151669,
+    65,
+    151670,
+    66,
+    220,
+    151671,
+    220,
+    151672,
+    4260,
+    1187,
+    151673,
+    151674,
+    11346,
+    151675,
+    220,
+    151669,
+    151670
+   ]
+  }
+ ]
+}

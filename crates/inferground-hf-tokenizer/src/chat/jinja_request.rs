@@ -28,6 +28,10 @@ pub(crate) enum Flavor {
     /// effort is normalized for the template, image parts render as the
     /// template's own image tokens, and unknown roles are rejected.
     Hy4,
+    /// SGLang 0.5.23 (the `mimo` parsers' reference): tool schemas keep the
+    /// client's key order as on Hy4, but the tool's own `defer_loading` stays
+    /// in the dump; unknown roles are rejected.
+    Sglang523,
 }
 
 /// `apply_chat_template` arguments SGLang passes itself.
@@ -184,7 +188,8 @@ fn template_tools(request: &Value, flavor: Flavor) -> Result<Option<Vec<Value>>,
     }
     let mut tools = match flavor {
         Flavor::Sglang => normalize_tools(tools)?,
-        Flavor::Hy4 => hy4_tools(tools)?,
+        Flavor::Hy4 => hy4_tools(tools, false)?,
+        Flavor::Sglang523 => hy4_tools(tools, true)?,
     };
     if choice.is_object() {
         tools.retain(|tool| tool["function"]["name"] == choice["function"]["name"]);
@@ -196,7 +201,7 @@ fn template_tools(request: &Value, flavor: Flavor) -> Result<Option<Vec<Value>>,
 /// without null fields, string tool arguments parsed, and the content parts
 /// `process_content_for_template_format` keeps.
 fn template_message(message: Value, flavor: Flavor, images: &mut Vec<String>) -> Result<Value, String> {
-    if flavor == Flavor::Hy4 {
+    if matches!(flavor, Flavor::Hy4 | Flavor::Sglang523) {
         let role = message["role"].as_str().unwrap_or_default().to_lowercase();
         if !HY4_ROLES.contains(&role.as_str()) {
             return Err(format!(
@@ -248,13 +253,13 @@ fn template_message(message: Value, flavor: Flavor, images: &mut Vec<String>) ->
     Ok(message)
 }
 
-/// The roles SGLang 74c6c8e's request model accepts.
+/// The roles SGLang 74c6c8e's (and 0.5.23's) request model accepts.
 const HY4_ROLES: &[&str] = &["user", "system", "assistant", "tool", "function", "developer", "latest_reminder", "root"];
 
 /// SGLang 74c6c8e `Tool.model_dump()`: the function's fields in the order the
 /// client sent them, then the declared ones it left out (`description`,
 /// `name`, `parameters`); `strict` and `defer_loading` only when set.
-fn hy4_tools(tools: &[Value]) -> Result<Vec<Value>, String> {
+fn hy4_tools(tools: &[Value], keep_defer_loading: bool) -> Result<Vec<Value>, String> {
     let dumped = normalize_tools(tools)?;
     Ok(tools
         .iter()
@@ -275,7 +280,7 @@ fn hy4_tools(tools: &[Value]) -> Result<Vec<Value>, String> {
                 }
             }
             dump["function"] = Value::Object(ordered);
-            if dump["defer_loading"].is_null() {
+            if dump["defer_loading"].is_null() && !keep_defer_loading {
                 dump.as_object_mut().expect("object").remove("defer_loading");
             }
             dump

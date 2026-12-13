@@ -2,7 +2,8 @@
 use crate::forward_device::{HostBytes, fence_kernel_writes};
 use crate::r4_qualified_library::{Identity, Module};
 use crate::{Error, Result};
-use glm53_kernels::host::{DeviceBuf, Event, Stream, current_device_index};
+use glm53_kernels::glm53::megamoe::interleave_async;
+use glm53_kernels::host::{DeviceBuf, Event, Stream, current_device_index, d2d_async};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
@@ -39,6 +40,61 @@ pub(crate) fn bf16_input_requested() -> Result<bool> {
         _ => Err(error("GLM53_R6_BF16_MLP_INPUT must be 0 or 1")),
     }
 }
+
+/// `GLM53_MEGA_MOE_VERIFY=1`: the verify steps of the trunk's routed layers run DeepGEMM's
+/// Mega MoE kernel. Their banks are made its layout at load (gate/up rows interleaved in
+/// place, which the prefill layer reads through its interleaved entry) and keep the Mega MoE
+/// scales beside the release ones. The MTP layer keeps the release bank.
+///
+/// A served rank always has it set: the serve launcher passes `1` (the default since
+/// 2026.12.14) unless the launching environment sets `0` (`serve_launch::MEGA_MOE_VERIFY`).
+/// Unset is off, for a process started some other way.
+pub(crate) fn mega_requested() -> Result<bool> {
+    match std::env::var("GLM53_MEGA_MOE_VERIFY").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(error("GLM53_MEGA_MOE_VERIFY must be 0 or 1")),
+    }
+}
+
+/// `GLM53_MEGA_MOE_EXTEND=1`: the extend steps' routed layers (3..77) run Mega MoE too, each
+/// rank's call with its own rows; the symmetric buffer grows from 1,920 to 5,760 tokens per
+/// rank (about 1.4 GiB more per GPU) and the verify calls use that buffer's kernels. Unset or
+/// `0` keeps extend steps on the release path. Needs `GLM53_MEGA_MOE_VERIFY=1` and the extend
+/// kernels in the deepgemm kernel group. The serve launcher sets it on every worker, on by
+/// default with Mega MoE verify (`serve_launch::worker_mega_moe_extend`); a process started
+/// some other way keeps unset = off.
+pub(crate) fn mega_extend_requested() -> Result<bool> {
+    match std::env::var("GLM53_MEGA_MOE_EXTEND").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(error("GLM53_MEGA_MOE_EXTEND must be 0 or 1")),
+    }
+}
+
+/// `GLM53_MEGA_MOE_FAST_MATH=1`: the Mega MoE kernel's SwiGLU uses the fast exponential
+/// (its other cached kernel); the default is the exact one.
+fn mega_fast_math() -> Result<bool> {
+    match std::env::var("GLM53_MEGA_MOE_FAST_MATH").as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(error("GLM53_MEGA_MOE_FAST_MATH must be 0 or 1")),
+    }
+}
+
+/// A debug switch of Mega MoE verify, 0 or 1 (unset is 0).
+fn mega_debug_switch(name: &str) -> Result<bool> {
+    match std::env::var(name).as_deref() {
+        Ok("1") => Ok(true),
+        Ok("0") | Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(error(format!("{name} must be 0 or 1"))),
+    }
+}
+
+/// The rows of every Mega MoE verify call: live rows first, then padding the route masks.
+pub(crate) const MEGA_ROWS: usize = mega::ROWS;
+/// Most rows of one Mega MoE extend call (`GLM53_MEGA_MOE_EXTEND`): a step's rows on a rank.
+pub(crate) const MEGA_EXTEND_ROWS: usize = mega::EXTEND_ROWS;
 
 fn error(message: impl std::fmt::Display) -> Error {
     Error::new(format!("r5-native-moe: {message}"))
@@ -281,6 +337,59 @@ struct Bank {
     gate_up_scales: DeviceBuf,
     down: DeviceBuf,
     down_scales: DeviceBuf,
+    /// The gate/up weight rows (and their scales) are interleaved in runs of 8, the layout of
+    /// DeepGEMM's Mega MoE kernel: only the prefill layer and Mega MoE read such a bank.
+    interleaved: bool,
+    /// The Mega MoE scales of this bank's weights.
+    mega: Option<MegaScales>,
+}
+
+/// One UE8M0 exponent per row and 32 columns, four to an int32 word, in the UTCCP order the
+/// Mega MoE kernel reads (`mega::mega_scales`); the gate/up rows in the bank's interleaved
+/// order.
+struct MegaScales {
+    gate_up: DeviceBuf,
+    down: DeviceBuf,
+}
+
+/// Load-time scratch of the in-place interleave: one expert's gate/up weights and one
+/// layer's gate/up scales.
+struct InterleaveStage {
+    weights: DeviceBuf,
+    scales: DeviceBuf,
+    fence: Event,
+}
+
+impl InterleaveStage {
+    fn alloc() -> Result<Self> {
+        Ok(Self {
+            weights: alloc(2 * INTERMEDIATE * HIDDEN)?,
+            scales: alloc(LOCAL_EXPERTS * 2 * INTERMEDIATE * (HIDDEN / 512) * 4)?,
+            fence: Event::new_disable_timing().map_err(error)?,
+        })
+    }
+}
+
+/// The Mega MoE scales (`mega::mega_scales`) of `groups` packed projections of `rows` x
+/// `columns` whose release scales are `release` (complete, not interleaved), in a new buffer.
+pub(crate) fn upload_mega_scales(
+    release: &DeviceBuf,
+    groups: usize,
+    rows: usize,
+    columns: usize,
+    interleave: bool,
+) -> Result<DeviceBuf> {
+    let mut bytes = vec![0u8; release.bytes()];
+    release.read(0, &mut bytes).map_err(error)?;
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect();
+    let mega = mega::mega_scales(&words, groups, rows, columns, interleave)?;
+    let bytes: Vec<u8> = mega.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let mut buffer = alloc(bytes.len())?;
+    buffer.write(0, &bytes).map_err(error)?;
+    Ok(buffer)
 }
 
 impl Bank {
@@ -290,7 +399,52 @@ impl Bank {
             gate_up_scales: alloc(LOCAL_EXPERTS * 2 * INTERMEDIATE * (HIDDEN / 512) * 4)?,
             down: alloc(LOCAL_EXPERTS * HIDDEN * INTERMEDIATE)?,
             down_scales: alloc(LOCAL_EXPERTS * HIDDEN * (INTERMEDIATE / 512) * 4)?,
+            interleaved: false,
+            mega: None,
         })
+    }
+
+    /// Make this packed bank the Mega MoE layout: derive the Mega MoE scales from the
+    /// release scales, then interleave the gate/up weights (one expert at a time through
+    /// `stage`) and their release scales in place. Returns the bytes the Mega MoE scales add.
+    fn prepare_mega(&mut self, stream: &Stream, stage: &InterleaveStage) -> Result<usize> {
+        if self.interleaved || self.mega.is_some() {
+            return Err(error("a bank is made the Mega MoE layout once"));
+        }
+        let gate_up_rows = 2 * INTERMEDIATE;
+        let scales = MegaScales {
+            gate_up: upload_mega_scales(&self.gate_up_scales, LOCAL_EXPERTS, gate_up_rows, HIDDEN, true)?,
+            down: upload_mega_scales(&self.down_scales, LOCAL_EXPERTS, HIDDEN, INTERMEDIATE, false)?,
+        };
+        let expert = gate_up_rows * HIDDEN;
+        for local in 0..LOCAL_EXPERTS {
+            let slot = DeviceBuf::from_dev_ptr(self.gate_up.ptr_at(local * expert).cast_mut(), expert);
+            // Safety: the stage and the slot each hold one expert's weights; both stay alive
+            // until the fence below, and the stream orders the copy before the interleave.
+            unsafe { d2d_async(stream, stage.weights.ptr().cast_mut(), slot.ptr(), expert) }.map_err(error)?;
+            interleave_async(stream, &slot, &stage.weights, 1, gate_up_rows, HIDDEN).map_err(error)?;
+        }
+        let scale_bytes = self.gate_up_scales.bytes();
+        if stage.scales.bytes() < scale_bytes {
+            return Err(error("the interleave stage is smaller than a layer's gate/up scales"));
+        }
+        // Safety: as above, for the layer's gate/up scales.
+        unsafe { d2d_async(stream, stage.scales.ptr().cast_mut(), self.gate_up_scales.ptr(), scale_bytes) }
+            .map_err(error)?;
+        interleave_async(
+            stream,
+            &self.gate_up_scales,
+            &stage.scales,
+            LOCAL_EXPERTS * (HIDDEN / 512),
+            gate_up_rows,
+            4,
+        )
+        .map_err(error)?;
+        fence_kernel_writes(stream, &stage.fence, "Mega MoE bank interleave")?;
+        let added = scales.gate_up.bytes() + scales.down.bytes();
+        self.interleaved = true;
+        self.mega = Some(scales);
+        Ok(added)
     }
 
     fn abi(&self) -> [Raw; 4] {
@@ -300,6 +454,297 @@ impl Bank {
             raw(&self.down),
             raw(&self.down_scales),
         ]
+    }
+}
+
+/// Debug switch `GLM53_DEBUG_INTERLEAVE_CHECK`: every extend layer runs a second round on the
+/// same staged rows and the two combine results are compared byte for byte; the first
+/// (release) result is the one handed on. With `1` the second round reads a copy of the
+/// layer's gate/up weights and scales interleaved in runs of 8 (the order of DeepGEMM's Mega
+/// MoE kernel) through the prefill library's interleaved entry; with `control` it reads the
+/// release bank again, the round-to-round yardstick. Every rank prints one
+/// `GLM53_INTERLEAVE_CHECK` line per pass and one per mismatching layer. Extend passes only,
+/// without the combine overlap; for qualification runs, never for serving.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CheckMode {
+    Interleaved,
+    Control,
+}
+
+struct InterleaveCheck {
+    mode: CheckMode,
+    gate_up: DeviceBuf,
+    gate_up_scales: DeviceBuf,
+    release: DeviceBuf,
+    host: [Vec<u8>; 2],
+    fence: Event,
+    compared_layers: u64,
+    compared_rows: u64,
+    mismatched_layers: u64,
+}
+
+impl InterleaveCheck {
+    fn requested() -> Result<Option<CheckMode>> {
+        match std::env::var("GLM53_DEBUG_INTERLEAVE_CHECK").as_deref() {
+            Err(_) | Ok("") | Ok("0") => Ok(None),
+            Ok("1") => Ok(Some(CheckMode::Interleaved)),
+            Ok("control") => Ok(Some(CheckMode::Control)),
+            Ok(_) => Err(error("GLM53_DEBUG_INTERLEAVE_CHECK must be 0, 1 or control")),
+        }
+    }
+
+    fn alloc(mode: CheckMode, rows: usize) -> Result<Self> {
+        let bytes = rows * HIDDEN * 2;
+        Ok(Self {
+            mode,
+            gate_up: alloc(LOCAL_EXPERTS * 2 * INTERMEDIATE * HIDDEN)?,
+            gate_up_scales: alloc(LOCAL_EXPERTS * 2 * INTERMEDIATE * (HIDDEN / 512) * 4)?,
+            release: alloc(bytes)?,
+            host: [vec![0; bytes], vec![0; bytes]],
+            fence: Event::new_disable_timing().map_err(error)?,
+            compared_layers: 0,
+            compared_rows: 0,
+            mismatched_layers: 0,
+        })
+    }
+
+    /// Write the interleaved copy of `bank`'s gate/up weights and scales on `stream`.
+    fn interleave(&self, stream: &Stream, bank: &Bank) -> Result<()> {
+        interleave_async(stream, &self.gate_up, &bank.gate_up, LOCAL_EXPERTS, 2 * INTERMEDIATE, HIDDEN)
+            .map_err(error)?;
+        interleave_async(
+            stream,
+            &self.gate_up_scales,
+            &bank.gate_up_scales,
+            LOCAL_EXPERTS * (HIDDEN / 512),
+            2 * INTERMEDIATE,
+            4,
+        )
+        .map_err(error)
+    }
+
+    /// Compare the saved release result with `second` (both complete), count and report.
+    fn compare(&mut self, rank: i32, layer: u16, rows: i64, second: &Matrix) -> Result<()> {
+        let bytes = rows as usize * HIDDEN * 2;
+        let [release, other] = &mut self.host;
+        self.release.read(0, &mut release[..bytes]).map_err(error)?;
+        DeviceBuf::from_dev_ptr(second.data.cast(), bytes)
+            .read(0, &mut other[..bytes])
+            .map_err(error)?;
+        self.compared_layers += 1;
+        self.compared_rows += rows as u64;
+        if release[..bytes] != other[..bytes] {
+            self.mismatched_layers += 1;
+            let differing = release[..bytes].iter().zip(&other[..bytes]).filter(|(a, b)| a != b).count();
+            let first = release[..bytes].iter().zip(&other[..bytes]).position(|(a, b)| a != b).unwrap_or(0);
+            eprintln!(
+                "GLM53_INTERLEAVE_CHECK rank={rank} mode={:?} layer={layer} rows={rows} mismatched_bytes={differing} first_row={} first_column={}",
+                self.mode,
+                first / (HIDDEN * 2),
+                first % (HIDDEN * 2) / 2
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Mega MoE verify (and extend, with `GLM53_MEGA_MOE_EXTEND`): DeepGEMM's entries, the
+/// symmetric buffer every rank mapped, the C10/TVM stream scope and the padded route the
+/// router writes for each layer. `R` below is the buffer's most rows of one call
+/// (`MEGA_ROWS`, or `MEGA_EXTEND_ROWS` with extend on).
+struct MegaVerify {
+    ffi: mega::Ffi,
+    buffer: mega::SymBuffer,
+    scope: mega::Scope,
+    fast_math: bool,
+    /// `i` at byte offset `16 * i` for i in 0..=R: the live-row count of the router's padded
+    /// top-k, passed by address (16-byte aligned, as the native top-k requires).
+    live_rows: DeviceBuf,
+    /// `[R][TOP_K]` int32 expert ids, -1 past the live rows.
+    ids: DeviceBuf,
+    /// `[R][TOP_K]` FP32 weights times the routed scaling factor, 0 past the live rows.
+    weights: DeviceBuf,
+    /// Shared-expert scale copies per call: 1, or under a debug switch 0
+    /// (`GLM53_DEBUG_MEGA_SKIP_SHARED_SF=1`: the shared expert reads stale scales) or 2
+    /// (`GLM53_DEBUG_MEGA_SHARED_SF_TWICE=1`: the same data written twice, to time one copy).
+    shared_sf_copies: u8,
+    /// Debug only (`GLM53_DEBUG_MEGA_COMPARE=1`): Mega MoE beside the release path.
+    probe: Option<MegaProbe>,
+}
+
+impl MegaVerify {
+    const LIVE_STRIDE: usize = 16;
+
+    fn open(ffi: mega::Ffi, buffer: mega::SymBuffer, scope: Raw) -> Result<Self> {
+        let rows = buffer.capacity.rows();
+        let mut live_rows = alloc((rows + 1) * Self::LIVE_STRIDE)?;
+        let mut table = vec![0u8; live_rows.bytes()];
+        for (rows, entry) in table.chunks_exact_mut(Self::LIVE_STRIDE).enumerate() {
+            entry[..4].copy_from_slice(&(rows as i32).to_le_bytes());
+        }
+        live_rows.write(0, &table).map_err(error)?;
+        let probe = if mega_debug_switch("GLM53_DEBUG_MEGA_COMPARE")? { Some(MegaProbe::alloc(rows)?) } else { None };
+        Ok(Self {
+            ffi,
+            buffer,
+            scope: unsafe { std::mem::transmute::<Raw, mega::Scope>(scope) },
+            fast_math: mega_fast_math()?,
+            live_rows,
+            ids: alloc(rows * TOP_K * 4)?,
+            weights: alloc(rows * TOP_K * 4)?,
+            shared_sf_copies: mega::shared_sf_copies(
+                mega_debug_switch("GLM53_DEBUG_MEGA_SKIP_SHARED_SF")?,
+                mega_debug_switch("GLM53_DEBUG_MEGA_SHARED_SF_TWICE")?,
+            )?,
+            probe,
+        })
+    }
+
+    /// The buffer takes extend calls (`GLM53_MEGA_MOE_EXTEND`).
+    fn extend(&self) -> bool {
+        self.buffer.capacity == mega::Capacity::Extend
+    }
+
+    /// Extend passes serve Mega MoE: extend calls on, and no comparison (which serves the
+    /// release path and runs the extend calls beside it).
+    fn serves_extend(&self) -> bool {
+        self.extend() && self.probe.is_none()
+    }
+}
+
+/// Debug-only comparison (`GLM53_DEBUG_MEGA_COMPARE=1`): on every extend-pass layer of the
+/// Mega MoE range, rows of the MLP input are staged before the release path (shared MLP, MoE,
+/// merge) runs on them; after it, every rank runs Mega MoE on the staged rows (idle ranks with
+/// none) and the two contributions are compared on the host. The release result is the one
+/// served. Without `GLM53_MEGA_MOE_EXTEND` the first `MEGA_ROWS` rows are staged and run as a
+/// padded verify call; with it, all rows, as the extend call that would serve them (the extend
+/// kernel of its row count). Every compared layer waits on the host, so a run with it on is
+/// not a timing run. The first `SF_CHECKS` calls also check the shared-expert scale copy
+/// against the host row table.
+struct MegaProbe {
+    input: DeviceBuf,
+    output: DeviceBuf,
+    staged_rows: Option<usize>,
+    stats: CompareStats,
+}
+
+impl MegaProbe {
+    const SF_CHECKS: usize = 8;
+
+    /// Staging for up to `rows` rows (the buffer's most rows of one call).
+    fn alloc(rows: usize) -> Result<Self> {
+        Ok(Self {
+            input: alloc(rows * HIDDEN * 2)?,
+            output: alloc(rows * HIDDEN * 2)?,
+            staged_rows: None,
+            stats: CompareStats::default(),
+        })
+    }
+}
+
+/// One comparison of BF16 rows: DeepGEMM's `calc_diff` (1 - 2 sum(xy) / (sum(x^2) + sum(y^2)),
+/// in f64, 0 when both are zero), the largest absolute difference and the non-finite values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Diff {
+    pub calc_diff: f64,
+    pub max_abs: f64,
+    pub nonfinite: usize,
+}
+
+pub(crate) fn bf16_diff(x: &[u8], y: &[u8]) -> Diff {
+    let value = |b: &[u8]| f64::from(f32::from_bits(u32::from(u16::from_le_bytes([b[0], b[1]])) << 16));
+    let (mut xy, mut xx, mut yy, mut max_abs, mut nonfinite) = (0f64, 0f64, 0f64, 0f64, 0usize);
+    for (a, b) in x.chunks_exact(2).zip(y.chunks_exact(2)) {
+        let (a, b) = (value(a), value(b));
+        if !a.is_finite() || !b.is_finite() {
+            nonfinite += 1;
+            continue;
+        }
+        xy += a * b;
+        xx += a * a;
+        yy += b * b;
+        max_abs = max_abs.max((a - b).abs());
+    }
+    let denominator = xx + yy;
+    let calc_diff = if denominator == 0.0 { 0.0 } else { 1.0 - 2.0 * xy / denominator };
+    Diff { calc_diff, max_abs, nonfinite }
+}
+
+#[derive(Default)]
+struct CompareStats {
+    compares: u64,
+    idle: u64,
+    rows: u64,
+    sum: f64,
+    worst: Option<(f64, u16, usize)>,
+    over: u64,
+    nonfinite: u64,
+    sf_checks: usize,
+    sf_mismatched: usize,
+    alarms: u32,
+    /// (BLOCK_M, Mega MoE calls with it), idle calls included, in first-call order.
+    block_m_calls: Vec<(usize, u64)>,
+}
+
+impl CompareStats {
+    const LIMIT: f64 = 0.01;
+    const FIRST_LINES: u64 = 75;
+    const SUMMARY_EVERY: u64 = 750;
+    const ALARM_LINES: u32 = 50;
+
+    fn record(&mut self, rank: i32, layer: u16, rows: usize, diff: Diff) {
+        self.compares += 1;
+        self.rows += rows as u64;
+        self.sum += diff.calc_diff;
+        if self.worst.is_none_or(|(worst, _, _)| diff.calc_diff > worst) {
+            self.worst = Some((diff.calc_diff, layer, rows));
+        }
+        let alarm = diff.calc_diff >= Self::LIMIT || diff.nonfinite > 0;
+        self.over += u64::from(diff.calc_diff >= Self::LIMIT);
+        self.nonfinite += diff.nonfinite as u64;
+        if alarm && self.alarms < Self::ALARM_LINES {
+            self.alarms += 1;
+            eprintln!(
+                "GLM53_MEGA_COMPARE_ALARM rank={rank} layer={layer} rows={rows} calc_diff={:.3e} max_abs={:.4e} nonfinite={}",
+                diff.calc_diff, diff.max_abs, diff.nonfinite
+            );
+        } else if self.compares <= Self::FIRST_LINES {
+            eprintln!(
+                "GLM53_MEGA_COMPARE rank={rank} layer={layer} rows={rows} calc_diff={:.3e} max_abs={:.4e}",
+                diff.calc_diff, diff.max_abs
+            );
+        }
+        if self.compares % Self::SUMMARY_EVERY == 0 {
+            self.summary(rank);
+        }
+    }
+
+    /// Count one Mega MoE call that ran with `block_m`.
+    fn call(&mut self, block_m: usize) {
+        match self.block_m_calls.iter_mut().find(|(b, _)| *b == block_m) {
+            Some((_, calls)) => *calls += 1,
+            None => self.block_m_calls.push((block_m, 1)),
+        }
+    }
+
+    fn summary(&self, rank: i32) {
+        let (worst, layer, rows) = self.worst.unwrap_or((0.0, 0, 0));
+        let mut block_m_calls = self.block_m_calls.clone();
+        block_m_calls.sort_unstable();
+        let block_m_calls: Vec<String> = block_m_calls.iter().map(|(b, n)| format!("{b}:{n}")).collect();
+        eprintln!(
+            "GLM53_MEGA_COMPARE_SUMMARY rank={rank} compares={} idle_calls={} rows={} mean={:.3e} worst={:.3e} worst_layer={layer} worst_rows={rows} over_0.01={} nonfinite={} sf_checks={} sf_mismatched_words={} block_m_calls={}",
+            self.compares,
+            self.idle,
+            self.rows,
+            if self.compares == 0 { 0.0 } else { self.sum / self.compares as f64 },
+            worst,
+            self.over,
+            self.nonfinite,
+            self.sf_checks,
+            self.sf_mismatched,
+            block_m_calls.join(",")
+        );
     }
 }
 
@@ -437,6 +882,9 @@ pub struct Active<'a> {
 #[path = "r5_native_moe_prefill.rs"]
 mod prefill;
 
+#[path = "r5_native_moe_mega.rs"]
+mod mega;
+
 /// Combine overlap: a submitted extend layer, its combine still running.
 struct Pending {
     layer: u16,
@@ -490,6 +938,10 @@ pub struct Runtime {
     /// One past the last routed layer of every pass: 78, or 79 with the MTP layer.
     end_layer: u16,
     failed: bool,
+    /// Debug: the gate/up interleave check of extend layers.
+    check: Option<InterleaveCheck>,
+    /// Verify passes of the trunk's routed layers run Mega MoE.
+    mega: Option<MegaVerify>,
 }
 
 impl Runtime {
@@ -776,8 +1228,33 @@ impl Runtime {
             )?,
         ]
         .map(|address| address as usize);
+        let mega_verify = mega_requested()?;
+        let mega_extend = mega_extend_requested()?;
+        if mega_extend {
+            if !mega_verify {
+                return Err(error("GLM53_MEGA_MOE_EXTEND needs GLM53_MEGA_MOE_VERIFY=1"));
+            }
+            let cache = std::env::var_os("DG_JIT_CACHE_DIR").map(std::path::PathBuf::from);
+            mega::check_extend_entries(cache.as_deref(), mega_fast_math()?)?;
+        }
+        if mega_verify {
+            if !prefill.as_ref().is_some_and(|prefill| prefill.accepts_interleaved()) {
+                return Err(error(
+                    "GLM53_MEGA_MOE_VERIFY needs a prefill library that reads interleaved banks; this \
+                     install's prefill kernel group predates it (GLM53_MEGA_MOE_VERIFY=0 turns it off)",
+                ));
+            }
+            if InterleaveCheck::requested()?.is_some() {
+                return Err(error(
+                    "GLM53_DEBUG_INTERLEAVE_CHECK interleaves release banks and cannot run with \
+                     GLM53_MEGA_MOE_VERIFY (on by default; set GLM53_MEGA_MOE_VERIFY=0)",
+                ));
+            }
+        }
         let banks = {
             let compute = stream.lock().map_err(error)?;
+            let stage = if mega_verify { Some(InterleaveStage::alloc()?) } else { None };
+            let mut mega_bytes = 0;
             let mut pack = ColdPack {
                 rank,
                 stream: &compute,
@@ -791,7 +1268,7 @@ impl Runtime {
             const DOWN: (&[&str], (usize, usize)) = (&["down_proj"], (HIDDEN, INTERMEDIATE));
             let mut banks = Vec::with_capacity(usize::from(end_layer - FIRST_LAYER));
             for layer in FIRST_LAYER..end_layer {
-                let bank = Bank::alloc()?;
+                let mut bank = Bank::alloc()?;
                 // One batched (parallel, byte-preserving) read of the layer's local experts.
                 let prefixes: Vec<_> = (0..LOCAL_EXPERTS)
                     .map(|local| {
@@ -831,7 +1308,14 @@ impl Runtime {
                         (&bank.down, &bank.down_scales),
                     )?;
                 }
+                if let Some(stage) = stage.as_ref().filter(|_| layer < END_LAYER) {
+                    mega_bytes += bank.prepare_mega(&compute, stage)?;
+                }
                 banks.push(bank);
+            }
+            if mega_verify {
+                let layers = banks.iter().filter(|bank| bank.mega.is_some()).count();
+                eprintln!("GLM53_MEGA_MOE_VERIFY rank={rank} interleaved_layers={layers} scale_bytes={mega_bytes}");
             }
             banks
         };
@@ -840,6 +1324,18 @@ impl Runtime {
         let ids = alloc(geometry.input * TOP_K * 8)?;
         let routes = alloc(geometry.input * TOP_K * 4)?;
         let bf16 = alloc(geometry.input * HIDDEN * 2)?;
+        let interleave_check = match InterleaveCheck::requested()? {
+            Some(_) if !prefill.as_ref().is_some_and(|prefill| prefill.accepts_interleaved()) => {
+                return Err(error(
+                    "GLM53_DEBUG_INTERLEAVE_CHECK needs a prefill library that reads interleaved banks",
+                ));
+            }
+            Some(mode) => {
+                eprintln!("GLM53_INTERLEAVE_CHECK rank={rank} mode={mode:?} enabled=1");
+                Some(InterleaveCheck::alloc(mode, geometry.input)?)
+            }
+            None => None,
+        };
         let mut invalid = alloc(4)?;
         invalid.write(0, &[0; 4]).map_err(error)?;
         let roots = [
@@ -863,6 +1359,40 @@ impl Runtime {
         )?;
         session.comm = comm as usize;
         crate::forward_device::capacity_worker::startup_mark("nccl_open");
+        // The symmetric buffer is exchanged on the communicator before DeepEP uses it.
+        let mega = if mega_verify {
+            let scope = prefill
+                .as_ref()
+                .ok_or_else(|| error("Mega MoE verify needs the prefill library"))?
+                .stream_scope()?;
+            let ffi = mega::Ffi::open()?;
+            let buffer = {
+                let compute = stream.lock().map_err(error)?;
+                let capacity = if mega_extend { mega::Capacity::Extend } else { mega::Capacity::Verify };
+                mega::SymBuffer::open(&ffi, &session, rank, &compute, capacity)?
+            };
+            let verify = MegaVerify::open(ffi, buffer, scope)?;
+            eprintln!(
+                "GLM53_MEGA_MOE_VERIFY rank={rank} symmetric_bytes={} fast_math={} debug_compare={} debug_skip_shared_sf={} debug_shared_sf_twice={}",
+                verify.buffer.local.bytes(),
+                u8::from(verify.fast_math),
+                u8::from(verify.probe.is_some()),
+                u8::from(verify.shared_sf_copies == 0),
+                u8::from(verify.shared_sf_copies == 2)
+            );
+            if verify.extend() {
+                let block_m: Vec<String> = verify.buffer.tables.block_m().iter().map(usize::to_string).collect();
+                eprintln!(
+                    "GLM53_MEGA_MOE_EXTEND rank={rank} rows={MEGA_EXTEND_ROWS} max_tokens={} block_m={}",
+                    verify.buffer.capacity.max_tokens(),
+                    block_m.join(",")
+                );
+            }
+            crate::forward_device::capacity_worker::startup_mark("mega_moe_open");
+            Some(verify)
+        } else {
+            None
+        };
         let mut id = ptr::null_mut();
         let open = symbol!(transport, "r5_ep_open", Open);
         if unsafe {
@@ -970,6 +1500,8 @@ impl Runtime {
             next_layer: FIRST_LAYER,
             end_layer,
             failed: false,
+            check: interleave_check,
+            mega,
         })
     }
 
@@ -1041,6 +1573,249 @@ impl Runtime {
         self.run_checked(stream, layer, active, false)
     }
 
+    /// Mega MoE runs `layer` of this pass: a routed trunk layer of a verify (decode) pass,
+    /// with Mega MoE verify on, or of an extend pass with `GLM53_MEGA_MOE_EXTEND` on too.
+    /// Callers then use [`Self::run_mega`] instead of `run`.
+    pub(crate) fn mega_runs(&self, layer: u16) -> bool {
+        self.mega.as_ref().is_some_and(|mega| !self.extend || mega.serves_extend())
+            && (FIRST_LAYER..END_LAYER).contains(&layer)
+    }
+
+    /// The rows of this pass's Mega MoE call for `live` live rows: `MEGA_ROWS` on a verify
+    /// pass (one captured graph serves every row count); on an extend pass the live rows
+    /// themselves, at least the padded top-k's two (an idle rank runs two masked rows).
+    pub(crate) fn mega_call_rows(&self, live: usize) -> Result<usize> {
+        let mega = self.mega.as_ref().ok_or_else(|| error("Mega MoE verify is off"))?;
+        let (call, most) = if self.extend && mega.serves_extend() {
+            (live.max(2), MEGA_EXTEND_ROWS)
+        } else {
+            (MEGA_ROWS, MEGA_ROWS)
+        };
+        if live > most {
+            return Err(error(format!("{live} rows exceed the Mega MoE call's {most}")));
+        }
+        Ok(call)
+    }
+
+    /// The buffers of the padded route Mega MoE reads, for the router to write: `call` rows of
+    /// int32 ids and of scaled FP32 weights, and the device int equal to `live` (at most
+    /// `call`).
+    pub(crate) fn mega_route(&self, live: usize, call: usize) -> Result<(DeviceBuf, DeviceBuf, DeviceBuf)> {
+        let mega = self.mega.as_ref().ok_or_else(|| error("Mega MoE verify is off"))?;
+        let most = mega.buffer.capacity.rows();
+        if live > call || call > most {
+            return Err(error(format!("{live} live rows in a Mega MoE call of {call} rows (at most {most})")));
+        }
+        let view = |buffer: &DeviceBuf, offset: usize, bytes: usize| {
+            DeviceBuf::from_dev_ptr(buffer.ptr_at(offset).cast_mut(), bytes)
+        };
+        Ok((
+            view(&mega.ids, 0, call * TOP_K * 4),
+            view(&mega.weights, 0, call * TOP_K * 4),
+            view(&mega.live_rows, live * MegaVerify::LIVE_STRIDE, 4),
+        ))
+    }
+
+    /// Whether Mega MoE verify is on for this process.
+    pub(crate) fn mega_enabled(&self) -> bool {
+        self.mega.is_some()
+    }
+
+    /// Run layer `layer` through Mega MoE on the route in [`Self::mega_route`]'s buffers, a
+    /// call of `rows` rows ([`Self::mega_call_rows`]). `input` and `output` hold `rows` BF16
+    /// rows and may be one buffer (only the pre-dispatch reads the input); `shared` is the
+    /// layer's shared expert in the Mega MoE layout (GateUp, its Mega MoE scales, Down, its
+    /// Mega MoE scales). The output is the routed experts, weighted by the scaled route, plus
+    /// the shared expert. Every rank runs every layer, idle ranks with no live rows.
+    pub(crate) fn run_mega(
+        &mut self,
+        stream: &Stream,
+        layer: u16,
+        rows: usize,
+        input: &DeviceBuf,
+        output: &DeviceBuf,
+        shared: [Raw; 4],
+    ) -> Result<()> {
+        if self.failed
+            || self.owner != thread::current().id()
+            || current_device_index() != self.rank
+            || stream.as_raw() as usize != self.bound_stream
+            || layer != self.next_layer
+            || self.pending.is_some()
+            || !self.mega_runs(layer)
+        {
+            return Err(error("failed owner, wrong actor, unexpected layer order or no Mega MoE layer"));
+        }
+        let result = self.mega_call(stream, layer, rows, input, output, shared, None);
+        match &result {
+            Ok(()) => self.next_layer = if layer + 1 == self.end_layer { FIRST_LAYER } else { layer + 1 },
+            Err(error) => {
+                eprintln!("r5-native-moe: rank={} layer={layer} Mega MoE: {error}", self.rank);
+                self.failed = true;
+            }
+        }
+        result
+    }
+
+    /// One Mega MoE call of layer `layer` with `rows` rows (no layer bookkeeping): `MEGA_ROWS`
+    /// on a verify pass, 1..=`MEGA_EXTEND_ROWS` on an extend pass.
+    #[allow(clippy::too_many_arguments)]
+    fn mega_call(
+        &self,
+        stream: &Stream,
+        layer: u16,
+        rows: usize,
+        input: &DeviceBuf,
+        output: &DeviceBuf,
+        shared: [Raw; 4],
+        check: Option<&mut usize>,
+    ) -> Result<()> {
+        let bytes = rows * HIDDEN * 2;
+        let rows_ok = if self.extend { (1..=MEGA_EXTEND_ROWS).contains(&rows) } else { rows == MEGA_ROWS };
+        if !rows_ok || input.bytes() < bytes || output.bytes() < bytes || shared.iter().any(|pointer| pointer.is_null()) {
+            return Err(error(format!("a Mega MoE call of {rows} rows needs that many BF16 rows and the shared expert")));
+        }
+        let bank = &self.bank[usize::from(layer - FIRST_LAYER)];
+        let mega = self.mega.as_ref().ok_or_else(|| error("Mega MoE verify is off"))?;
+        let scales = bank
+            .mega
+            .as_ref()
+            .filter(|_| bank.interleaved)
+            .ok_or_else(|| error(format!("layer {layer} bank is not in the Mega MoE layout")))?;
+        let weights = mega::LayerWeights {
+            gate_up: raw(&bank.gate_up),
+            gate_up_scales: raw(&scales.gate_up),
+            down: raw(&bank.down),
+            down_scales: raw(&scales.down),
+            shared_gate_up: shared[0],
+            shared_gate_up_scales: shared[1],
+            shared_down: shared[2],
+            shared_down_scales: shared[3],
+        };
+        let io = mega::LayerIo {
+            rows,
+            input: raw(input),
+            ids: raw(&mega.ids),
+            weights: raw(&mega.weights),
+            output: raw(output),
+        };
+        mega::run_layer(
+            mega.scope,
+            &mega.ffi,
+            &mega.buffer,
+            self.rank,
+            stream,
+            &weights,
+            &io,
+            mega.fast_math,
+            mega.shared_sf_copies,
+            check,
+        )
+    }
+
+    /// Debug only: whether `GLM53_DEBUG_MEGA_COMPARE` compares this layer (an extend pass of a
+    /// layer in the Mega MoE range).
+    pub(crate) fn mega_compares(&self, layer: u16) -> bool {
+        self.mega.as_ref().is_some_and(|mega| mega.probe.is_some())
+            && self.extend
+            && (FIRST_LAYER..END_LAYER).contains(&layer)
+    }
+
+    /// Debug only: stage the first rows (at most the buffer's most rows of one call:
+    /// `MEGA_ROWS`, or all of an extend pass's with `GLM53_MEGA_MOE_EXTEND`) of the MLP input
+    /// `input` of `rows` rows for the comparison, before the release path consumes it.
+    pub(crate) fn mega_probe_stage(&mut self, stream: &Stream, input: &DeviceBuf, rows: usize) -> Result<()> {
+        let mega = self.mega.as_mut().ok_or_else(|| error("no Mega MoE comparison"))?;
+        let staged = rows.min(mega.buffer.capacity.rows());
+        let probe = mega.probe.as_mut().ok_or_else(|| error("no Mega MoE comparison"))?;
+        if probe.staged_rows.is_some() || input.bytes() < staged * HIDDEN * 2 {
+            return Err(error("Mega MoE comparison staged twice or from a short input"));
+        }
+        if staged > 0 {
+            unsafe { d2d_async(stream, probe.input.ptr().cast_mut(), input.ptr(), staged * HIDDEN * 2) }.map_err(error)?;
+        }
+        probe.staged_rows = Some(staged);
+        Ok(())
+    }
+
+    /// Debug only: the staged rows, the rows of their Mega MoE call ([`Self::mega_probe_call_rows`])
+    /// and the staging buffer, for the router.
+    pub(crate) fn mega_probe_staged(&self) -> Result<(usize, usize, DeviceBuf)> {
+        let mega = self.mega.as_ref().ok_or_else(|| error("no Mega MoE comparison"))?;
+        let probe = mega.probe.as_ref().ok_or_else(|| error("no Mega MoE comparison"))?;
+        let rows = probe.staged_rows.ok_or_else(|| error("Mega MoE comparison without staged rows"))?;
+        let call = Self::mega_probe_call_rows(mega, rows);
+        Ok((rows, call, DeviceBuf::from_dev_ptr(probe.input.ptr().cast_mut(), probe.input.bytes())))
+    }
+
+    /// The rows of a comparison's Mega MoE call for `staged` rows: a padded verify call
+    /// (`MEGA_ROWS`), or with extend calls on the extend call that would serve them.
+    fn mega_probe_call_rows(mega: &MegaVerify, staged: usize) -> usize {
+        if mega.extend() { staged.max(2) } else { MEGA_ROWS }
+    }
+
+    /// Debug only: after the release path of extend layer `layer` wrote `release` (its first
+    /// staged rows), run Mega MoE on the staged rows with the route the router wrote into
+    /// [`Self::mega_route`]'s buffers, wait, and compare. Leaves the layer bookkeeping as the
+    /// release path left it.
+    pub(crate) fn mega_probe_run(&mut self, stream: &Stream, layer: u16, release: &DeviceBuf, shared: [Raw; 4]) -> Result<()> {
+        if self.failed
+            || self.owner != thread::current().id()
+            || current_device_index() != self.rank
+            || stream.as_raw() as usize != self.bound_stream
+            || self.pending.is_some()
+            || !self.mega_compares(layer)
+        {
+            return Err(error("failed owner, wrong actor or no Mega MoE comparison on this layer"));
+        }
+        let (rows, call, input, output, check) = {
+            let mega = self.mega.as_mut().ok_or_else(|| error("no Mega MoE comparison"))?;
+            let probe = mega.probe.as_mut().ok_or_else(|| error("no Mega MoE comparison"))?;
+            let rows = probe.staged_rows.take().ok_or_else(|| error("Mega MoE comparison without staged rows"))?;
+            let call = Self::mega_probe_call_rows(mega, rows);
+            let probe = mega.probe.as_ref().expect("probe checked above");
+            let view = |buffer: &DeviceBuf| DeviceBuf::from_dev_ptr(buffer.ptr().cast_mut(), buffer.bytes());
+            (rows, call, view(&probe.input), view(&probe.output), probe.stats.sf_checks < MegaProbe::SF_CHECKS)
+        };
+        if release.bytes() < rows * HIDDEN * 2 {
+            return Err(error("the release contribution is shorter than the staged rows"));
+        }
+        let mut mismatched = 0usize;
+        let ran = self.mega_call(stream, layer, call, &input, &output, shared, check.then_some(&mut mismatched));
+        let read = ran.and_then(|()| {
+            fence_kernel_writes(stream, &Event::new_disable_timing().map_err(error)?, "Mega MoE comparison")?;
+            let mut mega_rows = vec![0u8; rows * HIDDEN * 2];
+            let mut release_rows = vec![0u8; rows * HIDDEN * 2];
+            output.read(0, &mut mega_rows).map_err(error)?;
+            release.read(0, &mut release_rows).map_err(error)?;
+            Ok((mega_rows, release_rows))
+        });
+        let (mega_rows, release_rows) = match read {
+            Ok(rows) => rows,
+            Err(e) => {
+                eprintln!("r5-native-moe: rank={} layer={layer} Mega MoE comparison: {e}", self.rank);
+                self.failed = true;
+                return Err(e);
+            }
+        };
+        let rank = self.rank;
+        let mega = self.mega.as_mut().expect("probe checked above");
+        let block_m = mega.buffer.tables.get(call).map_or(0, |(_, block_m)| block_m);
+        let stats = &mut mega.probe.as_mut().expect("probe checked above").stats;
+        stats.call(block_m);
+        if check {
+            stats.sf_checks += 1;
+            stats.sf_mismatched += mismatched;
+            eprintln!("GLM53_MEGA_SHARED_SF_CHECK rank={rank} layer={layer} tokens={call} mismatched_words={mismatched}");
+        }
+        if rows == 0 {
+            stats.idle += 1;
+        } else {
+            stats.record(rank, layer, rows, bf16_diff(&mega_rows, &release_rows));
+        }
+        Ok(())
+    }
+
     fn run_checked(
         &mut self,
         stream: &Stream,
@@ -1058,6 +1833,11 @@ impl Runtime {
             return Err(error(
                 "failed owner, wrong actor, or unexpected layer order",
             ));
+        }
+        if self.extend && crate::debug_route_counts::enabled() {
+            if let Some(active) = &active {
+                crate::debug_route_counts::record_layer(self.rank as usize, stream, layer, active.ids)?;
+            }
         }
         let result = self.run_layer(stream, layer, active, quantized);
         if result.is_ok() {
@@ -1172,7 +1952,14 @@ impl Runtime {
             None => true,
         };
         let rows = self.stage_rows(st, source, output_valid, quantized)?;
-        let (result, low_latency) = self.submit_layer(st, layer, rows, quantized, None)?;
+        if self.extend && self.check.is_some() {
+            let result = self.run_interleave_check(stream, layer, rows, quantized)?;
+            if let Some(output) = output {
+                self.consume_result(stream, rows, &result, output)?;
+            }
+            return self.retire_round(st);
+        }
+        let (result, low_latency) = self.submit_layer(st, layer, rows, quantized, None, false)?;
         if let Some(output) = output {
             self.consume_result(stream, rows, &result, output)?;
         }
@@ -1182,6 +1969,43 @@ impl Runtime {
             self.retire_round(st)?;
         }
         Ok(())
+    }
+
+    /// The interleave check of one staged extend layer: the release round, its result saved
+    /// and the round retired, then the second round (see [`InterleaveCheck`]) and the byte
+    /// comparison. Returns the saved release result; the caller retires the second round.
+    fn run_interleave_check(&mut self, stream: &Stream, layer: u16, rows: i64, quantized: bool) -> Result<Matrix> {
+        let st = stream.as_raw();
+        let (first, _) = self.submit_layer(st, layer, rows, quantized, None, false)?;
+        let bytes = rows as usize * HIDDEN * 2;
+        let check = self.check.as_ref().ok_or_else(|| error("no interleave check"))?;
+        // Safety: both buffers hold `bytes` bytes (the result extent was checked) and live
+        // past the stream synchronization below.
+        unsafe { d2d_async(stream, check.release.ptr_at(0).cast_mut(), first.data.cast_const(), bytes) }
+            .map_err(error)?;
+        self.retire_round(st)?;
+        let interleaved = check.mode == CheckMode::Interleaved;
+        if interleaved {
+            check.interleave(stream, &self.bank[usize::from(layer - FIRST_LAYER)])?;
+        }
+        let (second, _) = self.submit_layer(st, layer, rows, quantized, None, interleaved)?;
+        let check = self.check.as_mut().ok_or_else(|| error("no interleave check"))?;
+        fence_kernel_writes(stream, &check.fence, "interleave check")?;
+        check.compare(self.rank, layer, rows, &second)?;
+        if layer + 1 == self.end_layer {
+            eprintln!(
+                "GLM53_INTERLEAVE_CHECK rank={} mode={:?} compared_layers={} compared_rows={} mismatched_layers={}",
+                self.rank, check.mode, check.compared_layers, check.compared_rows, check.mismatched_layers
+            );
+        }
+        Ok(Matrix {
+            data: check.release.ptr_at(0).cast_mut().cast(),
+            bytes: bytes as u64,
+            rows,
+            columns: HIDDEN as i64,
+            row_stride: HIDDEN as i64,
+            column_stride: 1,
+        })
     }
 
     /// Validate and stage the active rows (or the extend pass's dummy row); returns the rows.
@@ -1218,7 +2042,8 @@ impl Runtime {
 
     /// Run the staged rows through dispatch, experts and combine. With `combine_sms` (extend
     /// passes only) the combine is left running on the communication stream and the
-    /// result's data is valid only after `wait`. Returns the result and whether the
+    /// result's data is valid only after `wait`. With `checked_copy` the experts read the
+    /// interleave check's copy of the gate/up weights. Returns the result and whether the
     /// low-latency transport served it.
     fn submit_layer(
         &mut self,
@@ -1227,6 +2052,7 @@ impl Runtime {
         rows: i64,
         quantized: bool,
         combine_sms: Option<i32>,
+        checked_copy: bool,
     ) -> Result<(Matrix, bool)> {
         let prefill = self.prefill.as_ref().filter(|_| self.extend);
         if combine_sms.is_some() && (prefill.is_none() || !quantized) {
@@ -1239,7 +2065,28 @@ impl Runtime {
         let ids = Matrix::view(&self.ids, rows, TOP_K as i64, 8);
         let routes = Matrix::view(&self.routes, rows, TOP_K as i64, 4);
         let scratch = std::array::from_fn(|index| raw(&self.scratch[index]));
-        let weights = self.bank[usize::from(layer - FIRST_LAYER)].abi();
+        let bank = &self.bank[usize::from(layer - FIRST_LAYER)];
+        let (weights, interleaved) = match (checked_copy, &self.check) {
+            (false, _) => (bank.abi(), bank.interleaved),
+            (true, Some(check)) => (
+                [raw(&check.gate_up), raw(&check.gate_up_scales), raw(&bank.down), raw(&bank.down_scales)],
+                true,
+            ),
+            (true, None) => return Err(error("no interleave check")),
+        };
+        match prefill {
+            Some(prefill) if interleaved && !prefill.accepts_interleaved() => {
+                return Err(error(format!(
+                    "layer {layer}: the prefill library cannot read interleaved gate/up weights"
+                )));
+            }
+            None if interleaved => {
+                return Err(error(format!(
+                    "layer {layer}: interleaved gate/up weights are read only by the prefill layer"
+                )));
+            }
+            _ => {}
+        }
         let mut result = Matrix {
             data: ptr::null_mut(),
             bytes: 0,
@@ -1268,6 +2115,7 @@ impl Runtime {
                     &mut result,
                     &mut cause,
                     sms,
+                    interleaved,
                 ),
                 None => prefill.submit(
                     &self.session,
@@ -1282,6 +2130,7 @@ impl Runtime {
                     &scratch,
                     &mut result,
                     &mut cause,
+                    interleaved,
                 ),
             }
         } else if let Some(ll) = low_latency {
@@ -1385,7 +2234,7 @@ impl Runtime {
     /// The extend combine may run beside the caller's compute, with this many SMs.
     pub(crate) fn combine_overlap(&self) -> Option<i32> {
         self.combine_overlap_sms
-            .filter(|_| self.extend && self.accepts_quantized() && !self.dense_frame_only)
+            .filter(|_| self.extend && self.accepts_quantized() && !self.dense_frame_only && self.check.is_none())
     }
 
     /// `run_quantized` up to the combine, which is left running on DeepEP's
@@ -1412,11 +2261,14 @@ impl Runtime {
         {
             return Err(error("failed owner, wrong actor, or unexpected layer order"));
         }
+        if crate::debug_route_counts::enabled() {
+            crate::debug_route_counts::record_layer(self.rank as usize, stream, layer, ids)?;
+        }
         let st = stream.as_raw();
         let submitted = self
             .stage_rows(st, Some((input, true, ids, weights)), |_| true, true)
             .and_then(|rows| {
-                self.submit_layer(st, layer, rows, true, Some(sms))
+                self.submit_layer(st, layer, rows, true, Some(sms), false)
                     .map(|(result, _)| Pending { layer, rows, result })
             });
         match submitted {
@@ -1528,5 +2380,41 @@ impl Drop for Runtime {
             eprintln!("r5-native-moe: cannot safely retire the rank owner");
             std::process::abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod mega_compare_tests {
+    use super::{bf16_diff, CompareStats};
+
+    #[test]
+    fn compare_stats_count_calls_per_block_m() {
+        let mut stats = CompareStats::default();
+        for block_m in [240, 16, 240, 64, 240] {
+            stats.call(block_m);
+        }
+        assert_eq!(stats.block_m_calls, [(240, 3), (16, 1), (64, 1)]);
+    }
+
+    fn bf16(values: &[f32]) -> Vec<u8> {
+        values.iter().flat_map(|v| ((v.to_bits() >> 16) as u16).to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn calc_diff_follows_deepgemm() {
+        let x = bf16(&[1.0, -2.0, 0.5, 4.0]);
+        assert_eq!(bf16_diff(&x, &x).calc_diff, 0.0);
+        // y = 2x: 1 - 2 * 2 / (1 + 4) = 0.2.
+        let y = bf16(&[2.0, -4.0, 1.0, 8.0]);
+        let diff = bf16_diff(&x, &y);
+        assert!((diff.calc_diff - 0.2).abs() < 1e-12);
+        assert_eq!((diff.max_abs, diff.nonfinite), (4.0, 0));
+        let zero = bf16(&[0.0; 4]);
+        assert_eq!(bf16_diff(&zero, &zero).calc_diff, 0.0);
+        // Non-finite values are counted and left out of the sums.
+        let z = bf16(&[1.0, f32::NAN, 0.5, f32::INFINITY]);
+        let diff = bf16_diff(&x, &z);
+        assert_eq!(diff.nonfinite, 2);
+        assert_eq!(diff.calc_diff, 0.0);
     }
 }

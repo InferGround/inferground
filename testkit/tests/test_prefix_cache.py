@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from testkit.core import InfraError  # noqa: E402
-from testkit.suites.perf_mix import _reference, prefix_cache_state  # noqa: E402
+from testkit.suites.perf_mix import _references, prefix_cache_state  # noqa: E402
 
 
 class _Resp:
@@ -79,10 +79,10 @@ def test_reference_without_field_does_not_match():
         def find(self, case, metric, engine=None):
             return dict(old, **self.extra) if engine == "sglang" else None
 
-    eng, ref, why = _reference(SimpleNamespace(baselines=B({})), "greedy", want)
-    assert eng is None and "prefix_cache" in why, why
-    eng, ref, why = _reference(SimpleNamespace(baselines=B({"prefix_cache": "off"})), "greedy", want)
-    assert eng == "sglang" and ref
+    refs, why = _references(SimpleNamespace(baselines=B({})), "greedy", want)
+    assert refs == [] and "prefix_cache" in why, why
+    refs, why = _references(SimpleNamespace(baselines=B({"prefix_cache": "off"})), "greedy", want)
+    assert [eng for eng, _ in refs] == ["sglang"] and why is None, (refs, why)
 
 
 def test_cli_injects_cache_off(tmp_path, monkeypatch):
@@ -199,3 +199,45 @@ def test_a_binary_without_info_is_not_the_engine(tmp_path):
     b.chmod(0o755)
     assert not engine_binary_launch([str(b), "serve"])
     assert not engine_binary_launch(["/nonexistent/x", "serve"])
+
+
+def _router_ctx(worker_infos):
+    """sglang-router in front: its own info at /get_server_info, the workers at /workers."""
+    routes = {"/get_server_info": {"router_manager": True, "routers_count": 1, "workers_count": len(worker_infos)},
+              "/workers": {"workers": [{"url": f"http://w{i}"} for i in range(len(worker_infos))]}}
+    for i, wi in enumerate(worker_infos):
+        if wi is not None:
+            routes[f"http://w{i}/server_info"] = wi
+
+    def get(path):
+        if path not in routes:
+            raise OSError("no route")
+        return _Resp(routes[path])
+
+    return SimpleNamespace(server=None, client=SimpleNamespace(get=get), options={},
+                           model=SimpleNamespace(get=lambda k, d=None: d))
+
+
+def test_router_dp_aware_ranks():
+    """--dp-aware: every DP rank is listed as URL@RANK; each worker URL is read once."""
+    ctx = _router_ctx([{"disable_radix_cache": False}] * 2)
+    get = ctx.client.get
+
+    def ranks(path):
+        if path == "/workers":
+            return _Resp({"workers": [{"url": f"http://w{i}@{r}"} for i in range(2) for r in range(4)]})
+        return get(path)
+    ctx.client.get = ranks
+    st, ev = prefix_cache_state(ctx)
+    assert st == "on" and "router workers (2)" in ev
+
+
+def test_router_reads_every_worker():
+    st, ev = prefix_cache_state(_router_ctx([{"disable_radix_cache": False}] * 2))
+    assert st == "on" and "router workers (2)" in ev
+    assert prefix_cache_state(_router_ctx([{"disable_radix_cache": True}] * 2))[0] == "off"
+    for bad in ([{"disable_radix_cache": False}, {"disable_radix_cache": True}],   # disagree
+                [{"disable_radix_cache": False}, None],                            # one silent
+                [{"disable_radix_cache": False}, {"tp_size": 4}]):                 # one without it
+        with pytest.raises(InfraError):
+            prefix_cache_state(_router_ctx(bad))

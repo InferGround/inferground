@@ -18,7 +18,8 @@ use super::{
     pro_megamoe_weights::ProSharedOps,
     DeviceBuf, Result,
 };
-use ig_kernels::pro_r3_mega_layout as layout;
+use super::pro_layout_switch::SwitchClock;
+use ig_kernels::{pro_layout_switch as switch, pro_r3_mega_layout as layout};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -56,10 +57,14 @@ struct Layer {
 
 pub(in crate::real) struct MegaLayout {
     layers: RefCell<Vec<Layer>>,
-    scratch: RefCell<DeviceBuf>,
+    // The legacy WQ_B permutation's source copy (`IG_PRO_LAYOUT_SWITCH_LEGACY=1` only; the
+    // faster one permutes in place).
+    scratch: RefCell<Option<DeviceBuf>>,
     mega: Cell<bool>,
     switches: Cell<u32>,
     switch_us: Cell<u64>,
+    fast: bool,
+    clock: SwitchClock,
     positions: DeviceBuf,
     // [main, compressed]: [rows][32 cos, 32 sin] FP32.
     cos_sin: [DeviceBuf; 2],
@@ -107,12 +112,18 @@ pub(in crate::real) fn install(main: &[u8], compressed: &[u8], rows: usize) -> R
         out
     };
     let positions: Vec<u8> = (0..FULL_ROWS as i32).flat_map(i32::to_le_bytes).collect();
+    let fast = crate::real::pro_layout_switch::fast()?;
     let registry = MegaLayout {
         layers: RefCell::new(Vec::new()),
-        scratch: RefCell::new(DeviceBuf::alloc(layout::Q_ROWS * Q_ROW_BYTES)?),
+        scratch: RefCell::new(match fast {
+            true => None,
+            false => Some(DeviceBuf::alloc(layout::Q_ROWS * Q_ROW_BYTES)?),
+        }),
         mega: Cell::new(false),
         switches: Cell::new(0),
         switch_us: Cell::new(0),
+        fast,
+        clock: SwitchClock::new()?,
         positions: upload(&positions)?,
         cos_sin: [upload(&transpose(main))?, upload(&transpose(compressed))?],
         cos_sin_rows: rows,
@@ -208,28 +219,55 @@ impl MegaLayout {
         }
         let started = std::time::Instant::now();
         ig_kernels::sync()?;
+        unsafe { self.enqueue(mega, self.fast)? };
+        ig_kernels::sync()?;
+        self.clock.account()?;
+        self.switch_us.set(self.switch_us.get() + started.elapsed().as_micros() as u64);
+        Ok(())
+    }
+
+    /// Enqueue the permutation of every layer to `mega` (no-op when already there) with the
+    /// faster in-place kernels (`fast`) or the legacy scratch-copy ones, and take the new layout
+    /// as current.
+    ///
+    /// # Safety
+    /// The device is drained: nothing that reads WQ_B / WoA is pending on any stream. The
+    /// caller drains again before any such work and then calls `clock.account`.
+    unsafe fn enqueue(&self, mega: bool, fast: bool) -> Result<bool> {
+        if self.mega.get() == mega {
+            return Ok(false);
+        }
+        self.clock.begin()?;
         let stream = pt_stream();
-        let mut scratch = self.scratch.borrow_mut();
         for entry in self.layers.borrow_mut().iter_mut() {
             let bytes = entry.q_weight.bytes();
-            ig_kernels::copy_d2d_async(&mut scratch, 0, &entry.q_weight, 0, bytes)?;
-            unsafe {
-                layout::enqueue_q_b_rows(&scratch, &mut entry.q_weight, entry.q_row_bytes, 1, bytes, !mega, stream)?;
+            let scale_bytes = entry.q_scales.bytes();
+            if fast {
+                unsafe {
+                    switch::enqueue_q_b_rows(&mut entry.q_weight, entry.q_row_bytes, 1, bytes, !mega, stream)?;
+                    switch::enqueue_q_b_rows(&mut entry.q_scales, 4, entry.q_planes, layout::Q_ROWS * 4, !mega, stream)?;
+                    switch::enqueue_woa_columns(&mut entry.woa_weight, WOA_ROWS, !mega, stream)?;
+                }
+                continue;
             }
-            let bytes = entry.q_scales.bytes();
-            ig_kernels::copy_d2d_async(&mut scratch, 0, &entry.q_scales, 0, bytes)?;
+            let mut scratch = self.scratch.borrow_mut();
+            let scratch = scratch.as_mut().ok_or("Pro R3 legacy layout switch lost its scratch copy")?;
+            ig_kernels::copy_d2d_async(scratch, 0, &entry.q_weight, 0, bytes)?;
+            unsafe {
+                layout::enqueue_q_b_rows(scratch, &mut entry.q_weight, entry.q_row_bytes, 1, bytes, !mega, stream)?;
+            }
+            ig_kernels::copy_d2d_async(scratch, 0, &entry.q_scales, 0, scale_bytes)?;
             unsafe {
                 layout::enqueue_q_b_rows(
-                    &scratch, &mut entry.q_scales, 4, entry.q_planes, layout::Q_ROWS * 4, !mega, stream,
+                    scratch, &mut entry.q_scales, 4, entry.q_planes, layout::Q_ROWS * 4, !mega, stream,
                 )?;
                 layout::enqueue_woa_columns(&mut entry.woa_weight, WOA_ROWS, !mega, stream)?;
             }
         }
-        ig_kernels::sync()?;
+        self.clock.finish()?;
         self.mega.set(mega);
         self.switches.set(self.switches.get() + 1);
-        self.switch_us.set(self.switch_us.get() + started.elapsed().as_micros() as u64);
-        Ok(())
+        Ok(true)
     }
 
     fn registered(&self, layer: usize) -> bool {
@@ -296,12 +334,103 @@ pub(in crate::real) fn set_step(all_full_prefill: bool) -> Result<()> {
     }
 }
 
+/// The layout a step or replay asking for `mega` gets: mega only once the shared ops are bound.
+fn effective(mega: bool) -> bool {
+    mega && ops_bound()
+}
+
+/// Bring the registered layers to `mega` (the eager step entry's choice, see [`set_step`]),
+/// draining before and after.
+pub(in crate::real) fn set(mega: bool) -> Result<()> {
+    match current() {
+        Some(registry) => registry.set(effective(mega)),
+        None => Ok(()),
+    }
+}
+
+/// Whether [`enqueue_switch`] with `mega` has work.
+pub(in crate::real) fn switch_due(mega: bool) -> bool {
+    current().is_some_and(|registry| registry.mega.get() != effective(mega))
+}
+
+/// The faster switch's half of `pro_megamoe_runtime::switch_layouts`: enqueue the in-place
+/// permutation to `mega` without draining.
+///
+/// # Safety
+/// As [`MegaLayout::enqueue`]; the caller then drains and calls [`account`].
+pub(in crate::real) unsafe fn enqueue_switch(mega: bool) -> Result<()> {
+    match current() {
+        Some(registry) => unsafe { registry.enqueue(effective(mega), true).map(drop) },
+        None => Ok(()),
+    }
+}
+
+/// After the drain that follows [`enqueue_switch`]: add its GPU time.
+pub(in crate::real) fn account() -> Result<()> {
+    current().map_or(Ok(()), |registry| registry.clock.account())
+}
+
 /// Restores the natural WQ_B / WoA layout (before decode / verify graph replays).
 pub fn ensure_natural() -> Result<()> {
     match current() {
         Some(registry) => registry.set(false),
         None => Ok(()),
     }
+}
+
+/// `IG_PRO_LAYOUT_SWITCH_VERIFY=1`: every registered layer's WQ_B weight and scales and WoA
+/// weight through the legacy and the faster switch, both directions, compared by a digest of
+/// all bytes.
+pub(in crate::real) fn verify_switch() -> Result<()> {
+    let Some(registry) = current() else { return Ok(()) };
+    if !crate::real::pro_layout_switch::verify()? {
+        return Ok(());
+    }
+    use crate::real::pro_layout_switch::{require_same, Digest};
+    if registry.mega.get() {
+        return Err("Pro R3 layout-switch check needs the natural layout".into());
+    }
+    let digest = |registry: &MegaLayout| -> Result<Digest> {
+        let mut digest = Digest::new();
+        for entry in registry.layers.borrow().iter() {
+            for buffer in [&entry.q_weight, &entry.q_scales, &entry.woa_weight] {
+                let mut bytes = vec![0u8; buffer.bytes()];
+                buffer.read(0, &mut bytes)?;
+                digest = digest.add(&bytes);
+            }
+        }
+        Ok(digest)
+    };
+    let switch = |registry: &MegaLayout, mega: bool, fast: bool| -> Result<Digest> {
+        ig_kernels::sync()?;
+        unsafe { registry.enqueue(mega, fast)? };
+        ig_kernels::sync()?;
+        registry.clock.account()?;
+        digest(registry)
+    };
+    let own_scratch = registry.scratch.borrow().is_none();
+    if own_scratch {
+        *registry.scratch.borrow_mut() = Some(DeviceBuf::alloc(layout::Q_ROWS * Q_ROW_BYTES)?);
+    }
+    let (switches, gpu_ms) = (registry.switches.get(), registry.clock.gpu_ms());
+    let started = std::time::Instant::now();
+    let original = digest(&registry)?;
+    let legacy = switch(&registry, true, false)?;
+    let legacy_back = switch(&registry, false, false)?;
+    let fast = switch(&registry, true, true)?;
+    let fast_back = switch(&registry, false, true)?;
+    if own_scratch {
+        *registry.scratch.borrow_mut() = None;
+    }
+    // The check's switches are not serving switches.
+    registry.switches.set(switches);
+    registry.clock.restore(gpu_ms);
+    require_same("Pro R3 WQ_B / WoA", original, legacy, legacy_back, fast, fast_back)?;
+    eprintln!(
+        "PRO_LAYOUT_SWITCH_CHECK {{\"part\":\"r3_attention\",\"layers\":{},\"legacy_vs_fast\":\"same\",\"round_trip\":\"same\",\"digest\":\"{:016x}\",\"ms\":{}}}",
+        registry.layers.borrow().len(), fast.value(), started.elapsed().as_millis()
+    );
+    Ok(())
 }
 
 /// Startup self-check on one registered layer: permute to mega and back on the device and
@@ -369,8 +498,9 @@ pub(in crate::real) fn self_check() -> Result<()> {
 pub(in crate::real) fn report() {
     if let Some(registry) = current() {
         eprintln!(
-            "PRO_R3_MEGA_SWITCHES {{\"switches\":{},\"total_us\":{},\"layers\":{}}}",
-            registry.switches.get(), registry.switch_us.get(), registry.layers.borrow().len()
+            "PRO_R3_MEGA_SWITCHES {{\"switches\":{},\"total_us\":{},\"gpu_us\":{:.0},\"layers\":{},\"fast\":{}}}",
+            registry.switches.get(), registry.switch_us.get(), registry.clock.gpu_ms() * 1e3,
+            registry.layers.borrow().len(), registry.fast
         );
     }
 }

@@ -64,13 +64,17 @@ impl World {
             assert_eq!(start, 0);
             1
         };
-        // As the worker's stage does before every prepared step.
-        // Chunked as the scheduler does (2048 prefill rows per owner and step).
+        // As the worker's stage does before every prepared step (with the step's span, for the
+        // long prefix cache's room). Chunked as the scheduler does (2048 prefill rows per owner
+        // and step).
+        let span = |positions: std::ops::Range<usize>| crate::pro_schedule::SequenceSpan {
+            request, slot: slot_id, tokens: 0..positions.len(), positions, sample: true,
+        };
         let mut fresh = fresh;
         let mut at = start;
         while at < prompt.len() {
             let end = (at + 2048).min(prompt.len());
-            self.cache.ensure_room(&mut self.pages, fresh).unwrap();
+            self.cache.ensure_room_for(&mut self.pages, fresh, &[span(at..end)]).unwrap();
             fresh = 0;
             self.ordinal += 1;
             self.pages.test_step(self.ordinal, Phase::Prefill, &[(request, slot_id, at..end)]).unwrap();
@@ -86,7 +90,7 @@ impl World {
         self.cache.checkpoint_ready(&mut self.pages).unwrap();
         // The last output token is sampled but never written.
         for position in prompt.len()..prompt.len() + output.len().saturating_sub(1) {
-            self.cache.ensure_room(&mut self.pages, 0).unwrap();
+            self.cache.ensure_room_for(&mut self.pages, 0, &[span(position..position + 1)]).unwrap();
             self.ordinal += 1;
             self.pages.test_step(self.ordinal, Phase::Decode, &[(request, slot_id, position..position + 1)]).unwrap();
         }
@@ -109,27 +113,54 @@ impl World {
         start
     }
 
-    /// Every Full and SWA page is free or in the tree once all requests retired.
+    /// Every Full and SWA page is free or in the tree once all requests retired (the long
+    /// region's Full pages too: with the long prefix cache the tree holds some).
     fn check(&mut self) {
         assert_eq!(self.cache.held_locks(), 0);
         let free = self.pages.available();
+        let long_held = self.pages.long_pages() - self.pages.long_available();
         assert_eq!(free.c4, free.c128, "C4 and C128 pages move together");
-        let (full, swa) = match &mut self.cache.0 {
+        let (full, swa) = self.tree_sizes();
+        assert_eq!(full, (self.totals.0 - free.c4 + long_held) * 256, "Full pages: tree vs pool");
+        assert_eq!(swa, (self.totals.1 - free.swa) * 256, "SWA pages: tree vs pool");
+    }
+
+    /// The tree's Full and SWA tokens on the device, after its own sanity check. The tree
+    /// refreshes its registry of nodes on both tiers as each load-back lands, so that check holds
+    /// only with none in flight.
+    fn tree_sizes(&mut self) -> (usize, usize) {
+        match &mut self.cache.0 {
             // A write-through insert stays locked inside the tree until its
             // backup is acknowledged: count locked and evictable alike.
             Inner::Token(c) => {
-                c.cache.sanity_check().unwrap();
+                if c.cache.pending_load_backs() == 0 {
+                    c.cache.sanity_check().unwrap();
+                }
                 let (full, swa) = (c.cache.device_sizes(), c.cache.swa_sizes());
                 (full.0 + full.1, swa.0 + swa.1)
             }
             Inner::Bigram(c) => {
-                c.cache.sanity_check().unwrap();
+                if c.cache.pending_load_backs() == 0 {
+                    c.cache.sanity_check().unwrap();
+                }
                 let (full, swa) = (c.cache.device_sizes(), c.cache.swa_sizes());
                 (full.0 + full.1, swa.0 + swa.1)
             }
-        };
-        assert_eq!(full, (self.totals.0 - free.c4) * 256, "Full pages: tree vs pool");
-        assert_eq!(swa, (self.totals.1 - free.swa) * 256, "SWA pages: tree vs pool");
+        }
+    }
+
+    /// [`Self::check`] with requests in flight: the tree's pages, the ones the residents own and
+    /// the free ones cover each pool exactly, and every resident Full page sits in the region its
+    /// logical position needs.
+    fn check_in_flight(&mut self) {
+        let free = self.pages.available();
+        assert_eq!(free.c4, free.c128, "C4 and C128 pages move together");
+        let long_held = self.pages.long_pages() - self.pages.long_available();
+        let (live_full, live_swa, misplaced) = self.pages.test_live_pages();
+        assert!(misplaced.is_empty(), "resident Full pages outside their position's region: {misplaced:?}");
+        let (full, swa) = self.tree_sizes();
+        assert_eq!(full, (self.totals.0 - free.c4 + long_held - live_full) * 256, "Full pages: tree and requests vs pool");
+        assert_eq!(swa, (self.totals.1 - free.swa - live_swa) * 256, "SWA pages: tree and requests vs pool");
     }
 }
 
@@ -203,6 +234,53 @@ fn a_matched_request_released_unserved_frees_only_its_lock() {
     assert_eq!(hit.device_len, 512);
     assert_eq!(w.cache.held_locks(), 1);
     w.cache.release(99, None, &mut w.pages).unwrap();
+    w.check();
+}
+
+/// Matched requests cancelled before their first prefill step (never resident here) release
+/// their matches: a branch point's pin, a hit's lock. A request that never matched releases
+/// nothing, and a resident one is refused (its retirement releases it).
+#[test]
+fn unstarted_requests_release_their_pins_and_locks() {
+    let mut w = World::new(false);
+    let system = tokens(41, 1500);
+    let ask = |seed: u32| {
+        let mut prompt = system.clone();
+        prompt.extend_from_slice(&tokens(seed, 120));
+        prompt
+    };
+    assert_eq!(w.serve(0, None, &ask(42), &tokens(43, 80)), 0);
+    // The system prompt's window is a tombstone: each new question pins the branch point.
+    for key in [90, 91] {
+        assert_eq!(w.cache.admit(key, None, &ask(key as u32), &mut w.pages).unwrap().device_len, 0);
+    }
+    assert_eq!(w.pages.waiting_pins(), 2);
+    for key in [90, 91] {
+        w.cache.release_unstarted(key, &mut w.pages).unwrap();
+    }
+    assert_eq!(w.pages.waiting_pins(), 0);
+    w.check();
+    // Once one served past the branch, the next ones hit it and lock it.
+    assert_eq!(w.serve(1, None, &ask(44), &tokens(45, 80)), 0);
+    for key in [92, 93] {
+        assert_eq!(w.cache.admit(key, None, &ask(key as u32), &mut w.pages).unwrap().device_len, 1280);
+    }
+    assert_eq!(w.cache.held_locks(), 2);
+    for key in [92, 93, 94] {
+        w.cache.release_unstarted(key, &mut w.pages).unwrap();
+    }
+    w.check();
+    // A resident request.
+    let request = RequestId { epoch: EPOCH, ordinal: 95 };
+    w.generation[2] += 1;
+    let slot = SlotId { owner: 0, index: 2, generation: w.generation[2] };
+    assert_eq!(w.cache.admit(95, None, &tokens(96, 600), &mut w.pages).unwrap().device_len, 0);
+    w.cache.ensure_room(&mut w.pages, 1).unwrap();
+    w.ordinal += 1;
+    w.pages.test_step(w.ordinal, Phase::Prefill, &[(request, slot, 0..512)]).unwrap();
+    assert!(w.cache.release_unstarted(95, &mut w.pages).is_err());
+    let retired = w.pages.retire_to_tree(request, slot).unwrap();
+    w.cache.release(95, Some(&retired), &mut w.pages).unwrap();
     w.check();
 }
 
@@ -648,8 +726,7 @@ impl World {
         let tier = HostTier {
             spec: host_spec(),
             host_bytes,
-            device_full_pages: totals.0 as u64,
-            device_swa_pages: totals.1 as u64,
+            pages: host_spec().host_pages(host_bytes, totals.0 as u64, totals.1 as u64),
             copier: crate::pro_l2_backend::AnyCopier::new(Arc::clone(&memory)),
             disk: disk.map(|(dir, min_free_bytes)| DiskTier {
                 dir,
@@ -671,9 +748,6 @@ impl World {
 /// whatever its new device pages held).
 #[test]
 fn an_evicted_prefix_hits_the_host_tier_and_loads_its_pages_back() {
-    use crate::pro_l2_backend::MemoryCopier;
-    use inferground_cache::Anchor;
-    use inferground_cache::PoolRole;
     let (mut w, memory) = World::with_host(false, 8 << 30);
     let first = tokens(11, 1000);
     w.serve(0, None, &first, &tokens(12, 2));
@@ -691,18 +765,27 @@ fn an_evicted_prefix_hits_the_host_tier_and_loads_its_pages_back() {
     let hit = w.serve(1, None, &again, &tokens(14, 2));
     assert_eq!((hit, w.last_host), (768, 768), "the whole hit came from the host");
     let prefix = w.last_adopted.clone().expect("the hit was adopted");
+    assert_loaded_back(&memory, &prefix.full, &prefix.swa);
+}
+
+/// Every pool of the loaded pages (`full` for the Full-anchored pools, `swa` for the others)
+/// holds bytes a backup wrote, each from its own pool and layer.
+fn assert_loaded_back(memory: &crate::pro_l2_backend::MemoryCopier, full: &[u32], swa: &[u32]) {
+    use crate::pro_l2_backend::MemoryCopier;
+    use inferground_cache::Anchor;
+    use inferground_cache::PoolRole;
     let host_values: std::collections::HashSet<u64> = memory.host.lock().unwrap().values().copied().collect();
     let device = memory.device.lock().unwrap();
     let mut checked = 0;
     for decl in host_spec().pools() {
-        let pages: Vec<u32> = match decl.role {
+        let pages = match decl.role {
             PoolRole::Primary(TreeComponent::Full) => continue,
-            PoolRole::Primary(_) => prefix.swa.clone(),
-            PoolRole::Sidecar(side) if side.anchor == Anchor::Swa => prefix.swa.clone(),
-            PoolRole::Sidecar(_) => prefix.full.clone(),
+            PoolRole::Primary(_) => swa,
+            PoolRole::Sidecar(side) if side.anchor == Anchor::Swa => swa,
+            PoolRole::Sidecar(_) => full,
         };
         for layer in 0..decl.layout.layers {
-            for &page in &pages {
+            for &page in pages {
                 // Only load-backs write the device map (backups read unwritten
                 // pages as their seed), so an entry is a page that was loaded.
                 let value = device.get(&(decl.name, layer, page)).copied()
@@ -1030,5 +1113,1073 @@ fn an_eviction_frees_what_it_needs_not_the_whole_tree() {
         oldest.extend_from_slice(&tokens(222, 50));
         assert_eq!(w.serve(1, None, &oldest, &tokens(223, 2)), 0, "bigram={bigram}");
         w.check();
+    }
+}
+
+/// Long-region book pages of the long-geometry worlds below: enough for a request past 27,000
+/// positions (106 book pages, 37 of them from the short region).
+const LONG_TEST_PAGES: usize = 128;
+
+impl World {
+    /// The serving geometry with a long region: 32 slots of the short context, then
+    /// [`LONG_TEST_PAGES`] long book pages. Without the long prefix cache the tree only ever
+    /// holds short-region pages, so the long region is whole again whenever no request runs.
+    fn with_long_region(bigram: bool) -> Self {
+        Self::long_world(bigram, LONG_TEST_PAGES, false)
+    }
+
+    /// [`Self::with_long_region`] with `long_pages` long book pages and the long prefix cache.
+    fn with_long_cache(bigram: bool, long_pages: usize) -> Self {
+        Self::long_world(bigram, long_pages, true)
+    }
+
+    fn long_world(bigram: bool, long_pages: usize, long_tree: bool) -> Self {
+        let pages = PagedKv::new(KvConfig {
+            owner: 0, epoch: EPOCH, slots: crate::pro_geometry::SHORT_SLOTS,
+            max_context: crate::pro_geometry::SHORT_MAX_CONTEXT, prefill_tokens_per_owner: 2048,
+        })
+        .unwrap()
+        .with_long_region(long_pages)
+        .unwrap()
+        .with_prefix_cache()
+        .unwrap();
+        let pages = if long_tree { pages.with_long_prefix_cache().unwrap() } else { pages };
+        let totals = (pages.layout(CachePool::C4).pages as usize, pages.layout(CachePool::Swa).pages as usize);
+        Self::with_cache(pages, ProPrefixCache::new(bigram).unwrap(), totals)
+    }
+}
+
+/// Long geometry: a retired long request's Full pages stop at the short region (37 pages) while
+/// its live SWA pages and state rows run on to its cursor. A request that finishes past the short
+/// context takes the finish's skip branch (too few Full pages for its tokens); joining its live
+/// SWA pages to Full pages it no longer has used to index past the Full table and panic. Its
+/// pages now all go back, each exactly once, with nothing inserted.
+#[test]
+fn a_long_request_finished_past_the_short_context_gives_every_page_back() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_region(bigram);
+        // Cursor 27,023: the live SWA pages are logical 104 and 105, and page 104 has state rows.
+        assert_eq!(w.serve(0, None, &tokens(41, 26_724), &tokens(42, 300)), 0, "bigram {bigram}");
+        let stats = w.cache.stats();
+        assert_eq!((stats.finish_skips, stats.checkpoints.finish_skip_pages, stats.checkpoints.checkpoint_page_skips),
+                   (1, 1, 1), "bigram {bigram}: {stats:?}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}: the long region is whole again");
+        w.check();
+        // The owner still serves: a short prompt goes in and hits as before.
+        let prompt = tokens(43, 1000);
+        assert_eq!(w.serve(1, None, &prompt, &tokens(44, 2)), 0, "bigram {bigram}");
+        assert_eq!(w.serve(2, None, &prompt, &tokens(45, 2)), 768, "bigram {bigram}");
+    }
+}
+
+/// Long geometry, the cancel path: a request cancelled just past the short context (its live SWA
+/// page 37 has state rows, its Full table ends at page 36) is released without indexing past its
+/// Full pages, and every page goes back exactly once.
+#[test]
+fn a_long_request_cancelled_past_the_short_context_gives_every_page_back() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_region(bigram);
+        let request = RequestId { epoch: EPOCH, ordinal: 300 };
+        w.generation[0] += 1;
+        let slot = SlotId { owner: 0, index: 0, generation: w.generation[0] };
+        let prompt = tokens(46, 9_800);
+        assert_eq!(w.cache.admit(request.ordinal, None, &prompt, &mut w.pages).unwrap().device_len, 0);
+        let mut fresh = 1;
+        for at in (0..prompt.len()).step_by(2048) {
+            w.cache.ensure_room(&mut w.pages, fresh).unwrap();
+            fresh = 0;
+            w.ordinal += 1;
+            w.pages.test_step(w.ordinal, Phase::Prefill, &[(request, slot, at..(at + 2048).min(prompt.len()))]).unwrap();
+        }
+        for logical in 0..prompt.len() / 256 {
+            w.pages.mark_state_rows(request, logical).unwrap();
+        }
+        w.cache.checkpoint_ready(&mut w.pages).unwrap();
+        assert_eq!(w.cache.stats().checkpoints.checkpoint_page_skips, 1, "bigram {bigram}");
+        w.decode_together(&[(request, slot)], prompt.len(), 10);
+        let retired = w.pages.retire_to_tree(request, slot).unwrap();
+        assert_eq!(retired.full.len(), crate::pro_geometry::SHORT_TABLE_PAGES, "bigram {bigram}");
+        assert_eq!(retired.swa_first, 37, "bigram {bigram}");
+        assert!(retired.state_rows.contains(&37), "bigram {bigram}");
+        w.cache.release(request.ordinal, Some(&retired), &mut w.pages).unwrap();
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}");
+        w.check();
+    }
+}
+
+/// Long geometry: a prompt just past the short context (9,500 tokens) used to panic at its
+/// checkpoint. The request's Full pages stop at the short context (37 pages, 9,472 slots), the
+/// insert covered the prompt's 37 whole pages and handed the library the whole prompt, and the
+/// library takes no key longer than its slots. The checkpoint is now skipped as pages short (its
+/// live window starts on page 36, past any hit a match may end on). A 12,000-token prompt sharing
+/// the first 9,500 tokens is served from 0, and every page goes back.
+#[test]
+fn a_prompt_just_past_the_short_context_skips_its_checkpoint_and_a_longer_one_still_serves() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_region(bigram);
+        let first = tokens(61, 9_500);
+        assert_eq!(w.serve(0, None, &first, &tokens(62, 3)), 0, "bigram {bigram}");
+        let mut second = first.clone();
+        second.extend_from_slice(&tokens(63, 12_000 - first.len()));
+        assert_eq!(w.serve(1, None, &second, &tokens(64, 3)), 0, "bigram {bigram}");
+        let counts = w.cache.stats().checkpoints;
+        assert_eq!((counts.checkpoints, counts.checkpoint_page_skips, counts.finish_skip_pages), (0, 2, 2),
+                   "bigram {bigram}: {counts:?}");
+        assert_eq!(w.cache.tree_tokens().0, 0, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}");
+        w.check();
+    }
+}
+
+/// Long geometry: a request whose checkpoint (a prompt of exactly 9,472 tokens) or finish (9,472
+/// committed tokens) covers the whole short context puts all 37 of its Full pages into the tree
+/// with token keys (36 with bigram keys, one atom fewer). A 12,000-token prompt sharing those
+/// 9,472 tokens used to match all 37 pages, which `PagedKv::adopt` refuses (a prefix ends below
+/// the short context), so the worker failed on the request's first prefill. The match now stops
+/// one page short: the hit is 9,216 with either key, its window is live, the request runs on from
+/// there, and every page goes back.
+#[test]
+fn a_hit_stops_one_page_short_of_the_short_context() {
+    const SHORT: usize = crate::pro_geometry::SHORT_MAX_CONTEXT;
+    for bigram in [false, true] {
+        for (case, prompt_len, output_len) in [("checkpoint", SHORT, 3), ("finish", 9_000, SHORT - 9_000 + 1)] {
+            let mut w = World::with_long_region(bigram);
+            let prompt = tokens(71, prompt_len);
+            let output = tokens(72, output_len);
+            assert_eq!(w.serve(0, None, &prompt, &output), 0, "bigram {bigram}, {case}");
+            let held = if bigram { SHORT - 256 } else { SHORT };
+            assert_eq!(w.cache.tree_tokens().0, held, "bigram {bigram}, {case}: the tree's Full tokens");
+            // The committed tokens (the last output token is never written), cut at 9,472.
+            let mut second = prompt.clone();
+            second.extend_from_slice(&output[..output_len - 1]);
+            second.truncate(SHORT);
+            second.extend_from_slice(&tokens(73, 12_000 - SHORT));
+            assert_eq!(w.serve(1, None, &second, &tokens(74, 3)), SHORT - 256, "bigram {bigram}, {case}");
+            let adopted = w.last_adopted.as_ref().expect("the hit was adopted");
+            assert_eq!((adopted.length, adopted.full.len()), (SHORT - 256, 36), "bigram {bigram}, {case}");
+            assert_eq!(w.cache.tree_tokens().0, held, "bigram {bigram}, {case}: nothing more went in");
+            assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}, {case}");
+            w.check();
+        }
+    }
+}
+
+/// The long prefix cache, on the same two paths as [`a_hit_stops_one_page_short_of_the_short_context`]
+/// (a checkpoint of a 9,472-token prompt, a finish past 9,472 committed tokens): the pool adopts a
+/// prefix up to the whole context, so a 12,000-token prompt sharing every committed token hits all
+/// 37 pages of the short context (9,472) with either key, all of them short-region pages. Its
+/// finish then puts its whole context into the tree, long-region pages included.
+#[test]
+fn with_the_long_prefix_cache_a_hit_takes_the_whole_short_context() {
+    const SHORT: usize = crate::pro_geometry::SHORT_MAX_CONTEXT;
+    for bigram in [false, true] {
+        // Committed: 9,474 and 9,473 tokens, one more than a bigram key's 37th page needs.
+        for (case, prompt_len, output_len) in [("checkpoint", SHORT, 3), ("finish", 9_000, SHORT - 9_000 + 2)] {
+            let mut w = World::with_long_cache(bigram, LONG_TEST_PAGES);
+            let prompt = tokens(71, prompt_len);
+            let output = tokens(72, output_len);
+            assert_eq!(w.serve(0, None, &prompt, &output), 0, "bigram {bigram}, {case}");
+            assert_eq!(w.cache.tree_tokens().0, SHORT, "bigram {bigram}, {case}: the tree's Full tokens");
+            let mut second = prompt.clone();
+            second.extend_from_slice(&output[..output_len - 1]);
+            second.extend_from_slice(&tokens(73, 12_000 - second.len()));
+            assert_eq!(w.serve(1, None, &second, &tokens(74, 3)), SHORT, "bigram {bigram}, {case}");
+            let adopted = w.last_adopted.as_ref().expect("the hit was adopted");
+            assert_eq!((adopted.length, adopted.full.len()), (SHORT, 37), "bigram {bigram}, {case}");
+            assert!(adopted.full.iter().all(|&page| page < 1184), "bigram {bigram}, {case}");
+            // 12,002 committed tokens: 46 pages, the last 9 in the long region.
+            assert_eq!(w.cache.tree_tokens().0, 46 * 256, "bigram {bigram}, {case}");
+            assert_eq!(w.pages.long_available(), LONG_TEST_PAGES - 9, "bigram {bigram}, {case}");
+            w.check();
+        }
+    }
+}
+
+/// The long prefix cache: a 20,000-token prompt goes into the tree whole at its checkpoint (78
+/// pages, 41 of them long-region pages), and the next turn on another slot adopts all of it,
+/// its book keeping the short pages first and the long ones after; tree and pools stay in step,
+/// the long region included.
+#[test]
+fn a_long_prompt_checkpoints_whole_and_a_new_slot_adopts_all_of_it() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_cache(bigram, LONG_TEST_PAGES);
+        let prompt = tokens(51, 20_000);
+        assert_eq!(w.serve(0, None, &prompt, &tokens(52, 2)), 0, "bigram {bigram}");
+        let stats = w.cache.stats();
+        assert_eq!((stats.checkpoints.checkpoints, stats.checkpoints.checkpoint_page_skips, stats.finish_skips),
+                   (1, 0, 0), "bigram {bigram}: {stats:?}");
+        assert_eq!(w.cache.tree_tokens().0, 19_968, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES - (78 - 37), "bigram {bigram}: the tree holds 41 long pages");
+        let mut again = prompt.clone();
+        again.extend_from_slice(&tokens(53, 300));
+        assert_eq!(w.serve(1, None, &again, &tokens(54, 2)), 19_968, "bigram {bigram}");
+        let adopted = w.last_adopted.clone().unwrap();
+        assert_eq!((adopted.full.len(), adopted.swa_first, adopted.swa.len()), (78, 77, 1), "bigram {bigram}");
+        assert!(adopted.full[..37].iter().all(|&page| page < 1184), "bigram {bigram}: short pages first");
+        assert!(adopted.full[37..].iter().all(|&page| page >= 1184), "bigram {bigram}: then long pages");
+        // The second turn's checkpoint adds its next whole page.
+        assert_eq!(w.cache.tree_tokens().0, 20_224, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES - (79 - 37), "bigram {bigram}");
+        assert_eq!(w.cache.stats().checkpoints.checkpoints, 2, "bigram {bigram}");
+    }
+}
+
+/// The long prefix cache: a request that finishes past the short context (26,724 prompt tokens and
+/// 300 output, cursor 27,023) no longer takes the finish's skip branch: its finish inserts its
+/// whole path (105 pages, its live window on page 104), and a 30,000-token follow-up that
+/// re-sends it hits all 26,880 positions. Without the switch the same request gives every long
+/// page back and inserts nothing (see the test above).
+#[test]
+fn a_long_request_finished_past_the_short_context_goes_into_the_tree_whole() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_cache(bigram, LONG_TEST_PAGES);
+        let first = tokens(41, 26_724);
+        let output = tokens(42, 300);
+        assert_eq!(w.serve(0, None, &first, &output), 0, "bigram {bigram}");
+        let stats = w.cache.stats();
+        assert_eq!((stats.finish_skips, stats.checkpoints.finish_skip_pages, stats.checkpoints.checkpoint_page_skips),
+                   (0, 0, 0), "bigram {bigram}: {stats:?}");
+        assert_eq!(stats.checkpoints.checkpoints, 1, "bigram {bigram}");
+        assert_eq!(w.cache.tree_tokens().0, 26_880, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES - (105 - 37), "bigram {bigram}");
+        let mut second = first.clone();
+        second.extend_from_slice(&output[..299]);
+        second.extend_from_slice(&tokens(43, 30_000 - 27_023));
+        assert_eq!(second.len(), 30_000);
+        assert_eq!(w.serve(1, None, &second, &tokens(44, 2)), 26_880, "bigram {bigram}");
+        assert_eq!(w.last_adopted.as_ref().unwrap().full.len(), 105, "bigram {bigram}");
+        assert_eq!(w.cache.tree_tokens().0, 29_952, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES - (117 - 37), "bigram {bigram}");
+    }
+}
+
+/// The short context's boundary. With the long prefix cache a prompt of 9,472 to 9,727 tokens
+/// leaves a path of its whole pages (37 with token keys) and a longer follow-up hits all of it,
+/// its next page a long-region one. Without it a checkpoint needs Full pages for the whole prompt
+/// (the short region's 37 hold 9,472 positions), so only a 9,472-token prompt leaves a 37-page
+/// path, and the follow-up's match stops below the short context (9,216): a 9,472-position hit
+/// is one no slot of the short context could adopt.
+#[test]
+fn the_short_context_boundary_hits_whole_with_the_long_prefix_cache_and_below_it_without() {
+    for long_tree in [false, true] {
+        for bigram in [false, true] {
+            for length in [9_472, 9_473, 9_727] {
+                let case = format!("long_tree {long_tree} bigram {bigram} length {length}");
+                let mut w = World::long_world(bigram, LONG_TEST_PAGES, long_tree);
+                let first = tokens(61, length);
+                // One output token, sampled and never written: the request ends at its prompt.
+                assert_eq!(w.serve(0, None, &first, &tokens(62, 1)), 0, "{case}");
+                let covered = (length - usize::from(bigram)) / 256 * 256;
+                let path = if long_tree || length <= 9_472 { covered } else { 0 };
+                assert_eq!(w.cache.tree_tokens().0, path, "{case}");
+                let mut second = first.clone();
+                second.extend_from_slice(&tokens(63, 2_000));
+                let want = if long_tree { path } else { path.min(9_216) };
+                assert_eq!(w.serve(1, None, &second, &tokens(64, 2)), want, "{case}");
+                if want > 0 {
+                    let adopted = w.last_adopted.clone().unwrap();
+                    assert_eq!(adopted.full.len(), want / 256, "{case}");
+                    assert!(adopted.full.iter().all(|&page| page < 1184), "{case}");
+                }
+                if !long_tree {
+                    assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// The long prefix cache under long-region pressure: with 64 long pages, one 20,000-token path in
+/// the tree holds 41 of them; a second such prompt needs more than the 23 left, and the room
+/// checks before its steps evict the first path for it. The second path then hits; the first
+/// prompt again misses and takes the room back the same way. Tree and pools stay in step.
+#[test]
+fn the_tree_gives_its_long_pages_back_when_a_long_request_needs_them() {
+    for bigram in [false, true] {
+        let mut w = World::with_long_cache(bigram, 64);
+        let (a, b) = (tokens(71, 20_000), tokens(72, 20_000));
+        assert_eq!(w.serve(0, None, &a, &tokens(73, 2)), 0, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), 64 - 41, "bigram {bigram}");
+        assert_eq!(w.cache.stats().long_evictions, 0, "bigram {bigram}");
+        assert_eq!(w.serve(1, None, &b, &tokens(74, 2)), 0, "bigram {bigram}");
+        let stats = w.cache.stats();
+        assert!(stats.long_evictions >= 1 && stats.long_evicted_full_tokens >= 41 * 256, "bigram {bigram}: {stats:?}");
+        assert_eq!(w.cache.tree_tokens().0, 19_968, "bigram {bigram}: only the second path is left");
+        assert_eq!(w.serve(2, None, &b, &tokens(75, 2)), 19_968, "bigram {bigram}");
+        assert_eq!(w.serve(3, None, &a, &tokens(76, 2)), 0, "bigram {bigram}: the first path was evicted");
+        assert!(w.cache.stats().long_evictions > stats.long_evictions, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), 64 - 41, "bigram {bigram}");
+    }
+}
+
+/// The long prefix cache with cancellations before the first prefill step: matches of a path
+/// that runs into the long region are released as on the short context. A 12,000-token system
+/// prompt and its question (47 pages, 10 of them long-region pages) go into the tree; questions
+/// that branch inside its tombstoned window pin the branch point, and once one served past it,
+/// the next ones hit the path past the short context (long-region pages included) and lock it.
+/// Released unstarted, they drop their pins and locks: while the locks are held a room check for
+/// a long request cannot take the path's long pages, once released it does, and every page goes
+/// back once. A released key may be matched again.
+#[test]
+fn unstarted_requests_release_long_region_matches_with_the_long_prefix_cache() {
+    const SHORT: usize = crate::pro_geometry::SHORT_MAX_CONTEXT;
+    for bigram in [false, true] {
+        let mut w = World::with_long_cache(bigram, 64);
+        let system = tokens(41, 12_000);
+        let ask = |seed: u32| {
+            let mut prompt = system.clone();
+            prompt.extend_from_slice(&tokens(seed, 120));
+            prompt
+        };
+        assert_eq!(w.serve(0, None, &ask(42), &tokens(43, 80)), 0, "bigram {bigram}");
+        assert!(w.pages.long_available() < 64, "bigram {bigram}: the tree holds long pages");
+        for key in [90, 91] {
+            assert_eq!(w.cache.admit(key, None, &ask(key as u32), &mut w.pages).unwrap().device_len, 0, "bigram {bigram}");
+        }
+        assert_eq!(w.pages.waiting_pins(), 2, "bigram {bigram}");
+        for key in [90, 91] {
+            w.cache.release_unstarted(key, &mut w.pages).unwrap();
+        }
+        assert_eq!(w.pages.waiting_pins(), 0, "bigram {bigram}");
+        w.check();
+        assert_eq!(w.serve(1, None, &ask(44), &tokens(45, 80)), 0, "bigram {bigram}");
+        let hit = w.cache.admit(92, None, &ask(92), &mut w.pages).unwrap().device_len as usize;
+        assert!(hit > SHORT && hit.is_multiple_of(256), "bigram {bigram}: a hit past the short context, {hit}");
+        assert_eq!(w.cache.admit(93, None, &ask(93), &mut w.pages).unwrap().device_len as usize, hit, "bigram {bigram}");
+        assert_eq!(w.cache.held_locks(), 2, "bigram {bigram}");
+        // A request that needs the whole long region (a span of a request not resident here).
+        let request = RequestId { epoch: EPOCH, ordinal: 99 };
+        let slot = SlotId { owner: 0, index: 3, generation: w.generation[3] + 1 };
+        let reach = (crate::pro_geometry::SHORT_TABLE_PAGES + 64) * 256 - crate::pro_geometry::LONG_LEDGER_MARGIN - crate::pro_geometry::LONG_EPISODE_ROWS;
+        let spans = [crate::pro_schedule::SequenceSpan { request, slot, tokens: 0..2048, positions: reach - 2048..reach, sample: true }];
+        assert_eq!(w.pages.long_shortfall(&spans), w.pages.long_tree_pages(), "bigram {bigram}");
+        w.cache.ensure_room_for(&mut w.pages, 0, &spans).unwrap();
+        let locked = w.pages.long_shortfall(&spans);
+        assert!(locked > 0, "bigram {bigram}: the locked path keeps its long pages");
+        assert!(w.cache.tree_tokens().0 >= hit, "bigram {bigram}");
+        for key in [92, 93, 94] {
+            w.cache.release_unstarted(key, &mut w.pages).unwrap();
+        }
+        assert_eq!(w.cache.held_locks(), 0, "bigram {bigram}");
+        w.cache.ensure_room_for(&mut w.pages, 0, &spans).unwrap();
+        assert_eq!(w.pages.long_shortfall(&spans), 0, "bigram {bigram}: released, the path gives them back");
+        assert_eq!(w.pages.long_available(), 64, "bigram {bigram}");
+        w.check();
+        // The released keys are gone from the cache: a new match of one is accepted.
+        assert_eq!(w.cache.admit(92, None, &ask(92), &mut w.pages).unwrap().device_len, 0, "bigram {bigram}");
+        w.cache.release_unstarted(92, &mut w.pages).unwrap();
+        w.check();
+    }
+}
+
+impl World {
+    /// The long geometry with the long prefix cache (`long_pages` long book pages) and a host tier
+    /// over an in-memory copier, split as for a tree that holds long-region pages.
+    fn with_long_host(bigram: bool, long_pages: usize) -> (Self, Arc<crate::pro_l2_backend::MemoryCopier>) {
+        let pages = PagedKv::new(KvConfig {
+            owner: 0, epoch: EPOCH, slots: crate::pro_geometry::SHORT_SLOTS,
+            max_context: crate::pro_geometry::SHORT_MAX_CONTEXT, prefill_tokens_per_owner: 2048,
+        })
+        .unwrap()
+        .with_long_region(long_pages)
+        .unwrap()
+        .with_prefix_cache()
+        .unwrap()
+        .with_long_prefix_cache()
+        .unwrap();
+        let totals = (pages.layout(CachePool::C4).pages as usize, pages.layout(CachePool::Swa).pages as usize);
+        let memory = Arc::new(crate::pro_l2_backend::MemoryCopier::default());
+        let host_bytes = 8 << 30;
+        let tier = HostTier {
+            spec: host_spec(),
+            host_bytes,
+            pages: host_spec().host_pages_long(host_bytes),
+            copier: crate::pro_l2_backend::AnyCopier::new(Arc::clone(&memory)),
+            disk: None,
+        };
+        (Self::with_cache(pages, ProPrefixCache::with_host_tier(bigram, tier).unwrap(), totals), memory)
+    }
+
+    /// Back every path up to the host, then empty the device tree.
+    fn evict_to_host(&mut self) {
+        self.cache.check_events(&mut self.pages).unwrap();
+        self.cache.evict(1 << 20, &mut self.pages).unwrap();
+        self.cache.check_events(&mut self.pages).unwrap();
+        assert_eq!(self.cache.tree_tokens().0, 0, "nothing left on the device");
+    }
+}
+
+/// The long prefix cache's allocator modes: a probe match's allocations are recorded and refused
+/// and its free sizes keep the framework from evicting for it; an exact stock serves one
+/// load-back of exactly its size, in the order lent, and nothing else.
+#[test]
+fn a_probe_records_its_load_and_an_exact_stock_serves_only_that_load() {
+    use inferground_cache::hicache::{DeviceKvAllocator, SwaKvOps};
+    let alloc = Arc::new(TreeAllocator::new());
+    alloc.begin_probe();
+    assert_eq!((alloc.available_size(), alloc.swa_available_size()), (PROBE_ROOM, PROBE_ROOM));
+    assert!(alloc.alloc_full_only(3 * PAGE).is_none());
+    assert_eq!(alloc.end_probe(), Some(3 * PAGE));
+    assert_eq!(alloc.available_size(), 0, "a probe lends nothing");
+    // A load with no Full part asks the SWA pool only; a match with nothing to load asks nothing.
+    let hooks = alloc.swa_hooks();
+    alloc.begin_probe();
+    assert!((hooks.alloc)(PAGE).is_none());
+    assert_eq!(alloc.end_probe(), Some(0));
+    alloc.begin_probe();
+    assert_eq!(alloc.end_probe(), None);
+    // Exact: a load of another size gets nothing; the lent size comes in the lent order.
+    alloc.lend_exact(vec![9, 4, 7], vec![2]);
+    assert!(alloc.alloc_full_only(2 * PAGE).is_none());
+    let taken: Vec<u32> = alloc.alloc_full_only(3 * PAGE).unwrap().to_vec().iter().step_by(PAGE).map(|&slot| slot / PAGE as u32).collect();
+    assert_eq!(taken, [9, 4, 7]);
+    assert_eq!(alloc.return_stock(), 0);
+    // Returned, the stock is a plain one again: any size it holds.
+    alloc.lend(vec![1, 2, 3], Vec::new());
+    assert!(alloc.alloc_full_only(2 * PAGE).is_some());
+    assert_eq!(alloc.return_stock(), 1);
+}
+
+/// `lend_for_load` lends by logical position: short-region ids below the short context, long-region
+/// ids past it, the same id in C4 and C128, in logical order. Short of long pages it lends nothing;
+/// what it lent goes back through the tree's frees.
+#[test]
+fn lend_for_load_takes_each_page_from_the_region_its_position_needs() {
+    let mut pages = PagedKv::new(KvConfig {
+        owner: 0, epoch: EPOCH, slots: crate::pro_geometry::SHORT_SLOTS,
+        max_context: crate::pro_geometry::SHORT_MAX_CONTEXT, prefill_tokens_per_owner: 2048,
+    })
+    .unwrap()
+    .with_long_region(8)
+    .unwrap()
+    .with_prefix_cache()
+    .unwrap()
+    .with_long_prefix_cache()
+    .unwrap();
+    let short = pages.short_region_pages(CachePool::C4) as u32;
+    let (before, long_before) = (pages.available(), pages.long_available());
+    assert_eq!(long_before, 8);
+    assert_eq!(pages.load_region_pages(30, 10), (7, 3));
+    assert_eq!(pages.load_region_pages(40, 2), (0, 2));
+    let (full, swa) = pages.lend_for_load(30, 10, 2).unwrap();
+    assert_eq!((full.len(), swa.len()), (10, 2));
+    assert!(full[..7].iter().all(|&page| page < short) && full[7..].iter().all(|&page| page >= short), "{full:?}");
+    let lent = pages.available();
+    assert_eq!((lent.c4, lent.c128, lent.swa), (before.c4 - 7, before.c128 - 7, before.swa - 2));
+    assert_eq!(pages.long_available(), 5);
+    assert!(matches!(pages.lend_for_load(37, 6, 2), Err(crate::pro_paged_kv::PagedKvError::Exhausted(_))));
+    let refused = pages.available();
+    assert_eq!(((refused.c4, refused.swa), pages.long_available()), ((lent.c4, lent.swa), 5), "a refusal lends nothing");
+    pages.absorb_tree_frees(full.into_iter().map(TreePage::Full).chain(swa.into_iter().map(TreePage::Swa))).unwrap();
+    let after = pages.available();
+    assert_eq!(((after.c4, after.c128, after.swa), pages.long_available()), ((before.c4, before.c128, before.swa), 8));
+}
+
+/// The long prefix cache with a host tier: a 20,000-token path (78 pages, 41 of them long-region
+/// pages) evicted from the device comes back from the host whole. The load's pages are lent by
+/// position, 37 short-region pages then 41 long-region ones, so the adopted book keeps the short
+/// pages first, and every pool of the prefix holds the bytes its backups wrote.
+#[test]
+fn a_long_path_evicted_to_the_host_loads_back_into_both_regions() {
+    for bigram in [false, true] {
+        let (mut w, memory) = World::with_long_host(bigram, LONG_TEST_PAGES);
+        let short = w.pages.short_region_pages(CachePool::C4) as u32;
+        let prompt = tokens(81, 20_000);
+        assert_eq!(w.serve(0, None, &prompt, &tokens(82, 2)), 0, "bigram {bigram}");
+        assert_eq!(w.cache.tree_tokens().0, 19_968, "bigram {bigram}");
+        w.evict_to_host();
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}");
+        w.check();
+        let mut again = prompt.clone();
+        again.extend_from_slice(&tokens(83, 300));
+        assert_eq!((w.serve(1, None, &again, &tokens(84, 2)), w.last_host), (19_968, 19_968), "bigram {bigram}");
+        let adopted = w.last_adopted.clone().unwrap();
+        assert_eq!(adopted.full.len(), 78, "bigram {bigram}");
+        assert!(adopted.full[..37].iter().all(|&page| page < short), "bigram {bigram}: short pages first");
+        assert!(adopted.full[37..].iter().all(|&page| page >= short), "bigram {bigram}: then long pages");
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.load_starts, loads.probes, loads.lent_short_pages, loads.lent_long_pages, loads.no_room, loads.probe_mismatches),
+                   (1, 1, 37, 41, 0, 0), "bigram {bigram}: {loads:?}");
+        assert_loaded_back(&memory, &adopted.full, &adopted.swa);
+    }
+}
+
+/// The long prefix cache with a host tier, a load that starts inside the short region: a
+/// 4,900-token prompt's 19 pages stay on the device while the 20,000-token path through them lost
+/// its other 59 pages to the host. The load takes 18 short-region pages, then 41 long-region ones.
+#[test]
+fn a_load_back_across_the_short_context_takes_each_page_from_its_region() {
+    for bigram in [false, true] {
+        let (mut w, memory) = World::with_long_host(bigram, LONG_TEST_PAGES);
+        let short = w.pages.short_region_pages(CachePool::C4) as u32;
+        let prompt = tokens(91, 20_000);
+        assert_eq!(w.serve(0, None, &prompt[..4_900], &tokens(92, 2)), 0, "bigram {bigram}");
+        assert_eq!(w.serve(1, None, &prompt, &tokens(93, 2)), 4_864, "bigram {bigram}");
+        w.cache.check_events(&mut w.pages).unwrap();
+        // The leaves are the long path's tail past the shared 19 pages (its window page a node of
+        // its own): evicting the tail's 59 pages leaves the shared prefix.
+        w.cache.evict(59 * 256, &mut w.pages).unwrap();
+        w.cache.check_events(&mut w.pages).unwrap();
+        assert_eq!(w.cache.tree_tokens().0, 4_864, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), LONG_TEST_PAGES, "bigram {bigram}");
+        w.check();
+        let mut again = prompt.clone();
+        again.extend_from_slice(&tokens(94, 300));
+        assert_eq!((w.serve(2, None, &again, &tokens(95, 2)), w.last_host), (19_968, 19_968 - 4_864), "bigram {bigram}");
+        let adopted = w.last_adopted.clone().unwrap();
+        assert_eq!(adopted.full.len(), 78, "bigram {bigram}");
+        assert!(adopted.full[..37].iter().all(|&page| page < short), "bigram {bigram}: short pages first");
+        assert!(adopted.full[37..].iter().all(|&page| page >= short), "bigram {bigram}: then long pages");
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.load_starts, loads.probes, loads.lent_short_pages, loads.lent_long_pages, loads.no_room, loads.probe_mismatches),
+                   (1, 1, 18, 41, 0, 0), "bigram {bigram}: {loads:?}");
+        assert_loaded_back(&memory, &adopted.full[19..], &adopted.swa);
+    }
+}
+
+/// The long prefix cache with a host tier under long-region pressure (64 long pages): path A (41
+/// long pages) went to the host and path B holds 41 long pages on the device, so A's load needs 18
+/// more than the 23 free. While a request holds B the load has no room and A's request runs from
+/// its device hit (none); once B is free the tree gives B's long pages back and A loads whole, and
+/// B (backed up too) comes back the same way.
+#[test]
+fn a_load_back_takes_long_room_from_the_tree_or_runs_from_its_device_hit() {
+    for bigram in [false, true] {
+        let (mut w, _memory) = World::with_long_host(bigram, 64);
+        let (a, b) = (tokens(101, 20_000), tokens(102, 20_000));
+        let extend = |prompt: &[u32], seed: u32| {
+            let mut longer = prompt.to_vec();
+            longer.extend_from_slice(&tokens(seed, 300));
+            longer
+        };
+        assert_eq!(w.serve(0, None, &a, &tokens(103, 2)), 0, "bigram {bigram}");
+        w.evict_to_host();
+        assert_eq!(w.serve(1, None, &b, &tokens(104, 2)), 0, "bigram {bigram}");
+        assert_eq!(w.pages.long_available(), 64 - 41, "bigram {bigram}");
+        assert_eq!(w.cache.admit(90, None, &extend(&b, 105), &mut w.pages).unwrap().device_len, 19_968, "bigram {bigram}");
+        let hit = w.cache.admit(91, None, &extend(&a, 106), &mut w.pages).unwrap();
+        assert_eq!((hit.device_len, hit.host_len), (0, 0), "bigram {bigram}: no room while B is held");
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.probes, loads.no_room, loads.lent_long_pages), (1, 1, 0), "bigram {bigram}: {loads:?}");
+        assert_eq!(w.pages.long_available(), 64 - 41, "bigram {bigram}: a refused load lends nothing");
+        for key in [90, 91] {
+            w.cache.release_unstarted(key, &mut w.pages).unwrap();
+        }
+        w.cache.check_events(&mut w.pages).unwrap();
+        w.check();
+        assert_eq!((w.serve(2, None, &extend(&a, 107), &tokens(108, 2)), w.last_host), (19_968, 19_968), "bigram {bigram}");
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.probes, loads.no_room, loads.lent_long_pages, loads.probe_mismatches), (2, 1, 41, 0), "bigram {bigram}: {loads:?}");
+        assert!(loads.room_evicted_full_tokens >= 18 * 256, "bigram {bigram}: {loads:?}");
+        w.cache.check_events(&mut w.pages).unwrap();
+        assert_eq!((w.serve(3, None, &extend(&b, 109), &tokens(110, 2)), w.last_host), (19_968, 19_968), "bigram {bigram}");
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.probes, loads.lent_long_pages, loads.probe_mismatches), (3, 82, 0), "bigram {bigram}: {loads:?}");
+    }
+}
+
+/// Host tier: five prompts evicted to the host. Matched one at a time, each match issues its own
+/// load-back and the framework's three load-back slots stay busy until the next step's event
+/// check, so the fourth and fifth requests run from their device hits (none). Matched as one wave,
+/// all five load, with one merged copy.
+#[test]
+fn a_wave_of_matches_loads_every_host_hit_with_one_copy() {
+    let prompts: Vec<Vec<u32>> = (0..5).map(|k| tokens(301 + k, 1000)).collect();
+    let extend = |prompt: &[u32], seed: u32| {
+        let mut longer = prompt.to_vec();
+        longer.extend_from_slice(&tokens(seed, 50));
+        longer
+    };
+    for wave in [false, true] {
+        let (mut w, _memory) = World::with_host(false, 8 << 30);
+        for (k, prompt) in prompts.iter().enumerate() {
+            assert_eq!(w.serve(k % 4, None, prompt, &tokens(310 + k as u32, 2)), 0, "wave {wave}");
+        }
+        w.evict_to_host();
+        w.check();
+        let before = w.cache.stats().loads;
+        if wave {
+            w.cache.begin_match_wave();
+        }
+        let hosted: Vec<usize> = (0..5u64)
+            .map(|k| w.cache.admit(400 + k, None, &extend(&prompts[k as usize], 320 + k as u32), &mut w.pages).unwrap().host_len as usize)
+            .collect();
+        w.cache.finish_match_wave().unwrap();
+        let loads = w.cache.stats().loads;
+        if wave {
+            assert_eq!(hosted, [768; 5]);
+            assert_eq!((loads.load_starts - before.load_starts, loads.no_slot_matches - before.no_slot_matches), (1, 0));
+        } else {
+            assert_eq!(hosted, [768, 768, 768, 0, 0]);
+            assert_eq!((loads.load_starts - before.load_starts, loads.no_slot_matches - before.no_slot_matches), (3, 2));
+        }
+        for k in 0..5 {
+            w.cache.release_unstarted(400 + k, &mut w.pages).unwrap();
+        }
+        w.cache.check_events(&mut w.pages).unwrap();
+        w.check();
+        // The loaded prefixes stay in the device tree and hit from it.
+        let again = extend(&prompts[0], 330);
+        assert_eq!((w.serve(0, None, &again, &tokens(331, 2)), w.last_host), (768, 0), "wave {wave}");
+    }
+}
+
+/// The long prefix cache with a host tier, a needle-in-a-haystack check's order of requests on
+/// one prompt (scaled to 20,000 tokens): questions of 25 and 27 tokens after it; hits from the
+/// device, then from the host after each device flush; then three rounds of a device flush, the prompt's first 16,384
+/// tokens with a question (its head), and the whole prompt again, whose hit is then the head on
+/// the device and the rest from the host. With bigram keys the head's last page (its key holds
+/// the question's first token) is not the whole prompt's: the third round's head loads its 64
+/// pages through the second round's last page, so the whole prompt finds 63 of its pages on the
+/// device with no window at their end. Its device hit is then 0 and its load starts at page 63,
+/// past the short context: pages lent as if it started at 0 were short ones at long positions.
+#[test]
+fn rounds_of_a_head_then_the_whole_prompt_keep_tree_and_pool_in_step() {
+    for bigram in [false, true] {
+        let (mut w, memory) = World::with_long_host(bigram, LONG_TEST_PAGES);
+        let base = tokens(501, 20_000);
+        // The questions share their first 12 tokens, as the check's ("Question: What is the secret
+        // number of the <name>?").
+        let ask = |prompt: &[u32], k: u32| {
+            let mut asked = prompt.to_vec();
+            asked.extend_from_slice(&tokens(509, 12));
+            asked.extend_from_slice(&tokens(510 + k, if k == 3 { 15 } else { 13 }));
+            asked
+        };
+        let mut seed = 520;
+        let mut out = || {
+            seed += 1;
+            tokens(seed, 8)
+        };
+        let serve = |w: &mut World, slot: usize, prompt: &[u32], out: Vec<u32>| {
+            let hit = w.serve(slot, None, prompt, &out);
+            w.cache.check_events(&mut w.pages).unwrap();
+            w.check();
+            (hit, w.last_host)
+        };
+        assert_eq!(serve(&mut w, 0, &ask(&base, 1), out()), (0, 0), "bigram {bigram}: prime");
+        for k in 1..=3 {
+            assert_eq!(serve(&mut w, 1, &ask(&base, k), out()), (19_968, 0), "bigram {bigram}: hot_dev q{k}");
+        }
+        for k in 1..=3 {
+            w.evict_to_host();
+            assert_eq!(serve(&mut w, 2, &ask(&base, k), out()), (19_968, 19_968), "bigram {bigram}: hot_host q{k}");
+        }
+        // (head hit, whole hit) per round, each as (all, from the host). The library counts every
+        // page past the device hit as the host's, also the ones already on the device.
+        let rounds = if bigram {
+            [((0, 0), (19_968, 3_840)), ((16_128, 16_128), (19_968, 3_840)), ((16_384, 16_384), (19_968, 19_968))]
+        } else {
+            [((0, 0), (19_968, 3_584)), ((16_384, 16_384), (19_968, 3_584)), ((16_384, 16_384), (19_968, 3_584))]
+        };
+        for (k, (head, whole)) in (1..=3).zip(rounds) {
+            w.evict_to_host();
+            assert_eq!(serve(&mut w, 3, &ask(&base[..16_384], k), out()), head, "bigram {bigram}: head q{k}");
+            assert_eq!(serve(&mut w, 0, &ask(&base, k), out()), whole, "bigram {bigram}: hot_mixed q{k}");
+        }
+        let prefix = w.last_adopted.clone().expect("the last hit was adopted");
+        assert_loaded_back(&memory, &prefix.full, &prefix.swa);
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.late_starts, loads.probe_mismatches), (u64::from(bigram), 0), "bigram {bigram}");
+    }
+}
+
+/// A seeded generator for [`interleave`] (splitmix64), so a failing seed replays.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// One request of [`interleave`], from its admission to its retirement.
+struct Flight {
+    request: RequestId,
+    slot: SlotId,
+    prompt: Vec<u32>,
+    output: Vec<u32>,
+    /// The next position its steps write; `None` before its first step (not resident yet).
+    at: Option<usize>,
+    /// Its next step is its first with a fresh slot (no prefix adopted).
+    fresh: usize,
+}
+
+/// What [`interleave`] ran into, summed over the runs, so the test shows it took every path.
+#[derive(Default, Debug)]
+struct Paths {
+    device_hits: usize,
+    host_hits: usize,
+    mixed_hits: usize,
+    late_starts: u64,
+    probe_mismatches: u64,
+    finished: usize,
+    cancelled_unstarted: usize,
+    cancelled_started: usize,
+    declined: usize,
+    evictions: usize,
+    flushes: usize,
+}
+
+const INTERLEAVE_SLOTS: usize = 4;
+
+impl World {
+    fn span(flight: &Flight, positions: std::ops::Range<usize>) -> crate::pro_schedule::SequenceSpan {
+        crate::pro_schedule::SequenceSpan {
+            request: flight.request, slot: flight.slot, tokens: 0..positions.len(), positions, sample: true,
+        }
+    }
+
+    /// One step of `flight`: its first step adopts its prefix, then prefill chunks of up to 2048
+    /// rows (the last one checkpoints the prompt), then decode rows; with `others`, the decoding
+    /// flights among them decode in the same step. Returns whether `flight` is done (every row
+    /// written, ready to finish).
+    fn advance(&mut self, flight: &mut Flight, others: &mut [&mut Flight]) -> bool {
+        let at = match flight.at {
+            Some(at) => at,
+            None => {
+                let at = match self.cache.take_adoption(flight.request.ordinal) {
+                    Some(prefix) => {
+                        self.pages.adopt(flight.request, flight.slot, &prefix).unwrap();
+                        prefix.length
+                    }
+                    None => {
+                        flight.fresh = 1;
+                        0
+                    }
+                };
+                flight.at = Some(at);
+                at
+            }
+        };
+        let rows_end = flight.prompt.len() + flight.output.len().saturating_sub(1);
+        if at < flight.prompt.len() {
+            let end = (at + 2048).min(flight.prompt.len());
+            self.cache.ensure_room_for(&mut self.pages, flight.fresh, &[Self::span(flight, at..end)]).unwrap();
+            flight.fresh = 0;
+            self.ordinal += 1;
+            self.pages.test_step(self.ordinal, Phase::Prefill, &[(flight.request, flight.slot, at..end)]).unwrap();
+            flight.at = Some(end);
+            if end == flight.prompt.len() {
+                for logical in 0..end / 256 {
+                    self.pages.mark_state_rows(flight.request, logical).unwrap();
+                }
+                self.cache.checkpoint_ready(&mut self.pages).unwrap();
+            }
+        } else if at < rows_end {
+            let mut decoding: Vec<&mut Flight> = vec![flight];
+            for other in others.iter_mut() {
+                let Some(at) = other.at else { continue };
+                if at >= other.prompt.len() && at < other.prompt.len() + other.output.len().saturating_sub(1) {
+                    decoding.push(&mut **other);
+                }
+            }
+            let spans: Vec<_> = decoding.iter().map(|f| Self::span(f, f.at.unwrap()..f.at.unwrap() + 1)).collect();
+            self.cache.ensure_room_for(&mut self.pages, 0, &spans).unwrap();
+            self.ordinal += 1;
+            let steps: Vec<_> = spans.iter().map(|s| (s.request, s.slot, s.positions.clone())).collect();
+            self.pages.test_step(self.ordinal, Phase::Decode, &steps).unwrap();
+            for f in decoding {
+                let at = f.at.unwrap() + 1;
+                f.at = Some(at);
+                if at.is_multiple_of(256) {
+                    self.pages.mark_state_rows(f.request, at / 256 - 1).unwrap();
+                }
+            }
+        }
+        flight.at == Some(rows_end)
+    }
+
+    /// Retire a done `flight` into the tree with its committed tokens; returns them.
+    fn land(&mut self, flight: Flight) -> Vec<u32> {
+        let retired = self.pages.retire_to_tree(flight.request, flight.slot).unwrap();
+        let mut tokens = flight.prompt.clone();
+        tokens.extend_from_slice(&flight.output[..flight.output.len().saturating_sub(1)]);
+        self.cache.finish(flight.request.ordinal, None, &tokens, flight.prompt.len(), retired, &mut self.pages).unwrap();
+        tokens
+    }
+
+    /// Cancel `flight`: before its first step the match goes; after it, its pages too.
+    fn cancel(&mut self, flight: Flight) -> bool {
+        if flight.at.is_none() {
+            self.cache.release_unstarted(flight.request.ordinal, &mut self.pages).unwrap();
+            return false;
+        }
+        let retired = self.pages.retire_to_tree(flight.request, flight.slot).unwrap();
+        self.cache.release(flight.request.ordinal, Some(&retired), &mut self.pages).unwrap();
+        true
+    }
+}
+
+/// One seeded run of [`random_interleavings_keep_tree_requests_and_pool_in_step`], with or
+/// without a host tier.
+fn interleave(bigram: bool, host: bool, seed: u64, steps: usize, paths: &mut Paths) {
+    let mut w = if host { World::with_long_host(bigram, 256).0 } else { World::with_long_cache(bigram, 256) };
+    let mut dice = Dice(seed ^ (u64::from(bigram) << 32));
+    let docs = [tokens(601, 20_000), tokens(602, 12_000)];
+    // Finished conversations a later prompt continues.
+    let mut threads: Vec<Vec<u32>> = Vec::new();
+    let mut flights: Vec<Flight> = Vec::new();
+    let question = |dice: &mut Dice| {
+        let mut asked = tokens(509, 12);
+        asked.extend_from_slice(&tokens(700 + dice.below(40) as u32, 10 + dice.below(8)));
+        asked
+    };
+    let short_end = crate::pro_geometry::SHORT_TABLE_PAGES * 256;
+    for step in 0..steps {
+        let context = format!("bigram {bigram} seed {seed} step {step}");
+        match dice.below(100) {
+            // Admit one to three requests, as one wave of matches or one by one.
+            0..=27 if flights.len() < INTERLEAVE_SLOTS => {
+                let wave = dice.chance(50);
+                if wave {
+                    w.cache.begin_match_wave();
+                }
+                for _ in 0..1 + dice.below(INTERLEAVE_SLOTS - flights.len()).min(2) {
+                    let doc = &docs[dice.below(2)];
+                    let mut prompt = match dice.below(6) {
+                        0 | 1 => doc.clone(),
+                        2 => doc[..16_384.min(doc.len())].to_vec(),
+                        // Around the end of the short context.
+                        3 => doc[..short_end - 256 + 256 * dice.below(3) + dice.below(2) * dice.below(256)].to_vec(),
+                        4 => doc[..(256 * (8 + dice.below(doc.len() / 256 - 8)) + dice.below(256)).min(doc.len())].to_vec(),
+                        _ => match threads.len() {
+                            0 => doc.clone(),
+                            n => threads[dice.below(n)].clone(),
+                        },
+                    };
+                    prompt.extend(question(&mut dice));
+                    // Mostly short replies; some decode past a page boundary.
+                    let output = tokens(900 + step as u32, 2 + if dice.chance(15) { dice.below(300) } else { dice.below(12) });
+                    let index = (0..INTERLEAVE_SLOTS).find(|&i| flights.iter().all(|f| f.slot.index != i)).unwrap();
+                    w.generation[index] += 1;
+                    let request = RequestId { epoch: EPOCH, ordinal: w.next_request };
+                    w.next_request += 1;
+                    let hit = w.cache.admit(request.ordinal, None, &prompt, &mut w.pages).unwrap();
+                    match (hit.device_len, hit.host_len) {
+                        (0, 0) => {}
+                        (_, 0) => paths.device_hits += 1,
+                        (0, _) => paths.host_hits += 1,
+                        _ => paths.mixed_hits += 1,
+                    }
+                    let slot = SlotId { owner: 0, index, generation: w.generation[index] };
+                    flights.push(Flight { request, slot, prompt, output, at: None, fresh: 0 });
+                }
+                if wave {
+                    w.cache.finish_match_wave().unwrap();
+                }
+            }
+            // A step of one request (decode steps take every decoding request along half the
+            // time), or its retirement once every row is written.
+            28..=64 if !flights.is_empty() => {
+                let pick = dice.below(flights.len());
+                let mut flight = flights.swap_remove(pick);
+                let along = dice.chance(50);
+                let mut others: Vec<&mut Flight> = if along { flights.iter_mut().collect() } else { Vec::new() };
+                let done = flight.at == Some(flight.prompt.len() + flight.output.len().saturating_sub(1))
+                    || w.advance(&mut flight, &mut others);
+                if done && dice.chance(80) {
+                    let tokens = w.land(flight);
+                    paths.finished += 1;
+                    if tokens.len() < 21_000 {
+                        threads.push(tokens);
+                    }
+                } else {
+                    flights.push(flight);
+                }
+            }
+            // Cancel a request, started or not.
+            65..=66 if !flights.is_empty() => {
+                let flight = flights.swap_remove(dice.below(flights.len()));
+                if w.cancel(flight) { paths.cancelled_started += 1 } else { paths.cancelled_unstarted += 1 }
+            }
+            // An unstarted request's scheduler does not use its hit.
+            67..=69 => {
+                if let Some(flight) = flights.iter().find(|f| f.at.is_none() && w.cache.adoption_length(f.request.ordinal) > 0) {
+                    w.cache.decline_adoption(flight.request.ordinal, &mut w.pages).unwrap();
+                    paths.declined += 1;
+                }
+            }
+            // Evict part of the device tree, or all it can give.
+            70..=82 => {
+                let tokens = if dice.chance(25) { 1 << 20 } else { 256 * (1 + dice.below(60)) };
+                w.cache.evict(tokens, &mut w.pages).unwrap();
+                paths.evictions += 1;
+            }
+            // `/flush_cache?tier=device` with nothing in flight.
+            83..=86 if flights.is_empty() => {
+                w.cache.flush(true, false, &mut w.pages).unwrap();
+                paths.flushes += 1;
+            }
+            // The worker's stage: retire finished copies.
+            _ => w.cache.check_events(&mut w.pages).unwrap(),
+        }
+        w.check_in_flight();
+        if flights.is_empty() {
+            assert_eq!(w.cache.held_locks(), 0, "{context}");
+        }
+    }
+    // Run every request left to its end, then nothing is held and every page is accounted for.
+    while let Some(mut flight) = flights.pop() {
+        while !w.advance(&mut flight, &mut []) {
+            w.check_in_flight();
+        }
+        w.land(flight);
+        paths.finished += 1;
+        w.check_in_flight();
+    }
+    w.cache.check_events(&mut w.pages).unwrap();
+    w.check();
+    let loads = w.cache.stats().loads;
+    paths.late_starts += loads.late_starts;
+    paths.probe_mismatches += loads.probe_mismatches;
+}
+
+/// The long prefix cache with a host tier under random interleavings (seeded): up to four
+/// requests in flight on prompts that share documents, heads of them around and past the short
+/// context, a question prefix and earlier conversations, so matches hit from the device, from the
+/// host, or both, and loads start at, before or past the short context. Each step admits (alone
+/// or as a wave), runs a prefill chunk or decode rows, finishes, cancels a request before or after
+/// its first step, declines a hit, evicts part or all of the device tree, flushes it, or retires
+/// finished copies; after every step the pages add up ([`World::check_in_flight`]). The same
+/// runs without a host tier take the device paths only.
+#[test]
+fn random_interleavings_keep_tree_requests_and_pool_in_step() {
+    for host in [true, false] {
+        let mut paths = Paths::default();
+        for bigram in [false, true] {
+            for seed in 0..8 {
+                interleave(bigram, host, seed, 600, &mut paths);
+            }
+        }
+        eprintln!("host tier {host}: {paths:?}");
+        assert!(paths.device_hits > 0 && paths.finished > 0 && paths.evictions > 0 && paths.flushes > 0, "{paths:?}");
+        assert!(paths.cancelled_unstarted > 0 && paths.cancelled_started > 0 && paths.declined > 0, "{paths:?}");
+        if host {
+            assert!(paths.host_hits > 0 && paths.mixed_hits > 0 && paths.late_starts > 0, "{paths:?}");
+        } else {
+            assert_eq!((paths.host_hits, paths.mixed_hits, paths.late_starts), (0, 0, 0), "{paths:?}");
+        }
+    }
+}
+
+/// Host tier: a finished prompt's write-through locks its tree pages until the copy lands. With
+/// the copies held in flight, the finished prompts' pages can neither be evicted nor are they a
+/// resident's: the planner's budget (the pool as if the tree held nothing) still counts them, so a
+/// new request's first prefill step, after the worker's `ensure_room_for`, finds the free lists
+/// short (`Exhausted`, the worker failing). The worker's eager check waits a bounded time for
+/// the copies and, held for good, reports no room (the step is refused, a request retracted);
+/// once they land the same step fits.
+#[test]
+fn a_write_through_in_flight_leaves_a_new_prefill_without_pages() {
+    let (mut w, memory) = World::with_host(false, 8 << 30);
+    memory.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    let prompt_len = 3840;
+    let mut seed = 400;
+    let mut failure = None;
+    for attempt in 0..16 {
+        seed += 2;
+        let prompt = tokens(seed, prompt_len);
+        let slot = attempt % 4;
+        match w.try_first_prefill(slot, &prompt) {
+            Ok(()) => w.finish_first_prefill(slot, &prompt),
+            Err(error) => {
+                failure = Some((attempt, error, slot, prompt));
+                break;
+            }
+        }
+    }
+    let (attempt, error, slot, prompt) = failure.expect("the free lists run short while the copies are in flight");
+    assert!(attempt > 0 && error.contains("Exhausted"), "attempt {attempt}: {error}");
+    assert!(w.cache.pending_write_throughs() > 0, "the finished prompts' copies are in flight");
+    // The worker's eager check (`check_eager_short_room`): with the copies held for good it waits
+    // its bound, takes nothing and reports no room, so the step is refused instead of failing.
+    let span = w.first_span(slot, &prompt);
+    let need = |pages: &PagedKv| pages.short_step_need(std::slice::from_ref(&span), |_| 0);
+    assert!(need(&w.pages).c4 > w.pages.available().c4, "the step lacks short pages");
+    let free = w.pages.available();
+    let started = std::time::Instant::now();
+    assert!(!w.cache.short_room(&mut w.pages, &need).unwrap(), "no room while the copies are in flight");
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2), "it waited for the copies");
+    assert_eq!(w.pages.available().c4, free.c4, "nothing taken");
+    // The copies land while it waits: the tree's pages unlock, it evicts them, the step fits.
+    let landing = {
+        let memory = Arc::clone(&memory);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            memory.hold.store(false, std::sync::atomic::Ordering::SeqCst);
+        })
+    };
+    assert!(w.cache.short_room(&mut w.pages, &need).unwrap(), "room once the copies landed");
+    landing.join().unwrap();
+    assert_eq!(w.cache.pending_write_throughs(), 0);
+    w.retry_first_prefill(slot, &prompt).expect("the step fits once the copies landed");
+}
+
+impl World {
+    /// A new request's first prefill chunk as the worker prepares it: admit (no hit: the prompt
+    /// is new), `ensure_room_for` with the request fresh, then the step. The step's error, if any.
+    fn try_first_prefill(&mut self, slot: usize, prompt: &[u32]) -> std::result::Result<(), String> {
+        let key = self.next_request;
+        let hit = self.cache.admit(key, None, prompt, &mut self.pages).unwrap();
+        assert_eq!(hit.device_len + hit.host_len, 0, "a new prompt");
+        self.retry_first_prefill(slot, prompt)
+    }
+
+    /// The first prefill chunk's span of the next request on `slot`.
+    fn first_span(&self, slot: usize, prompt: &[u32]) -> crate::pro_schedule::SequenceSpan {
+        let request = RequestId { epoch: EPOCH, ordinal: self.next_request };
+        let slot = SlotId { owner: 0, index: slot, generation: self.generation[slot] + 1 };
+        let end = prompt.len().min(2048);
+        crate::pro_schedule::SequenceSpan { request, slot, tokens: 0..end, positions: 0..end, sample: true }
+    }
+
+    /// [`Self::try_first_prefill`] after the admission.
+    fn retry_first_prefill(&mut self, slot: usize, prompt: &[u32]) -> std::result::Result<(), String> {
+        let span = self.first_span(slot, prompt);
+        let (request, slot_id, end) = (span.request, span.slot, span.positions.end);
+        self.cache.ensure_room_for(&mut self.pages, 1, &[span]).map_err(|error| error.to_string())?;
+        self.pages.test_step(self.ordinal + 1, Phase::Prefill, &[(request, slot_id, 0..end)]).map_err(|error| error.to_string())?;
+        self.ordinal += 1;
+        Ok(())
+    }
+
+    /// The rest of a request [`Self::try_first_prefill`] started: its other chunks, one output
+    /// token, and its finish into the tree (whose write-through the test copier may hold).
+    fn finish_first_prefill(&mut self, slot: usize, prompt: &[u32]) {
+        let request = RequestId { epoch: EPOCH, ordinal: self.next_request };
+        self.next_request += 1;
+        self.generation[slot] += 1;
+        let slot_id = SlotId { owner: 0, index: slot, generation: self.generation[slot] };
+        let span = |positions: std::ops::Range<usize>| crate::pro_schedule::SequenceSpan {
+            request, slot: slot_id, tokens: 0..positions.len(), positions, sample: true,
+        };
+        let mut at = prompt.len().min(2048);
+        while at < prompt.len() {
+            let end = (at + 2048).min(prompt.len());
+            self.cache.ensure_room_for(&mut self.pages, 0, &[span(at..end)]).unwrap();
+            self.ordinal += 1;
+            self.pages.test_step(self.ordinal, Phase::Prefill, &[(request, slot_id, at..end)]).unwrap();
+            at = end;
+        }
+        for logical in 0..prompt.len() / 256 {
+            self.pages.mark_state_rows(request, logical).unwrap();
+        }
+        self.cache.checkpoint_ready(&mut self.pages).unwrap();
+        let retired = self.pages.retire_to_tree(request, slot_id).unwrap();
+        self.cache.finish(request.ordinal, None, prompt, prompt.len(), retired, &mut self.pages).unwrap();
+        self.cache.check_events(&mut self.pages).unwrap();
     }
 }

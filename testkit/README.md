@@ -67,7 +67,7 @@ api.prompt_lengths. A reference that cannot serve the longest lengths records th
 | `profiles/hw/<hw>.toml` | GPUs, memory, cache tier sizes, per-suite wall-clock budgets, client fan-out |
 | `baselines/<model>/<hw>/<suite>.json` | reference numbers; every entry carries provenance (engine, version, recipe, weights, date, job ids: the job ids of the scheduler that ran the measurement, kept as a record of origin; they cannot be looked up from outside) |
 | `data/MANIFEST` | every eval set with its sha256; raw data is never committed |
-| `testkit/suites/` | smoke, api, correctness, accuracy, cache, stability, perf |
+| `testkit/suites/` | smoke, api, correctness, accuracy, cache, stability, perf, robust |
 | `testkit/fake_server.py` | CPU fake OpenAI/Anthropic server with fault injection, for the self-test |
 | `tests/` | self-test: clean run passes, every injected defect is caught |
 
@@ -84,6 +84,7 @@ Model profile, `profiles/models/<model>.toml`:
 | `[features]` | what the server claims (tools, parallel tools, reasoning, structured-output kinds, Anthropic API, top logprobs, cache tiers); a case whose feature is absent is skipped, not failed |
 | `[sampling]` | the model's recommended sampling defaults |
 | `[api]`, `[correctness]`, `[accuracy]`, `[cache]`, `[stability]`, `[perf]` | per-suite settings: lengths, concurrency, corpora (data/MANIFEST ids), character budgets for long inputs |
+| `[lifecycle]`, `[paths]`, `[robust.launches.NAME]` | the robustness gates: long-prompt length, counters that tell an injection point was reached, gauges that must return to zero, fatal log substrings; the required paths of path coverage (a `/metrics` series or a log pattern each), the paths without a counter (reported, not judged), launches of their own |
 | `[gates]` | per-model thresholds; a key absent here takes the generic value in `testkit/core.py` (`GENERIC_GATES`) |
 
 The cache tier cases attribute hits to a tier by `cached_tokens_total{source="device|host|storage"}` in
@@ -106,7 +107,8 @@ past its budget is TEST_BOUND) and `[load]` (client processes, overload concurre
 | accuracy | GSM8K (1319, 5-shot), MMLU-Pro (1400, seeded subset), GPQA-Diamond (198), LongBench-v2 (short); MMMU validation (seeded 512 of 900, image_1 only, greedy 256 tokens) for vision models | abs(delta) <= sigma x combined stderr |
 | cache | multi-turn, shared system prompt, long document: hit ratio and throughput; eviction pressure at twice the host tier; disk tier after restart | hit ratio >= gate; no errors |
 | stability | mixed soak (ShareGPT, long input, tools, structured, 5% disconnects); concurrency ramp to 2x capacity; disconnect storm; fuzzing; max context boundary; SIGTERM drain; worker kill | no crash; RSS / VRAM / fd trends within gates; errors only where expected |
-| perf | official C256 8K/1K closed loop (gated against the InferGround baseline; measured as SGLang bench_serving does since 2026-11-19: warmup, flush, synchronised start, window from release to the last request's end); C1 / C16 / C64 TTFT, TPOT, ITL percentiles; cache-hit throughput; mixed-load phases (`perf.mix`: greedy, T=0.7, 10% json_schema, 5% disconnects, the soak mix; output rate and TTFT p50 / p90 per phase) | official regression <= gate (baseline of the same method only); perf.mix: no phase significantly slower than the same-machine competitor baseline (see "Mixed load"); rest reported |
+| robust | lifecycle injection under overload (client-ended requests while queued, after admission before the first prefill chunk, mid prefill, mid decode, at the response headers, by client timeout, cancelled then resent, mid speculative verify); the C256 agent load for hours with 2 % injections (soak) | healthy throughout, no restart; untouched requests' greedy output as without injection; gauges back to zero; no fatal log line; soak: failure share, last hour vs first hour, no leak |
+| perf | official C256 8K/1K closed loop (gated against the InferGround baseline; measured as SGLang bench_serving does since 2026-11-19: warmup, flush, synchronised start, window from release to the last request's end); C1 / C16 / C64 TTFT, TPOT, ITL percentiles; cache-hit throughput; mixed-load phases (`perf.mix`: greedy, T=0.7, 10% json_schema, 5% disconnects, the soak mix; output rate and TTFT p50 / p90 per phase); agent load (`perf.agent`: AgentX corpus and harness, prefix cache on, per-point tok/s, TTFT p50 / p90, interactivity) | official regression <= gate (baseline of the same method only); perf.mix: no phase significantly slower than the same-machine competitor baseline (see "Mixed load"); perf.agent: same test per point, failed requests <= 10 % (see "Agent load"); rest reported |
 
 ### Mixed load (perf.mix)
 
@@ -136,9 +138,15 @@ below (1 - `perf.mix_tok_s_tolerance`) x the reference's, and whether the log TT
 above (1 + `perf.mix_ttft_tolerance`) x the reference's; both tolerances are 0 (every phase at
 least the competitor's rate, TTFT no worse). The smallest p times the number of tests must be
 >= `mix_pvalue_min` (0.001); a mean behind without significance is listed in
-`behind_not_significant`. The reference is a competitor's perf.mix baseline
+`behind_not_significant`. The references are every competitor with a perf.mix baseline
 (SGLang, vLLM or DeepInfer, recorded with `testkit baseline --only perf.mix`) of the same method,
-concurrency, window and batch count; without one the case is an ERROR.
+concurrency, window and batch count; without any the case is an ERROR. Each phase (and kind) is
+compared with each of them, the number of tests counting every comparison: a phase passes only when
+it is not significantly behind any competitor. `vs_reference_all` lists every competitor's
+comparison, `vs_reference` the least favourable one per phase. A profile's `perf.mix_known_gaps`
+(`"phase@engine"` or `"phase.metric@engine"` = reason) reports those comparisons under `known_gap`
+with whether they are significant and leaves them out of the gates; `testkit profiles-check` lists
+them.
 
 A minority kind cannot move a phase's TTFT p90 (soak_mix has 2 % long documents), so each phase
 also reports TTFT and end-to-end latency p50 / p90 / p99 per request kind (`by_kind`) and TTFT per
@@ -147,7 +155,7 @@ gates every kind the reference has data for (`mix_kind_pvalue_min`, 0.001): TTFT
 kind, end-to-end latency for one that is not (long, tools, structured in soak_mix). The count of
 the kind's values above the reference kind's p90 x (1 + `perf.mix_ttft_tolerance`) is tested
 one-sided (binomial, against 10 %), Bonferroni across the kinds; a kind with requests but no value
-in the window fails. A reference without per-kind entries is listed in `kind_not_gated`.
+in the window fails. A reference without per-kind entries is listed in `kind_not_gated` (`phase.kind.metric@engine`).
 
 What the test does not see: the batches all come from one server start, so the t-test measures the
 noise within a run, not between starts. Two starts of the same binary and configuration have
@@ -155,6 +163,78 @@ differed by about 1-1.5% in output rate, in either direction (to be measured exa
 against a single reference therefore cannot settle a difference below that; the tolerances stay 0,
 and such a result is read with that noise in mind. (A mode that measures start-to-start noise with
 two starts of the same configuration is an idea, not scheduled.)
+
+### Agent load (perf.agent)
+
+perf.agent replays the InferenceX AgentX corpus (393 Claude Code sessions: prompts with a median of
+142K tokens that grow turn by turn, recorded tool-execution gaps, sub-agent fan-out) with AgentX's own
+harness (`agentx-harness` 1.0.14, its `agentx` scenario), so the numbers use the conventions of its
+public dashboard. `jobs/agentx-setup.sh HOME` installs the harness exactly as `jobs/agentx-requirements.txt`
+and caches the corpus at the pinned revision (data/MANIFEST `agentx-cc-traces-weka-062126`); runs are
+offline. Each point of `perf.agent_points` (`{name = concurrency}`) runs `perf.agent_duration_s` (900, the
+AgentX minimum) after the harness warm-up on a freshly started server; against an external server pass
+`--set perf.agent_point=NAME`. Run it on its own (`--suite perf --only perf.agent`): testkit then launches
+the server with the prefix cache on (`[cache.on]`), on both sides, unlike perf.mix. Agent prompts reuse
+98 % of their prefix, so a cache-off run would only measure long prefill. Metrics per point: total and
+output tok/s, TTFT p50 / p90 and interactivity (1 / ITL p50); gate as perf.mix (batch means, one-sided
+Welch against every competitor with a matching baseline, Bonferroni, `gates.agent_pvalue_min`), plus
+failed requests <= 10 %. A point whose client dispatch lag p99 exceeds `perf.agent_client_lag_p99_max_s`
+(1 s) is invalid (the client may be the bottleneck); the harness' CPU use is reported. Also reported:
+the usage-based cache hit rate of both sides, the theoretical one, and both sides' speculative
+acceptance length next to the AgentX golden one (`perf.agent_golden_al`; AgentX simulates acceptance,
+perf.agent verifies for real). `perf.agent_known_gaps` works as perf.mix's (`all@engine` covers a whole
+competitor). Requests are never pinned to a DP rank: the replay measures the deployment as it routes. A DP
+engine that spreads one session over its ranks (load balancing rather than prefix affinity) loses hits,
+so each side's routing is recorded (`dp_routing`: the routing and prefix-cache keys of
+/get_server_info, plus `perf.agent_dp_routing` for a router in front of the server, e.g. sglang-router's
+policy) next to the usage hit rate per session (`cache_hit_by_session`: quantiles over sessions, also
+without each session's first request in the window). A point is `name = C` or a table with `side`
+(`ours` / `reference` for one side's own variant), `compare_with`, `report_only` and a server `config`
+merged on top of the profile's `[perf.agent_launch]` (config and env for every point); such a point runs on
+its own launch. The acceptance length is read from the server's /metrics counters or, for a launch testkit
+manages, from step-log verify lines (`emitted=` / `rows=`); the same log's queueing (`waiting=`) is reported.
+
+### Robustness (robust, path coverage)
+
+Three release gates added for 12.14 after two escapes that no test reached: a cancel after admission but
+before the first prefill chunk (only under overload with clients that give up), and a hang that needs a
+prefill of 2,048 tokens or more.
+
+- **Path coverage.** Every run writes `metrics.final.json`: the server's `/metrics` at the end of the run
+  and before each restart (one snapshot per server generation; their counters add), and the count of
+  each log-evidenced path in the server log. `testkit path-coverage --model M DIR...` adds them over the
+  runs of one build (runs of more than one build: ERROR) and fails when a `[paths] required` entry stayed
+  at 0 ("path not reached: NAME"); a series the server never printed reads as 0. `gaps` (paths without a
+  counter) and `not_applicable` are listed only. round-summary does the same over the round's stages,
+  and needs every robust run (lifecycle on the default and the agent launch, soak, pressure): a missing one
+  is an ERROR. `round-summary --partial` is for development rounds: the verdict is PARTIAL, never PASS, with
+  the list of what was not run. Several
+  `lifecycle` leases of one round each take a directory of their own (`round.sh ... lifecycle ROUND/lc-agent`).
+- **robust.lifecycle** (round.sh stage `lifecycle`, 30 min). The server runs above its running limit
+  (closed loops of greedy requests; a queue forms) while requests are ended by the client at each point,
+  each at least `lifecycle.per_point` (20) times; a point with a counter in `lifecycle.point_counters` is
+  judged by the counter, the rest as the client saw it. Control prompts (number runs to continue, greedy) are
+  sent at idle, under the load alone (reported) and after each point: identical on a bitwise-deterministic model, otherwise at least
+  `gates.self_agreement_floor`. After the load every gauge of `lifecycle.zero_gauges` (and the generic
+  running, queued and router in-flight gauges) returns to 0 and `kv_used_pages` to its idle value within
+  `lifecycle.drain_s`; `/health` stays 200 every second, the worker count and the server generation do not
+  change, and the server log from the case start holds none of `lifecycle.fatal_log` (plus `panicked at`
+  and `inferground: backend failed:`). Launches: the release default; `--set robust.launch=agent` the C256
+  agent launch (perf.agent's, prefix cache on: the resend point runs, half of the long prompts share a
+  cached preamble); `--set robust.launch=NAME` a `[robust.launches.NAME]` of the profile.
+- **robust.pressure** (profiles with `[lifecycle.pressure]`; stage `lifecycle` with `TK_ONLY=robust.pressure`
+  and `TK_SET=robust.launch=<its launch>`). For paths that need memory pressure (cache eviction,
+  requests taken out of their slot and prefilled again): a launch with a smaller context, hence a
+  smaller KV region, and the profile's phases one after another ("distinct": prompts with nothing in common;
+  "branch": prompts that leave a cached conversation part way). Each counter of the profile must move by its
+  count, every request return all its tokens, and the server stay healthy as in robust.lifecycle.
+- **robust.soak** (round.sh stage `soak`). perf.agent's harness at the `robust.soak_point` (c256) for
+  `robust.soak_hours` (6) of measurement after its warm-up, on the agent launch, with
+  `robust.soak_inject_share` (2 %) of its request rate added as client-ended requests. Gates: failed
+  requests of the harness (injections excluded) <= `robust_fail_share_max` (0.1 %); the last full hour's
+  output rate >= `robust_tput_last_first_min` (95 %) of the first's; each watched gauge's hourly minimum
+  not above 1.05 x the first hour's + 2; host RSS, VRAM and fds as stability.soak judges them; the
+  gauges back at zero after the load; no fatal log line.
 
 ### Greedy gates (two paths)
 

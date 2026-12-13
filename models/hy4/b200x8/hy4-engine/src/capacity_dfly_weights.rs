@@ -805,8 +805,11 @@ mod tests {
             verify_shared_overlap: false,
             dfly: true,
             batch_invariant: true,
+            share_qkv_gate_quant: false,
+            static_sparse_decode: false,
             vision_reserve_bytes: 0,
             step_rows: 8192,
+            pooled_prefill: false,
         };
         served.validate().unwrap();
         assert_eq!(served.output_rows(), 32 * DFLY_BLOCK_ROWS);

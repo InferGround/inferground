@@ -1454,6 +1454,9 @@ impl Runtime {
         {
             return Err(error("actual packed rows exceed cold NN capacity"));
         }
+        if plan.mode() == crate::serving_batch::CollectiveMode::Extend && crate::debug_route_counts::enabled() {
+            crate::debug_route_counts::record_step(rank, epoch, plan.rows()[local.clone()].iter().map(|r| r.causal_len))?;
+        }
         let sequences: Vec<_> = plan
             .sequences()
             .iter()
@@ -1696,6 +1699,7 @@ impl Runtime {
         }
         host_mark(24, &mut since);
         let gpu_ms = self.timing[end].elapsed_ms(&self.timing[start]).map_err(error)?;
+        self.nn.take_layer_events(graph_mode as u8, local.len(), input.extend)?;
         let gpu_gap_ms = match self.previous_end {
             Some(previous) => Some(self.timing[start].elapsed_ms(&self.timing[previous]).map_err(error)?),
             None => None,

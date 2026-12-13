@@ -5,10 +5,15 @@
 
 # Regeneration: accepted against the measured build (SASS identical function by
 # function for code); the regenerate script reads internal source bundles and is published
-# after the first release (2026.12.7).
+# after the first release (2026.12.7). For Mega MoE verify (on by default since 2026.12.14),
+# `libprefill.so` gains the interleaved entries and `libactivation_interleaved.so` is new;
+# models/glm53/b200x8/glm53-serve/tools/build-prefill-modules.py rebuilds both from this
+# repository (the interleaved activation against SGLang v0.5.22's headers, vendored in
+# native/vendor/sglang and models/glm53/b200x8/glm53-kvio-cuda), and a rebuild matches these
+# function by function (compare-elf.py), not byte for byte.
 [[asset]]
 name = "prefill"
-version = "c1591e18dc8c"
+version = "0fa68d443169"
 license = "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA"
 files = ["**/*"]
 licenses = ["LICENSE", "NOTICE", "LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE", "LICENSES/DeepEP.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/pytorch.LICENSE"]

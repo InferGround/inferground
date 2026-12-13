@@ -179,11 +179,51 @@ impl SlotCursor {
     }
 }
 
+/// Every `(request, slot)` to retire names, once, the generation this owner's cursor for
+/// that slot runs: a step of that request at that generation ran here.
+fn check_retirement(slots: &[SlotCursor], owner: usize, retiring: &[(RequestId, SlotId)]) -> Result<()> {
+    let mut indices = [false; MAX_PLANNER_SLOTS_PER_OWNER];
+    for (request, slot) in retiring {
+        let cursor = slots
+            .get(slot.index)
+            .ok_or("Pro slot retirement index invalid")?;
+        if slot.owner != owner
+            || indices[slot.index]
+            || cursor.generation != slot.generation
+            || cursor.request != Some(*request)
+        {
+            return Err("Pro slot retirement identity differs".into());
+        }
+        indices[slot.index] = true;
+    }
+    Ok(())
+}
+
+/// Prefix cache: release this owner's matches of `requests`, each cancelled before a step of
+/// it ran here (see [`PackedEpoch::release_unstarted`]): of this epoch, and named by no slot
+/// cursor.
+fn release_unstarted(
+    slots: &[SlotCursor], packed: Option<&mut PackedEpoch>, epoch: u64, requests: &[RequestId],
+) -> Result<()> {
+    if requests.iter().any(|request| request.epoch != epoch || slots.iter().any(|cursor| cursor.request == Some(*request))) {
+        return Err("Pro prefix release names a request that ran here".into());
+    }
+    if let Some(packed) = packed {
+        for request in requests {
+            packed.release_unstarted(*request)?;
+        }
+    }
+    Ok(())
+}
+
 struct PreparedStep {
     plan: Arc<RankLocalStepPlan>,
     sizes: [usize; DP_OWNERS],
     rank_local: bool,
     head_rows: Option<tp_head::HeadRows>,
+    /// Form B: the prefixes this step's fresh slots adopted, with each slot's generation
+    /// before, so a discard gives them back ([`ProModel::discard_prepared_slot_step`]).
+    adopted: Vec<(RequestId, SlotId, crate::pro_paged_kv::AdoptedPrefix, u64)>,
 }
 
 pub(super) struct SlotEpoch {
@@ -604,6 +644,7 @@ fn advance_graph_slot_cursors(slots: &mut [SlotCursor], completion: &RankComplet
 fn prepare_graph_replay(
     slots: &[SlotCursor],
     pages: &mut crate::pro_paged_kv::PagedKv,
+    cache: Option<&mut crate::pro_prefix_cache::ProPrefixCache>,
     committed: &RankLocalStepPlan,
     done: &[RankCompletion; DP_OWNERS],
     next: &RankLocalStepPlan,
@@ -639,7 +680,7 @@ fn prepare_graph_replay(
             return Err("Pro resident FULL cannot open a fresh slot".into());
         }
     }
-    pages.prepare(next)?;
+    super::packed_slots::prepare_continuation(pages, cache, next)?;
     if page_scoped {
         // Form B: a resident FULL step is a B32 graph replay.
         pages.set_page_scoped(next.id)?;
@@ -912,6 +953,37 @@ fn b32_attention_eligible(
         && (mode == packed_slots::B32AttentionMode::Batched || (!rank_local && timed))
 }
 
+/// `IG_PRO_PREBUILD_SLOTS=1` (off when unset; `inferground serve` sets it from `[scheduler]
+/// prebuild_slots`, on by default): a wide epoch (more than [`MAX_SLOTS_PER_OWNER`]
+/// slots) builds every slot's per-layer packed attention state when it starts, instead of on the
+/// slot's first prepare. Building a slot allocates a buffer per C4 layer, each with a budget read,
+/// an allocation, a zero fill and a drain of the worker's stream; between two steps on a fresh
+/// slot that drain waits for the step in flight, so the next step is issued late. The state is the
+/// same either way (built zeroed, never freed, reset on reuse); only when it is built changes.
+/// The model keeps slots across epochs, so later epochs find them built and build nothing.
+fn prebuild_slots_requested() -> Result<bool> {
+    static SWITCH: std::sync::OnceLock<std::result::Result<bool, &'static str>> =
+        std::sync::OnceLock::new();
+    let parsed = *SWITCH
+        .get_or_init(|| parse_prebuild_slots(std::env::var("IG_PRO_PREBUILD_SLOTS").ok().as_deref()));
+    parsed.map_err(Into::into)
+}
+
+fn parse_prebuild_slots(value: Option<&str>) -> std::result::Result<bool, &'static str> {
+    match value {
+        None | Some("") | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(_) => Err("IG_PRO_PREBUILD_SLOTS must be 0 or 1"),
+    }
+}
+
+/// The slots an epoch of `slot_limit` slots builds up front: the wide slots past slot 0 (slot 0
+/// is the block's own attention state; [`MAX_SLOTS_PER_OWNER`] epochs reserve their extra slot
+/// themselves), none with the switch off.
+fn prebuild_slot_range(slot_limit: usize, on: bool) -> Range<usize> {
+    if on && slot_limit > MAX_SLOTS_PER_OWNER { 1..slot_limit } else { 0..0 }
+}
+
 impl ProModel {
     /// Start the typed slot path. Prefill and decode both use M1 per sequence.
     /// The caller must start all eight owners with the same epoch before use.
@@ -977,6 +1049,23 @@ impl ProModel {
             .transpose()?;
         if slot_limit == MAX_SLOTS_PER_OWNER {
             self.reserve_additional_attention_slot()?;
+        }
+        // `IG_PRO_PREBUILD_SLOTS=1`: build every wide slot's packed attention state now instead of
+        // on the slot's first prepare (see `prebuild_slots_requested`).
+        // The line's `ms` is the time the build adds to the epoch's start (each layer's build
+        // drains the stream, so it is wall time of finished work).
+        let prebuild = prebuild_slot_range(slot_limit, prebuild_slots_requested()?);
+        let built = prebuild.len();
+        let started = std::time::Instant::now();
+        for slot in prebuild {
+            self.reserve_wide_packed_attention_slot(slot)?;
+        }
+        if built > 0 {
+            eprintln!(
+                "PRO_PREBUILD_SLOTS rank={} epoch={epoch} slots={built} ms={:.1}",
+                self.rank.rank(),
+                started.elapsed().as_secs_f64() * 1e3
+            );
         }
         let sample_pairs = allocate(&self.owner, slot_limit * 8)?;
         self.reset(epoch)?;
@@ -1057,6 +1146,15 @@ impl ProModel {
                 adopted,
             )?;
         }
+        // The long prefix cache: refuse the step before anything of it is staged when the long
+        // region cannot hold its pages even after the tree's eviction; the serving layer then
+        // retracts a request instead of this worker failing (nothing without the long cache).
+        if let Some(packed) = self.slot_epoch.as_mut().and_then(|state| state.packed.as_mut()) {
+            packed.check_eager_long_room(spans)?;
+            // The same for the short region and the SWA pool, whose tree pages a host
+            // write-through in flight keeps locked (nothing without the prefix cache).
+            packed.check_eager_short_room(spans)?;
+        }
         // Form B: the fresh slots that start from an adopted prefix (none
         // with the cache off).
         let mut adoptions: Vec<(usize, RequestId, SlotId, crate::pro_paged_kv::AdoptedPrefix)> = Vec::new();
@@ -1132,9 +1230,17 @@ impl ProModel {
             self.reset_nextn_slots(spans.iter().map(|span| span.slot.index).filter(|&slot| fresh[slot]))?;
         }
         let state = self.slot_epoch.as_mut().expect("validated slot epoch");
+        let mut adopted = Vec::new();
         if let Some(packed) = &mut state.packed {
+            // The long prefix cache: an owner's refusal discards this step on every owner, which
+            // gives the adoptions back (nothing recorded without the long prefix cache).
+            let undoable = packed.pages.long_prefix_cache();
             for (_, request, slot, prefix) in &adoptions {
+                let generation = packed.pages.slot_generation(slot.index).ok_or("Pro adopted slot index invalid")?;
                 packed.pages.adopt(*request, *slot, prefix)?;
+                if undoable {
+                    adopted.push((*request, *slot, prefix.clone(), generation));
+                }
             }
             if let Some(cache) = packed.prefix_cache.as_mut() {
                 // Host tier: submit queued write-through backups and retire
@@ -1144,9 +1250,10 @@ impl ProModel {
                 // into the tree now, before decode moves their window on.
                 cache.checkpoint_ready(&mut packed.pages)?;
                 // Form B: no step is in flight here; evict so every resident
-                // and the cold requests this step starts keep their room.
+                // and the cold requests this step starts keep their room (with the
+                // long prefix cache, the long region's room for this step's spans too).
                 let cold = spans.iter().filter(|span| fresh[span.slot.index] && span.positions.start == 0).count();
-                cache.ensure_room(&mut packed.pages, cold)?;
+                cache.ensure_room_for(&mut packed.pages, cold, spans)?;
             }
             packed.pages.prepare(&plan)?;
         }
@@ -1171,7 +1278,7 @@ impl ProModel {
             packed.pages.set_page_scoped(plan.id)?;
         }
         state.last_step = plan.id.ordinal;
-        state.prepared = Some(PreparedStep { plan, sizes, rank_local, head_rows });
+        state.prepared = Some(PreparedStep { plan, sizes, rank_local, head_rows, adopted });
         if !armed.is_empty() {
             let backend = self.packed_backend.as_mut().ok_or("Pro page-tail snapshots need packed attention")?;
             for (block, layer) in self.blocks.iter_mut().zip(backend.layers.iter_mut()) {
@@ -1400,10 +1507,16 @@ impl ProModel {
         {
             return Err("Pro slot step is not prepared for discard".into());
         }
+        let adopted = state.prepared.take().map(|step| step.adopted).unwrap_or_default();
         if let Some(packed) = &mut state.packed {
             packed.pages.discard_prepared(id)?;
+            // Form B: the adopted prefixes go back to their matches, as before this step.
+            for (request, slot, prefix, generation) in adopted.into_iter().rev() {
+                packed.pages.unadopt(request, slot, generation)?;
+                packed.prefix_cache.as_mut().ok_or("Pro adopted prefix lost its cache")?
+                    .restore_adoption(request.ordinal, prefix)?;
+            }
         }
-        state.prepared = None;
         Ok(())
     }
 
@@ -1469,21 +1582,7 @@ impl ProModel {
         {
             return Err("Pro slot retirement requires a drained local epoch".into());
         }
-        let mut indices = [false; MAX_PLANNER_SLOTS_PER_OWNER];
-        for (request, slot) in retiring {
-            let cursor = state
-                .slots
-                .get(slot.index)
-                .ok_or("Pro slot retirement index invalid")?;
-            if slot.owner != self.rank.rank()
-                || indices[slot.index]
-                || cursor.generation != slot.generation
-                || cursor.request != Some(*request)
-            {
-                return Err("Pro slot retirement identity differs".into());
-            }
-            indices[slot.index] = true;
-        }
+        check_retirement(&state.slots, self.rank.rank(), retiring)?;
         if let Some(packed) = &mut state.packed {
             self.healthy = false;
             for (request, slot) in retiring {
@@ -1495,6 +1594,16 @@ impl ProModel {
             state.slots[slot.index].request = None;
         }
         Ok(())
+    }
+
+    /// Prefix cache: release the matches of `requests`, cancelled before their first prefill
+    /// step ran on this owner (so no slot retirement reaches it). Call between steps, as
+    /// [`Self::match_prefix`]; nothing to do with the cache off.
+    pub fn release_prefix_matches(&mut self, requests: &[RequestId]) -> Result<()> {
+        self.owner.check()?;
+        let epoch = self.epoch;
+        let state = self.slot_epoch.as_mut().ok_or("Pro slot epoch is inactive")?;
+        release_unstarted(&state.slots, state.packed.as_mut(), epoch, requests)
     }
 
     /// Prefix cache: match a request's prompt in this owner's
@@ -1514,6 +1623,22 @@ impl ProModel {
         // so it counts like a device hit.
         let hit = cache.admit(request.ordinal, salt, prompt, &mut packed.pages)?;
         Ok((hit.device_len + hit.host_len) as usize)
+    }
+
+    /// Prefix cache: open a wave of [`Self::match_prefix`] calls whose host-tier load-backs
+    /// [`Self::finish_prefix_match_wave`] issues together.
+    pub fn begin_prefix_match_wave(&mut self) {
+        if let Some(cache) = self.slot_epoch.as_mut().and_then(|state| state.packed.as_mut()).and_then(|packed| packed.prefix_cache.as_mut()) {
+            cache.begin_match_wave();
+        }
+    }
+
+    /// Prefix cache: issue the load-backs of the wave [`Self::begin_prefix_match_wave`] opened.
+    pub fn finish_prefix_match_wave(&mut self) -> Result<()> {
+        match self.slot_epoch.as_mut().and_then(|state| state.packed.as_mut()).and_then(|packed| packed.prefix_cache.as_mut()) {
+            Some(cache) => cache.finish_match_wave(),
+            None => Ok(()),
+        }
     }
 
     /// `/flush_cache` on this owner's tree (no request live): `device`,
@@ -1557,6 +1682,15 @@ impl ProModel {
         packed.prefix_cache.is_some().then(|| std::sync::Arc::clone(&packed.finished))
     }
 
+    /// The long prefix cache: where each completed step of a graph or verify episode notes
+    /// whether the long region holds every resident's next steps (also inside a B32 episode),
+    /// for the worker to report with the completion. `None` without the long prefix cache.
+    pub fn long_room_flag(&self) -> Option<super::packed_slots::LongRoomFlag> {
+        let packed = self.slot_epoch.as_ref()?.packed.as_ref()?;
+        (packed.prefix_cache.is_some() && packed.pages.long_prefix_cache())
+            .then(|| std::sync::Arc::clone(&packed.long_room))
+    }
+
     /// Form B: note a finished request's committed tokens (see
     /// [`Self::prefix_finished_sink`]). Ignored with the cache off.
     pub fn note_finished_tokens(
@@ -1572,12 +1706,13 @@ impl ProModel {
     /// serving front end; `None` with the cache off.
     pub fn prefix_cache_stats(&mut self) -> Option<serde_json::Value> {
         let packed = self.slot_epoch.as_mut()?.packed.as_mut()?;
+        let held_locks = packed.prefix_cache.as_mut()?.held_locks();
         let cache = packed.prefix_cache.as_ref()?;
         let stats = cache.stats();
         let (tree_full, tree_swa) = cache.tree_tokens();
         let (host_hit_tokens, backup_tokens, backup_bytes, load_back_bytes) = cache.host_counters();
         let (disk_prefetched, disk_unfulfilled, disk_backup_pages) = cache.disk_counters();
-        Some(serde_json::json!({
+        let mut json = serde_json::json!({
             "host_hit_tokens": host_hit_tokens, "host_backup_tokens": backup_tokens,
             "host_backup_bytes": backup_bytes, "host_load_back_bytes": load_back_bytes,
             "disk_prefetched_tokens": disk_prefetched, "disk_prefetch_unfulfilled_tokens": disk_unfulfilled,
@@ -1601,9 +1736,30 @@ impl ProModel {
             "admit_ns": stats.admit_ns, "finish_ns": stats.finish_ns, "release_ns": stats.release_ns,
             "checkpoint_ns": stats.checkpoint_ns, "check_events_ns": stats.check_events_ns,
             "ensure_room_ns": stats.ensure_room_ns,
+            "long_evictions": stats.long_evictions, "long_evicted_full_tokens": stats.long_evicted_full_tokens,
+            "long_free_pages": packed.pages.long_available(),
             "extra_swa_reclaims": packed.pages.extra_reclaims(),
             "tree_full_tokens": tree_full, "tree_swa_tokens": tree_swa,
-        }))
+            "held_locks": held_locks, "waiting_pins": packed.pages.waiting_pins(),
+        });
+        // A second object: one `json!` of every counter passes the macro's recursion limit.
+        let loads = serde_json::json!({
+            "host_load_starts": stats.loads.load_starts,
+            "host_load_wait_ns": stats.loads.load_wait_ns,
+            "host_load_no_slot_matches": stats.loads.no_slot_matches,
+            "host_load_probes": stats.loads.probes,
+            "host_load_lent_short_pages": stats.loads.lent_short_pages,
+            "host_load_lent_long_pages": stats.loads.lent_long_pages,
+            "host_load_room_evicted_full_tokens": stats.loads.room_evicted_full_tokens,
+            "host_load_no_room": stats.loads.no_room,
+            "host_load_probe_mismatches": stats.loads.probe_mismatches,
+            "host_load_start_probes": stats.loads.start_probes,
+            "host_load_late_starts": stats.loads.late_starts,
+        });
+        if let (Some(all), serde_json::Value::Object(loads)) = (json.as_object_mut(), loads) {
+            all.extend(loads);
+        }
+        Some(json)
     }
 
     /// Form B: the prefix-cache tree's locks (0 when every request retired).
@@ -1831,11 +1987,12 @@ pub fn note_finished(
     ) -> Result<()> {
         let (mut state, first) = self.begin_b32_graph_witness(id, live.is_some())?;
         let packed = state.packed.as_mut().expect("validated graph witness pages");
+        let super::packed_slots::PackedEpoch { pages: packed_pages, prefix_cache, long_room, .. } = packed;
         let owner = self.rank.rank();
         let context = self.max_context;
         let result = (|| {
-            packed.pages.mark_dispatched(id)?;
-            self.with_b32_graph_witness(&mut packed.pages, &first, assets, live.is_some(),
+            packed_pages.mark_dispatched(id)?;
+            self.with_b32_graph_witness(packed_pages, &first, assets, live.is_some(),
                 |graph, pages| {
                     let mut plan = Arc::clone(&first);
                     let mut replays = 1;
@@ -1851,6 +2008,7 @@ pub fn note_finished(
                     let mut tokens = unsafe { graph.replay(None)? };
                     loop {
                         let local = graph_slot_completion(&plan, owner, tokens)?;
+                        super::packed_slots::note_long_room(pages, prefix_cache.as_mut(), long_room)?;
                         let wait = graph.take_overlap_wait();
                         let completed = if let Some(wait) = wait.as_ref() {
                             B32WitnessEvent::CompletedWithOverlap { completion: &local, wait }
@@ -1949,7 +2107,7 @@ pub fn note_finished(
                             }
                             _ => return Err("Pro resident FULL expects a fresh plan or finish".into()),
                         };
-                        prepare_graph_replay(&state.slots, pages, &plan, &done, &next, owner, context)?;
+                        prepare_graph_replay(&state.slots, pages, prefix_cache.as_mut(), &plan, &done, &next, owner, context)?;
                         state.last_step = next.id.ordinal;
                         let permit = if let Some(future) = proposed.as_ref() {
                             pages.decode_future_fits(&next, future)?
@@ -2095,7 +2253,7 @@ pub fn note_finished(
             }
         }
         let mut timing = timing.then(DecodeTiming::new).transpose()?;
-        let PreparedStep { plan, sizes, rank_local, head_rows } =
+        let PreparedStep { plan, sizes, rank_local, head_rows, .. } =
             state.prepared.take().expect("validated slot step");
         self.healthy = false;
         if let Some(packed) = &mut state.packed {
@@ -2126,7 +2284,16 @@ pub fn note_finished(
         }
         // R3 9.25: the same steps run the FlashMLA fused attention (WQ_B / WoA switched in
         // place); every other eager step restores the natural layout first.
-        crate::real::pro_r3_mega::set_step(all_full_prefill && full_prefill_rank)?;
+        // With the faster layout switch, the routed gate/up layout this step needs (W4A4 for an
+        // all-full-prefill step, W4A8 otherwise) switches here too, inside the same drains;
+        // the legacy switch converts it lazily at the first MegaMoE call.
+        if crate::real::pro_layout_switch::fast()? {
+            use crate::real::pro_megamoe_runtime::ProMegaMoeMode;
+            let hybrid = if all_full_prefill { ProMegaMoeMode::W4A4 } else { ProMegaMoeMode::W4A8 };
+            crate::real::pro_megamoe_runtime::switch_layouts(all_full_prefill && full_prefill_rank, hybrid)?;
+        } else {
+            crate::real::pro_r3_mega::set_step(all_full_prefill && full_prefill_rank)?;
+        }
         crate::real::pro_r3_fp4_sim::set_act_step(all_full_prefill && full_prefill_rank);
         let attention_backend = local_phase.map(|_| {
             if full_prefill_rank {
@@ -3074,6 +3241,33 @@ mod tests {
     use crate::pro_schedule::{Config, ProScheduler};
 
     #[test]
+    fn prebuild_slots_switch_parses_only_zero_and_one() {
+        assert_eq!(parse_prebuild_slots(None), Ok(false));
+        assert_eq!(parse_prebuild_slots(Some("")), Ok(false));
+        assert_eq!(parse_prebuild_slots(Some("0")), Ok(false));
+        assert_eq!(parse_prebuild_slots(Some("1")), Ok(true));
+        for bad in ["2", "on", "true", " 1", "1 "] {
+            assert!(parse_prebuild_slots(Some(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn prebuild_covers_every_wide_slot_past_the_first_and_nothing_else() {
+        // The range must match what a step's prepare would reserve: the slots in
+        // `1..slot_capacity()` (`reserve_wide_packed_attention_slot` refuses the rest) of a wide
+        // epoch (`stage_slot_plan` reserves only when `slot_limit > MAX_SLOTS_PER_OWNER`).
+        for limit in [PRO_PACKED_MASKED_SLOTS_PER_OWNER, MAX_PLANNER_SLOTS_PER_OWNER] {
+            assert!(limit > MAX_SLOTS_PER_OWNER);
+            assert_eq!(prebuild_slot_range(limit, true), 1..limit);
+            assert!(prebuild_slot_range(limit, false).is_empty());
+        }
+        for limit in [1, MAX_SLOTS_PER_OWNER] {
+            assert!(prebuild_slot_range(limit, true).is_empty());
+            assert!(prebuild_slot_range(limit, false).is_empty());
+        }
+    }
+
+    #[test]
     fn resident_b32_advances_only_the_committed_cohort() {
         let mut packed = PackedEpoch::new(0, 1, 9472, 32, 128).unwrap();
         let mut scheduler = ProScheduler::new(Config {
@@ -3118,13 +3312,13 @@ mod tests {
 
         let mut next: RankLocalStepPlan = serde_json::from_value(serde_json::to_value(&*next).unwrap()).unwrap();
         next.ranks[7].tokens[0] = 38;
-        assert!(prepare_graph_replay(&slots, &mut packed.pages, &first, &done, &next, 0, 9472).is_err());
+        assert!(prepare_graph_replay(&slots, &mut packed.pages, None, &first, &done, &next, 0, 9472).is_err());
         next.ranks[7].tokens[0] = 37;
         next.ranks[7].sequences[0].slot.generation += 1;
-        assert!(prepare_graph_replay(&slots, &mut packed.pages, &first, &done, &next, 0, 9472).is_err());
+        assert!(prepare_graph_replay(&slots, &mut packed.pages, None, &first, &done, &next, 0, 9472).is_err());
         next.ranks[7].sequences[0].slot.generation -= 1;
-        assert!(prepare_graph_replay(&slots, &mut packed.pages, &first, &done, &first, 0, 9472).is_err());
-        prepare_graph_replay(&slots, &mut packed.pages, &first, &done, &next, 0, 9472).unwrap();
+        assert!(prepare_graph_replay(&slots, &mut packed.pages, None, &first, &done, &first, 0, 9472).is_err());
+        prepare_graph_replay(&slots, &mut packed.pages, None, &first, &done, &next, 0, 9472).unwrap();
         packed.pages.mark_dispatched(next.id).unwrap();
         assert_eq!(packed.pages.b32_decode_rows(next.id).unwrap().len(), 32);
     }
@@ -4447,5 +4641,711 @@ mod varlen_embedding_tests {
         assert!(span_token_rows(20, &[span(0..6), span(5..9)]).is_err());
         assert!(span_token_rows(20, &[span(0..5), span(5..5)]).is_err());
         assert!(span_token_rows(8, &[span(0..5), span(5..9)]).is_err());
+    }
+}
+
+/// Cancellation as the owner workers see it, on the CPU: the planner, owner 0's page books
+/// and slot cursors as the slot steps move them, and the identity check `retire_slots` runs.
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use crate::pro_schedule::{Cancellation, Finish, ProScheduler, RequestEvent};
+
+    const EPOCH: u64 = 41;
+
+    /// How a test prepares an episode's next step on owner 0 ([`Owner::pass_with`]).
+    type Continuation = dyn Fn(&mut PackedEpoch, &RankLocalStepPlan) -> Result<()>;
+
+    /// Owner 0's worker: its page books (and prefix-cache tree) and its slot cursors.
+    struct Owner {
+        packed: PackedEpoch,
+        cursors: Vec<SlotCursor>,
+        /// With [`Self::note_finished`]: each matched request's prompt and output so far, which
+        /// its finish hands to the tree as the batcher's `retire_slots` does.
+        texts: Option<std::collections::HashMap<u64, (Vec<u32>, usize)>>,
+    }
+
+    impl Owner {
+        fn new(prefix_cache: bool) -> Self {
+            let packed = PackedEpoch::new(0, EPOCH, 9472, MAX_PLANNER_SLOTS_PER_OWNER, FULL_PREFILL_PROMPT).unwrap()
+                .with_prefix_cache(prefix_cache).unwrap();
+            Self { packed, cursors: vec![SlotCursor::default(); MAX_PLANNER_SLOTS_PER_OWNER], texts: None }
+        }
+
+        /// A long region of `long_pages` book pages and the long prefix cache (the tree keeps
+        /// long-region pages), as `IG_PRO_LONG_POOL_PAGES` and `IG_PRO_LONG_PREFIX_CACHE=1` set up.
+        fn with_long_cache(long_pages: usize) -> Self {
+            let pages = crate::pro_paged_kv::PagedKv::new(crate::pro_paged_kv::Config {
+                owner: 0, epoch: EPOCH, slots: MAX_PLANNER_SLOTS_PER_OWNER, max_context: 9472,
+                prefill_tokens_per_owner: FULL_PREFILL_PROMPT,
+            }).unwrap()
+                .with_long_region(long_pages).unwrap()
+                .with_prefix_cache().unwrap()
+                .with_long_prefix_cache().unwrap();
+            let packed = PackedEpoch {
+                pages, pending: None, finished: Default::default(),
+                prefix_cache: Some(crate::pro_prefix_cache::ProPrefixCache::new(false).unwrap()),
+                long_room: super::super::packed_slots::long_room_flag(),
+            };
+            Self { packed, cursors: vec![SlotCursor::default(); MAX_PLANNER_SLOTS_PER_OWNER], texts: None }
+        }
+
+        /// One planned pass, owner 0's part run as `stage_slot_plan` and the slot step run it:
+        /// the cursor checks, a fresh slot adopting its prefix-cache hit, the page books, and the
+        /// cursors once the step ran. Every owner's spans complete; the step's events are
+        /// applied as the batcher sends them (`apply`).
+        fn pass(&mut self, scheduler: &mut ProScheduler) -> Option<(Arc<RankLocalStepPlan>, Vec<RequestEvent>)> {
+            self.pass_with(scheduler, None).unwrap()
+        }
+
+        /// [`Self::pass`]; with `continuation`, the step as the next step of a graph or verify
+        /// episode prepares it instead (no eager stage: no tree checkpoint, no eviction ahead
+        /// of it), when no slot opens in it. A preparation that fails is returned.
+        fn pass_with(
+            &mut self, scheduler: &mut ProScheduler, continuation: Option<&Continuation>,
+        ) -> Result<Option<(Arc<RankLocalStepPlan>, Vec<RequestEvent>)>> {
+            let Some(plan) = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap() else { return Ok(None) };
+            self.run_planned(scheduler, plan, continuation).map(Some)
+        }
+
+        /// [`Self::pass_with`] of the step `plan` the scheduler just planned.
+        fn run_planned(
+            &mut self, scheduler: &mut ProScheduler, plan: Arc<RankLocalStepPlan>, continuation: Option<&Continuation>,
+        ) -> Result<(Arc<RankLocalStepPlan>, Vec<RequestEvent>)> {
+            let opens = plan.ranks[0].sequences.iter().any(|span| self.cursors[span.slot.index].request != Some(span.request));
+            let continuation = continuation.filter(|_| !opens);
+            let mut cold = 0;
+            if let Some(phase) = plan.rank_modes[0] {
+                for span in &plan.ranks[0].sequences {
+                    let adopted = self.packed.prefix_cache.as_ref()
+                        .map_or(0, |cache| cache.adoption_length(span.request.ordinal));
+                    let fresh = self.cursors[span.slot.index]
+                        .check_with_prefix(span.request, span.slot, span.positions.start, phase, adopted)
+                        .unwrap();
+                    if !fresh {
+                        continue;
+                    }
+                    let Some(cache) = self.packed.prefix_cache.as_mut() else { continue };
+                    if span.positions.start == 0 {
+                        cold += 1;
+                        if adopted > 0 {
+                            cache.decline_adoption(span.request.ordinal, &mut self.packed.pages).unwrap();
+                        }
+                    } else {
+                        let prefix = cache.take_adoption(span.request.ordinal).unwrap();
+                        self.packed.pages.adopt(span.request, span.slot, &prefix).unwrap();
+                    }
+                }
+            }
+            match continuation {
+                Some(prepare) => prepare(&mut self.packed, &plan)?,
+                None => {
+                    if let Some(cache) = self.packed.prefix_cache.as_mut() {
+                        cache.checkpoint_ready(&mut self.packed.pages).unwrap();
+                        cache.ensure_room_for(&mut self.packed.pages, cold, &plan.ranks[0].sequences).unwrap();
+                    }
+                    self.packed.pages.prepare(&plan).unwrap();
+                }
+            }
+            if self.packed.prefix_cache.is_some() {
+                // The eager compressors leave the page-scoped state rows of every boundary.
+                self.packed.pages.set_page_scoped(plan.id).unwrap();
+            }
+            self.packed.pages.mark_dispatched(plan.id).unwrap();
+            let done: [RankCompletion; DP_OWNERS] = std::array::from_fn(|owner| RankCompletion {
+                step: plan.id,
+                owner,
+                sequences: plan.ranks[owner].sequences.iter().map(|span| SequenceCompletion {
+                    logprobs: Vec::new(), accepted: Vec::new(), draft: None,
+                    request: span.request, slot: span.slot, positions: span.positions.clone(),
+                    sampled_token: span.sample.then_some(17),
+                }).collect(),
+            });
+            self.packed.pages.commit_drained(&done[0]).unwrap();
+            advance_graph_slot_cursors(&mut self.cursors, &done[0]);
+            scheduler.mark_dispatched(plan.id).unwrap();
+            let events = scheduler.complete_step(plan.id, &done).unwrap();
+            if let Some(texts) = self.texts.as_mut() {
+                for event in &events {
+                    if let (Some(token), Some((text, _))) = (event.token, texts.get_mut(&event.request.ordinal)) {
+                        text.push(token as u32);
+                    }
+                }
+            }
+            self.apply(&events).unwrap();
+            Ok((plan, events))
+        }
+
+        /// What owner 0 is sent for planner `events`: a `retire_slots` entry for each finished
+        /// or cancelled request of its slots (the identity check, then its pages). Returns the
+        /// slots it retired.
+        fn apply(&mut self, events: &[RequestEvent]) -> Result<Vec<SlotId>> {
+            let mut retired = Vec::new();
+            for event in events.iter().filter(|event| event.finish.is_some()) {
+                if let Some(slot) = event.slot.filter(|slot| slot.owner == 0) {
+                    check_retirement(&self.cursors, 0, &[(event.request, slot)])?;
+                    // Its committed tokens: the prompt and every output but the last.
+                    let finished = self.texts.as_mut().filter(|_| event.finish != Some(Finish::Cancelled))
+                        .and_then(|texts| texts.remove(&event.request.ordinal));
+                    if let Some((mut text, prompt_len)) = finished {
+                        text.pop();
+                        ProModel::note_finished(&self.packed.finished, event.request, None, text, prompt_len)?;
+                    }
+                    self.packed.retire_request(event.request, slot)?;
+                    self.cursors[slot.index].request = None;
+                    retired.push(slot);
+                }
+            }
+            Ok(retired)
+        }
+
+        /// The batcher's prefix match of a waiting request, as `match_prefix` and
+        /// `set_cached_prefix` run it. Returns the hit.
+        fn match_prefix(&mut self, scheduler: &mut ProScheduler, request: RequestId, prompt: &[i32]) -> usize {
+            let prompt: Vec<u32> = prompt.iter().map(|&token| token as u32).collect();
+            if let Some(texts) = self.texts.as_mut() {
+                texts.insert(request.ordinal, (prompt.clone(), prompt.len()));
+            }
+            let cache = self.packed.prefix_cache.as_mut().unwrap();
+            let hit = cache.admit(request.ordinal, None, &prompt, &mut self.packed.pages).unwrap();
+            let cached = (hit.device_len + hit.host_len) as usize;
+            scheduler.set_cached_prefix(0, request, cached).unwrap();
+            cached
+        }
+
+        fn cancel(&mut self, scheduler: &mut ProScheduler, request: RequestId) -> Result<(RequestEvent, Vec<SlotId>)> {
+            let Cancellation::Retired(event) = scheduler.cancel(request).unwrap() else {
+                panic!("cancelled between steps");
+            };
+            assert_eq!(event.finish, Some(Finish::Cancelled));
+            let retired = self.apply(&[event])?;
+            Ok((event, retired))
+        }
+    }
+
+    /// The release planner's shape with the prefix cache off: variable prompts in whole spans of
+    /// up to 2048 rows, no mixed steps, late binding.
+    fn release_scheduler() -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(EPOCH, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+        scheduler.enable_variable_prefill_rows(2048).unwrap();
+        scheduler.enable_variable_whole_spans().unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        scheduler.enable_late_binding();
+        scheduler
+    }
+
+    fn prompt(seed: i32, len: usize) -> Vec<i32> {
+        (0..len as i32).map(|i| 1000 + (seed * 7919 + i * 31) % 50_000).collect()
+    }
+
+    /// With the release defaults (prefix cache off), a request that arrives while another
+    /// decodes is admitted at a decode pass (prefill and decode steps alternate) and holds its
+    /// slot before its first prefill chunk runs. Cancelling it then must not retire that slot on
+    /// its owner, which has never seen this generation.
+    #[test]
+    fn a_request_cancelled_before_its_first_chunk_retires_no_slot() {
+        let mut scheduler = release_scheduler();
+        let mut owner = Owner::new(false);
+        let decoding = scheduler.submit(0, prompt(1, 300), 500).unwrap();
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        assert_eq!(plan.rank_modes[0], Some(Phase::Prefill));
+        let late = scheduler.submit(0, prompt(2, 300), 500).unwrap();
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        assert_eq!(plan.rank_modes[0], Some(Phase::Decode), "prefill and decode steps alternate");
+        assert_eq!(scheduler.resident_counts()[0], 2, "admitted at the decode pass");
+        assert!(plan.ranks[0].sequences.iter().all(|span| span.request == decoding));
+
+        let (event, retired) = owner.cancel(&mut scheduler, late).unwrap();
+        assert_eq!((event.slot, retired), (None, Vec::new()), "nothing ran on its slot");
+        assert_eq!(scheduler.resident_counts()[0], 1, "its slot is free again");
+        // Nothing to release with the cache off.
+        release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &[late]).unwrap();
+        // The decoding request goes on.
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        assert_eq!(plan.ranks[0].sequences.iter().map(|span| span.request).collect::<Vec<_>>(), [decoding]);
+    }
+
+    /// A request cancelled after its first prefill chunk ran (here: while it decodes, and
+    /// between two of its prefill chunks) still retires its slot on its owner, which then takes
+    /// the slot's next generation.
+    #[test]
+    fn a_started_request_still_retires_its_slot() {
+        let mut scheduler = release_scheduler();
+        let mut owner = Owner::new(false);
+        let decoding = scheduler.submit(0, prompt(1, 300), 500).unwrap();
+        owner.pass(&mut scheduler).unwrap();
+        owner.pass(&mut scheduler).unwrap();
+        let (event, retired) = owner.cancel(&mut scheduler, decoding).unwrap();
+        let slot = event.slot.expect("it ran on its slot");
+        assert_eq!(retired, [slot]);
+
+        // A 5000-token prompt takes three 2048-row chunks; cancel it after the first.
+        let long = scheduler.submit(0, prompt(3, 5000), 8).unwrap();
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        let span = &plan.ranks[0].sequences[0];
+        assert_eq!((span.request, span.positions.clone()), (long, 0..2048));
+        assert_eq!(span.slot.index, slot.index, "the vacant slot again");
+        assert!(span.slot.generation > slot.generation);
+        let (event, retired) = owner.cancel(&mut scheduler, long).unwrap();
+        assert_eq!((event.slot, retired), (Some(span.slot), vec![span.slot]));
+        assert_eq!(scheduler.resident_counts()[0], 0);
+        assert!(release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &[long]).is_ok(),
+                "retired: no cursor names it");
+        let ran = scheduler.submit(0, prompt(4, 300), 8).unwrap();
+        owner.pass(&mut scheduler).unwrap();
+        assert!(release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &[ran]).is_err(),
+                "a release never names a request that ran here");
+    }
+
+    /// The release planner's shape with the prefix cache on: the cuts a prefix hit keeps
+    /// (1024 rows, span buckets, unpadded tails), no mixed steps, no late binding.
+    /// A long region two 12,000-token prompts and their outputs fill.
+    const REGION_TIGHT: usize = 30;
+
+    fn cache_scheduler() -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(EPOCH, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+        scheduler.enable_variable_prefill_rows(1024).unwrap();
+        scheduler.enable_variable_span_buckets_with_diag(None).unwrap();
+        scheduler.enable_variable_unpadded_tails().unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        scheduler
+    }
+
+    /// With the prefix cache on, admission counts each prompt's next 128-row share of the
+    /// owner's 1024 rows while the plan gives the oldest a whole 1024-row chunk, so one pass
+    /// admits eight and runs one. Cancelling the seven others retires no slot; their owner
+    /// releases their matches (tree locks, branch-point pins), and their slots take new
+    /// requests. The running one still retires its slot when cancelled.
+    #[test]
+    fn eight_admitted_one_running_cancel_the_seven_others() {
+        let mut scheduler = cache_scheduler();
+        let mut owner = Owner::new(true);
+        // A prompt that goes into the tree after its prefill (checkpoint), then finishes.
+        let first = prompt(10, 2000);
+        let id = scheduler.submit(0, first.clone(), 4).unwrap();
+        assert_eq!(owner.match_prefix(&mut scheduler, id, &first), 0);
+        for _ in 0..8 {
+            owner.pass(&mut scheduler);
+        }
+        assert_eq!(scheduler.resident_counts()[0], 0, "it finished");
+        let cache = |owner: &mut Owner| owner.packed.prefix_cache.as_mut().unwrap().held_locks();
+        assert_eq!(cache(&mut owner), 0);
+
+        // Six prompts that continue it (hits) and two that leave it inside its tombstoned
+        // window (a branch-point pin each), each with 1,300 more tokens of its own.
+        let mut ids = Vec::new();
+        for seed in 0..8 {
+            let mut text = if seed < 6 { first.clone() } else { first[..1600].to_vec() };
+            text.extend(prompt(20 + seed, 1300));
+            let id = scheduler.submit(0, text.clone(), 64).unwrap();
+            let hit = owner.match_prefix(&mut scheduler, id, &text);
+            assert_eq!(hit > 0, seed < 6, "request {seed}: hit {hit}");
+            ids.push(id);
+        }
+        assert_eq!(cache(&mut owner), 8, "a lock per match");
+        assert_eq!(owner.packed.pages.waiting_pins(), 2, "a pin per branch");
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        assert_eq!(scheduler.resident_counts()[0], 8, "eight admitted");
+        let spans = &plan.ranks[0].sequences;
+        assert_eq!(spans.len(), 1, "one runs");
+        assert_eq!((spans[0].request, spans[0].positions.len()), (ids[0], 1024));
+        let running = spans[0].slot;
+
+        let mut vacated = Vec::new();
+        for &id in &ids[1..] {
+            let (event, retired) = owner.cancel(&mut scheduler, id).unwrap();
+            assert_eq!((event.slot, retired), (None, Vec::new()), "no retirement for {id:?}");
+            vacated.push(id);
+        }
+        assert_eq!(scheduler.resident_counts()[0], 1);
+        // What the batcher sends the owner for them.
+        release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &vacated).unwrap();
+        assert_eq!(cache(&mut owner), 1, "only the running request's lock");
+        assert_eq!(owner.packed.pages.waiting_pins(), 0);
+
+        // A new request takes a vacated slot at its next generation and runs there.
+        let mut text = first.clone();
+        text.extend(prompt(40, 300));
+        let new = scheduler.submit(0, text.clone(), 64).unwrap();
+        assert!(owner.match_prefix(&mut scheduler, new, &text) > 0);
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        let span = plan.ranks[0].sequences.iter().find(|span| span.request == new).expect("the new request runs");
+        assert_eq!((span.slot.index, span.slot.generation), (1, 2), "the first vacated slot, next generation");
+        assert_eq!(scheduler.resident_counts()[0], 2);
+
+        // The running request has run its chunks: cancelling it retires its slot as before.
+        let (event, retired) = owner.cancel(&mut scheduler, ids[0]).unwrap();
+        assert_eq!((event.slot, retired), (Some(running), vec![running]));
+        assert_eq!(cache(&mut owner), 1, "the new request's lock");
+    }
+
+    /// What [`episode_with_a_retirement`] saw: the preparation that failed (its pass and error),
+    /// each request's output tokens, the passes after which the long-room flag was down, the
+    /// tree's long pages when the shorter request had retired, and the evictions for long pages.
+    struct EpisodeRun {
+        failure: Option<(usize, String)>,
+        tokens: [usize; 2],
+        no_room: Vec<usize>,
+        tree_after_retirement: usize,
+        long_evictions: u64,
+    }
+
+    /// The long prefix cache, a graph or verify episode with a retirement inside it: two long
+    /// requests (12,000-token prompts, 2,400 and 900 output tokens) fill the owner's long region
+    /// ([`REGION_TIGHT`]); eager steps run until both decode, then every step is the episode's
+    /// next one, prepared by `continuation` (no eager stage), and with `note` the long-room flag
+    /// is noted after each ([`super::super::packed_slots::note_long_room`], as the worker now
+    /// does at each completion, evicting ahead for the next steps). The shorter one finishes inside the episode and its retirement hands its pages
+    /// to the tree, not to the free lists, while the planner counts them free. With `lock`, a
+    /// match of the retired request's tokens (a request the planner has not admitted) then
+    /// locks its tree pages.
+    fn episode_with_a_retirement(continuation: &Continuation, note: bool, lock: bool) -> EpisodeRun {
+        let mut scheduler = cache_scheduler();
+        scheduler.enable_long_requests(REGION_TIGHT).unwrap();
+        scheduler.enable_rematch_after_retract();
+        let mut owner = Owner::with_long_cache(REGION_TIGHT);
+        owner.texts = Some(Default::default());
+        let flag = super::super::packed_slots::long_room_flag();
+        let mut ids = Vec::new();
+        for (seed, output) in [(30, 2400), (31, 900)] {
+            let text = prompt(seed, 12_000);
+            let id = scheduler.submit(0, text.clone(), output).unwrap();
+            assert_eq!(owner.match_prefix(&mut scheduler, id, &text), 0);
+            ids.push(id);
+        }
+        let mut run = EpisodeRun { failure: None, tokens: [0; 2], no_room: Vec::new(), tree_after_retirement: 0, long_evictions: 0 };
+        let mut episode = false;
+        for pass in 0..4000 {
+            let step = owner.pass_with(&mut scheduler, episode.then_some(continuation));
+            let (plan, events) = match step {
+                Ok(Some(step)) => step,
+                Ok(None) => break,
+                Err(error) => {
+                    run.failure = Some((pass, error.to_string()));
+                    break;
+                }
+            };
+            for event in events.iter().filter(|event| event.token.is_some()) {
+                run.tokens[ids.iter().position(|&id| id == event.request).unwrap()] += 1;
+            }
+            if run.tokens[1] == 900 && run.tree_after_retirement == 0 {
+                run.tree_after_retirement = owner.packed.pages.long_tree_pages();
+                if lock {
+                    let mut text: Vec<u32> = prompt(31, 12_000).iter().map(|&token| token as u32).collect();
+                    text.extend(std::iter::repeat_n(17, 899));
+                    let cache = owner.packed.prefix_cache.as_mut().unwrap();
+                    let hit = cache.admit(1 << 40, None, &text, &mut owner.packed.pages).unwrap();
+                    assert!(hit.device_len as usize > crate::pro_geometry::SHORT_MAX_CONTEXT, "the retired request's long pages");
+                }
+            }
+            episode |= plan.rank_modes[0] == Some(Phase::Decode) && plan.ranks[0].sequences.len() == 2;
+            if episode && note {
+                let packed = &mut owner.packed;
+                super::super::packed_slots::note_long_room(&mut packed.pages, packed.prefix_cache.as_mut(), &flag).unwrap();
+                if !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    run.no_room.push(pass);
+                }
+            }
+        }
+        run.long_evictions = owner.packed.prefix_cache.as_ref().unwrap().stats().long_evictions;
+        run
+    }
+
+    /// The episode with a retirement inside it ([`episode_with_a_retirement`]): the free lists
+    /// alone (the episode's step preparation as it was) run out while the planner still counts
+    /// room (`Exhausted(C4)`, the worker failing); the episode's preparation now evicts the
+    /// retired request's tree pages first, as SGLang evicts for each allocation, and both
+    /// requests finish with every output token, the long-room flag up throughout.
+    #[test]
+    fn an_episode_step_after_a_retirement_inside_it_evicts_the_tree_for_its_long_pages() {
+        let free_lists_only: &Continuation = &|packed, plan| Ok(packed.pages.prepare(plan)?);
+        let before = episode_with_a_retirement(free_lists_only, false, false);
+        let (pass, error) = before.failure.expect("the free lists alone run out");
+        assert!(error.contains("Exhausted(C4)"), "pass {pass}: {error}");
+        assert!(before.tree_after_retirement > 0, "the retirement handed its long pages to the tree");
+        assert!(before.tokens[0] < 2400 && before.tokens[1] == 900, "{:?}", before.tokens);
+
+        let evicting: &Continuation = &|packed, plan| {
+            super::super::packed_slots::prepare_continuation(&mut packed.pages, packed.prefix_cache.as_mut(), plan)
+        };
+        for note in [false, true] {
+            let after = episode_with_a_retirement(evicting, note, false);
+            assert_eq!(after.failure, None, "note {note}");
+            assert_eq!(after.tokens, [2400, 900], "note {note}: every output token");
+            assert!(after.long_evictions > 0, "note {note}: the tree gave its long pages back");
+            assert_eq!(after.no_room, Vec::<usize>::new(), "note {note}: room for the next steps throughout");
+        }
+    }
+
+    /// The episode with a retirement inside it, the retired request's tree pages then locked by
+    /// a match the planner does not count: nothing is evictable, so the episode's step would
+    /// fail. The long-room flag goes down first, a step ahead and more, which ends the episode
+    /// before that step (the serving layer then retracts a request on the owner instead).
+    #[test]
+    fn the_long_room_flag_goes_down_before_an_episode_step_finds_no_long_pages() {
+        let evicting: &Continuation = &|packed, plan| {
+            super::super::packed_slots::prepare_continuation(&mut packed.pages, packed.prefix_cache.as_mut(), plan)
+        };
+        let run = episode_with_a_retirement(evicting, true, true);
+        let (pass, error) = run.failure.expect("locked tree pages cannot be evicted");
+        assert!(error.contains("Exhausted(C4)"), "pass {pass}: {error}");
+        let first = *run.no_room.first().expect("the flag went down");
+        assert!(first + 1 < pass, "flag down after pass {first}, the step of pass {pass} failed");
+        assert!(run.no_room.windows(2).all(|pair| pair[1] == pair[0] + 1) && *run.no_room.last().unwrap() + 1 == pass,
+                "down from then on: {:?}", run.no_room);
+    }
+
+    /// The long prefix cache's last line of defence at an eager stage: a finished request's long
+    /// pages sit in the tree, locked by a match the planner does not count, so the region holds
+    /// less than the planner admits for two long prompts. The owner refuses the step that would
+    /// run out before staging anything of it ([`PackedEpoch::check_eager_long_room`]); the
+    /// planner drops the step and retracts the newer prompt (SGLang's `retract_decode`), whose
+    /// slot retires; it is prefilled again once the other finished, and both get every output
+    /// token. No request ends and the worker goes on.
+    #[test]
+    fn an_eager_step_the_long_region_cannot_hold_is_refused_and_a_request_retracted() {
+        const REGION: usize = 26;
+        let mut scheduler = cache_scheduler();
+        scheduler.enable_long_requests(REGION).unwrap();
+        scheduler.enable_rematch_after_retract();
+        let mut owner = Owner::with_long_cache(REGION);
+        owner.texts = Some(Default::default());
+        let done = prompt(40, 12_000);
+        let id = scheduler.submit(0, done.clone(), 4).unwrap();
+        owner.match_prefix(&mut scheduler, id, &done);
+        while owner.pass(&mut scheduler).is_some() {}
+        let mut text: Vec<u32> = done.iter().map(|&token| token as u32).collect();
+        text.extend([17; 3]);
+        let cache = owner.packed.prefix_cache.as_mut().unwrap();
+        let locked = cache.admit(1 << 40, None, &text, &mut owner.packed.pages).unwrap();
+        assert!(locked.device_len as usize > crate::pro_geometry::SHORT_MAX_CONTEXT);
+
+        let mut ids = Vec::new();
+        for seed in [41, 42] {
+            let text = prompt(seed, 12_000);
+            let id = scheduler.submit(0, text.clone(), 32).unwrap();
+            owner.match_prefix(&mut scheduler, id, &text);
+            ids.push(id);
+        }
+        let (mut tokens, mut refusals, mut retracted) = ([0usize; 2], Vec::new(), Vec::new());
+        for _ in 0..4000 {
+            let Some(plan) = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap() else { break };
+            let free = owner.packed.pages.long_available();
+            let error = match owner.packed.check_eager_long_room(&plan.ranks[0].sequences) {
+                Ok(()) => {
+                    let (_, events) = owner.run_planned(&mut scheduler, plan, None).unwrap();
+                    for event in events.iter().filter(|event| event.token.is_some()) {
+                        tokens[ids.iter().position(|&id| id == event.request).unwrap()] += 1;
+                    }
+                    continue;
+                }
+                Err(error) => error,
+            };
+            let short = error.downcast_ref::<crate::pro_paged_kv::LongRoomShort>().expect("a long-room refusal").clone();
+            assert_eq!(short.owner, 0);
+            assert!(!short.requests.is_empty() && short.requests.iter().all(|request| ids.contains(request)), "{short:?}");
+            assert!(owner.packed.pages.long_available() <= free, "nothing staged, only evicted");
+            refusals.push(short);
+            let outcome = scheduler.retract_for_long_room(Some(plan.id), &[0]).unwrap();
+            assert_eq!(outcome.aborts, Vec::new(), "two holders: a retraction, no request ends");
+            retracted.extend(outcome.retracted);
+            // What the batcher sends the owner with the next pass.
+            let events = scheduler.take_long_room_events();
+            assert!(events.iter().all(|event| event.release && event.finish == Some(Finish::Cancelled)), "{events:?}");
+            owner.apply(&events).unwrap();
+            let unstarted: Vec<RequestId> = events.iter().filter(|event| event.slot.is_none()).map(|event| event.request).collect();
+            release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &unstarted).unwrap();
+        }
+        assert!(!refusals.is_empty(), "the locked pages leave the region short");
+        assert!(retracted.iter().all(|&request| request == ids[1]), "the newer prompt: {retracted:?}");
+        assert_eq!(tokens, [32, 32], "every output token once");
+        assert_eq!(scheduler.resident_counts()[0] + scheduler.waiting_counts()[0], 0);
+    }
+
+    /// A request requeued for the long region before its first chunk ran gives its match back
+    /// on its owner: its event names no slot and releases the match (the lock on the tree's
+    /// long pages, which nothing counts once the request is back in its queue), so the tree can
+    /// evict them; matched again, it hits again and runs from its hit to its last token.
+    #[test]
+    fn a_long_request_requeued_before_its_first_chunk_releases_its_match() {
+        const REGION: usize = 60;
+        let mut scheduler = cache_scheduler();
+        scheduler.enable_long_requests(REGION).unwrap();
+        scheduler.enable_rematch_after_retract();
+        let mut owner = Owner::with_long_cache(REGION);
+        owner.texts = Some(Default::default());
+        let first = prompt(60, 12_000);
+        let id = scheduler.submit(0, first.clone(), 4).unwrap();
+        owner.match_prefix(&mut scheduler, id, &first);
+        while owner.pass(&mut scheduler).is_some() {}
+        // A long request with more positions decodes (the cheaper victim is the matched one).
+        let running_text = prompt(62, 13_000);
+        let running = scheduler.submit(0, running_text.clone(), 400).unwrap();
+        owner.match_prefix(&mut scheduler, running, &running_text);
+        for _ in 0..40 {
+            owner.pass(&mut scheduler);
+        }
+        let locks = |owner: &mut Owner| owner.packed.prefix_cache.as_mut().unwrap().held_locks();
+        let before = locks(&mut owner);
+        let mut text = first.clone();
+        text.extend(prompt(61, 600));
+        let id = scheduler.submit(0, text.clone(), 8).unwrap();
+        scheduler.defer_to_match(0, id).unwrap();
+        let hit = owner.match_prefix(&mut scheduler, id, &text);
+        assert!(hit > crate::pro_geometry::SHORT_MAX_CONTEXT);
+        assert_eq!(locks(&mut owner), before + 1);
+        // Its owner refuses the step that admitted it; the long room requeues it.
+        let plan = loop {
+            let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+            if plan.ranks[0].sequences.iter().any(|span| span.request == id) {
+                break plan;
+            }
+            owner.run_planned(&mut scheduler, plan, None).unwrap();
+        };
+        let outcome = scheduler.retract_for_long_room(Some(plan.id), &[0]).unwrap();
+        assert_eq!(outcome.retracted, vec![id]);
+        let events = scheduler.take_long_room_events();
+        assert_eq!(events.iter().map(|event| (event.request, event.slot, event.release)).collect::<Vec<_>>(), vec![(id, None, true)]);
+        // What the batcher sends the owner for it (`release_prefix_matches`).
+        owner.apply(&events).unwrap();
+        release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &[id]).unwrap();
+        assert_eq!(locks(&mut owner), before, "its lock is gone");
+        // It waits for a match again: the planner asks for one once the region admits it.
+        for _ in 0..2000 {
+            if scheduler.pending_admissions([true; DP_OWNERS]).contains(&(0, id)) {
+                break;
+            }
+            assert!(owner.pass(&mut scheduler).is_some(), "the running request goes on");
+        }
+        assert_eq!(scheduler.pending_admissions([true; DP_OWNERS]), vec![(0, id)]);
+        assert_eq!(owner.match_prefix(&mut scheduler, id, &text), hit, "and hits again");
+        let mut tokens = 0;
+        while let Some((_, events)) = owner.pass(&mut scheduler) {
+            tokens += events.iter().filter(|event| event.request == id && event.token.is_some()).count();
+        }
+        assert_eq!(tokens, 8);
+        assert_eq!(locks(&mut owner), 0);
+    }
+
+    /// A discarded eager step gives its adoptions back: the fresh slot's resident leaves its page
+    /// books (the tree keeps the pages, the lock stays with the match), the match gets its
+    /// prefix again, and the step planned again in its place stages as the first one did.
+    #[test]
+    fn a_discarded_step_gives_its_adoption_back_and_stages_again() {
+        const REGION: usize = 60;
+        let mut scheduler = cache_scheduler();
+        scheduler.enable_long_requests(REGION).unwrap();
+        let mut owner = Owner::with_long_cache(REGION);
+        owner.texts = Some(Default::default());
+        let first = prompt(50, 12_000);
+        let id = scheduler.submit(0, first.clone(), 4).unwrap();
+        owner.match_prefix(&mut scheduler, id, &first);
+        while owner.pass(&mut scheduler).is_some() {}
+        let mut text = first.clone();
+        text.extend(prompt(51, 600));
+        let id = scheduler.submit(0, text.clone(), 8).unwrap();
+        let hit = owner.match_prefix(&mut scheduler, id, &text);
+        assert!(hit > crate::pro_geometry::SHORT_MAX_CONTEXT);
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+        let span = plan.ranks[0].sequences[0].clone();
+        assert_eq!((span.request, span.positions.start), (id, hit));
+        let (locks, free) = (owner.packed.prefix_cache.as_mut().unwrap().held_locks(), owner.packed.pages.long_available());
+        let stage = |owner: &mut Owner, plan: &RankLocalStepPlan| {
+            let cache = owner.packed.prefix_cache.as_mut().unwrap();
+            let prefix = cache.take_adoption(id.ordinal).unwrap();
+            let generation = owner.packed.pages.slot_generation(span.slot.index).unwrap();
+            owner.packed.pages.adopt(id, span.slot, &prefix).unwrap();
+            owner.packed.pages.prepare(plan).unwrap();
+            (prefix, generation)
+        };
+        let (prefix, generation) = stage(&mut owner, &plan);
+        assert!(owner.packed.pages.resident(id));
+        // The discard, as `discard_prepared_slot_step` runs it.
+        owner.packed.pages.discard_prepared(plan.id).unwrap();
+        owner.packed.pages.unadopt(id, span.slot, generation).unwrap();
+        let cache = owner.packed.prefix_cache.as_mut().unwrap();
+        cache.restore_adoption(id.ordinal, prefix).unwrap();
+        assert!(!owner.packed.pages.resident(id));
+        assert_eq!(cache.adoption_length(id.ordinal), hit);
+        assert_eq!((cache.held_locks(), owner.packed.pages.long_available()), (locks, free), "as before the stage");
+        assert!(owner.packed.pages.unadopt(id, span.slot, generation).is_err(), "once");
+        scheduler.abandon_prepared(plan.id).unwrap();
+        let again = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+        assert_eq!(again.ranks[0].sequences[0].slot, span.slot, "the same slot and generation");
+        stage(&mut owner, &again);
+        assert!(owner.packed.pages.resident(id));
+    }
+
+    /// The long prefix cache, the same eight with long prompts: a 12,000-token prompt goes into
+    /// the tree whole (its long-region pages too); six prompts that continue it hit past the
+    /// short context, two that leave it inside its tombstoned window pin the branch point.
+    /// Cancelling the ones admitted that have not started retires no slot; their owner releases
+    /// their locks and pins as the batcher asks (`release_prefix_matches`), and once the running
+    /// one is cancelled too (a retirement), the tree holds no lock: a flush gives the whole long
+    /// region back.
+    #[test]
+    fn long_prompts_cancelled_before_their_first_chunk_release_long_region_matches() {
+        const REGION: usize = 200;
+        let mut scheduler = cache_scheduler();
+        scheduler.enable_long_requests(REGION).unwrap();
+        scheduler.enable_rematch_after_retract();
+        let mut owner = Owner::with_long_cache(REGION);
+        let first = prompt(10, 12_000);
+        let id = scheduler.submit(0, first.clone(), 4).unwrap();
+        assert_eq!(owner.match_prefix(&mut scheduler, id, &first), 0);
+        for _ in 0..64 {
+            if scheduler.resident_counts()[0] + scheduler.waiting_counts()[0] == 0 {
+                break;
+            }
+            owner.pass(&mut scheduler);
+        }
+        assert_eq!(scheduler.resident_counts()[0] + scheduler.waiting_counts()[0], 0, "it finished");
+        let cache = |owner: &mut Owner| owner.packed.prefix_cache.as_mut().unwrap().held_locks();
+        assert_eq!(cache(&mut owner), 0);
+        assert!(owner.packed.pages.long_available() < REGION, "the tree holds long-region pages");
+
+        let mut ids = Vec::new();
+        for seed in 0..8 {
+            let mut text = if seed < 6 { first.clone() } else { first[..11_600].to_vec() };
+            text.extend(prompt(20 + seed, 1300));
+            let id = scheduler.submit(0, text.clone(), 64).unwrap();
+            let hit = owner.match_prefix(&mut scheduler, id, &text);
+            if seed < 6 {
+                assert!(hit > crate::pro_geometry::SHORT_MAX_CONTEXT, "request {seed}: hit {hit} past the short context");
+            } else {
+                assert_eq!(hit, 0, "request {seed}");
+            }
+            ids.push(id);
+        }
+        let (locks, pins) = (cache(&mut owner), owner.packed.pages.waiting_pins());
+        assert_eq!((locks >= 6, pins), (true, 2), "a lock per hit, a pin per branch");
+        let (plan, _) = owner.pass(&mut scheduler).unwrap();
+        let spans = &plan.ranks[0].sequences;
+        assert_eq!(spans.len(), 1, "one runs");
+        assert_eq!(spans[0].request, ids[0]);
+        assert!(spans[0].positions.start > crate::pro_geometry::SHORT_MAX_CONTEXT, "from its hit");
+        let running = spans[0].slot;
+        assert!(scheduler.resident_counts()[0] >= 2, "others admitted with it");
+
+        let mut vacated = Vec::new();
+        for &id in &ids[1..] {
+            let (event, retired) = owner.cancel(&mut scheduler, id).unwrap();
+            assert_eq!((event.slot, retired), (None, Vec::new()), "no retirement for {id:?}");
+            vacated.push(id);
+        }
+        assert_eq!(scheduler.resident_counts()[0], 1);
+        release_unstarted(&owner.cursors, Some(&mut owner.packed), EPOCH, &vacated).unwrap();
+        assert_eq!((cache(&mut owner), owner.packed.pages.waiting_pins()), (1, 0), "only the running request's lock");
+
+        let (event, retired) = owner.cancel(&mut scheduler, ids[0]).unwrap();
+        assert_eq!((event.slot, retired), (Some(running), vec![running]));
+        assert_eq!(cache(&mut owner), 0);
+        let tree = owner.packed.prefix_cache.as_mut().unwrap();
+        tree.flush(true, false, &mut owner.packed.pages).unwrap();
+        assert_eq!(owner.packed.pages.long_available(), REGION, "no lock left on a long-region page");
     }
 }

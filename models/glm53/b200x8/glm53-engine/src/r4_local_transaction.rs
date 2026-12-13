@@ -12,8 +12,8 @@ pub(crate) struct Failure{kind:Kind,message:String}
 impl Failure{
     pub(crate) fn new(kind:Kind,message:impl Into<String>)->Self{Self{kind,message:message.into()}}
 }
-struct State{arrived:u8,failure:Option<(Kind,u8,String)>,released:bool,closed:bool}
-struct Shared{expected:Expected,phase_after:u32,active:u8,deadline:Instant,state:Mutex<State>,changed:Condvar}
+struct State{arrived:u8,failure:Option<(Kind,u8,String)>,released:bool,closed:bool,deadline:Instant}
+struct Shared{expected:Expected,phase_after:u32,active:u8,state:Mutex<State>,changed:Condvar}
 fn locked(shared:&Shared)->std::sync::MutexGuard<'_,State>{shared.state.lock().unwrap_or_else(|_|{eprintln!("local-moe-transaction: poisoned completion gate; abort with all actual owners live");std::process::abort()})}
 fn remember(state:&mut State,rank:u8,failure:Failure){
     let candidate=(failure.kind,rank,failure.message);
@@ -37,7 +37,7 @@ impl Round{
         let raw=expected.bytes();let rows=u32::from_le_bytes(raw[16..20].try_into().expect("fixed scope"));
         if phase_after<7||timeout.is_zero()||timeout>Duration::from_secs(120)||!matches!(rows,8|64){return Err(Error::new("invalid bounded local MoE completion transaction"));}
         let deadline=Instant::now().checked_add(timeout).ok_or_else(||Error::new("local MoE completion deadline overflow"))?;
-        let shared=Arc::new(Shared{expected,phase_after,active:if rows==8{1}else{255},deadline,state:Mutex::new(State{arrived:0,failure:None,released:false,closed:false}),changed:Condvar::new()});
+        let shared=Arc::new(Shared{expected,phase_after,active:if rows==8{1}else{255},state:Mutex::new(State{arrived:0,failure:None,released:false,closed:false,deadline}),changed:Condvar::new()});
         let tickets=std::array::from_fn(|rank|Ticket{shared:Arc::clone(&shared),rank:rank as u8,arrived:false});
         Ok((Self{shared,finished:false},tickets))
     }
@@ -47,6 +47,13 @@ impl Round{
         self.finished=true;let mut state=locked(&self.shared);state.closed=true;
         if state.arrived!=255||state.failure.is_some()||!state.released{return Err(failure(&state,0).into_error());}Ok(())
     }
+}
+#[cfg(test)]
+impl Round{
+    /// Test only: the ranks whose votes (or retirements) have arrived.
+    fn arrived(&self)->u8{locked(&self.shared).arrived}
+    /// Test only: end the bounded wait now, as the deadline passing would.
+    fn expire(&self){let mut state=locked(&self.shared);state.deadline=Instant::now();self.shared.changed.notify_all();}
 }
 impl Drop for Round{
     fn drop(&mut self){
@@ -74,7 +81,7 @@ impl Ticket{
         state.arrived|=1<<self.rank;self.arrived=true;
         if state.arrived==255{state.released=state.failure.is_none();self.shared.changed.notify_all();}
         while state.arrived!=255&&!state.closed{
-            let Some(remaining)=self.shared.deadline.checked_duration_since(Instant::now())else{
+            let Some(remaining)=state.deadline.checked_duration_since(Instant::now())else{
                 state.closed=true;remember(&mut state,self.rank,Failure::new(Kind::Timeout,"bounded wait ended before all eight actual owner completions"));self.shared.changed.notify_all();break;
             };
             let waited=self.shared.changed.wait_timeout(state,remaining).unwrap_or_else(|_|{eprintln!("local-moe-transaction: completion wait poisoned; abort with all actual owners live");std::process::abort()});state=waited.0;
@@ -149,10 +156,14 @@ mod tests{
     }
     #[test]
     fn live_missing_owner_has_a_bounded_incomplete_result_and_no_permit(){
-        let(mut round,tickets)=Round::new(scope(),7,Duration::from_millis(30)).unwrap();let mut tickets=Vec::from(tickets);let held=tickets.pop().unwrap();
+        // The deadline ends only when the test expires it, after all seven live votes (or their
+        // retirements) have arrived, so the result does not depend on how fast the voters run.
+        let(mut round,tickets)=Round::new(scope(),7,Duration::from_secs(120)).unwrap();let mut tickets=Vec::from(tickets);let held=tickets.pop().unwrap();
         std::thread::scope(|workers|{let handles:Vec<_>=tickets.into_iter().map(|ticket|workers.spawn(move||{
             let rank=ticket.rank();let error=ticket.vote(Ok(CompletedOwner::synthetic_for_cpu_test(rank,scope(),7))).err().unwrap();assert_eq!(error.missing,128);assert_eq!(error.kind,Kind::Timeout);
-        })).collect();for h in handles{h.join().unwrap();}});assert!(round.finish().is_err());drop(held);
+        })).collect();
+        while round.arrived()!=127{std::thread::yield_now();}
+        round.expire();for h in handles{h.join().unwrap();}});assert!(round.finish().is_err());drop(held);
     }
     #[test]
     fn scope_owner_and_phase_mismatches_are_rejected_for_all_workers(){

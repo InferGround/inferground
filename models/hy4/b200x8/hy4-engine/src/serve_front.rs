@@ -50,6 +50,10 @@ pub struct Spec {
     /// The model's EOS ids (`generation_config.json`), merged into the stop ids of every
     /// request without `ignore_eos`. Absent: such requests are refused.
     pub eos_token_ids: Option<Vec<u32>>,
+    /// Pooled prefill (`serve_launch::Defaults::pooled_prefill`): the front end also creates the
+    /// pooled plan's side region next to the step-sync region (`cp_sync::region_path`) and removes
+    /// it when it stops. Absent: off.
+    pub pooled_prefill: bool,
 }
 #[derive(Clone, Debug)]
 pub struct WorkerSpec {
@@ -122,6 +126,10 @@ impl Spec {
                         })
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
+            },
+            pooled_prefill: match v.get("pooled_prefill") {
+                None => false,
+                Some(b) => b.as_bool().ok_or("spec pooled_prefill must be a boolean")?,
             },
         })
     }
@@ -242,6 +250,10 @@ pub trait EventSink: Send {
     /// The request was admitted with `tokens` prompt tokens served from the prefix cache
     /// (only called when nonzero, before its first tokens).
     fn cached(&mut self, _tokens: u32) {}
+    /// The stop token `token` ends the request (right before `end` with [`Finish::Stop`]),
+    /// with its logprob when the request asked for logprobs. It is never in `tokens` nor in
+    /// `end`'s count; the backend contract counts it as output (SGLang and vLLM do).
+    fn stop_token(&mut self, _token: u32, _logprob: Option<&TokenLogprob>) {}
 }
 
 enum Output {
@@ -629,6 +641,13 @@ impl Front {
         refuse_hidden_gpus(parent, &spec.workers)?;
         std::fs::create_dir_all(&spec.control).map_err(|e| e.to_string())?;
         crate::serve_sync::create(&spec.sync).map_err(|e| format!("step sync region: {e}"))?;
+        if spec.pooled_prefill {
+            let region = crate::cp_sync::region_path(&spec.sync);
+            if let Err(e) = crate::cp_sync::create(&region) {
+                let _ = std::fs::remove_file(&spec.sync);
+                return Err(format!("pooled prefill region: {e}"));
+            }
+        }
         let cookie = match &spec.nccl_library {
             Some(library) => Some(nccl_unique_id(library)?),
             None => None,
@@ -720,7 +739,7 @@ impl Front {
             let mut line = Vec::new();
             let result = match output.read_until(b'\n', &mut line) {
                 Ok(0) => Err("worker closed its output".to_string()),
-                Ok(_) => serde_json::from_slice::<Value>(&line).map_err(|e| format!("worker output: {e}")),
+                Ok(_) => serde_json::from_slice::<Value>(&line).map_err(|e| format!("worker output: {e}; the line: {}", line_preview(&line))),
                 Err(e) => Err(e.to_string()),
             };
             if let (Some(t), Ok(_)) = (trace.as_mut(), &result) {
@@ -864,6 +883,15 @@ impl Front {
                             true,
                             true,
                         ),
+                        Some([k, t, Value::Bool(true), r, lp @ Value::Array(_)]) if r == "stop" => {
+                            logprob = Some(parse_logprob(lp)?);
+                            (
+                                k.as_u64().ok_or("bad key")?,
+                                t.as_u64().filter(|&t| t < u64::from(crate::serve_wire::VOCAB)).ok_or("bad token")? as u32,
+                                true,
+                                true,
+                            )
+                        }
                         _ => return Err("bad token item".into()),
                     };
                     let e = s.requests.get_mut(&key).ok_or("token for an unknown key")?;
@@ -892,6 +920,9 @@ impl Front {
                             // Tokens of one step for one request arrive as consecutive items.
                             if !stop {
                                 sink.tokens(&[token], logprob.as_ref().map(std::slice::from_ref));
+                            } else {
+                                // Not output as a token; the backend contract counts it.
+                                sink.stop_token(token, logprob.as_ref());
                             }
                             if done {
                                 let finish = if stop { Finish::Stop(token) } else { Finish::Length };
@@ -1143,6 +1174,9 @@ impl Front {
             }
         }
         let _ = std::fs::remove_file(&self.spec.sync);
+        if self.spec.pooled_prefill {
+            let _ = std::fs::remove_file(crate::cp_sync::region_path(&self.spec.sync));
+        }
         exits
     }
 
@@ -1580,9 +1614,24 @@ fn read_request(reader: &mut impl BufRead) -> Result<HttpRequest, Option<(u16, S
     Ok(HttpRequest { method, path, body })
 }
 
+/// The first 512 characters of a worker's output line that is not a protocol message (another
+/// library writing to the worker's standard output), escaped, for the start's error.
+fn line_preview(line: &[u8]) -> String {
+    let text = String::from_utf8_lossy(line);
+    let text = text.trim_end_matches(['\n', '\r']);
+    format!("{:?}", text.chars().take(512).collect::<String>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_line_that_is_not_a_message_is_shown_in_the_error() {
+        assert_eq!(line_preview(b"host:1:2 [1] NCCL WARN x\n"), "\"host:1:2 [1] NCCL WARN x\"");
+        let long = vec![b'a'; 2_000];
+        assert_eq!(line_preview(&long).len(), 512 + 2);
+        assert_eq!(line_preview(b"\x1b[0m\xff"), "\"\\u{1b}[0m\u{fffd}\"");
+    }
     #[test]
     fn requests_parse_and_bodies_are_bounded() {
         let raw = b"POST /generate HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}";
@@ -1785,6 +1834,7 @@ done"#
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         front.set_constraints(Box::new(EndsAfterOne));
@@ -1842,6 +1892,120 @@ done"#
             Err(Refusal::Invalid("the grammar allows no first token".into()))
         );
         assert!(front.healthy(), "{:?}", front.failure());
+        front.stop(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a request's sink saw: its tokens, their logprob entries, the stop token (with
+    /// whether it had a logprob and its top count) and the end with its count.
+    type Seen = (Vec<u32>, usize, Vec<(u32, Option<usize>)>, Vec<(Finish, u32)>);
+    #[derive(Clone, Default)]
+    struct Counted(Arc<Mutex<Seen>>);
+    impl EventSink for Counted {
+        fn tokens(&mut self, tokens: &[u32], logprobs: Option<&[TokenLogprob]>) {
+            let mut g = self.0.lock().unwrap();
+            g.0.extend_from_slice(tokens);
+            g.1 += logprobs.map_or(0, <[TokenLogprob]>::len);
+        }
+        fn stop_token(&mut self, token: u32, logprob: Option<&TokenLogprob>) {
+            self.0.lock().unwrap().2.push((token, logprob.map(|v| v.top.len())));
+        }
+        fn end(&mut self, finish: Finish, _: u32, completion: u32) {
+            self.0.lock().unwrap().3.push((finish, completion));
+        }
+    }
+
+    /// The stop token that ends a request reaches the sink once, right before the end, with
+    /// its logprob when the worker sent one (its top included), never as a token nor in the
+    /// end's count: the EOS after a token in one multi-token step, a `stop_token_ids` id
+    /// without logprobs (the worker's item has none), a constrained request ending at the
+    /// EOS its grammar allows, and a request stopping at its first token. With the stop token
+    /// counted, a request with logprobs has as many entries as output tokens.
+    #[test]
+    fn the_stop_token_reaches_the_sink_with_its_logprob() {
+        let dir = std::env::temp_dir().join(format!("hy4-front-stop-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rank0 = r#"printf '{"event":"ready","rank":0,"reservation_extra":4}\n'; keys=""; n=0
+while IFS= read -r line; do
+  case "$line" in *'"op":"submit"'*)
+    keys="$keys $(printf '%s' "$line" | sed -n 's/.*"key":\([0-9]*\).*/\1/p')"; n=$((n+1))
+    if [ "$n" = 4 ]; then set -- $keys
+      printf '{"event":"admitted","keys":[%s,%s,%s,%s]}\n' "$1" "$2" "$3" "$4"
+      L='[-0.25,[[5,-0.25],[7,-1.5]]]'; S='[-0.5,[[7,-0.5],[5,-2.0]]]'
+      printf '{"event":"step","epoch":1,"items":[[%s,5,false,%s],[%s,7,true,"stop",%s],[%s,4,false],[%s,9,true,"stop"],[%s,5,false,%s],[%s,7,true,"stop",%s],[%s,7,true,"stop",%s]]}\n' \
+        "$1" "$L" "$1" "$S" "$2" "$2" "$3" "$L" "$3" "$S" "$4" "$S"
+      printf '{"event":"retired","keys":[%s,%s,%s,%s]}\n' "$1" "$2" "$3" "$4"
+    fi;;
+  esac
+done"#;
+        let others = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK"; cat > /dev/null"#;
+        let workers = (0..RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec!["/bin/sh".into(), "-c".into(), if rank == 0 { rank0 } else { others }.into()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    // Explicitly no GPU: a launch with the GPUs hidden requires it (refuse_hidden_gpus).
+                    ("CUDA_VISIBLE_DEVICES".into(), String::new()),
+                    ("RANK".into(), rank.to_string()),
+                ],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 9216,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: 0,
+            nccl_library: None,
+            eos_token_ids: Some(vec![7]),
+            pooled_prefill: false,
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        front.set_constraints(Box::new(EndsAfterOne));
+        let request = |stop_token_ids: Vec<u32>| Submission {
+            rid: None,
+            input_ids: vec![1; 4],
+            max_new_tokens: 8,
+            min_new_tokens: 0,
+            stop_token_ids,
+            routed_rank: Some(0),
+            sampling: None,
+            extras: None,
+            cache_salt: None,
+            image: None,
+        };
+        let sinks: Vec<Counted> = (0..4).map(|_| Counted::default()).collect();
+        front.submit(request(vec![]), Box::new(sinks[0].clone())).unwrap();
+        front.submit(request(vec![9]), Box::new(sinks[1].clone())).unwrap();
+        front.submit_constrained(request(vec![]), Box::new(()), Box::new(sinks[2].clone())).unwrap();
+        front.submit(request(vec![]), Box::new(sinks[3].clone())).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while sinks.iter().any(|s| s.0.lock().unwrap().3.is_empty()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(front.healthy(), "{:?}", front.failure());
+        let seen: Vec<_> = sinks.iter().map(|s| s.0.lock().unwrap().clone()).collect();
+        // EOS after a token in the same step, with logprobs (top of two).
+        assert_eq!(seen[0], (vec![5], 1, vec![(7, Some(2))], vec![(Finish::Stop(7), 1)]));
+        // A stop_token_ids id, no logprobs.
+        assert_eq!(seen[1], (vec![4], 0, vec![(9, None)], vec![(Finish::Stop(9), 1)]));
+        // Constrained: ends at the EOS its grammar allows, as the plain one.
+        assert_eq!(seen[2], (vec![5], 1, vec![(7, Some(2))], vec![(Finish::Stop(7), 1)]));
+        // The stop token as the first token: no token, its logprob only.
+        assert_eq!(seen[3], (vec![], 0, vec![(7, Some(2))], vec![(Finish::Stop(7), 0)]));
+        // Counted as the backend contract counts it: logprob entries = completion tokens.
+        for s in [&seen[0], &seen[2], &seen[3]] {
+            let (finish, completion) = &s.3[0];
+            assert!(matches!(finish, Finish::Stop(_)));
+            assert_eq!(s.1 + s.2.iter().filter(|x| x.1.is_some()).count(), *completion as usize + 1);
+        }
         front.stop(Duration::from_millis(500));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1904,6 +2068,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         let request = || Submission {
@@ -1980,6 +2145,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         let events = |body: &str| -> String {
@@ -2074,6 +2240,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         let salted = |prompt: usize, salt: Option<&str>| Submission {
@@ -2152,6 +2319,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         // 64 x 96 RGB (24 patches): 2 rows of 4 pads (3 merged columns and the newline column).
@@ -2245,6 +2413,7 @@ done"#;
             hold_submissions: 0,
             nccl_library: None,
             eos_token_ids: None,
+            pooled_prefill: false,
         };
         let (front, _, _) = Front::launch(spec).unwrap();
         assert_eq!(front.capacity(), 4 * RANKS + 8);
@@ -2268,6 +2437,53 @@ done"#;
         assert_eq!(front.submit(request(), Box::new(Quiet)), Err(Refusal::Busy(QUEUE_FULL.into())));
         assert!(front.healthy(), "{:?}", front.failure());
         front.stop(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Pooled prefill: the front end creates the side region next to the step-sync region before
+    /// the workers start (they open it at startup) and removes it when it stops; off, there is none.
+    #[test]
+    fn pooled_prefill_has_its_side_region_while_the_front_end_runs() {
+        let dir = std::env::temp_dir().join(format!("hy4-front-pooled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK"; cat > /dev/null"#;
+        for pooled_prefill in [false, true] {
+            let workers = (0..RANKS)
+                .map(|rank| WorkerSpec {
+                    command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                    env: vec![
+                        ("PATH".into(), "/usr/bin:/bin".into()),
+                        ("CUDA_VISIBLE_DEVICES".into(), String::new()),
+                        ("RANK".into(), rank.to_string()),
+                    ],
+                    cwd: dir.clone(),
+                })
+                .collect();
+            let spec = Spec {
+                workers,
+                sync: dir.join("sync"),
+                control: dir.join("control"),
+                port: 0,
+                active_per_rank: 4,
+                resident_tokens: 1 << 20,
+                queue_capacity: 8,
+                request_timeout: Duration::from_secs(60),
+                ready_timeout: Duration::from_secs(30),
+                hold_submissions: 0,
+                nccl_library: None,
+                eos_token_ids: None,
+                pooled_prefill,
+            };
+            let region = crate::cp_sync::region_path(&dir.join("sync"));
+            let (front, _, _) = Front::launch(spec).unwrap();
+            assert_eq!(region.is_file(), pooled_prefill);
+            if pooled_prefill {
+                crate::cp_sync::CpRegion::open(&region, 7).unwrap();
+            }
+            front.stop(Duration::from_millis(500));
+            assert!(!region.exists() && !dir.join("sync").exists());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

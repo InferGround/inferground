@@ -73,7 +73,27 @@ pub fn route(
     shape: ProRoutingGeometry,
     scale: f32,
 ) -> Result<(), String> {
-    route_with_bytes(ids, weights, proof, logits, parameters, shape, scale, shape.bytes()?)
+    route_with_bytes(ids, weights, proof, logits, parameters, shape, scale, shape.bytes()?, false)
+}
+
+/// [`route`] or [`route_packed_ffn`] (`wide_ffn`) whose invalid-input flag goes to the relaxed
+/// scope's deferred flags when one is free: the host does not wait for the routing kernel, and
+/// `RelaxedScope::finish` reports a bad row. A failed row routes to no expert (id -1, weight 0,
+/// the masked-row form), so later kernels of the scope stay in bounds until that check. Outside
+/// a relaxed scope, or with the flag arena full, this is the eager entry.
+#[allow(clippy::too_many_arguments)]
+pub fn route_flag_deferred(
+    ids: &mut DeviceBuf,
+    weights: &mut DeviceBuf,
+    proof: &mut DeviceBuf,
+    logits: &DeviceBuf,
+    parameters: ProRouteParameters<'_>,
+    shape: ProRoutingGeometry,
+    scale: f32,
+    wide_ffn: bool,
+) -> Result<(), String> {
+    let bytes = if wide_ffn { shape.packed_ffn_bytes()? } else { shape.bytes()? };
+    route_with_bytes(ids, weights, proof, logits, parameters, shape, scale, bytes, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -86,7 +106,7 @@ pub fn route_packed_ffn(
     shape: ProRoutingGeometry,
     scale: f32,
 ) -> Result<(), String> {
-    route_with_bytes(ids, weights, proof, logits, parameters, shape, scale, shape.packed_ffn_bytes()?)
+    route_with_bytes(ids, weights, proof, logits, parameters, shape, scale, shape.packed_ffn_bytes()?, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,6 +119,7 @@ fn route_with_bytes(
     shape: ProRoutingGeometry,
     scale: f32,
     lengths: [usize; 5],
+    defer: bool,
 ) -> Result<(), String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("Pro routing scale must be finite and positive".into());
@@ -126,6 +147,7 @@ fn route_with_bytes(
     }
     #[cfg(ig_no_cuda)]
     {
+        let _ = defer;
         Err("Pro routing requires a real CUDA build".into())
     }
     #[cfg(not(ig_no_cuda))]
@@ -150,13 +172,24 @@ fn route_with_bytes(
                 }
             }
         }
-        let mut invalid = DeviceBuf::alloc(4).map_err(|e| e.to_string())?;
+        // A deferred flag lives in the relaxed scope's resident arena; the routing entry
+        // zeroes it on the stream before the kernel, as it does the eager one.
+        let deferred = if defer { crate::device_pool::deferred_flag() } else { None };
+        let mut invalid = match deferred {
+            Some(_) => None,
+            None => Some(DeviceBuf::alloc(4).map_err(|e| e.to_string())?),
+        };
+        let flag_ptr = match (deferred, invalid.as_mut()) {
+            (Some(slot), _) => slot,
+            (None, Some(flag)) => flag.ptr_mut() as *mut i32,
+            (None, None) => unreachable!("an eager flag is allocated when none is deferred"),
+        };
         let status = unsafe {
             ig_pro_routing(
                 ids.ptr_mut() as *mut i32,
                 weights.ptr_mut() as *mut f32,
                 proof.ptr_mut() as *mut f32,
-                invalid.ptr_mut() as *mut i32,
+                flag_ptr,
                 logits.ptr() as *const f32,
                 auxiliary.ptr(),
                 tokens.map_or(std::ptr::null(), |b| b.ptr() as *const i32),
@@ -164,6 +197,13 @@ fn route_with_bytes(
                 i32::from(shape.hash),
                 scale,
             )
+        };
+        let Some(invalid) = invalid else {
+            if status != 0 {
+                let _ = crate::sync_per_thread();
+                return Err(format!("Pro routing CUDA status {status}"));
+            }
+            return Ok(());
         };
         let done = crate::sync_per_thread().map_err(|e| e.to_string());
         done?;

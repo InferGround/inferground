@@ -49,9 +49,20 @@ kind, latency p90 otherwise): how many of the kind's values are above the refere
 (1 + perf.mix_ttft_tolerance); one-sided binomial test of that count against 10 % (H0 "the
 kind's p90 is no later than the reference's"), Bonferroni across the kinds. A kind whose requests
 produced no value in the window at all is worse than any reference (p 0). A reference without
-per-kind entries is reported in `kind_not_gated` and not gated. The reference is the first of SGLang / vLLM / DeepInfer with a
-perf.mix baseline of the same method, concurrency, window and batch count (recorded with
-`testkit baseline`, as perf.official's).
+per-kind entries is reported in `kind_not_gated` and not gated.
+
+References: every competitor (SGLang, vLLM, DeepInfer) with a perf.mix baseline of the same method,
+concurrency, window and batch count (recorded with `testkit baseline`, as perf.official's). Each
+phase and each kind is compared with each of them, and the Bonferroni factor is the number of
+comparisons actually made: a phase passes only when it is not significantly behind any competitor.
+`vs_reference_all` has every competitor's comparison per phase; `vs_reference` keeps one per phase,
+the competitor with the smallest p (the least favourable). Kind comparisons are keyed
+`phase.kind.metric@engine`.
+
+Known gaps (profile perf.mix_known_gaps, a table "phase@engine" or "phase.metric@engine" -> reason):
+those comparisons are made and reported in `known_gap` (with whether they are significant), and
+left out of the gates; the Bonferroni factors still count them. A known gap that is no longer
+significant, or names no comparison made, is noted.
 """
 
 from __future__ import annotations
@@ -167,6 +178,7 @@ def summarise(records: list[dict], begin: float, window_s: float, batches: int) 
     ttft_b: list[list[float]] = [[] for _ in range(batches)]
     ttft_all, kinds, bands = [], {}, {}
     total = 0.0
+    prompt_in, prompt_unknown = 0, 0   # prompt tokens of the requests whose first token came in the window
     for r in records:
         ch = chunk_times(r)
         w = tokens_in(r, ch, begin, end)
@@ -183,6 +195,11 @@ def summarise(records: list[dict], begin: float, window_s: float, batches: int) 
         k_["output_tokens"] += w
         b_ = bands.setdefault(length_band(r), {"requests": 0, "ttft": []})
         b_["requests"] += 1
+        if ch and begin <= ch[0] < end:
+            if r.get("n_in") is None:
+                prompt_unknown += 1
+            else:
+                prompt_in += r["n_in"]
         if r.get("ok") and ch and begin <= ch[0] < end:
             ttft_all.append(r["ttft"])
             k_["ttft"].append(r["ttft"])
@@ -202,7 +219,11 @@ def summarise(records: list[dict], begin: float, window_s: float, batches: int) 
     series = {"output_tok_per_s": [round(t / width, 3) for t in tok],
               "ttft_p50_s": [_r(_q(b, 0.5), 5) for b in ttft_b],
               "ttft_p90_s": [_r(_q(b, 0.9), 5) for b in ttft_b]}
-    return {"output_tok_per_s": round(total / window_s, 1), "ttft_p50_s": _r(_q(ttft_all, 0.5), 4),
+    # input and total rates (report only): a prompt counts in the window its first token came in
+    rates = {"input_tok_per_s": round(prompt_in / window_s, 1),
+             "total_tok_per_s": round((prompt_in + total) / window_s, 1),
+             "input_unknown_requests": prompt_unknown}
+    return {"output_tok_per_s": round(total / window_s, 1), **rates, "ttft_p50_s": _r(_q(ttft_all, 0.5), 4),
             "ttft_p90_s": _r(_q(ttft_all, 0.9), 4), "batches": series, "by_kind": dict(sorted(kinds.items())),
             "by_prompt_len": {b: bands[b] for b in LENGTH_BANDS if b in bands},
             "requests": len(records), "cut": sum(bool(r.get("cut")) for r in records),
@@ -295,13 +316,52 @@ def engine_binary_launch(argv: list[str]) -> bool:
     return len(argv) > 1 and argv[1] == "serve" and built_model(argv[0]) is not None
 
 
+def router_worker_urls(ctx) -> list[str] | None:
+    """Base URLs of the workers behind an sglang-router front (its /workers list), each once; None
+    when the list cannot be read. --dp-aware lists each worker once per DP rank as URL@RANK."""
+    try:
+        workers = ctx.client.get("/workers").json().get("workers") or []
+        return list(dict.fromkeys(w["url"].rsplit("@", 1)[0].rstrip("/") if "@" in w["url"].split("//", 1)[-1]
+                                  else w["url"].rstrip("/") for w in workers))
+    except Exception:  # noqa: BLE001 - no worker list: no evidence from here
+        return None
+
+
+def _router_workers_prefix_cache(ctx) -> tuple[str, str] | None:
+    """Behind sglang-router, /get_server_info is the router's own (router_manager, workers_count): the
+    state is each worker's, read from the worker list (/workers) and every worker's /server_info. All
+    workers must report it and agree; anything else is None (no evidence)."""
+    urls = router_worker_urls(ctx)
+    if urls is None:
+        return None
+    seen = []
+    for url in urls:
+        flag = None
+        for path in ("/server_info", "/get_server_info"):
+            try:
+                d = ctx.client.get(url + path).json()
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(d, dict) and "disable_radix_cache" in d:
+                flag = d["disable_radix_cache"]
+                break
+        if flag is None:
+            return None
+        seen.append(flag)
+    if not seen or len(set(map(str, seen))) != 1:
+        return None
+    return ("off" if seen[0] is True else "on"), \
+        f"router workers ({len(seen)}) server_info disable_radix_cache={seen[0]}"
+
+
 def prefix_cache_state(ctx) -> tuple[str, str]:
     """("off" | "on", evidence) of the cross-request prefix cache of the engine under test. perf.mix
     compares engines with the prefix cache off on both sides, so a state
     that cannot be established is an InfraError, never a guess. In order:
       a InferGround binary testkit launched: `serve ... --print-config` of the exact launch arguments,
         checked against the profile's [perf.mix_cache_off] check table (keys differ per model);
-      /get_server_info: SGLang's disable_radix_cache, or prefix_cache / enable_prefix_caching;
+      /get_server_info: SGLang's disable_radix_cache, or prefix_cache / enable_prefix_caching; behind
+        sglang-router (its own info): every worker's, from /workers, all agreeing;
       the launch command: --no-enable-prefix-caching (vLLM);
       --set perf.mix_prefix_cache_evidence=TEXT: an engine with no way to report it, verified by hand."""
     srv = getattr(ctx, "server", None)
@@ -325,6 +385,10 @@ def prefix_cache_state(ctx) -> tuple[str, str]:
         info = ctx.client.get("/get_server_info").json()
     except Exception:  # noqa: BLE001 - engines without it fall through to the next source
         info = {}
+    if isinstance(info, dict) and info.get("router_manager") is not None:
+        found = _router_workers_prefix_cache(ctx)
+        if found is not None:
+            return found
     if isinstance(info, dict):
         if "disable_radix_cache" in info:
             return ("off" if info["disable_radix_cache"] is True else "on"), \
@@ -343,9 +407,10 @@ def prefix_cache_state(ctx) -> tuple[str, str]:
                      "flag reports it); pass --set perf.mix_prefix_cache_evidence=TEXT for an engine verified by hand")
 
 
-def _reference(ctx, phase: str, want: dict) -> tuple[str | None, dict | None, str | None]:
-    """(engine, {metric: entry}, why-not) of the first competitor with a matching baseline."""
-    reasons = []
+def _references(ctx, phase: str, want: dict) -> tuple[list[tuple[str, dict]], str | None]:
+    """([(engine, {metric: entry})] of every competitor with a matching baseline, why-not of the
+    others (None when one matched)."""
+    refs, reasons = [], []
     for eng in REFERENCE_ENGINES:
         entries = {m: ctx.baselines.find("perf.mix", f"{phase}.{m}", engine=eng) for m in METRICS}
         if not all(entries.values()):
@@ -355,8 +420,36 @@ def _reference(ctx, phase: str, want: dict) -> tuple[str | None, dict | None, st
         if diff:
             reasons.append(f"{eng}: {diff}")
             continue
-        return eng, entries, None
-    return None, None, "; ".join(reasons) or "none recorded"
+        refs.append((eng, entries))
+    return refs, (None if refs else "; ".join(reasons) or "none recorded")
+
+
+def known_gaps(ctx) -> dict[str, str]:
+    """perf.mix_known_gaps: {"phase@engine" | "phase.metric@engine": reason}. On the command line
+    (--set) a comma-separated list of keys, the reason "set on the command line"."""
+    raw = _opt(ctx, "perf.mix_known_gaps", {})
+    if isinstance(raw, str):
+        raw = {k.strip(): "set on the command line" for k in raw.split(",") if k.strip()}
+    if not isinstance(raw, dict):
+        raise InfraError(f"perf.mix_known_gaps {raw!r}: a table of \"phase@engine\" = reason")
+    for key in raw:
+        what, _, eng = key.partition("@")
+        phase, _, rest = what.partition(".")
+        if eng not in REFERENCE_ENGINES or phase not in PHASES or "." in rest:
+            raise InfraError(f"perf.mix_known_gaps key {key!r}: phase@engine or phase.metric@engine "
+                             f"(phases {', '.join(PHASES)}; engines {', '.join(REFERENCE_ENGINES)})")
+    return {k: str(v) for k, v in raw.items()}
+
+
+def known_key(name: str, known: dict) -> str | None:
+    """The known-gap key covering comparison `name` ("phase.metric@engine" or
+    "phase.kind.metric@engine"), or None."""
+    what, _, eng = name.partition("@")
+    phase, _, rest = what.partition(".")
+    for key in (f"{phase}.{rest}@{eng}", f"{phase}.{rest.split('.')[0]}@{eng}", f"{phase}@{eng}"):
+        if key in known:
+            return key
+    return None
 
 
 def _cache_off_restart(ctx) -> tuple[list[str], list[str]] | None:
@@ -476,27 +569,27 @@ def _mix(ctx, pc: str, pc_how: str, want: str = "off"):
                 ctx.emit_baseline(f"{phase}.kind.{k}.{m}_p90_s", v[f"{m}_s"]["p90"], n=len(vals),
                                   extra={**extra, f"{m}_s": v[f"{m}_s"], "prefix_cache_evidence": pc_how})
         if ctx.mode not in ("baseline", "prewarm") and want == "off":
-            eng, ref, why = _reference(ctx, phase, extra)
-            if ref is None:
+            refs, why = _references(ctx, phase, extra)
+            if not refs:
                 missing[phase] = why
-            else:
+            for eng, ref in refs:
                 t = compare(s["batches"], {m: ref[m]["batches"] for m in METRICS}, tok_tol, ttft_tol)
                 for m in METRICS:
                     t[m]["ratio"] = _r(s[m] / ref[m]["mean"], 4) if s[m] is not None and ref[m]["mean"] else None
                     t[m]["reference"] = ref[m]["mean"]
                 t["engine"] = eng
-                tests[phase] = t
+                tests.setdefault(phase, {})[eng] = t
                 for k, v in s["by_kind"].items():
                     m, vals = kind_vals[k]
                     e = ctx.baselines.find("perf.mix", f"{phase}.kind.{k}.{m}_p90_s", engine=eng)
                     if e is None or any(e.get(x) != y for x, y in extra.items()):
-                        if vals:   # ours has data for the kind, the reference none
-                            kind_missing.append(f"{phase}.{k}.{m}")
+                        if vals:   # ours has data for the kind, this reference none
+                            kind_missing.append(f"{phase}.{k}.{m}@{eng}")
                         continue
                     p, above = kind_tail_p(vals, v["requests"], e["mean"], ttft_tol)
-                    kind_tests[f"{phase}.{k}.{m}"] = {"p": p, "n": len(vals), "above": above,
-                                                      "p90": v[f"{m}_s"]["p90"], "reference_p90": e["mean"],
-                                                      "engine": eng}
+                    kind_tests[f"{phase}.{k}.{m}@{eng}"] = {"p": p, "n": len(vals), "above": above,
+                                                            "p90": v[f"{m}_s"]["p90"], "reference_p90": e["mean"],
+                                                            "engine": eng}
         ctx.rec.metric("phases", results)
         ctx.check_budget()
     if ctx.mode in ("baseline", "prewarm"):
@@ -505,36 +598,66 @@ def _mix(ctx, pc: str, pc_how: str, want: str = "off"):
         ctx.rec.note("perf.mix_prefix_cache=on: measured only (competitor baselines are cache-off); "
                      "compare with this engine's cache-off arm")
         return
-    ctx.rec.metric("vs_reference", tests)
+    known = known_gaps(ctx)
+    ctx.rec.metric("vs_reference_all", tests)
+    # per phase, the least favourable competitor (smallest p), the same fields as with one reference
+    ctx.rec.metric("vs_reference", {ph: min(per.values(), key=lambda t: min(
+        (t[m]["p"] for m in METRICS if t[m]["p"] is not None), default=1.0)) for ph, per in tests.items()})
     if missing:
         raise InfraError(f"no competitor perf.mix baseline for {missing} (method {METHOD}, same concurrency, "
                          "window and batch count): record one with `testkit baseline`")
-    ps = [(t[m]["p"], f"{ph}.{m}") for ph, t in tests.items() for m in METRICS]
+    ps = [(t[m]["p"], f"{ph}.{m}@{eng}") for ph, per in tests.items() for eng, t in per.items() for m in METRICS]
     none = [name for p, name in ps if p is None]
     check(not none, f"too few batches with requests to compare: {none}")
-    p_min, worst = min(ps)
-    p_bonf = min(1.0, p_min * len(ps))
+    n_cmp = len(ps)
     alpha = ctx.model.get("gates.mix_pvalue_min")
     alpha = GENERIC_GATES["mix_pvalue_min"][1] if alpha is None else alpha
-    behind = []
-    for ph, t in tests.items():
-        for m in METRICS:
-            r = t[m]["ratio"]
-            if r is None:
-                continue
-            lag = (1 - r) if m == "output_tok_per_s" else (r - 1)   # rate below, or TTFT above, the reference
-            t[m]["mean_behind_pct"] = round(100 * lag, 2) if lag > 0 else 0.0
-            if lag > 0 and min(1.0, t[m]["p"] * len(ps)) >= alpha:
-                behind.append(f"{ph}.{m}: mean behind by {100 * lag:.1f} %, not significant "
-                              f"(p_bonferroni {min(1.0, t[m]['p'] * len(ps)):.3g})")
+    behind, gap_report = [], {}
+    for ph, per in tests.items():
+        for eng, t in per.items():
+            for m in METRICS:
+                r = t[m]["ratio"]
+                lag = None if r is None else (1 - r) if m == "output_tok_per_s" else (r - 1)   # rate below, or TTFT above
+                if lag is not None:
+                    t[m]["mean_behind_pct"] = round(100 * lag, 2) if lag > 0 else 0.0
+                pb = min(1.0, t[m]["p"] * n_cmp)
+                key = known_key(f"{ph}.{m}@{eng}", known)
+                if key:
+                    gap_report[f"{ph}.{m}@{eng}"] = {"known_gap": key, "reason": known[key], "p_bonferroni": pb,
+                                                     "significant": pb < alpha, "mean_behind_pct": t[m].get("mean_behind_pct")}
+                elif lag is not None and lag > 0 and pb >= alpha:
+                    behind.append(f"{ph}.{m}@{eng}: mean behind by {100 * lag:.1f} %, not significant "
+                                  f"(p_bonferroni {pb:.3g})")
+    gated = [(p, name) for p, name in ps if not known_key(name, known)]
+    p_min, worst = min(gated) if gated else (1.0, None)
+    p_bonf = min(1.0, p_min * n_cmp)
+    ctx.rec.metric("comparisons", n_cmp)
     ctx.rec.metric("behind_not_significant", behind)
     ctx.rec.metric("worst", worst)
-    ctx.rec.baseline_ref = ",".join(sorted({t["engine"] for t in tests.values()}))
+    ctx.rec.baseline_ref = ",".join(sorted({eng for per in tests.values() for eng in per}))
     ctx.rec.gate("mix_pvalue_min", p_bonf, metric="p_bonferroni")
     ctx.rec.metric("vs_reference_kind_p90", kind_tests)
     ctx.rec.metric("kind_not_gated", kind_missing)
     kp = [(t["p"], name) for name, t in kind_tests.items() if t["p"] is not None]
-    if kp:
-        kp_min, kworst = min(kp)
+    k_alpha = ctx.model.get("gates.mix_kind_pvalue_min")
+    k_alpha = GENERIC_GATES["mix_kind_pvalue_min"][1] if k_alpha is None else k_alpha
+    for p, name in kp:
+        key = known_key(name, known)
+        if key:
+            pb = min(1.0, p * len(kp))
+            gap_report[name] = {"known_gap": key, "reason": known[key], "p_bonferroni": pb,
+                                "significant": pb < k_alpha}
+    if known:
+        ctx.rec.metric("known_gap", gap_report)
+        used = {v["known_gap"] for v in gap_report.values()}
+        for key in sorted(set(known) - used):
+            ctx.rec.note(f"known gap {key} names no comparison made in this run")
+        for key in sorted(used):
+            if not any(v["significant"] for v in gap_report.values() if v["known_gap"] == key):
+                ctx.rec.note(f"known gap {key} did not reproduce (not significant): consider removing it "
+                             "from perf.mix_known_gaps")
+    kgated = [(p, name) for p, name in kp if not known_key(name, known)]
+    if kgated:
+        kp_min, kworst = min(kgated)
         ctx.rec.metric("kind_worst", kworst)
         ctx.rec.gate("mix_kind_pvalue_min", min(1.0, kp_min * len(kp)), metric="p_bonferroni_kind")

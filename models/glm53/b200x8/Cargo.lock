@@ -365,9 +365,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "glm53-kernels",
+ "glm53-kvio-cuda",
+ "glm53-sampling-cuda",
  "inferground-cache",
- "inferground-kvio-cuda",
- "inferground-sampling-cuda",
  "serde_json",
 ]
 
@@ -377,6 +377,17 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "glm53-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "glm53-sampling-cuda"
+version = "0.1.0"
 
 [[package]]
 name = "glm53-serve"
@@ -466,17 +477,6 @@ dependencies = [
  "sha2",
  "tokenizers",
 ]
-
-[[package]]
-name = "inferground-kvio-cuda"
-version = "0.1.0"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "inferground-sampling-cuda"
-version = "0.1.0"
 
 [[package]]
 name = "itertools"

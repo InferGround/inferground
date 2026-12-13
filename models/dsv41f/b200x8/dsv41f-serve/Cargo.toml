@@ -22,7 +22,7 @@ hw-b200x8 = []
 # official binary with no DS41F_WITH_* environment. The shim's paths (DS41F_TORCH_DIR,
 # DS41F_CUTLASS_DIR, DS41F_CUDA_HOME) come from build.sh and the kernels.toml artifacts.
 engine = [
-    "dep:ds41f-cli", "ds41f-cli/cuda-ops", "ds41f-cli/cuda-mem", "dep:inferground-sampling-cuda",
+    "dep:ds41f-cli", "ds41f-cli/cuda-ops", "ds41f-cli/cuda-mem", "dep:dsv41f-sampling-cuda",
     "dep:ds41f-shim", "ds41f-shim/cuda-ops", "ds41f-shim/vendor", "ds41f-shim/flashmla",
     "ds41f-shim/indexer-device", "ds41f-shim/native-paged-index",
 ]
@@ -44,7 +44,7 @@ ds41f-cli = { path = "../ds41f-cli", optional = true }
 ds41f-shim = { path = "../ds41f-shim", optional = true }
 # The logit processors: SGLang penalties, logit bias and FlashInfer min-p on the device (engine
 # builds only; its pinned headers come from its own kernels.toml).
-inferground-sampling-cuda = { path = "../../../../crates/inferground-sampling-cuda", optional = true }
+dsv41f-sampling-cuda = { path = "../dsv41f-sampling-cuda", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

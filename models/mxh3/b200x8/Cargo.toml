@@ -1,0 +1,37 @@
+# InferGround MiniMax-H3 (mxh3) sub-workspace.
+#
+# Isolated on purpose, mirroring the sibling model sub-workspaces: the H3 kernel
+# crate will drive nvcc from build.rs, so it must never be folded into the main
+# InferGround workspace, where a missing CUDA toolchain would break a plain
+# `cargo check --workspace` / `cargo test --workspace`. The root Cargo.toml lists
+# its members explicitly, so this directory is inert to the host workspace until
+# the host model axis adds an optional path dependency on `mxh3-engine` (the
+# `model-mxh3` feature). Contract: the MiniMax-H3 boundary contract (directory
+# and crate naming).
+#
+# Layout (T3, 2026-09-22):
+#   model/      -> crate `mxh3-engine`  (H3 forward: encoder wiring, DiT, VAE, scheduler)
+#   ig-kernels/ -> crate `mxh3-kernels` (H3 CUDA kernels; the vendored FMHA closure
+#                                        already lives under ig-kernels/cuda/)
+#
+# `models/mxh3/b200x8` must be added to the root Cargo.toml `exclude` in the same commit
+# that first registers the host model axis; until then the root workspace is
+# untouched. Ordering constraint (same as the sibling model axes): the crate skeleton must exist
+# before `model-mxh3` is registered, because cargo fails at resolve time while an
+# optional path dependency points at an absent directory.
+[workspace]
+resolver = "2"
+members = [
+    "ig-kernels",
+    "model",
+    "mxh3-serve",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

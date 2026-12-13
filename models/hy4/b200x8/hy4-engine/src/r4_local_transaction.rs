@@ -149,10 +149,23 @@ mod tests{
     }
     #[test]
     fn live_missing_owner_has_a_bounded_incomplete_result_and_no_permit(){
+        // Rank 7 stays live and never votes, so the round can only end at its deadline. Which voters
+        // arrive before the deadline is the scheduler's choice: the voter whose wait runs out closes
+        // the round and reports the deadline, and a voter arriving after that is refused at once as a
+        // closed vote (Host). The checks below run after every voter has joined and hold for any
+        // interleaving; when every voter arrived in time, the missing set is exactly rank 7.
         let(mut round,tickets)=Round::new(scope(),7,Duration::from_millis(30)).unwrap();let mut tickets=Vec::from(tickets);let held=tickets.pop().unwrap();
-        std::thread::scope(|workers|{let handles:Vec<_>=tickets.into_iter().map(|ticket|workers.spawn(move||{
-            let rank=ticket.rank();let error=ticket.vote(Ok(CompletedOwner::synthetic_for_cpu_test(rank,scope(),7))).err().unwrap();assert_eq!(error.missing,128);assert_eq!(error.kind,Kind::Timeout);
-        })).collect();for h in handles{h.join().unwrap();}});assert!(round.finish().is_err());drop(held);
+        let errors:Vec<GateFailure>=std::thread::scope(|workers|{
+            let handles:Vec<_>=tickets.into_iter().map(|ticket|workers.spawn(move||{
+                let rank=ticket.rank();ticket.vote(Ok(CompletedOwner::synthetic_for_cpu_test(rank,scope(),7))).err().expect("no voter is permitted while an actual owner is missing")
+            })).collect();
+            handles.into_iter().map(|h|h.join().unwrap()).collect()
+        });
+        assert_eq!(errors.len(),7);
+        for error in &errors{assert_ne!(error.missing&128,0,"{error:?}");assert!(matches!(error.kind,Kind::Timeout|Kind::Host),"{error:?}");}
+        assert!(errors.iter().any(|e|e.kind==Kind::Timeout),"the voter that closed the round reports the deadline: {errors:?}");
+        if errors.iter().all(|e|e.kind==Kind::Timeout){for error in &errors{assert_eq!(error.missing,128,"{error:?}");}}
+        assert!(round.finish().is_err());drop(held);
     }
     #[test]
     fn scope_owner_and_phase_mismatches_are_rejected_for_all_workers(){

@@ -256,6 +256,12 @@ impl Prefill {
         self.quantized.is_some()
     }
 
+    /// The layer library's `r10_dense_gemm_on_stream`: runs a callback with a stream made
+    /// current for C10 and TVM (the stream DeepGEMM's tvm-ffi entries launch on).
+    pub(super) fn stream_scope(&self) -> Result<Raw> {
+        self._modules[0].symbol(b"r10_dense_gemm_on_stream\0")
+    }
+
     /// The layer and transport libraries can leave the combine running.
     pub(super) fn accepts_async_combine(&self) -> bool {
         self.asynchronous.is_some()

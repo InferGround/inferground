@@ -109,6 +109,19 @@ pub const HY4: TagConfig = TagConfig {
     tool_start_at_line_start: false,
 };
 
+/// SGLang 0.5.23 `_MimoDetector`: `Qwen3Detector`'s tags, where a
+/// `<tool_call>` also ends the reasoning, and reasoning is forced only when the
+/// request sets `chat_template_kwargs.enable_thinking` to true
+/// (`explicit_enable_thinking`). The MiMo template thinks by default, so the
+/// model opens `<think>` itself, which the parser still separates.
+pub const MIMO: TagConfig = TagConfig {
+    start: "<think>",
+    end: "</think>",
+    tool_start: Some("<tool_call>"),
+    reasoning_default: ReasoningDefault::off_unless("enable_thinking"),
+    tool_start_at_line_start: false,
+};
+
 /// The Hy4 token suffix the `hunyuan` parsers are built for.
 pub const HY4_TOKEN_SUFFIX: &str = ":opensource";
 
@@ -119,6 +132,7 @@ pub fn reasoning_config(name: &str) -> Option<TagConfig> {
         "deepseek-v4" => Some(DEEPSEEK_V4),
         "deepseek-v41" => Some(DEEPSEEK_V41),
         "hunyuan" => Some(HY4),
+        "mimo" => Some(MIMO),
         _ => None,
     }
 }

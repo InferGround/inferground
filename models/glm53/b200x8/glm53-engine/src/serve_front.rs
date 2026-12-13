@@ -183,6 +183,9 @@ pub trait EventSink: Send {
     fn tokens(&mut self, ids: &[u32], logprobs: Option<&[TokenLogprob]>);
     /// The last call for this request: `completion` tokens were output.
     fn end(&mut self, finish: Finish, prompt_tokens: u32, completion_tokens: u32);
+    /// The stop token that ends the request (not output), with its logprob entry when the
+    /// request asked for logprobs; called just before `end`.
+    fn stop_token(&mut self, _token: u32, _logprob: Option<&TokenLogprob>) {}
     /// The request was admitted with `tokens` prompt tokens served from the prefix cache
     /// (only called when nonzero, before its first tokens).
     fn cached(&mut self, _tokens: u32) {}
@@ -748,6 +751,15 @@ impl Front {
                             true,
                             true,
                         ),
+                        Some([k, t, Value::Bool(true), r, lp @ Value::Array(_)]) if r == "stop" => {
+                            logprob = Some(parse_logprob(lp)?);
+                            (
+                                k.as_u64().ok_or("bad key")?,
+                                t.as_u64().filter(|&t| t < 154_880).ok_or("bad token")? as u32,
+                                true,
+                                true,
+                            )
+                        }
                         _ => return Err("bad token item".into()),
                     };
                     let e = s.requests.get_mut(&key).ok_or("token for an unknown key")?;
@@ -771,7 +783,9 @@ impl Front {
                         }
                         Output::Events(sink) => {
                             // Tokens of one step for one request arrive as consecutive items.
-                            if !stop {
+                            if stop {
+                                sink.stop_token(token, logprob.as_ref());
+                            } else {
                                 sink.tokens(&[token], logprob.as_ref().map(std::slice::from_ref));
                             }
                             if done {
@@ -1942,5 +1956,118 @@ done"#;
         v["active_per_rank"] = json!(32);
         v["workers"].as_array_mut().unwrap().pop();
         assert!(Spec::parse(&v).is_err());
+    }
+
+    #[derive(Default)]
+    struct StopOutput {
+        tokens: Vec<u32>,
+        logprobs: usize,
+        stop: Option<(u32, Option<TokenLogprob>)>,
+        end: Option<(Finish, u32)>,
+    }
+    #[derive(Clone, Default)]
+    struct StopRecorder(Arc<Mutex<StopOutput>>);
+    impl EventSink for StopRecorder {
+        fn tokens(&mut self, ids: &[u32], logprobs: Option<&[TokenLogprob]>) {
+            let mut o = self.0.lock().unwrap();
+            assert!(o.stop.is_none() && o.end.is_none(), "tokens after the stop token");
+            o.tokens.extend_from_slice(ids);
+            o.logprobs += logprobs.map_or(0, <[_]>::len);
+        }
+        fn stop_token(&mut self, token: u32, logprob: Option<&TokenLogprob>) {
+            let mut o = self.0.lock().unwrap();
+            assert!(o.stop.is_none() && o.end.is_none(), "one stop token, before the end");
+            o.stop = Some((token, logprob.cloned()));
+        }
+        fn end(&mut self, finish: Finish, _: u32, completion_tokens: u32) {
+            self.0.lock().unwrap().end = Some((finish, completion_tokens));
+        }
+    }
+
+    /// A stop item hands its token, and its logprob entry when the request has logprobs, to
+    /// the sink before the end: in the middle of a multi-token (MTP verify) step, as the first
+    /// token of a request, and for a constrained request. The end still counts only the tokens
+    /// output, so the entries of a request with logprobs number `completion_tokens` + 1.
+    #[test]
+    fn a_stop_item_hands_its_token_and_logprob_to_the_sink() {
+        let dir = std::env::temp_dir().join(format!("glm53-front-stop-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Rank 0 answers its three requests in one step.
+        let rank0 = r#"printf '{"event":"ready","rank":0,"reservation_extra":4}\n'; keys=""; n=0
+while IFS= read -r line; do
+  case "$line" in *'"op":"submit"'*)
+    keys="$keys $(printf '%s' "$line" | sed -n 's/.*"key":\([0-9]*\).*/\1/p')"; n=$((n+1))
+    if [ "$n" = 3 ]; then set -- $keys
+      printf '{"event":"admitted","keys":[%s,%s,%s]}\n' "$1" "$2" "$3"
+      printf '{"event":"step","epoch":1,"items":[[%s,5,false,[-0.5,[[5,-0.5]]]],[%s,6,false,[-0.75,[[6,-0.75]]]],[%s,1,true,"stop",[-0.25,[[1,-0.25]]]],[%s,9,true,"stop"],[%s,5,false,[-1.0,[[5,-1.0]]]],[%s,7,true,"stop",[-2.0,[[7,-2.0]]]]]}\n' "$1" "$1" "$1" "$2" "$3" "$3"
+    fi;;
+  esac
+done"#;
+        let others = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK"; cat > /dev/null"#;
+        let workers = (0..RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec!["/bin/sh".into(), "-c".into(), if rank == 0 { rank0 } else { others }.into()],
+                env: vec![("PATH".into(), "/usr/bin:/bin".into()), ("RANK".into(), rank.to_string())],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 9216,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: 0,
+            nccl_library: None,
+            eos_token_ids: Some(vec![1]),
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        front.set_constraints(Box::new(EndsAfterOne));
+        let request = |stop_token_ids: Vec<u32>, logprobs: Option<u8>| Submission {
+            rid: None,
+            input_ids: vec![1; 4],
+            max_new_tokens: 8,
+            min_new_tokens: 0,
+            stop_token_ids,
+            routed_rank: Some(0),
+            sampling: None,
+            extras: logprobs.map(|k| SamplingExtras { logprobs: Some(k), ..SamplingExtras::default() }),
+            cache_salt: None,
+        };
+        let sinks: [StopRecorder; 3] = Default::default();
+        // The EOS after two tokens of one step; a stop id as the first token, no logprobs; a
+        // constrained request whose grammar ends with its stop id.
+        front.submit(request(Vec::new(), Some(1)), Box::new(sinks[0].clone())).unwrap();
+        front.submit(request(vec![9], None), Box::new(sinks[1].clone())).unwrap();
+        front.submit_constrained(request(vec![7], Some(1)), Box::new(()), Box::new(sinks[2].clone())).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while sinks.iter().any(|s| s.0.lock().unwrap().end.is_none()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let entry = |logprob: f32, id: u32| Some(TokenLogprob { logprob, top: vec![(id, logprob)] });
+        let expected = [
+            (vec![5, 6], 2, (1, entry(-0.25, 1)), Finish::Stop(1)),
+            (vec![], 0, (9, None), Finish::Stop(9)),
+            (vec![5], 1, (7, entry(-2.0, 7)), Finish::Stop(7)),
+        ];
+        for (i, (tokens, logprobs, stop, finish)) in expected.into_iter().enumerate() {
+            let o = sinks[i].0.lock().unwrap();
+            let shown = tokens.len() as u32;
+            assert_eq!(o.tokens, tokens, "request {i}");
+            assert_eq!(o.logprobs, logprobs, "request {i}");
+            assert_eq!(o.stop, Some(stop), "request {i}");
+            assert_eq!(o.end, Some((finish, shown)), "request {i}: the end counts the output tokens only");
+            if o.logprobs > 0 {
+                assert_eq!(o.logprobs as u32 + u32::from(o.stop.as_ref().is_some_and(|s| s.1.is_some())), shown + 1, "request {i}");
+            }
+        }
+        assert!(front.healthy(), "{:?}", front.failure());
+        front.stop(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

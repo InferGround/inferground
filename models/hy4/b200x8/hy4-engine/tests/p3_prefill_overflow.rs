@@ -22,6 +22,7 @@ const TVM_FFI_C_API_SHA256: &str = "9c4010e4d6a321fb6749d3f8c5fba0d5b40ab504b322
 const SERVICE: &str = include_str!("../src/capacity_service.rs");
 const MOE: &str = include_str!("../src/r5_native_moe.rs");
 const RUNTIME: &str = include_str!("../src/capacity_forward.rs");
+const POOLED_PLAN: &str = include_str!("../src/cp_plan.rs");
 
 #[test]
 fn a_failed_overflow_allocation_prints_one_line_and_fails_the_round() {
@@ -68,9 +69,16 @@ fn a_failed_overflow_allocation_prints_one_line_and_fails_the_round() {
 
 #[test]
 fn the_service_plans_every_step_within_the_census_bound_and_names_a_failed_step() {
-    assert!(SERVICE.contains("let plan = scheduler.plan_in(phase, census).map_err(error)?;")
+    assert!(SERVICE.contains("None => scheduler.plan_in(phase, census).map_err(error)?,")
+            && SERVICE.contains("_ => scheduler.plan_in(phase, census).map_err(error)?,")
             && !SERVICE.contains("scheduler.plan(phase)"),
             "every served step is planned with the step census, which bounds the rows of all ranks");
+    // Pooled prefill (off by default): a pooled step's rows come from the pooled planner, whose budget of a rank
+    // is at most an eighth of the machine step rows the scheduler plans with.
+    assert!(SERVICE.contains("scheduler.plan_pooled(&takes).map_err(error)?")
+            && SERVICE.contains("machine_rows: scheduler.step_rows(),")
+            && POOLED_PLAN.contains("let budget = input.chunk_rows.min(input.machine_rows / CP_RANKS);"),
+            "a pooled step stays within the machine step rows");
     assert!(SERVICE.contains("crate::serve_scheduler::prefill_bound_reserved(")
             && SERVICE.contains("crate::serve_scheduler::overflow_rows(step_rows),\n    )")
             && SERVICE.contains("\"capacity-service: rank {} prefill_rows chunk_rows={} least_extend_rows={} step_rows<={} worst_grouped_rows={} workspace_rows={} machine_step_rows={} overflow_rows={}\""),

@@ -976,8 +976,9 @@ def spec_decode_equiv(ctx):
 def _dp_pin(ctx, key: str = "correctness.cache_routed_dp") -> int:
     """DP ranks to pin requests to (prompt j -> rank j % N; 0 = no pinning), from --set or the profile.
     Pinning is honoured by SGLang (routed_dp_rank) and vLLM (X-data-parallel-rank); inferground's shared
-    front end drops an unknown routed_dp_rank and routes by itself (2026-11-26), so a inferground run that
-    asks for pinning is refused unless the profile declares features.routed_dp_rank (the server honours it)."""
+    front end honours routed_dp_rank since 2026-12-03 but dropped it before, and a backend may still place
+    requests by itself, so a inferground run that asks for pinning is refused unless the profile declares
+    features.routed_dp_rank (that model's server honours it)."""
     dp = int(ctx.options.get(key, 0) or ctx.model.get(key, 0) or 0)
     if dp and ctx.client.dialect == "inferground" and not ctx.model.get("features.routed_dp_rank"):
         raise InfraError(f"{key}={dp} asks for DP rank pinning, but the server's front end does not declare "

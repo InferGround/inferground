@@ -83,6 +83,7 @@ fn static_profile() -> StaticProfile {
     sched.insert("policy".into(), d.policy.into());
     sched.insert("prefill_delay".into(), d.prefill_delay.into());
     sched.insert("mixed_steps".into(), d.mixed_steps.into());
+    sched.insert("aligned_prefill".into(), d.aligned_prefill.into());
     sched.insert("lookup_drafts".into(), d.lookup_drafts.into());
     sched.insert("verify_graph".into(), d.verify_graph.into());
     sched.insert("prefix_cache".into(), d.prefix_cache.into());
@@ -207,6 +208,11 @@ impl serve_front::EventSink for Publisher {
         };
         let usage = Usage { prompt_tokens, completion_tokens, cached_tokens: self.cached, ..Usage::default() };
         self.sink.push(Event::End { finish, usage });
+    }
+    fn stop_token(&mut self, token: u32, logprob: Option<&serve_front::TokenLogprob>) {
+        if let Some(v) = logprob {
+            self.sink.set_stop_logprob(TokenLogprob { token, logprob: v.logprob, top: v.top.clone() });
+        }
     }
     fn cached(&mut self, tokens: u32) {
         self.cached = tokens;
@@ -360,6 +366,7 @@ impl ModelBackend for Backend {
     fn launch(spec: LaunchSpec) -> anyhow::Result<Self> {
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         serve_launch::refuse_hidden_gpus(&inherited).map_err(anyhow::Error::msg)?;
+        serve_launch::check_mega_moe_verify(&inherited).map_err(anyhow::Error::msg)?;
         if serve_launch::worker_devices(&inherited).1 {
             eprintln!("{}", serve_launch::DEFAULT_DEVICES_NOTE);
         }
@@ -472,6 +479,12 @@ impl ModelBackend for Backend {
 
     fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// The stop token counts as output, as SGLang and vLLM count it; the worker sends its
+    /// logprob entry with the stop item.
+    fn counts_stop_token(&self) -> bool {
+        true
     }
 
     fn submit(&self, req: GenRequest, sink: EventSink) -> Result<ReqHandle, Reject> {
@@ -594,6 +607,7 @@ impl ModelBackend for Backend {
 pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result<Defaults> {
     let mut d = defaults().clone();
     let mut speculative = true;
+    let mut aligned_prefill = None;
     let u32_of = |k: &str, v: &Value| {
         v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("{k} must be an unsigned integer"))
     };
@@ -606,6 +620,7 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             "mtp_drafts" => d.mtp_drafts = u8::try_from(u32_of(k, v)?)?,
             "verify_graph" => d.verify_graph = bool_of(k, v)?,
             "mixed_steps" => d.mixed_steps = bool_of(k, v)?,
+            "aligned_prefill" => aligned_prefill = Some(bool_of(k, v)?),
             "lookup_drafts" => d.lookup_drafts = bool_of(k, v)?,
             "prefix_cache" => d.prefix_cache = bool_of(k, v)?,
             "prefill_delay" => d.prefill_delay = if v.is_null() { None } else { Some(u32_of(k, v)?) },
@@ -638,6 +653,14 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             other => anyhow::bail!("unknown glm-5.3 scheduler option {other}"),
         }
     }
+    // Aligned prompt phases need the prefill-first policy: under `compatible` the default is
+    // off and turning it on is refused here, before any worker starts.
+    d.aligned_prefill = match (aligned_prefill, d.policy) {
+        (Some(true), "compatible") => anyhow::bail!("aligned_prefill needs policy = \"prefill_first\""),
+        (Some(on), _) => on,
+        (None, "compatible") => false,
+        (None, _) => d.aligned_prefill,
+    };
     if !speculative {
         // One token per step with the same greedy decoding: no MTP layer, no history
         // lookup and no verify graph (which needs two or more drafts).
@@ -733,6 +756,29 @@ mod tests {
         assert_eq!(<Backend as ModelBackend>::host_memory_reserve(), Some(64 << 30));
     }
 
+    /// The stop token's entry reaches the frontend through the event channel, before the end;
+    /// without logprobs there is none. The end still counts only the output tokens.
+    #[test]
+    fn the_publisher_hands_the_stop_token_entry_to_the_frontend() {
+        use serve_front::EventSink as _;
+        for logprobs in [true, false] {
+            let (sink, stream) = inferground_backend::event_channel(16);
+            let mut publisher = Publisher { sink, first: true, cached: 0 };
+            let entry = |logprob: f32, id: u32| serve_front::TokenLogprob { logprob, top: vec![(id, logprob), (3, -6.0)] };
+            let shown = [entry(-0.5, 5)];
+            publisher.tokens(&[5], logprobs.then_some(&shown[..]));
+            let stop = entry(-0.25, 7);
+            publisher.stop_token(7, logprobs.then_some(&stop));
+            publisher.end(serve_front::Finish::Stop(7), 4, 1);
+            let Some(Event::Tokens { ids, .. }) = stream.recv_timeout(Duration::from_secs(1)) else { panic!("tokens") };
+            assert_eq!(ids.as_slice(), &[5]);
+            let Some(Event::End { finish, usage }) = stream.recv_timeout(Duration::from_secs(1)) else { panic!("end") };
+            assert_eq!((finish, usage.completion_tokens), (Finish::Stop(7), 1));
+            let expected = logprobs.then(|| TokenLogprob { token: 7, logprob: -0.25, top: vec![(7, -0.25), (3, -6.0)] });
+            assert_eq!(stream.take_stop_logprob(), expected);
+        }
+    }
+
     #[test]
     fn a_busy_flush_uses_the_seam_s_busy_prefix() {
         assert_eq!(serve_front::BUSY_PREFIX, inferground_backend::FLUSH_BUSY_PREFIX);
@@ -750,6 +796,14 @@ mod tests {
         let table = |v: Value| v.as_object().unwrap().clone();
         let d = defaults_with(&table(serde_json::json!({"chunk_rows": 1024, "mixed_steps": false, "prefill_delay": null}))).unwrap();
         assert_eq!((d.chunk_rows, d.mixed_steps, d.prefill_delay), (1024, false, None));
+        assert!(defaults().aligned_prefill);
+        assert!(!defaults_with(&table(serde_json::json!({"aligned_prefill": false}))).unwrap().aligned_prefill);
+        assert!(defaults_with(&table(serde_json::json!({"aligned_prefill": 1}))).is_err());
+        // The default follows the policy; an explicit `true` under `compatible` is refused.
+        let compatible = defaults_with(&table(serde_json::json!({"policy": "compatible"}))).unwrap();
+        assert_eq!((compatible.policy, compatible.aligned_prefill), ("compatible", false));
+        assert!(defaults_with(&table(serde_json::json!({"policy": "compatible", "aligned_prefill": true}))).is_err());
+        assert!(!defaults_with(&table(serde_json::json!({"policy": "compatible", "aligned_prefill": false}))).unwrap().aligned_prefill);
         assert_eq!(defaults_with(&table(serde_json::json!({}))).unwrap(), *defaults());
         assert!(defaults_with(&table(serde_json::json!({"chunk_row": 1}))).is_err());
         assert!(defaults_with(&table(serde_json::json!({"policy": "fifo"}))).is_err());

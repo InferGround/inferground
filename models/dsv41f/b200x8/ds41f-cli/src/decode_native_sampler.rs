@@ -186,6 +186,10 @@ fn diag_sampler_temps() -> bool {
     *ON.get_or_init(|| std::env::var("DS41F_DIAG_SAMPLER_TEMPS").as_deref() == Ok("1"))
 }
 
+/// A provider of one target launch's token bitmask ([`NativeSampler::with_late_bitmask`]): the
+/// rows to mask and their words, as [`NativeSampler::set_token_bitmask`] takes them, or `None`.
+pub(super) type LateBitmask<'a> = dyn FnMut() -> Result<Option<(Vec<usize>, Vec<u32>)>, String> + 'a;
+
 pub(super) struct NativeSampler {
     module: Module,
     lse: Handle,
@@ -213,6 +217,9 @@ pub(super) struct NativeSampler {
     /// The token bitmask of the next target launch (constrained rows, one bitmask row per
     /// logits row), consumed by it, and the mask kernel, loaded on first use.
     bitmask: RefCell<Option<(Vec<i32>, Vec<u32>)>>,
+    /// The provider of the token bitmask of the target launch running inside
+    /// [`Self::with_late_bitmask`] (set only there; taken by that launch).
+    late_bitmask: std::cell::Cell<Option<*mut LateBitmask<'static>>>,
     /// The caller's stage of the next real target launch (taken by it).
     stage: RefCell<Option<Box<dyn LaunchStage>>>,
     grammar: std::cell::OnceCell<(Module, Handle)>,
@@ -262,12 +269,19 @@ impl NativeSampler {
             raw_top_p: Buffer::from_bytes(&[1], dtype::F32, f32_le(&[1.0])),
             raw_top_k: Buffer::from_bytes(&[1], dtype::I32, i32_bytes(&[TOP_K])),
             bitmask: RefCell::new(None),
+            late_bitmask: std::cell::Cell::new(None),
             stage: RefCell::new(None),
             grammar: std::cell::OnceCell::new(),
             capacity,
             pinned_io: std::env::var("DS41F_R10_SAMPLER_PINNED_IO").as_deref() == Ok("1"),
             fp32_finiteness: None,
         })
+    }
+
+    /// Whether the sampler's per-launch copies take the staged page-locked route
+    /// (`DS41F_R10_SAMPLER_PINNED_IO=1`).
+    pub(super) fn pinned_io(&self) -> bool {
+        self.pinned_io
     }
 
     /// Set the parameters of the next target rows (row `i` of the next prompt,
@@ -330,6 +344,44 @@ impl NativeSampler {
             .collect::<Result<Vec<_>, _>>()?;
         *self.bitmask.borrow_mut() = Some((rows, bitmask));
         Ok(())
+    }
+
+    /// Run `launch` with `source` as the provider of the token bitmask of the target launch it
+    /// makes: that launch calls `source` once, after the model and the head are enqueued and right
+    /// before the mask kernel, so the host waits for the masks while the device runs the forward
+    /// (the order of vLLM's `execute_model` / `sample_tokens`, SGLang's `build_grammar_vocab_mask`
+    /// after the verify launch, and DeepInfer's sampler). What `source` returns replaces any
+    /// staged bitmask (`None`: no mask). Returns `launch`'s result and whether `source` was called.
+    #[allow(dead_code)] // called by serve_rank (dsv41f-serve), which is on the serving branch
+    pub(super) fn with_late_bitmask<R>(&self, source: &mut LateBitmask<'_>, launch: impl FnOnce() -> R) -> (R, bool) {
+        struct Clear<'s>(&'s std::cell::Cell<Option<*mut LateBitmask<'static>>>);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                self.0.set(None);
+            }
+        }
+        let ptr: *mut LateBitmask<'_> = source;
+        // SAFETY: only the lifetime is erased. The pointer is cleared when this function returns
+        // or unwinds (`Clear`), and only `take_late_bitmask`, on this thread (the sampler is not
+        // `Sync`) while `launch` runs, calls it: it never outlives the borrow of `source`.
+        let ptr = unsafe { std::mem::transmute::<*mut LateBitmask<'_>, *mut LateBitmask<'static>>(ptr) };
+        self.late_bitmask.set(Some(ptr));
+        let clear = Clear(&self.late_bitmask);
+        let result = launch();
+        let called = self.late_bitmask.get().is_none();
+        drop(clear);
+        (result, called)
+    }
+
+    /// Stage the bitmask of the late provider set by [`Self::with_late_bitmask`], if any (once).
+    fn take_late_bitmask(&self) -> Result<(), String> {
+        let Some(ptr) = self.late_bitmask.take() else { return Ok(()) };
+        // SAFETY: set by `with_late_bitmask` for the duration of its `launch`, which is running.
+        let staged = unsafe { (*ptr)() }?;
+        match staged {
+            None => self.set_token_bitmask(&[], Vec::new()),
+            Some((rows, bitmask)) => self.set_token_bitmask(&rows, bitmask),
+        }
     }
 
     /// Mask the staged rows of `logits` (`n` rows of `VOCAB` FP32) in place: disallowed
@@ -716,6 +768,8 @@ impl NativeSampler {
         }
         let stage_stream = ds41f_shim::stream::current();
         if keep_ids {
+            // A late bitmask is asked for only now, with the model and the head enqueued.
+            self.take_late_bitmask()?;
             if let Some(stage) = stage.as_mut() {
                 stage.before_mask(logits.tensor.data, n, stage_stream)?;
             }

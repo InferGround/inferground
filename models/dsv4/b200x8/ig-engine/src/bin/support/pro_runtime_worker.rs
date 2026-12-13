@@ -887,6 +887,7 @@ fn run_with(args: Vec<String>) -> R<()> {
             | "match_prefix"
             | "flush_prefix_cache"
             | "settle_prefix_backups"
+            | "release_prefix_matches"
             | "retire_slots") => {
                 if !enable_slots {
                     return Err("Pro slot protocol requires --enable-slot-steps".into());

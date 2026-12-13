@@ -4,7 +4,7 @@
 //! (`pro_model_tp_head.rs`); each rank samples its own rows at its offset.
 //! Today that is `pro_head_argmax_on` only. This module turns per-request
 //! `Sampling` into the per-row parameter arrays of the shared device kernels
-//! (`inferground-sampling-cuda`, re-exported as `kernels`: FlashInfer 0.7.1
+//! (`dsv4pro-sampling-cuda`, re-exported as `kernels`: FlashInfer 0.7.1
 //! softmax / top-k / top-p / min-p, SGLang v0.5.22 target-only speculative
 //! sampling, SGLang penalties, logit bias and token bitmask) and decides, per
 //! step, whether the greedy argmax path stays as it is.
@@ -17,7 +17,7 @@
 //! samples with `top_k = 1` (SGLang does the same).
 use inferground_backend::Sampling;
 
-pub use inferground_sampling_cuda as kernels;
+pub use dsv4pro_sampling_cuda as kernels;
 
 /// Rejection-sampling thresholds that keep it unbiased (SGLang defaults).
 pub const SPEC_THRESHOLD: f32 = 1.0;

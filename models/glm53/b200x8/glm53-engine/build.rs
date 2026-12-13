@@ -87,16 +87,23 @@ fn main() {
     let full = commit.map_or_else(|| "0".repeat(40), |(full, _)| full);
     println!("cargo:rustc-env=IG_GIT_SHA_FULL={full}");
 
-    // Re-stamp when HEAD moves or the index changes. `git rev-parse --git-path`
-    // resolves both in a normal clone and in a linked worktree (where `.git` is a
-    // file and the real paths live under .git/worktrees/<name>/).
+    // Re-stamp when HEAD moves, the branch it points at moves, or the index changes.
+    // A commit on a branch moves the branch and not HEAD, and need not write the
+    // index (an empty commit, or a merge that changes no file), so
+    // the branch ref and packed-refs are watched too. `git rev-parse --git-path`
+    // resolves them in a normal clone and in a linked worktree (where `.git` is a
+    // file and the real paths live under .git/worktrees/<name>/ or the common dir).
     //
     // Never declare a path that does not exist: cargo treats a missing
     // rerun-if-changed path as changed on every build, which is exactly the permanent
     // rebuild this change removes. Older git may return a repo-relative path, so a
     // relative answer is resolved against the worktree root.
     let toplevel = git(&["rev-parse", "--show-toplevel"]).map(PathBuf::from);
-    for name in ["HEAD", "index"] {
+    let mut watched = vec!["HEAD".to_string(), "index".to_string(), "packed-refs".to_string()];
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        watched.push(branch);
+    }
+    for name in &watched {
         let Some(raw) = git(&["rev-parse", "--git-path", name]) else {
             continue;
         };

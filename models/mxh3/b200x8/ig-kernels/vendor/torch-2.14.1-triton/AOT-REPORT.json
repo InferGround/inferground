@@ -1,0 +1,284 @@
+{
+ "kernel": "_bmm_outer_product_kernel",
+ "pinned": "system ptxas build",
+ "triton": "3.8.0",
+ "torch": "2.14.1+cu130",
+ "target": "sm_100 (cuda, 100, 32)",
+ "kernel_source_sha256": {
+  "triton_kernels.py": "134fbc66923ba5812b7019eb5eace251c10e7dd87313358ea897ab88919c3278",
+  "triton_impl.py": "767b4420208c8e53c9aae714c94c876b1bdee63c7700527525ffa5b4950a98ad",
+  "__init__.py": "a334367d2d45a6ba7b2016efe245ee969227490738c09b7e2b12d6a0fecc359b"
+ },
+ "launch": {
+  "B": 16,
+  "M": 1,
+  "N": 256,
+  "BLOCK_M": 1,
+  "BLOCK_N": 128,
+  "grid": [
+   32,
+   1,
+   1
+  ],
+  "num_warps": 4,
+  "num_stages": 3,
+  "args": [
+   {
+    "ptr_offset_bytes": 0
+   },
+   {
+    "ptr_offset_bytes": 0
+   },
+   {
+    "ptr_offset_bytes": 0
+   },
+   16,
+   1,
+   256,
+   1,
+   1,
+   256,
+   1,
+   256,
+   256,
+   1
+  ],
+  "signature": {
+   "A_ptr": "*fp32",
+   "B_ptr": "*fp32",
+   "OUT_ptr": "*fp32",
+   "B_dim": "i32",
+   "M": "constexpr",
+   "N": "i32",
+   "stride_ab": "constexpr",
+   "stride_am": "constexpr",
+   "stride_bb": "i32",
+   "stride_bn": "constexpr",
+   "stride_ob": "i32",
+   "stride_om": "i32",
+   "stride_on": "constexpr",
+   "BLOCK_M": "constexpr",
+   "BLOCK_N": "constexpr"
+  },
+  "constexprs": {
+   "(4,)": 1,
+   "(6,)": 1,
+   "(7,)": 1,
+   "(9,)": 1,
+   "(12,)": 1,
+   "(13,)": 1,
+   "(14,)": 128
+  },
+  "attrs": {
+   "(0,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(1,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(2,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(3,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(4,)": [],
+   "(5,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(6,)": [],
+   "(7,)": [],
+   "(8,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(9,)": [],
+   "(10,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(11,)": [
+    [
+     "tt.divisibility",
+     16
+    ]
+   ],
+   "(12,)": [],
+   "(13,)": [],
+   "(14,)": []
+  },
+  "specialization": [
+   [
+    "*fp32",
+    "D"
+   ],
+   [
+    "*fp32",
+    "D"
+   ],
+   [
+    "*fp32",
+    "D"
+   ],
+   [
+    "i32",
+    "D"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "i32",
+    "D"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "i32",
+    "D"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "i32",
+    "D"
+   ],
+   [
+    "i32",
+    "D"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "constexpr",
+    "1"
+   ],
+   [
+    "constexpr",
+    "128"
+   ]
+  ]
+ },
+ "builds": {
+  "system": {
+   "ptxas": "/usr/local/cuda/bin/ptxas",
+   "sha256": {
+    "cubin": "3bb20243d20dc61ca9a08934cf368129e6b69e89fced436cbbc7d7f373557834",
+    "ptx": "56ff340a41c8b76b5a0b7e387916f21732344db136d91b91bd3d6787d9f0ef57",
+    "ttir": "0c39e1fe8fdb825709ab70d0d01de39b04a60038892803ebc5e408b396ca4c86",
+    "ttgir": "ee9a35735928626d8c606e531b01e7de00658ecb6138982a41723e59b10e3a13",
+    "llir": "cd914bd8d1c94aacd66616dcb30627ba213585460a3694d29f0807dcc848c0ab"
+   },
+   "ptx_version_line": ".version 9.0",
+   "shared": 0,
+   "global_scratch_size": 0,
+   "profile_scratch_size": 0,
+   "name": "_bmm_outer_product_kernel"
+  },
+  "bundled": {
+   "ptxas": "triton bundled",
+   "sha256": {
+    "cubin": "64b076f9260becfa3d4d04d8a31421cf27f1122785598373d8f99fc83fb7a0d4",
+    "ptx": "7f2d33f70e03e31788a73c93143422663b6c47d5eeda91c0804ececd41f3da48",
+    "ttir": "0c39e1fe8fdb825709ab70d0d01de39b04a60038892803ebc5e408b396ca4c86",
+    "ttgir": "ee9a35735928626d8c606e531b01e7de00658ecb6138982a41723e59b10e3a13",
+    "llir": "cd914bd8d1c94aacd66616dcb30627ba213585460a3694d29f0807dcc848c0ab"
+   },
+   "ptx_version_line": ".version 9.3",
+   "shared": 0,
+   "global_scratch_size": 0,
+   "profile_scratch_size": 0,
+   "name": "_bmm_outer_product_kernel"
+  }
+ },
+ "cubin_same_both_ptxas": false,
+ "spec": {
+  "T": 1,
+  "outer_product_call": {
+   "a": {
+    "size": [
+     16,
+     1,
+     1
+    ],
+    "stride": [
+     1,
+     1,
+     1
+    ],
+    "storage_offset": 0,
+    "dtype": "torch.float32",
+    "contiguous": true
+   },
+   "b": {
+    "size": [
+     16,
+     1,
+     256
+    ],
+    "stride": [
+     256,
+     256,
+     1
+    ],
+    "storage_offset": 0,
+    "dtype": "torch.float32",
+    "contiguous": true
+   },
+   "out": {
+    "size": [
+     16,
+     1,
+     256
+    ],
+    "stride": [
+     256,
+     256,
+     1
+    ],
+    "storage_offset": 0,
+    "dtype": "torch.float32",
+    "contiguous": true
+   },
+   "outer_product": true
+  },
+  "sdpa_chain_same_as_gpu": true,
+  "sdpa_chain_gpu_row": 60283,
+  "sdpa_chain_len": [
+   40,
+   40
+  ],
+  "audio_vae_struct_sha256": "43e666f88f05f2533cc4dbebbe8cbeaa03ae3a3c279809494ec4a3a31995b430"
+ },
+ "reproduced": "a second independent run (work/au-bmm-aot-ffcb40a3a-20261207-232843-rep) gave byte-identical cubin, ptx, ttir and spec"
+}

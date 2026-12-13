@@ -147,6 +147,11 @@ pub struct StorageWorker {
     backup_tx: Option<Sender<BackupJob>>,
     backup_acks: Receiver<BackupAck>,
     threads: Vec<JoinHandle<()>>,
+    /// The host pages, held so that the last reference is never an I/O
+    /// thread's: they go once the threads are joined, on the thread that
+    /// drops the worker (a model's host pages may free device memory, which
+    /// targets the dropping thread's device).
+    _host: Arc<dyn HostPageIo>,
 }
 
 impl StorageWorker {
@@ -154,7 +159,7 @@ impl StorageWorker {
         let (prefetch_tx, prefetch_rx) = mpsc::channel::<PrefetchJob>();
         let (backup_tx, backup_rx) = mpsc::channel::<BackupJob>();
         let (ack_tx, backup_acks) = mpsc::channel::<BackupAck>();
-        let (b1, h1) = (Arc::clone(&backend), Arc::clone(&host));
+        let (b1, h1, h2) = (Arc::clone(&backend), Arc::clone(&host), Arc::clone(&host));
         let prefetch = thread::Builder::new()
             .name("cache-l3-prefetch".into())
             .spawn(move || {
@@ -167,7 +172,7 @@ impl StorageWorker {
             .name("cache-l3-backup".into())
             .spawn(move || {
                 for job in backup_rx {
-                    let group_completed = run_backup(&*backend, &*host, &job.groups);
+                    let group_completed = run_backup(&*backend, &*h2, &job.groups);
                     if ack_tx
                         .send(BackupAck {
                             id: job.id,
@@ -186,6 +191,7 @@ impl StorageWorker {
             backup_tx: Some(backup_tx),
             backup_acks,
             threads: vec![prefetch, backup],
+            _host: host,
         }
     }
 
@@ -337,4 +343,65 @@ fn run_backup(backend: &dyn StorageBackend, host: &dyn HostPageIo, groups: &[Pag
             completed
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::PoolName;
+    use crate::storage::StorageHit;
+
+    struct NoStorage;
+
+    impl StorageBackend for NoStorage {
+        fn exists(&self, _hash: &str, _pool: Option<&str>) -> bool {
+            false
+        }
+        fn get(&self, _hash: &str, _pool: Option<&str>, _dst: &mut [u8]) -> bool {
+            false
+        }
+        fn set(&self, _hash: &str, _pool: Option<&str>, _src: &[u8]) -> bool {
+            true
+        }
+        fn exists_prefix(&self, _hashes: &[String], _pools: &[PoolQuery]) -> StorageHit {
+            StorageHit::default()
+        }
+    }
+
+    /// Host pages that report the thread they are dropped on.
+    struct Pages(Sender<thread::ThreadId>);
+
+    impl HostPageIo for Pages {
+        fn page_bytes(&self, _pool: PoolName) -> usize {
+            8
+        }
+        fn read_page(&self, _pool: PoolName, _slot: u32, _dst: &mut [u8]) {}
+        fn write_page(&self, _pool: PoolName, _slot: u32, _src: &[u8]) {}
+    }
+
+    impl Drop for Pages {
+        fn drop(&mut self) {
+            let _ = self.0.send(thread::current().id());
+        }
+    }
+
+    /// A model's host pages may free device memory when they go, which targets the device of the
+    /// thread they go on: that is the owner's thread, never an I/O thread.
+    #[test]
+    fn the_host_pages_are_released_on_the_thread_that_drops_the_worker() {
+        for backup in [false, true] {
+            let (tx, dropped_on) = mpsc::channel();
+            let worker = StorageWorker::spawn(Arc::new(NoStorage), Arc::new(Pages(tx)));
+            if backup {
+                let pools = vec![StoragePool {
+                    name: PoolName::Kv,
+                    label: None,
+                    hit: PoolHitPolicy::AllPages,
+                }];
+                worker.backup(1, vec![PageGroup { hashes: vec!["a".into()], slots: vec![0], pools }]);
+            }
+            drop(worker);
+            assert_eq!(dropped_on.recv().unwrap(), thread::current().id(), "backup={backup}");
+        }
+    }
 }

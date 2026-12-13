@@ -89,6 +89,20 @@ pub trait ModelBackend: Send + Sync + Sized + 'static {
         Ok(())
     }
 
+    /// The longest sequence `launch` serves for this deployment, in tokens: `sched` is the
+    /// merged table (already validated), `max_model_len` the length resolved from the command
+    /// line, `--config`, the built-in default config, else the profile. The front end lowers
+    /// the deployment's length to this value when it is smaller (never raises it) before
+    /// `serve --print-config`, `launch` and the HTTP server use it, so `/v1/models`,
+    /// `/tokenize` and `/get_model_info` report the length actually served, and says so in
+    /// the start-up log. The same rules as [`derived_config`](Self::derived_config): cheap, no
+    /// printing, a pure function of its inputs and the process env, and it agrees with
+    /// `launch`. Default: `max_model_len` unchanged.
+    fn served_max_model_len(sched: &ConfigTable, max_model_len: u32) -> u32 {
+        let _ = sched;
+        max_model_len
+    }
+
     /// Values `launch` will derive from the deployment rather than read as set, for a
     /// `[scheduler]` key whose default means "pick at start" (for example `0` = auto): the
     /// value in effect and, by convention, `<key>_source` and `<key>_basis` next to it.
@@ -167,6 +181,18 @@ pub trait ModelBackend: Send + Sync + Sized + 'static {
     /// `Busy` rejections it sees). Must not be lower than the real limit.
     fn max_in_flight_requests(&self) -> Option<u32> {
         None
+    }
+
+    /// Whether the stop token that ends a request counts as output, as SGLang
+    /// and vLLM count it: the frontend then adds it to `completion_tokens` and,
+    /// for a request with logprobs, adds its entry. The text never shows it.
+    /// Only for an end with [`Finish::Stop`] on a token; stop strings and
+    /// length ends are not affected. The backend still leaves the token out of
+    /// `Event::Tokens` and `Usage`, and for a request with logprobs records its
+    /// entry with [`EventSink::set_stop_logprob`] before `Event::End`. Constant
+    /// for a launched backend.
+    fn counts_stop_token(&self) -> bool {
+        false
     }
 
     /// Non-blocking, thread-safe. Returns a handle at once, or a rejection.
@@ -745,7 +771,7 @@ pub enum Event {
 pub enum Finish {
     /// `max_new_tokens` reached (or the context is full).
     Length,
-    /// A stop token was sampled (not returned to the client).
+    /// A stop token was sampled (its text is not returned to the client).
     Stop(u32),
     /// Cancelled by the frontend.
     Abort,
@@ -758,7 +784,8 @@ pub enum Finish {
 pub struct Usage {
     /// Prompt tokens.
     pub prompt_tokens: u32,
-    /// Generated tokens (excluding the stop token).
+    /// Generated tokens (excluding the stop token; the frontend adds it when
+    /// [`ModelBackend::counts_stop_token`] says so).
     pub completion_tokens: u32,
     /// Prompt tokens served from the cache.
     pub cached_tokens: u32,

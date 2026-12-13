@@ -1,0 +1,3098 @@
+{
+ "family": "mimo",
+ "reference": "SGLang 0.5.23, transformers 5.19.0",
+ "parsers": {
+  "reasoning_parser": "mimo",
+  "tool_call_parser": "mimo"
+ },
+ "template_force_reasoning": false,
+ "reasoning_config": "None",
+ "tokenizer_sha256": "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e",
+ "chat_template_sha256": "11ea52e156de38a458e6b7720ad45915d65b97d4ec979a09f55e3c9bd1b4d059",
+ "config": {
+  "architectures": [
+   "MiMoV2ForCausalLM"
+  ]
+ },
+ "cases": [
+  {
+   "name": "single",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "single.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": true,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "single.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 10,
+   "token_sha256": "f67c53184e3b30ffcd466f07c097d67bc7ed8758544503fb8fd970651071c043",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 18,
+   "token_sha256": "4fca98bf9393dc4049ae039f4b29562768ffff391a013462026546bd54104bb9",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    2610,
+    525,
+    264,
+    10950,
+    17847,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "system.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    }
+   },
+   "prompt": "<|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 18,
+   "token_sha256": "4fca98bf9393dc4049ae039f4b29562768ffff391a013462026546bd54104bb9",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    2610,
+    525,
+    264,
+    10950,
+    17847,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": true,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "system.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "prompt": "<|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 20,
+   "token_sha256": "983066f8f6d429d06065e7055ffbee574df64ada3f873fd05ff8de8acc0727b3",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    2610,
+    525,
+    264,
+    10950,
+    17847,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "multi_turn",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Add two and two."
+     },
+     {
+      "role": "user",
+      "content": "And 3+3?"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nBe brief.<|im_end|><|im_start|>user\nWhat is 2+2?<|im_end|><|im_start|>assistant\n<think>Add two and two.</think>4<|im_end|><|im_start|>user\nAnd 3+3?<|im_end|><|im_start|>assistant\n",
+   "token_count": 43,
+   "token_sha256": "66d219ceab3f8a7eb3c2d3bf7c7d57cdd2d20117ee640fd01e1d61aba218e246",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    3430,
+    9814,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    3838,
+    374,
+    220,
+    17,
+    10,
+    17,
+    30,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    2212,
+    1378,
+    323,
+    1378,
+    13,
+    151668,
+    19,
+    151645,
+    151644,
+    872,
+    198,
+    3036,
+    220,
+    18,
+    10,
+    18,
+    30,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "multi_turn.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Add two and two."
+     },
+     {
+      "role": "user",
+      "content": "And 3+3?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    }
+   },
+   "prompt": "<|im_start|>system\nBe brief.<|im_end|><|im_start|>user\nWhat is 2+2?<|im_end|><|im_start|>assistant\n<think>Add two and two.</think>4<|im_end|><|im_start|>user\nAnd 3+3?<|im_end|><|im_start|>assistant\n",
+   "token_count": 43,
+   "token_sha256": "66d219ceab3f8a7eb3c2d3bf7c7d57cdd2d20117ee640fd01e1d61aba218e246",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    3430,
+    9814,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    3838,
+    374,
+    220,
+    17,
+    10,
+    17,
+    30,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    2212,
+    1378,
+    323,
+    1378,
+    13,
+    151668,
+    19,
+    151645,
+    151644,
+    872,
+    198,
+    3036,
+    220,
+    18,
+    10,
+    18,
+    30,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": true,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "multi_turn.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4",
+      "reasoning_content": "Add two and two."
+     },
+     {
+      "role": "user",
+      "content": "And 3+3?"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "prompt": "<|im_start|>system\nBe brief.<|im_end|><|im_start|>user\nWhat is 2+2?<|im_end|><|im_start|>assistant\n<think>Add two and two.</think>4<|im_end|><|im_start|>user\nAnd 3+3?<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 45,
+   "token_sha256": "be23ef220ddf1a84bf9ec1293b72ce396a76a3a1e0a4eae8f03269c2056951f7",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    3430,
+    9814,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    3838,
+    374,
+    220,
+    17,
+    10,
+    17,
+    30,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    2212,
+    1378,
+    323,
+    1378,
+    13,
+    151668,
+    19,
+    151645,
+    151644,
+    872,
+    198,
+    3036,
+    220,
+    18,
+    10,
+    18,
+    30,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "multi_turn_no_reasoning",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "What is 2+2?"
+     },
+     {
+      "role": "assistant",
+      "content": "4"
+     },
+     {
+      "role": "user",
+      "content": "Thanks!"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>user\nWhat is 2+2?<|im_end|><|im_start|>assistant\n<think></think>4<|im_end|><|im_start|>user\nThanks!<|im_end|><|im_start|>assistant\n",
+   "token_count": 27,
+   "token_sha256": "aafe3108073f06bf8fd17ee753217930c73f69756f7c92f9a9b704789d22e53e",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    3838,
+    374,
+    220,
+    17,
+    10,
+    17,
+    30,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668,
+    19,
+    151645,
+    151644,
+    872,
+    198,
+    12658,
+    0,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "zh_emoji",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>user\n\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00<|im_end|><|im_start|>assistant\n",
+   "token_count": 14,
+   "token_sha256": "cf66d9c71d8f8b94ebfd6567f63b3a9a37e748e6098606af32c3fce2a283f838",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    108386,
+    3837,
+    100644,
+    104307,
+    104472,
+    11319,
+    90316,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "zh_emoji.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    }
+   },
+   "prompt": "<|im_start|>user\n\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00<|im_end|><|im_start|>assistant\n",
+   "token_count": 14,
+   "token_sha256": "cf66d9c71d8f8b94ebfd6567f63b3a9a37e748e6098606af32c3fce2a283f838",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    108386,
+    3837,
+    100644,
+    104307,
+    104472,
+    11319,
+    90316,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": true,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "zh_emoji.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "prompt": "<|im_start|>user\n\u4f60\u597d\uff0c\u4eca\u5929\u5929\u6c14\u600e\u4e48\u6837\uff1f \ud83d\ude00<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 16,
+   "token_sha256": "f9d6bc32d2674d03bbd41087a7c0756805acdb1709ce4bf5292e3eadcd5fe481",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    108386,
+    3837,
+    100644,
+    104307,
+    104472,
+    11319,
+    90316,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "parts",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Part one."
+       },
+       {
+        "type": "text",
+        "text": "Part two."
+       }
+      ]
+     }
+    ]
+   },
+   "prompt": "<|im_start|>user\nPart one.Part two.<|im_end|><|im_start|>assistant\n",
+   "token_count": 12,
+   "token_sha256": "b222c992a109ecbb11f4c0906a2b7f36d702bb5e0671744a6842d633c2acfead",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    5800,
+    825,
+    52250,
+    1378,
+    13,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 358,
+   "token_sha256": "45ee4ef5d37d14d57154e4dcace39cc9176455bcc7fa3d4b0b6cdbc3f831a798",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 358,
+   "token_sha256": "45ee4ef5d37d14d57154e4dcace39cc9176455bcc7fa3d4b0b6cdbc3f831a798",
+   "token_ids": null,
+   "force_reasoning": true,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>system\nYou are a helpful assistant.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 360,
+   "token_sha256": "2caf1c3d89f82531c35964fcbb23ff40735a46dd482a850c8364a6430ee83eb3",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.no_system",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 348,
+   "token_sha256": "0dcfe59e381038f5bd7671e7474be6e9e518af0e5304d0ee7bef905c00d9d1cc",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.auto",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "tool_choice": "auto"
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 348,
+   "token_sha256": "0dcfe59e381038f5bd7671e7474be6e9e518af0e5304d0ee7bef905c00d9d1cc",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "tool_choice": "none"
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.required",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "tool_choice": "required"
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 348,
+   "token_sha256": "0dcfe59e381038f5bd7671e7474be6e9e518af0e5304d0ee7bef905c00d9d1cc",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "json_schema"
+  },
+  {
+   "name": "tools.named",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ],
+    "tool_choice": {
+     "type": "function",
+     "function": {
+      "name": "search"
+     }
+    }
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 113,
+   "token_sha256": "f95e5f9c9c1b8ed50ff362de4b72875ccc94957b4bfae742496f6bb9896f3f05",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "json_schema"
+  },
+  {
+   "name": "round_trip",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Use the tool.",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "{\"temp\": 21}"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nWeather in Paris?<|im_end|><|im_start|>assistant\n<think>Use the tool.</think><tool_call><function=get_weather><parameter=city>Paris</parameter><parameter=days>3</parameter></function></tool_call><|im_end|><|im_start|>tool\n{\"temp\": 21}<|im_end|><|im_start|>assistant\n",
+   "token_count": 397,
+   "token_sha256": "730caa73e8cdf71bad77487bb23df2dc039a4908e0b576a7b638e22a1557bc45",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "round_trip.think_on",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Use the tool.",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "{\"temp\": 21}"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": true
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nWeather in Paris?<|im_end|><|im_start|>assistant\n<think>Use the tool.</think><tool_call><function=get_weather><parameter=city>Paris</parameter><parameter=days>3</parameter></function></tool_call><|im_end|><|im_start|>tool\n{\"temp\": 21}<|im_end|><|im_start|>assistant\n",
+   "token_count": 397,
+   "token_sha256": "730caa73e8cdf71bad77487bb23df2dc039a4908e0b576a7b638e22a1557bc45",
+   "token_ids": null,
+   "force_reasoning": true,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "round_trip.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris?"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "reasoning_content": "Use the tool.",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 3}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "{\"temp\": 21}"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    },
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nWeather in Paris?<|im_end|><|im_start|>assistant\n<think>Use the tool.</think><tool_call><function=get_weather><parameter=city>Paris</parameter><parameter=days>3</parameter></function></tool_call><|im_end|><|im_start|>tool\n{\"temp\": 21}<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 399,
+   "token_sha256": "051689a73b075b86c1596e6760e92f6372aa48fcd35bf905c8cd71d222b37618",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "two_calls",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Weather in Paris and Rome, then ping."
+     },
+     {
+      "role": "assistant",
+      "content": "Checking.",
+      "tool_calls": [
+       {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Paris\", \"days\": 3}"
+        }
+       },
+       {
+        "id": "call_2",
+        "type": "function",
+        "function": {
+         "name": "ping",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "sunny"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "call_2",
+      "content": "pong"
+     },
+     {
+      "role": "user",
+      "content": "Summarize."
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nWeather in Paris and Rome, then ping.<|im_end|><|im_start|>assistant\n<think></think>Checking.<tool_call><function=get_weather><parameter=city>Paris</parameter><parameter=days>3</parameter></function></tool_call><tool_call><function=ping></function></tool_call><|im_end|><|im_start|>tool\nsunny<|im_end|><|im_start|>tool\npong<|im_end|><|im_start|>user\nSummarize.<|im_end|><|im_start|>assistant\n",
+   "token_count": 417,
+   "token_sha256": "83c06479db528b11ed690899f8ddeb854418d340b0080d05fcd5a609891afc19",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "raw_args",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Search."
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "c",
+        "type": "function",
+        "function": {
+         "name": "search",
+         "arguments": "not json"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c",
+      "content": "ok"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "error": "ValueError: Assistant tool call function.arguments must be valid JSON."
+  },
+  {
+   "name": "typed_args",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Search."
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "c",
+        "type": "function",
+        "function": {
+         "name": "search",
+         "arguments": "{\"query\": \"a <b> & c\", \"top_k\": 5, \"filters\": {\"lang\": \"zh\"}, \"tags\": [\"x\", \"y\"], \"exact\": true}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c",
+      "content": "ok"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nSearch.<|im_end|><|im_start|>assistant\n<think></think><tool_call><function=search><parameter=query>a <b> & c</parameter><parameter=top_k>5</parameter><parameter=filters>{\"lang\": \"zh\"}</parameter><parameter=tags>[\"x\", \"y\"]</parameter><parameter=exact>true</parameter></function></tool_call><|im_end|><|im_start|>tool\nok<|im_end|><|im_start|>assistant\n",
+   "token_count": 419,
+   "token_sha256": "81466b5225f0b021450a36df4ae20d7711647751c843f9bc93a000ef5887f74e",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "developer",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "developer",
+      "content": "Answer in French."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>developer\nAnswer in French.<|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 16,
+   "token_sha256": "3d6fe85a8cc2d15fb24a43ad929f67898dd666de8dd3ee24fc31efd8078e054d",
+   "token_ids": [
+    151644,
+    34401,
+    198,
+    16141,
+    304,
+    8585,
+    13,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "unknown_role",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "narrator",
+      "content": "x"
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "error": "ValidationError: 2 validation errors for ChatCompletionRequest\nmessages.0.function-after[validate_thinking_parts_role(), ChatCompletionMessageGenericParam].role\n  Value error, 'role' must be one of 'system', 'assistant', 'tool', 'function', 'developer', 'latest_reminder', 'root' (case-insensitive). [type=value_error"
+  },
+  {
+   "name": "trailing_assistant",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello"
+     }
+    ]
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>user\nHello<|im_end|><|im_start|>assistant\n",
+   "token_count": 13,
+   "token_sha256": "0f6acefcb51b396b3b04c03adb10dbc63eb984f7596edc1ac4becaaaf0936f9f",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    872,
+    198,
+    9707,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "continue_final",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello"
+     }
+    ],
+    "continue_final_message": true
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\nHello",
+   "token_count": 9,
+   "token_sha256": "ded53932c59f29e789925eff014060d0477affb5c45130ffb5c0f8c27d466fb8",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198,
+    9707
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "continue_final.think_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Hello"
+     }
+    ],
+    "continue_final_message": true,
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n<think></think>Hello",
+   "token_count": 11,
+   "token_sha256": "bd9cc137b519f38e6f9124a2ecd971fe6bd8f540e26c0d6c976bf80594ceb3db",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668,
+    9707
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "effort_high",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "high"
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": true,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "effort_none",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "reasoning_effort": "none"
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n<think></think>",
+   "token_count": 10,
+   "token_sha256": "f67c53184e3b30ffcd466f07c097d67bc7ed8758544503fb8fd970651071c043",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198,
+    151667,
+    151668
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "kwargs_thinking_string",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "enable_thinking": "true"
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "kwargs_thinking_alias",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "chat_template_kwargs": {
+     "thinking": false
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "separate_reasoning_off",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "separate_reasoning": false
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "json_object",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "response_format": {
+     "type": "json_object"
+    }
+   },
+   "prompt": "<|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 8,
+   "token_sha256": "48ad630712fb938e98a13f9c969919023c5f8888b11e28792e9b64d7889dd1aa",
+   "token_ids": [
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": true,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tool_message_list",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Ping."
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "p",
+        "type": "function",
+        "function": {
+         "name": "ping",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "p",
+      "content": [
+       {
+        "type": "text",
+        "text": "pong"
+       }
+      ]
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nPing.<|im_end|><|im_start|>assistant\n<think></think><tool_call><function=ping></function></tool_call><|im_end|><|im_start|>tool\npong<|im_end|><|im_start|>assistant\n",
+   "token_count": 369,
+   "token_sha256": "68dd5961fad3e843cba0799f71c1265180998e1ba5ba0921182eb8ab20dbcfbb",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  }
+ ]
+}

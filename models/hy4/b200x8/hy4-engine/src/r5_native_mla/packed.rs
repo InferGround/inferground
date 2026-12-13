@@ -21,7 +21,9 @@ const HY4_SDK_IDENTITY: &str = "b499564172c4e7142d02817465f9509f6423b48178442742
 /// [`BUILT_ON_HOST`]): the release asset no longer carries the module; its manifest row names the
 /// device digest of the measured module (scripts/build/device-sections.py digest,
 /// 2cb590c97d3a4fe1...; the module of HY4_SDK_IDENTITY has the same digest), every other module and
-/// every cubin unchanged (the identity derive-sdk.py prints for that manifest).
+/// every cubin unchanged (the identity derive-sdk.py prints for that manifest). The build applies
+/// the static-scheduler patch ([`STATIC_PATCH`]), host code only: the device digest, so the
+/// identity, is the same, and the module's record names the patch.
 const HY4_SDK_BUILT_IDENTITY: Option<&str> = Some("059d5d8dcdbf12662af54fe044a7833f24a79e64950cd647a6ba7a4699fbaccc");
 
 /// Whether an SDK manifest's [`sdk_identity`] is one of Hy4's pinned FP8 SDKs.
@@ -65,6 +67,14 @@ fn sdk_identity(cfg: &Value) -> Option<String> {
     Some(crate::mtp_head::sha256_hex(text.as_bytes()))
 }
 
+/// The patch of FlashInfer's FMHA launcher a host-built libfmha.so may carry (build-fmha.py
+/// --static-sparse, named in its record's `patches`): a sparse-MLA launch with more single-CTA
+/// tiles than SMs takes the static tile scheduler, one tile per CTA, instead of the persistent one,
+/// whose second tile per CTA races (FlashInfer issue 6389). A launch of at most one tile per SM is
+/// unchanged, so the split launches of [`split_rows`] run exactly as on an unpatched module; only
+/// [`Decoder::set_static_sparse`]'s single launch reaches the patched branch.
+const STATIC_PATCH: &str = "static-sparse-scheduler";
+
 /// The `built` value of a manifest module row compiled on the build host rather than shipped
 /// (hy4-serve/tools/build-fmha.py): the row names the module's device digest, and the
 /// build writes the module's own bytes, sha256 and fnv1a64 to `<module>.json` next to it.
@@ -101,7 +111,21 @@ fn module_row(directory: &Path, file: &str, row: &Value) -> Result<Value> {
             record["device_digest"].as_str().unwrap_or("none")
         )));
     }
-    Ok(serde_json::json!({"bytes": record["bytes"], "sha256": record["sha256"], "fnv1a64": record["fnv1a64"]}))
+    let mut checked = serde_json::json!({"bytes": record["bytes"], "sha256": record["sha256"], "fnv1a64": record["fnv1a64"]});
+    if let Some(patches) = record.get("patches") {
+        // Only a patched build names its patches (build-fmha.py).
+        checked["patches"] = patches.clone();
+    }
+    Ok(checked)
+}
+/// Whether a module row from [`module_row`] names [`STATIC_PATCH`] (a shipped module never does).
+fn static_patched(row: &Value) -> bool {
+    row["patches"].as_array().is_some_and(|p| p.iter().any(|v| v.as_str() == Some(STATIC_PATCH)))
+}
+/// Rows per sparse decode launch: every row in one launch with the static scheduler on
+/// ([`Decoder::set_static_sparse`]), else at most one row per SM ([`split_rows`]).
+fn launch_limit(static_sparse: bool, max_rows: usize, sm: usize) -> usize {
+    if static_sparse { max_rows } else { split_rows(sm) }
 }
 /// The dynamic symbols libfmha.so exports (hy4-serve/tools/build-fmha.py checks the same).
 const HOST_EXPORTS: [&[u8]; 4] = [
@@ -220,8 +244,10 @@ pub(crate) struct Decoder {
     max_rows: usize,
     scale: f64,
     format: MainCacheFormat,
-    /// The SDK schedules oversubscribed sparse launches statically.
+    /// Every row in one launch ([`Self::set_static_sparse`]); off at open, the split launches.
     static_sparse: bool,
+    /// libfmha.so carries [`STATIC_PATCH`] (its record names it): the single launch may be turned on.
+    static_capable: bool,
     /// [`launch_sm_count`]'s switch; off at open (the baseline), set by the serving runtime.
     batch_invariant: bool,
     /// Every layer's attention sinks, float32 `[LAYERS][HEADS]` (P3 S1); none at open, set by
@@ -290,6 +316,22 @@ impl Decoder {
     pub(crate) fn set_batch_invariant(&mut self, on: bool) {
         self.batch_invariant = on;
     }
+    /// Every row of a decode in one launch (`Options::static_sparse_decode`, on when served): a
+    /// launch with more rows than SMs takes the static scheduler of a libfmha.so built with
+    /// [`STATIC_PATCH`], one tile per CTA, instead of [`split_rows`]' balanced parts. Refused on an
+    /// unpatched module, whose persistent scheduler would run a second tile per CTA. Off: the split
+    /// launches, each of at most one row per SM, which the patch leaves as they are. Call before the
+    /// first launch or graph capture: the launches are part of a captured graph.
+    pub(crate) fn set_static_sparse(&mut self, on: bool) -> Result<()> {
+        if on && !self.static_capable {
+            return Err(error(format!(
+                "the single-launch sparse decode needs libfmha.so built with the {STATIC_PATCH} patch \
+                 (its record names it): rebuild the sdk group's module"
+            )));
+        }
+        self.static_sparse = on;
+        Ok(())
+    }
     /// Hand the decoder every layer's attention sinks (`attention_sinks::load`: layer-major
     /// `[LAYERS][HEADS]` float32, as stored in the checkpoint) on its own stream, before any
     /// launch or graph capture. Each launch passes its layer's `HEADS` values as the kernel's
@@ -357,7 +399,9 @@ impl Decoder {
         let raw_manifest = std::fs::read(directory.join("manifest.json")).map_err(error)?;
         let digest = crate::mtp_head::sha256_hex(&raw_manifest);
         let cfg: Value = serde_json::from_slice(&raw_manifest).map_err(error)?;
-        let static_sparse = match format {
+        // The manifest's own scheduler flag: false in every pinned SDK (Hy4's static scheduler is
+        // a patch of the host-built module, named by its record, and turned on by the runtime).
+        let sdk_static = match format {
             MainCacheFormat::Bf16 if digest == MANIFEST_SHA => false,
             // Hy4 serves only through its own SDK: the GLM SDKs' adapters take no sinks.
             MainCacheFormat::Fp8E4m3 if is_hy4_sdk(sdk_identity(&cfg).as_deref()) => false,
@@ -366,7 +410,7 @@ impl Decoder {
         if format == MainCacheFormat::Fp8E4m3 && cfg["attention_sinks"].as_bool() != Some(true) {
             return Err(error("the FP8 SDK's adapter must take the attention sinks"));
         }
-        if cfg["static_sparse_scheduler"].as_bool().unwrap_or(false) != static_sparse {
+        if cfg["static_sparse_scheduler"].as_bool().unwrap_or(false) != sdk_static {
             return Err(error("packed SDK scheduler flag differs from its pinned identity"));
         }
         let open = |file| {
@@ -402,6 +446,8 @@ impl Decoder {
         if actual != rank {
             return Err(error("packed actual stream device differs from rank"));
         }
+        let static_capable = format == MainCacheFormat::Fp8E4m3
+            && static_patched(&module_row(directory, "libfmha.so", &cfg["modules"]["libfmha.so"])?);
         let host = open("libfmha.so")?;
         // Every entry point the module must export, checked before any is used: a module
         // built on the host is pinned by its device code, so a broken host side shows here.
@@ -489,7 +535,8 @@ impl Decoder {
             max_rows,
             scale,
             format,
-            static_sparse,
+            static_sparse: false,
+            static_capable,
             batch_invariant: false,
             sinks: None,
             sink_rows: 0,
@@ -664,8 +711,8 @@ impl Decoder {
         }
         // Balanced sub-launches of at most one row per SM each (see `split_rows`).
         let sm = usize::try_from(self.sm).map_err(error)?;
-        // A statically scheduled SDK takes every row in one launch.
-        let limit = if self.static_sparse { self.max_rows } else { split_rows(sm) };
+        // With the static scheduler on, every row in one launch.
+        let limit = launch_limit(self.static_sparse, self.max_rows, sm);
         for (first, count) in launch_parts(rows, limit) {
             let offset = |base: Raw, bytes_per_row: usize| -> Raw {
                 unsafe { base.cast::<u8>().add(first * bytes_per_row).cast() }
@@ -896,6 +943,55 @@ mod tests {
         assert_eq!(launch_sm_count(148, 1, true), 1);
         // No row is no launch; the argument never drops below one.
         assert_eq!(launch_sm_count(148, 0, true), 1);
+    }
+    #[test]
+    fn off_every_launch_has_at_most_one_row_per_sm_so_the_patch_never_applies() {
+        // The patched launcher takes the static scheduler only when a launch's single-CTA tiles
+        // outnumber the SM count it is handed: off, no part does, batch-invariant or not.
+        let sm = 148usize;
+        for rows in [1usize, 2, 74, 147, 148, 149, 150, 296, 297, 1000, 2240, 4096] {
+            let parts = launch_parts(rows, launch_limit(false, MAX_ROWS, sm));
+            assert_eq!(parts.iter().map(|p| p.1).sum::<usize>(), rows);
+            for (_, count) in parts {
+                for invariant in [false, true] {
+                    assert!(count as i64 <= launch_sm_count(sm as i64, count, invariant), "rows {rows}");
+                }
+            }
+        }
+        // On: one launch of every row, whose oversubscription the patch schedules statically.
+        for rows in [1usize, 148, 149, 2240, 4096] {
+            assert_eq!(launch_parts(rows, launch_limit(true, MAX_ROWS, sm)), vec![(0, rows)]);
+        }
+    }
+    #[test]
+    fn only_a_record_naming_the_static_patch_admits_the_single_launch() {
+        let row = |patches: Value| serde_json::json!({"bytes": 1, "sha256": "aa", "fnv1a64": 1, "patches": patches});
+        assert!(static_patched(&row(serde_json::json!([STATIC_PATCH]))));
+        assert!(static_patched(&row(serde_json::json!(["other", STATIC_PATCH]))));
+        for patches in [serde_json::json!(null), serde_json::json!([]), serde_json::json!(["other"]),
+                        serde_json::json!(STATIC_PATCH), serde_json::json!([{"name": STATIC_PATCH}])] {
+            assert!(!static_patched(&row(patches.clone())), "{patches}");
+        }
+        // A shipped module's row (no record) names no patch.
+        assert!(!static_patched(&serde_json::json!({"bytes": 1, "sha256": "aa"})));
+    }
+    #[test]
+    fn a_built_module_row_carries_its_records_patches() {
+        let dir = std::env::temp_dir().join(format!("hy4-fmha-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let digest = "c".repeat(64);
+        let row = serde_json::json!({"built": "host", "device_digest": digest});
+        let mut record = serde_json::json!({"module": "libfmha.so", "device_digest": digest, "bytes": 3,
+                                            "sha256": "dd", "fnv1a64": 7});
+        std::fs::write(dir.join("libfmha.so.json"), record.to_string()).unwrap();
+        assert!(!static_patched(&module_row(&dir, "libfmha.so", &row).unwrap()), "the default record");
+        record["patches"] = serde_json::json!([STATIC_PATCH]);
+        std::fs::write(dir.join("libfmha.so.json"), record.to_string()).unwrap();
+        let got = module_row(&dir, "libfmha.so", &row).unwrap();
+        assert!(static_patched(&got));
+        assert_eq!((got["bytes"].as_u64(), got["fnv1a64"].as_u64()), (Some(3), Some(7)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn an_installed_sdk_takes_the_cubins_it_lacks_from_the_wheel() {

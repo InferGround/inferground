@@ -6,7 +6,7 @@
 //! page (or 16 state rows per SWA page), so every copy moves whole pages.
 //! [`ProL2Backend`] turns a transfer into `(device page, host page)` pairs and
 //! asks its [`PageCopier`] to copy them, one pool layer at a time: the CUDA
-//! copier (integration) issues `inferground-kvio-cuda::transfer_items` on a
+//! copier (integration) issues `dsv4pro-kvio-cuda::transfer_items` on a
 //! side stream; the tests copy in memory.
 //!
 //! Pro's Full anchor (`PoolName::Kv`) owns no bytes (its KV lives in the C4,
@@ -383,13 +383,15 @@ pub fn page_slots(pages: &[u32]) -> Tensor {
 }
 
 /// Test copier: device and host pages as one value per (pool, layer, page);
-/// copies complete at once and are logged.
+/// copies complete at once and are logged. With `hold` set, no copy reports done (its event's
+/// query is false), as a copy still in flight on the device.
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct MemoryCopier {
     pub(crate) device: std::sync::Mutex<HashMap<(PoolName, u32, u32), u64>>,
     pub(crate) host: std::sync::Mutex<HashMap<(PoolName, u32, u32), u64>>,
     pub(crate) log: std::sync::Mutex<Vec<(bool, PoolName, u32, usize)>>,
+    pub(crate) hold: std::sync::atomic::AtomicBool,
 }
 
 /// The test copier's host pages for the disk tier: one u64 per layer.
@@ -445,7 +447,7 @@ impl PageCopier for MemoryCopier {
     fn record(&self, _event: &(), _stream: Option<&()>) {}
     fn wait_event(&self, _stream: Option<&()>, _event: &()) {}
     fn query(&self, _event: &()) -> bool {
-        true
+        !self.hold.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn synchronize(&self, _stream: &()) {}
     fn synchronize_event(&self, _event: &()) {}
@@ -573,24 +575,44 @@ mod tests {
     }
 }
 
-/// The CUDA copier: kvio's whole-item kernel (`transfer_items`, one warp per
-/// item, as SGLang's `DeepSeekV4PagedHostPool`) between the worker's resident
-/// device pools and pinned, mapped host pools, on side streams.
+/// The CUDA copier: kvio's item kernel (`transfer_items`, one warp per item,
+/// as SGLang's `DeepSeekV4PagedHostPool`) between the worker's resident
+/// device pools and pinned, mapped host pools, on side streams. Each copy's
+/// items are split into pieces and dealt over several streams, so a pool
+/// with one item per copy (a window or a state page) is not left to one warp.
 pub mod cuda {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::Mutex;
 
     use inferground_cache::spec::{DevicePoolView, PoolDecl};
     use inferground_cache::PoolName;
-    use inferground_kvio_cuda::{transfer_items, ItemAddr, Items};
+    use dsv4pro_kvio_cuda::{transfer_items, ItemAddr, Items};
     use ig_kernels::{DeviceBuf, SideStream, XEvent};
 
     use super::PageCopier;
 
-    /// A CUDA stream handle the copier shares across threads (the cache runs
-    /// on the worker's step thread; CUDA stream handles are thread-safe).
-    pub struct Stream(SideStream);
-    // SAFETY: CUDA stream handles may be used from any host thread.
+    /// Streams each copy's items are dealt over. `transfer_items` launches
+    /// at most two blocks of 32 warps, and a warp moves one 8-byte word per
+    /// lane per round trip: a load-back reads pinned host memory over PCIe,
+    /// so one launch holds too few reads in flight to fill the link.
+    const LANES: usize = 8;
+    /// Warps of one lane's launch: a copy is split into at least this many
+    /// items per lane it uses.
+    const WARPS_PER_LAUNCH: usize = 64;
+
+    /// A copy stream: the stream the cache controller orders its work on,
+    /// and the lanes a copy's items are dealt over, forked from it before
+    /// the copy and joined back after it, so a copy is ordered on the stream
+    /// as one launch on it would be. The cache shares it across threads (it
+    /// runs on the worker's step thread; CUDA stream handles are
+    /// thread-safe), but copies on one stream come from one thread at a time.
+    pub struct Stream {
+        main: SideStream,
+        lanes: Vec<SideStream>,
+        fork: OwnedEvent,
+        joins: Vec<OwnedEvent>,
+    }
+    // SAFETY: CUDA stream and event handles may be used from any host thread.
     unsafe impl Sync for Stream {}
 
     /// A CUDA event destroyed when dropped. `XEvent` is released only by an
@@ -639,26 +661,73 @@ pub mod cuda {
         host_addr: usize,
     }
 
-    /// Index arrays of copies in flight, released once their event completes.
-    struct InFlight {
+    /// A copy's index arrays (pinned and mapped), reused once the event
+    /// recorded after the copy completes. Allocating and releasing pinned
+    /// memory per copy made the host wait on the device.
+    struct IndexSlot {
+        buf: DeviceBuf,
         done: OwnedEvent,
-        /// Held (never read) until `done` completes.
-        _indices: DeviceBuf,
     }
-    // SAFETY: as `Event`; the buffer is pinned host memory nothing else aliases.
-    unsafe impl Sync for InFlight {}
+
+    /// Index slots by size class (power-of-two bytes), oldest first.
+    #[derive(Default)]
+    struct IndexSlots(Vec<VecDeque<IndexSlot>>);
+
+    impl IndexSlots {
+        fn class(bytes: usize) -> usize {
+            bytes.next_power_of_two().max(4096).trailing_zeros() as usize
+        }
+
+        /// The oldest slot of the class if its copy completed, else a new one.
+        fn take(&mut self, bytes: usize) -> Result<IndexSlot, String> {
+            let class = Self::class(bytes);
+            if self.0.len() <= class {
+                self.0.resize_with(class + 1, VecDeque::new);
+            }
+            if let Some(slot) = self.0[class].pop_front_if(|slot| matches!(slot.done.get().query_ready(), Ok(true))) {
+                return Ok(slot);
+            }
+            Ok(IndexSlot {
+                buf: DeviceBuf::alloc_pinned(1 << class).map_err(|e| err("index arrays", e))?,
+                done: OwnedEvent::new()?,
+            })
+        }
+
+        fn give(&mut self, slot: IndexSlot) {
+            let class = slot.buf.bytes().trailing_zeros() as usize;
+            self.0[class].push_back(slot);
+        }
+    }
 
     pub struct CudaCopier {
         pools: HashMap<PoolName, Pool>,
-        in_flight: Mutex<Vec<InFlight>>,
+        indices: Mutex<IndexSlots>,
     }
 
     // SAFETY: the pools' device buffers are only read by enqueued kernels and
-    // never resized; `in_flight` is behind a mutex.
+    // never resized; `indices` is behind a mutex.
     unsafe impl Sync for CudaCopier {}
 
     fn err(context: &str, value: impl std::fmt::Display) -> String {
         format!("Pro host tier: {context}: {value}")
+    }
+
+    /// Pieces each of a copy's `n` items is split into: enough for `target`
+    /// items in all, each a whole number of 8-byte words and at least 256
+    /// bytes (one pass of a warp), a multiple of 256 bytes where the item
+    /// allows it. The pieces of an item are contiguous, so piece `j` of page
+    /// `p` is item `p * pieces + j` of size `item_bytes / pieces` on both
+    /// sides (a layer-first host pool and a device layer table alike).
+    fn pieces(item_bytes: i64, n: usize, target: usize) -> i64 {
+        let want = target.div_ceil(n.max(1)) as i64;
+        if want <= 1 {
+            return 1;
+        }
+        if item_bytes % 256 == 0 {
+            let units = item_bytes / 256;
+            return (want..=units).find(|&k| units % k == 0).unwrap_or(units);
+        }
+        (1..=want.min(item_bytes / 256)).rev().find(|&k| item_bytes % (8 * k) == 0).unwrap_or(1)
     }
 
     impl CudaCopier {
@@ -694,13 +763,11 @@ pub mod cuda {
                 let host_addr = host.host_bytes(host_bytes).ok_or_else(|| err("pinned host pool", "no host view"))?.as_ptr() as usize;
                 pools.insert(decl.name, Pool { layers: layout.layers, item_bytes, device_pages, table, host_pages: pages, host, host_addr });
             }
-            Ok(Self { pools, in_flight: Mutex::new(Vec::new()) })
+            Ok(Self { pools, indices: Mutex::new(IndexSlots::default()) })
         }
 
-        /// Release the index arrays of finished copies.
-        fn reap(&self) {
-            let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            in_flight.retain(|entry| !matches!(entry.done.get().query_ready(), Ok(true)));
+        fn indices(&self) -> std::sync::MutexGuard<'_, IndexSlots> {
+            self.indices.lock().unwrap_or_else(|e| e.into_inner())
         }
     }
 
@@ -738,7 +805,14 @@ pub mod cuda {
         type Event = Event;
 
         fn new_stream(&self) -> Stream {
-            Stream(SideStream::new().expect("Pro host tier: a copy stream"))
+            let stream = || SideStream::new().expect("Pro host tier: a copy stream");
+            let event = || OwnedEvent::new().expect("Pro host tier: a copy event");
+            Stream {
+                main: stream(),
+                lanes: (0..LANES).map(|_| stream()).collect(),
+                fork: event(),
+                joins: (0..LANES).map(|_| event()).collect(),
+            }
         }
         fn new_event(&self, _enable_timing: bool) -> Event {
             Event(OwnedEvent::new().expect("Pro host tier: a copy event"))
@@ -746,14 +820,14 @@ pub mod cuda {
         /// `None`: the worker's forward stream (the per-thread default stream).
         fn record(&self, event: &Event, stream: Option<&Stream>) {
             let done = match stream {
-                Some(stream) => event.0.get().record_on(&stream.0),
+                Some(stream) => event.0.get().record_on(&stream.main),
                 None => event.0.get().record(),
             };
             done.expect("Pro host tier: record a copy event");
         }
         fn wait_event(&self, stream: Option<&Stream>, event: &Event) {
             let done = match stream {
-                Some(stream) => event.0.get().wait_on(&stream.0),
+                Some(stream) => event.0.get().wait_on(&stream.main),
                 None => event.0.get().wait(),
             };
             done.expect("Pro host tier: wait on a copy event");
@@ -762,12 +836,10 @@ pub mod cuda {
             event.0.get().query_ready().unwrap_or(false)
         }
         fn synchronize(&self, stream: &Stream) {
-            stream.0.synchronize().expect("Pro host tier: drain a copy stream");
-            self.reap();
+            stream.main.synchronize().expect("Pro host tier: drain a copy stream");
         }
         fn synchronize_event(&self, event: &Event) {
             event.0.get().sync().expect("Pro host tier: wait for a copy event");
-            self.reap();
         }
 
         fn copy_pages(&self, stream: &Stream, to_host: bool, pool: PoolName, layer: u32, pairs: &[(u32, u32)]) -> Result<(), String> {
@@ -775,35 +847,96 @@ pub mod cuda {
             if layer >= p.layers || pairs.iter().any(|&(d, h)| d >= p.device_pages || h >= p.host_pages) {
                 return Err(err("copy outside the pool", format!("{pool:?} layer {layer}")));
             }
-            self.reap();
-            // Index arrays in mapped pinned memory: [device pages | host pages] as i64.
-            let n = pairs.len();
+            if pairs.is_empty() {
+                return Ok(());
+            }
+            let k = pieces(p.item_bytes, pairs.len(), WARPS_PER_LAUNCH * LANES);
+            let n = pairs.len() * k as usize;
+            let lanes = n.div_ceil(WARPS_PER_LAUNCH).clamp(1, stream.lanes.len().max(1));
+            // Index arrays: [device items | host items] as i64.
             let mut bytes = Vec::with_capacity(16 * n);
-            bytes.extend(pairs.iter().flat_map(|&(d, _)| i64::from(d).to_le_bytes()));
-            bytes.extend(pairs.iter().flat_map(|&(_, h)| i64::from(h).to_le_bytes()));
-            let mut indices = DeviceBuf::alloc_pinned(bytes.len()).map_err(|e| err("index arrays", e))?;
-            indices.write(0, &bytes).map_err(|e| err("index arrays", e))?;
-            let device_indices = indices.ptr() as u64;
-            let host_indices = device_indices + 8 * n as u64;
-            let device = ItemAddr::Table { k_table: p.table.ptr() as u64, v_table: None };
-            let host = ItemAddr::LayerFirst { k: p.host.ptr() as u64, v: None, layer_dim_bytes: i64::from(p.host_pages) * p.item_bytes };
-            let (src, dst, src_indices, dst_indices) = if to_host {
-                (device, host, device_indices, host_indices)
-            } else {
-                (host, device, host_indices, device_indices)
-            };
-            let items = Items {
-                src, dst, src_indices, dst_indices,
-                num_items: n as i64, item_bytes: p.item_bytes, start_layer: i64::from(layer), num_layers: 1,
-            };
-            // SAFETY: the layer table, the device pools and the host pool
-            // live as long as the copier; the index arrays stay alive in
-            // `in_flight` until the event recorded after the copy completes.
-            unsafe { transfer_items(&items, stream.0.raw()) }.map_err(|e| err("transfer_items", e))?;
-            let done = OwnedEvent::new()?;
-            done.get().record_on(&stream.0).map_err(|e| err("copy event", e))?;
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).push(InFlight { done, _indices: indices });
-            Ok(())
+            let items = |page: u32| (0..k).map(move |j| i64::from(page) * k + j);
+            bytes.extend(pairs.iter().flat_map(|&(d, _)| items(d)).flat_map(i64::to_le_bytes));
+            bytes.extend(pairs.iter().flat_map(|&(_, h)| items(h)).flat_map(i64::to_le_bytes));
+            let mut slot = self.indices().take(bytes.len())?;
+            let launched = (|| {
+                slot.buf.write(0, &bytes).map_err(|e| err("index arrays", e))?;
+                let device_indices = slot.buf.ptr() as u64;
+                let host_indices = device_indices + 8 * n as u64;
+                let device = ItemAddr::Table { k_table: p.table.ptr() as u64, v_table: None };
+                let host = ItemAddr::LayerFirst { k: p.host.ptr() as u64, v: None, layer_dim_bytes: i64::from(p.host_pages) * p.item_bytes };
+                let (src, dst, src_indices, dst_indices) = if to_host {
+                    (device, host, device_indices, host_indices)
+                } else {
+                    (host, device, host_indices, device_indices)
+                };
+                if lanes > 1 {
+                    stream.fork.get().record_on(&stream.main).map_err(|e| err("copy fork", e))?;
+                }
+                for lane in 0..lanes {
+                    let (first, end) = (n * lane / lanes, n * (lane + 1) / lanes);
+                    let on = if lanes > 1 { &stream.lanes[lane] } else { &stream.main };
+                    if lanes > 1 {
+                        stream.fork.get().wait_on(on).map_err(|e| err("copy fork", e))?;
+                    }
+                    let part = Items {
+                        src, dst,
+                        src_indices: src_indices + 8 * first as u64,
+                        dst_indices: dst_indices + 8 * first as u64,
+                        num_items: (end - first) as i64, item_bytes: p.item_bytes / k,
+                        start_layer: i64::from(layer), num_layers: 1,
+                    };
+                    // SAFETY: the layer table, the device pools and the host
+                    // pool live as long as the copier; the index arrays are
+                    // not reused before the event recorded after the copy.
+                    unsafe { transfer_items(&part, on.raw()) }.map_err(|e| err("transfer_items", e))?;
+                    if lanes > 1 {
+                        let join = stream.joins[lane].get();
+                        join.record_on(on).map_err(|e| err("copy join", e))?;
+                        join.wait_on(&stream.main).map_err(|e| err("copy join", e))?;
+                    }
+                }
+                slot.done.get().record_on(&stream.main).map_err(|e| err("copy event", e))
+            })();
+            match launched {
+                Ok(()) => {
+                    self.indices().give(slot);
+                    Ok(())
+                }
+                Err(error) => {
+                    // Whatever was launched may still read the slot: keep it
+                    // out of reuse until the stream drains, then let it go.
+                    let _ = stream.main.synchronize();
+                    stream.lanes.iter().for_each(|lane| drop(lane.synchronize()));
+                    drop(slot);
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod piece_tests {
+        use super::pieces;
+
+        #[test]
+        fn pieces_fill_the_launches_in_whole_words() {
+            // One window item per copy: 256-byte pieces, enough for 512 warps or all it has.
+            assert_eq!(pieces(149_760, 1, 512), 585);
+            assert_eq!(pieces(131_072, 1, 512), 512);
+            assert_eq!(pieces(32_768, 1, 512), 128);
+            // Full pages: a copy of 500 items needs few pieces.
+            assert_eq!(pieces(37_440, 500, 512), 2);
+            assert_eq!(pieces(8_448, 500, 512), 3);
+            assert_eq!(pieces(1_728, 500, 512), 2);
+            // Enough items already, or items too small to split.
+            assert_eq!(pieces(37_440, 512, 512), 1);
+            assert_eq!(pieces(64, 1, 512), 1);
+            for (bytes, n) in [(149_760, 1), (37_440, 2), (37_440, 10), (8_448, 7), (1_728, 3), (24, 1)] {
+                let k = pieces(bytes, n, 512);
+                assert!(k >= 1 && bytes % (8 * k) == 0, "{bytes} B in {k} pieces");
+                assert!(k == 1 || bytes / k >= 256, "{bytes} B in {k} pieces");
+            }
         }
     }
 
@@ -920,6 +1053,535 @@ pub mod cuda {
             round(40_000);
             let grown = resident_kib().saturating_sub(before);
             assert!(grown < 4 << 10, "resident memory grew {grown} KiB over 40,000 copies and events");
+        }
+
+        fn env_number(name: &str, default: u64) -> u64 {
+            match std::env::var(name) {
+                Ok(text) => text.trim().parse().unwrap_or_else(|_| panic!("{name}={text} is not a number")),
+                Err(_) => default,
+            }
+        }
+
+        /// The process's resident memory per NUMA node, in GiB (`/proc/self/numa_maps`).
+        fn numa_gib() -> Vec<(u32, f64)> {
+            let mut by_node = std::collections::BTreeMap::<u32, f64>::new();
+            for line in std::fs::read_to_string("/proc/self/numa_maps").unwrap_or_default().lines() {
+                let page_kib = line.split_whitespace().find_map(|f| f.strip_prefix("kernelpagesize_kB="))
+                    .and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0);
+                for field in line.split_whitespace() {
+                    let Some((node, pages)) = field.strip_prefix('N').and_then(|f| f.split_once('=')) else { continue };
+                    if let (Ok(node), Ok(pages)) = (node.parse::<u32>(), pages.parse::<f64>()) {
+                        *by_node.entry(node).or_default() += pages * page_kib / f64::from(1u32 << 20);
+                    }
+                }
+            }
+            by_node.into_iter().map(|(node, gib)| (node, (gib * 10.0).round() / 10.0)).collect()
+        }
+
+        /// GPU only, a measurement for the host tier's G0 run (no speed is
+        /// asserted): the copy bandwidth of Pro's own pools at Pro's page
+        /// sizes. The model's `config.json` (`PRO_G0_MODEL`) gives the layer
+        /// roles; `PRO_G0_HOST_GIB` GiB of pinned host pools are split as the
+        /// long tree splits them. Once every one of `PRO_G0_RANKS` processes
+        /// has pinned (marker files in `PRO_G0_BARRIER`), it alternates
+        /// load-backs and backups of `PRO_G0_PAGES` Full pages for
+        /// `PRO_G0_SECONDS`: one `copy_pages` call per Full-anchored pool and
+        /// layer with that many pages, one per Swa-anchored pool and layer
+        /// with one page, each pass timed to the end of the copy stream.
+        /// Prints one `PRO_G0` line.
+        #[test]
+        #[ignore = "needs a GPU: a measurement the host tier's G0 run makes"]
+        fn host_tier_copy_bandwidth() {
+            use crate::pro_host_tier::cache_spec::{LayerRoles, ProCacheSpec};
+            use inferground_cache::spec::{Anchor, ModelCacheSpec, SidecarSpec};
+            use std::time::{Duration, Instant};
+
+            let model = std::env::var("PRO_G0_MODEL").expect("PRO_G0_MODEL: the model directory");
+            let config: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(format!("{model}/config.json")).unwrap()).unwrap();
+            let spec = ProCacheSpec::new(LayerRoles::from_config(&config).unwrap(), true);
+            let host_gib = env_number("PRO_G0_HOST_GIB", 64);
+            let batch = u32::try_from(env_number("PRO_G0_PAGES", 500)).unwrap();
+            let seconds = env_number("PRO_G0_SECONDS", 30);
+            let ranks = env_number("PRO_G0_RANKS", 1);
+            let split = spec.host_pages_long(host_gib << 30);
+            let decls: Vec<PoolDecl> = spec.pools().into_iter().filter(|d| d.name != PoolName::Kv).collect();
+            let full_anchored = |d: &PoolDecl| matches!(d.role, PoolRole::Sidecar(SidecarSpec { anchor: Anchor::Full, .. }));
+            let item_bytes = |d: &PoolDecl| u64::from(d.layout.rows_per_page * d.layout.row_bytes);
+
+            // Device pools: one batch of pages on the Full-anchored pools, a few on the others.
+            let mut buffers = Vec::new();
+            let mut views = Vec::new();
+            for d in &decls {
+                let pages = if full_anchored(d) { batch } else { 8 };
+                let mut bases = Vec::new();
+                for _ in 0..d.layout.layers {
+                    let buf = DeviceBuf::alloc((item_bytes(d) * u64::from(pages)) as usize).unwrap();
+                    bases.push((buf.ptr() as u64, None));
+                    buffers.push(buf);
+                }
+                views.push(DevicePoolView {
+                    name: d.name,
+                    layer_bases: bases,
+                    row_stride_bytes: u64::from(d.layout.row_bytes),
+                    num_rows: u64::from(pages * d.layout.rows_per_page),
+                });
+            }
+            let host_pages = |name: PoolName| {
+                let d = decls.iter().find(|d| d.name == name).unwrap();
+                u32::try_from(if full_anchored(d) { split.full } else { split.swa }).unwrap()
+            };
+            let started = Instant::now();
+            let copier = CudaCopier::new(&decls, &views, host_pages).expect("pin the host pools");
+            let pin_s = started.elapsed().as_secs_f64();
+
+            let waited = Instant::now();
+            if let Ok(dir) = std::env::var("PRO_G0_BARRIER") {
+                let me = std::env::var("CUDA_VISIBLE_DEVICES").unwrap_or_default();
+                std::fs::write(format!("{dir}/pinned.{me}.{}", std::process::id()), b"").unwrap();
+                let pinned = || std::fs::read_dir(&dir).unwrap().flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("pinned.")).count() as u64;
+                while pinned() < ranks {
+                    assert!(waited.elapsed() < Duration::from_secs(900), "the other processes did not pin within 900 s");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            let barrier_s = waited.elapsed().as_secs_f64();
+
+            // Host pages spread over the whole pool, shifted every pass.
+            let step = (split.full / u64::from(batch)).max(1);
+            let pairs_of = |d: &PoolDecl, pass: u64| -> Vec<(u32, u32)> {
+                if full_anchored(d) {
+                    (0..batch).map(|i| (i, ((u64::from(i) * step + pass) % split.full) as u32)).collect()
+                } else {
+                    vec![(0, (pass % split.swa.max(1)) as u32)]
+                }
+            };
+            let bytes: u64 = decls.iter().map(|d| u64::from(d.layout.layers) * item_bytes(d) * pairs_of(d, 0).len() as u64).sum();
+            let calls: u32 = decls.iter().map(|d| d.layout.layers).sum();
+            let stream = copier.new_stream();
+            let pass = |to_host: bool, n: u64| -> (f64, f64) {
+                let t = Instant::now();
+                for d in &decls {
+                    let pairs = pairs_of(d, n);
+                    for layer in 0..d.layout.layers {
+                        copier.copy_pages(&stream, to_host, d.name, layer, &pairs).unwrap();
+                    }
+                }
+                let issued = t.elapsed().as_secs_f64();
+                copier.synchronize(&stream);
+                (issued, t.elapsed().as_secs_f64())
+            };
+            pass(false, 0);
+            pass(true, 0);
+            let (mut load, mut backup) = (Vec::new(), Vec::new());
+            let measuring = Instant::now();
+            let mut n = 1;
+            while measuring.elapsed() < Duration::from_secs(seconds) || n < 4 {
+                load.push(pass(false, n));
+                backup.push(pass(true, n));
+                n += 1;
+            }
+            let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };
+            let gbps = |v: &[(f64, f64)]| sorted(v.iter().map(|&(_, t)| bytes as f64 / t / 1e9).collect());
+            let issue_ms = |v: &[(f64, f64)]| sorted(v.iter().map(|&(i, _)| i * 1e3).collect());
+            let (lg, bg, li, bi) = (gbps(&load), gbps(&backup), issue_ms(&load), issue_ms(&backup));
+            let med = |v: &[f64]| v[v.len() / 2];
+            println!(
+                "PRO_G0 gpu={} host_gib={host_gib} pin_s={pin_s:.2} barrier_s={barrier_s:.2} host_full_pages={} host_swa_pages={} \
+                 pages_per_load={batch} calls_per_load={calls} bytes_per_load={bytes} passes={} \
+                 load_gbps_med={:.2} load_gbps_min={:.2} load_gbps_max={:.2} backup_gbps_med={:.2} backup_gbps_min={:.2} \
+                 backup_gbps_max={:.2} load_issue_ms_med={:.3} load_issue_ms_max={:.3} backup_issue_ms_med={:.3} \
+                 backup_issue_ms_max={:.3} numa_gib={:?}",
+                std::env::var("CUDA_VISIBLE_DEVICES").unwrap_or_default(), split.full, split.swa, load.len(),
+                med(&lg), lg[0], lg[lg.len() - 1], med(&bg), bg[0], bg[bg.len() - 1],
+                med(&li), li[li.len() - 1], med(&bi), bi[bi.len() - 1], numa_gib(),
+            );
+        }
+
+        /// GPU only, the diagnosis after G0 (no speed is asserted): the same
+        /// load-backs and backups as `host_tier_copy_bandwidth` along several
+        /// copy routes. Each pass is timed twice: the host's time to issue it,
+        /// and the GPU's time between timing events recorded before and after
+        /// it on the copy stream. Routes (`PRO_G0D_ROUTES`, comma separated;
+        /// all by default):
+        ///
+        /// - `copier`: `CudaCopier::copy_pages` per pool and layer, as the
+        ///   host tier issues them;
+        /// - `ring`: `transfer_items` per pool and layer with index arrays
+        ///   (pinned and mapped, as the copier's) built before timing: the
+        ///   copier without its per-call allocation, release and event;
+        /// - `ring_dev`: as `ring`, the index arrays in device memory;
+        /// - `layers`: as `ring`, one call per pool for all of its layers;
+        /// - `streams`: as `ring`, the calls dealt over `PRO_G0D_STREAMS`
+        ///   streams forked from and joined back to the copy stream;
+        /// - `batch`: one `cudaMemcpyBatchAsync` per pass, one copy per item;
+        /// - `bulk`: one `cudaMemcpyAsync` of a pass's bytes between a
+        ///   contiguous part of a host pool and a device buffer (the link's
+        ///   ceiling, not a route the tier could take).
+        ///
+        /// Before the barrier, every route but `bulk` moves one pass of
+        /// patterned items each way and compares them. After it, the routes
+        /// run in a schedule of `PRO_G0D_SECONDS` per route and direction
+        /// that starts at the same wall-clock time in every process. Prints a
+        /// `PRO_G0D_SETUP` line, a `PRO_G0D` line per route and direction,
+        /// and `PRO_G0D_POOL` lines (per pool, the `ring` route's last pass).
+        #[test]
+        #[ignore = "needs a GPU: a measurement the host tier's G0 diagnosis makes"]
+        fn host_tier_copy_routes() {
+            use crate::pro_host_tier::cache_spec::{LayerRoles, ProCacheSpec};
+            use ig_kernels::XTimeEvent;
+            use inferground_cache::spec::{Anchor, ModelCacheSpec, SidecarSpec};
+            use std::ffi::c_void;
+            use std::time::{Duration, Instant, SystemTime};
+
+            #[repr(C)]
+            struct MemcpyAttributes {
+                src_access_order: i32,
+                src_loc: [i32; 2],
+                dst_loc: [i32; 2],
+                flags: u32,
+            }
+            extern "C" {
+                fn cudaMemcpyAsync(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32, stream: *mut c_void) -> i32;
+                fn cudaMemcpyBatchAsync(
+                    dsts: *const *mut c_void, srcs: *const *const c_void, sizes: *const usize, count: usize,
+                    attrs: *mut c_void, attr_indices: *mut usize, attr_count: usize, stream: *mut c_void,
+                ) -> i32;
+            }
+            const ROUTES: [&str; 7] = ["copier", "ring", "ring_dev", "layers", "streams", "batch", "bulk"];
+            const SLOTS: u64 = 4;
+            const MEMCPY_DEFAULT: i32 = 4;
+
+            let model = std::env::var("PRO_G0D_MODEL").expect("PRO_G0D_MODEL: the model directory");
+            let config: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(format!("{model}/config.json")).unwrap()).unwrap();
+            let spec = ProCacheSpec::new(LayerRoles::from_config(&config).unwrap(), true);
+            let host_gib = env_number("PRO_G0D_HOST_GIB", 16);
+            let batch = u32::try_from(env_number("PRO_G0D_PAGES", 500)).unwrap();
+            let seconds = env_number("PRO_G0D_SECONDS", 5) as f64;
+            let ranks = env_number("PRO_G0D_RANKS", 1);
+            let lanes = usize::try_from(env_number("PRO_G0D_STREAMS", 8)).unwrap().max(1);
+            let routes: Vec<String> = match std::env::var("PRO_G0D_ROUTES") {
+                Ok(list) => list.split(',').map(str::to_owned).collect(),
+                Err(_) => ROUTES.iter().map(|r| r.to_string()).collect(),
+            };
+            assert!(routes.iter().all(|r| ROUTES.contains(&r.as_str())), "PRO_G0D_ROUTES {routes:?}: the routes are {ROUTES:?}");
+            let gpu = std::env::var("CUDA_VISIBLE_DEVICES").unwrap_or_default();
+            let phase = std::env::var("PRO_G0D_PHASE").unwrap_or_else(|_| "-".to_owned());
+
+            let split = spec.host_pages_long(host_gib << 30);
+            let decls: Vec<PoolDecl> = spec.pools().into_iter().filter(|d| d.name != PoolName::Kv).collect();
+            let full_anchored = |d: &PoolDecl| matches!(d.role, PoolRole::Sidecar(SidecarSpec { anchor: Anchor::Full, .. }));
+            let item_bytes = |d: &PoolDecl| u64::from(d.layout.rows_per_page * d.layout.row_bytes);
+
+            // Device pools: one pass of pages on the Full-anchored pools, a few on the others.
+            let mut buffers = Vec::new();
+            let mut first_buffer = Vec::new();
+            let mut views = Vec::new();
+            for d in &decls {
+                let pages = if full_anchored(d) { batch } else { 8 };
+                first_buffer.push(buffers.len());
+                let mut bases = Vec::new();
+                for _ in 0..d.layout.layers {
+                    let buf = DeviceBuf::alloc((item_bytes(d) * u64::from(pages)) as usize).unwrap();
+                    bases.push((buf.ptr() as u64, None));
+                    buffers.push(buf);
+                }
+                views.push(DevicePoolView {
+                    name: d.name,
+                    layer_bases: bases,
+                    row_stride_bytes: u64::from(d.layout.row_bytes),
+                    num_rows: u64::from(pages * d.layout.rows_per_page),
+                });
+            }
+            let host_pages = |name: PoolName| {
+                let d = decls.iter().find(|d| d.name == name).unwrap();
+                u32::try_from(if full_anchored(d) { split.full } else { split.swa }).unwrap()
+            };
+            let started = Instant::now();
+            let copier = CudaCopier::new(&decls, &views, host_pages).expect("pin the host pools");
+            let pin_s = started.elapsed().as_secs_f64();
+            let pools: Vec<&Pool> = decls.iter().map(|d| &copier.pools[&d.name]).collect();
+
+            // Pairs per slot and pool: host pages spread over the whole pool, shifted per slot.
+            let step = (split.full / u64::from(batch)).max(1);
+            let pairs: Vec<Vec<Vec<(u32, u32)>>> = (0..SLOTS)
+                .map(|slot| decls.iter().map(|d| if full_anchored(d) {
+                    (0..batch).map(|i| (i, ((u64::from(i) * step + slot) % split.full) as u32)).collect()
+                } else {
+                    vec![(0, (slot % split.swa.max(1)) as u32)]
+                }).collect())
+                .collect();
+            let bytes: u64 = decls.iter().zip(&pairs[0]).map(|(d, p)| u64::from(d.layout.layers) * item_bytes(d) * p.len() as u64).sum();
+            let items: u64 = decls.iter().zip(&pairs[0]).map(|(d, p)| u64::from(d.layout.layers) * p.len() as u64).sum();
+            let calls: u32 = decls.iter().map(|d| d.layout.layers).sum();
+
+            // Index arrays per slot and pool, [device pages | host pages] as i64:
+            // pinned and mapped (as the copier's), and in device memory.
+            let mut pinned_index = Vec::new();
+            let mut device_index = Vec::new();
+            for slot_pairs in &pairs {
+                let (mut on_host, mut on_device) = (Vec::new(), Vec::new());
+                for p in slot_pairs {
+                    let mut raw = Vec::with_capacity(16 * p.len());
+                    raw.extend(p.iter().flat_map(|&(d, _)| i64::from(d).to_le_bytes()));
+                    raw.extend(p.iter().flat_map(|&(_, h)| i64::from(h).to_le_bytes()));
+                    let mut mapped = DeviceBuf::alloc_pinned(raw.len()).unwrap();
+                    mapped.write(0, &raw).unwrap();
+                    let mut resident = DeviceBuf::alloc(raw.len()).unwrap();
+                    resident.write(0, &raw).unwrap();
+                    on_host.push(mapped);
+                    on_device.push(resident);
+                }
+                pinned_index.push(on_host);
+                device_index.push(on_device);
+            }
+            let items_of = |i: usize, to_host: bool, layer: u32, layers: u32, index: &DeviceBuf| -> Items {
+                let p = pools[i];
+                let n = pairs[0][i].len();
+                let device_indices = index.ptr() as u64;
+                let host_indices = device_indices + 8 * n as u64;
+                let device = ItemAddr::Table { k_table: p.table.ptr() as u64, v_table: None };
+                let host = ItemAddr::LayerFirst { k: p.host.ptr() as u64, v: None, layer_dim_bytes: i64::from(p.host_pages) * p.item_bytes };
+                let (src, dst, src_indices, dst_indices) =
+                    if to_host { (device, host, device_indices, host_indices) } else { (host, device, host_indices, device_indices) };
+                Items {
+                    src, dst, src_indices, dst_indices,
+                    num_items: n as i64, item_bytes: p.item_bytes, start_layer: i64::from(layer), num_layers: i64::from(layers),
+                }
+            };
+            let item_device = |i: usize, layer: u32, page: u32| views[i].layer_bases[layer as usize].0 + u64::from(page) * pools[i].item_bytes as u64;
+            let item_host = |i: usize, layer: u32, page: u32| {
+                let p = pools[i];
+                p.host_addr as u64 + (u64::from(layer) * u64::from(p.host_pages) + u64::from(page)) * p.item_bytes as u64
+            };
+            // A pass's item copies as extents per slot: device addresses, host addresses, sizes.
+            let mut extents: Vec<[Vec<*mut c_void>; 2]> = Vec::new();
+            let mut sizes: Vec<Vec<usize>> = Vec::new();
+            for slot_pairs in &pairs {
+                let (mut dev, mut host, mut size) = (Vec::new(), Vec::new(), Vec::new());
+                for (i, d) in decls.iter().enumerate() {
+                    for layer in 0..d.layout.layers {
+                        for &(dp, hp) in &slot_pairs[i] {
+                            dev.push(item_device(i, layer, dp) as *mut c_void);
+                            host.push(item_host(i, layer, hp) as *mut c_void);
+                            size.push(pools[i].item_bytes as usize);
+                        }
+                    }
+                }
+                extents.push([dev, host]);
+                sizes.push(size);
+            }
+            let bulk = DeviceBuf::alloc(bytes as usize).unwrap();
+            let host_size = |p: &Pool| u64::from(p.layers) * u64::from(p.host_pages) * p.item_bytes as u64;
+            let roomy = pools.iter().copied().max_by_key(|p| host_size(p)).unwrap();
+            assert!(host_size(roomy) >= bytes, "no host pool holds one pass");
+
+            let copy = copier.new_stream();
+            let lane_streams: Vec<SideStream> = (0..lanes).map(|_| SideStream::new().unwrap()).collect();
+            let fork = XEvent::new().unwrap();
+            let joins: Vec<XEvent> = (0..lanes).map(|_| XEvent::new().unwrap()).collect();
+
+            // One pass of `route` (slot `slot`); the `ring` route marks each pool's end.
+            let issue = |route: &str, to_host: bool, slot: usize| -> Vec<XTimeEvent> {
+                let mut marks = Vec::new();
+                match route {
+                    "copier" => {
+                        for (i, d) in decls.iter().enumerate() {
+                            for layer in 0..d.layout.layers {
+                                copier.copy_pages(&copy, to_host, d.name, layer, &pairs[slot][i]).unwrap();
+                            }
+                        }
+                    }
+                    "batch" => {
+                        let [dev, host] = &extents[slot];
+                        let (dsts, srcs) = if to_host { (host, dev) } else { (dev, host) };
+                        let mut attrs = MemcpyAttributes { src_access_order: 1, src_loc: [0; 2], dst_loc: [0; 2], flags: 0 };
+                        let mut first = 0usize;
+                        // SAFETY: every extent lies inside a live pool, and nothing writes the
+                        // sources until the copy stream passes the batch.
+                        let code = unsafe {
+                            cudaMemcpyBatchAsync(dsts.as_ptr(), srcs.as_ptr().cast(), sizes[slot].as_ptr(), sizes[slot].len(),
+                                (&mut attrs as *mut MemcpyAttributes).cast(), &mut first, 1, copy.main.raw())
+                        };
+                        assert_eq!(code, 0, "cudaMemcpyBatchAsync: CUDA error {code}");
+                    }
+                    "bulk" => {
+                        let (host, device) = (roomy.host_addr as *mut c_void, bulk.ptr() as *mut c_void);
+                        let (dst, src) = if to_host { (host, device) } else { (device, host) };
+                        // SAFETY: both regions hold a pass's bytes and outlive the copy.
+                        let code = unsafe { cudaMemcpyAsync(dst, src, bytes as usize, MEMCPY_DEFAULT, copy.main.raw()) };
+                        assert_eq!(code, 0, "cudaMemcpyAsync: CUDA error {code}");
+                    }
+                    _ => {
+                        let spread = route == "streams";
+                        if spread {
+                            fork.record_on(&copy.main).unwrap();
+                            lane_streams.iter().for_each(|lane| fork.wait_on(lane).unwrap());
+                        }
+                        let mut k = 0;
+                        for (i, d) in decls.iter().enumerate() {
+                            let index = if route == "ring_dev" { &device_index[slot][i] } else { &pinned_index[slot][i] };
+                            let spans: Vec<(u32, u32)> =
+                                if route == "layers" { vec![(0, d.layout.layers)] } else { (0..d.layout.layers).map(|l| (l, 1)).collect() };
+                            for (layer, layers) in spans {
+                                let stream = if spread { lane_streams[k % lanes].raw() } else { copy.main.raw() };
+                                // SAFETY: the pools, their layer tables and the index arrays
+                                // outlive the pass, which the caller waits for.
+                                unsafe { transfer_items(&items_of(i, to_host, layer, layers, index), stream) }.unwrap();
+                                k += 1;
+                            }
+                            if route == "ring" {
+                                let mark = XTimeEvent::new().unwrap();
+                                mark.record_on(&copy.main).unwrap();
+                                marks.push(mark);
+                            }
+                        }
+                        if spread {
+                            for (lane, join) in lane_streams.iter().zip(&joins) {
+                                join.record_on(lane).unwrap();
+                                join.wait_on(&copy.main).unwrap();
+                            }
+                        }
+                    }
+                }
+                marks
+            };
+            // ((issue s, GPU s, wall s), the `ring` route's GPU µs per pool).
+            let pass = |route: &str, to_host: bool, n: u64| -> ((f64, f64, f64), Vec<f64>) {
+                let (start, end) = (XTimeEvent::new().unwrap(), XTimeEvent::new().unwrap());
+                let t = Instant::now();
+                start.record_on(&copy.main).unwrap();
+                let marks = issue(route, to_host, (n % SLOTS) as usize);
+                let issued = t.elapsed().as_secs_f64();
+                end.record_on(&copy.main).unwrap();
+                end.synchronize().unwrap();
+                let wall = t.elapsed().as_secs_f64();
+                let gpu_s = end.elapsed(&start).unwrap() / 1e6;
+                let mut last = &start;
+                let mut per_pool = Vec::new();
+                for mark in &marks {
+                    per_pool.push(mark.elapsed(last).unwrap());
+                    last = mark;
+                }
+                ((issued, gpu_s, wall), per_pool)
+            };
+
+            // Each route but `bulk` moves pair 0 of every pool and layer with a pattern, both ways.
+            let pattern = |seed: u64, len: usize| -> Vec<u8> {
+                let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+                (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
+            };
+            let mut verified = Vec::new();
+            for (r, route) in routes.iter().enumerate().filter(|(_, r)| r.as_str() != "bulk") {
+                for to_host in [false, true] {
+                    let mut wanted = Vec::new();
+                    for (i, d) in decls.iter().enumerate() {
+                        let (dp, hp) = pairs[0][i][0];
+                        let item = pools[i].item_bytes as usize;
+                        for layer in 0..d.layout.layers {
+                            let data = pattern(((r as u64) << 40) ^ ((i as u64) << 20) ^ (u64::from(layer) << 1) ^ u64::from(to_host), item);
+                            if to_host {
+                                buffers[first_buffer[i] + layer as usize].write(dp as usize * item, &data).unwrap();
+                            } else {
+                                // SAFETY: the item lies inside the pinned host pool and no copy is in flight.
+                                unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), item_host(i, layer, hp) as *mut u8, item) };
+                            }
+                            wanted.push((i, layer, dp, hp, data));
+                        }
+                    }
+                    pass(route, to_host, 0);
+                    let mut ok = true;
+                    for (i, layer, dp, hp, data) in wanted {
+                        let mut got = vec![0u8; data.len()];
+                        if to_host {
+                            // SAFETY: as above; the pass has completed.
+                            unsafe { std::ptr::copy_nonoverlapping(item_host(i, layer, hp) as *const u8, got.as_mut_ptr(), got.len()) };
+                        } else {
+                            buffers[first_buffer[i] + layer as usize].read(dp as usize * data.len(), &mut got).unwrap();
+                        }
+                        ok &= got == data;
+                    }
+                    verified.push(format!("{route}:{}={}", if to_host { "backup" } else { "load" }, if ok { "ok" } else { "FAIL" }));
+                }
+            }
+
+            let waited = Instant::now();
+            let origin = match std::env::var("PRO_G0D_BARRIER") {
+                Ok(dir) => {
+                    std::fs::write(format!("{dir}/ready.{gpu}.{}", std::process::id()), b"").unwrap();
+                    let ready = || -> Vec<SystemTime> {
+                        std::fs::read_dir(&dir).unwrap().flatten()
+                            .filter(|e| e.file_name().to_string_lossy().starts_with("ready."))
+                            .filter_map(|e| e.metadata().ok()?.modified().ok())
+                            .collect()
+                    };
+                    while (ready().len() as u64) < ranks {
+                        assert!(waited.elapsed() < Duration::from_secs(900), "the other processes were not ready within 900 s");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    ready().into_iter().max().unwrap() + Duration::from_secs(2)
+                }
+                Err(_) => SystemTime::now() + Duration::from_secs(1),
+            };
+            let barrier_s = waited.elapsed().as_secs_f64();
+            println!(
+                "PRO_G0D_SETUP gpu={gpu} phase={phase} host_gib={host_gib} pin_s={pin_s:.2} barrier_s={barrier_s:.2} \
+                 host_full_pages={} host_swa_pages={} pages_per_pass={batch} bytes_per_pass={bytes} items_per_pass={items} \
+                 calls_per_pass={calls} streams={lanes} numa_gib={:?} verify={}",
+                split.full, split.swa, numa_gib(), verified.join(","),
+            );
+
+            let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };
+            let med = |v: &[f64]| v[v.len() / 2];
+            let mut segment = 0u32;
+            for route in &routes {
+                for to_host in [false, true] {
+                    let begin = origin + Duration::from_secs_f64(seconds * f64::from(segment));
+                    let finish = begin + Duration::from_secs_f64(seconds);
+                    segment += 1;
+                    while SystemTime::now() < begin {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    let (mut rows, mut pool_us) = (Vec::new(), Vec::new());
+                    let mut n = 1;
+                    while SystemTime::now() < finish || rows.len() < 3 {
+                        let (row, per_pool) = pass(route, to_host, n);
+                        rows.push(row);
+                        pool_us = per_pool;
+                        n += 1;
+                    }
+                    let late_s = SystemTime::now().duration_since(finish).map_or(0.0, |d| d.as_secs_f64());
+                    let wall_gbps = sorted(rows.iter().map(|r| bytes as f64 / r.2 / 1e9).collect());
+                    let gpu_gbps = sorted(rows.iter().map(|r| bytes as f64 / r.1 / 1e9).collect());
+                    let issue_ms = sorted(rows.iter().map(|r| r.0 * 1e3).collect());
+                    let gpu_ms = sorted(rows.iter().map(|r| r.1 * 1e3).collect());
+                    let wall_ms = sorted(rows.iter().map(|r| r.2 * 1e3).collect());
+                    let dir = if to_host { "backup" } else { "load" };
+                    let calls_here = match route.as_str() {
+                        "layers" => decls.len() as u32,
+                        "batch" | "bulk" => 1,
+                        _ => calls,
+                    };
+                    println!(
+                        "PRO_G0D gpu={gpu} phase={phase} route={route} dir={dir} passes={} bytes_per_pass={bytes} calls_per_pass={calls_here} \
+                         wall_gbps_med={:.2} wall_gbps_min={:.2} wall_gbps_max={:.2} gpu_gbps_med={:.2} gpu_gbps_max={:.2} \
+                         issue_ms_med={:.3} issue_ms_max={:.3} gpu_ms_med={:.3} wall_ms_med={:.3} late_s={late_s:.2}",
+                        rows.len(), med(&wall_gbps), wall_gbps[0], wall_gbps[wall_gbps.len() - 1], med(&gpu_gbps),
+                        gpu_gbps[gpu_gbps.len() - 1], med(&issue_ms), issue_ms[issue_ms.len() - 1], med(&gpu_ms), med(&wall_ms),
+                    );
+                    for (i, us) in pool_us.iter().enumerate() {
+                        let d = &decls[i];
+                        let pool_bytes = u64::from(d.layout.layers) * item_bytes(d) * pairs[0][i].len() as u64;
+                        println!(
+                            "PRO_G0D_POOL gpu={gpu} phase={phase} dir={dir} pool={:?} layers={} items_per_call={} item_bytes={} \
+                             gpu_us={us:.1} gbps={:.2}",
+                            d.name, d.layout.layers, pairs[0][i].len(), item_bytes(d), pool_bytes as f64 / (us * 1e-6) / 1e9,
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -2,6 +2,7 @@
 use crate::forward_device::{r5_widen_on_decode_stream, sync_kernel_writes};
 use crate::r4_qualified_library::{Identity, Module};
 use crate::{Error, Result};
+use glm53_kernels::glm53::megamoe::interleave_async;
 use glm53_kernels::glm53::{elementwise, r4_group_rows};
 use glm53_kernels::host::{DeviceBuf, Event, Stream, current_device_index, d2d_async};
 use std::collections::BTreeMap;
@@ -54,12 +55,97 @@ struct Weight {
     left: usize,
     right: usize,
     k: usize,
+    /// A GateUp whose rows (and scales) are interleaved in runs of 8, the layout of DeepGEMM's
+    /// Mega MoE kernel: only the BF16 MLP reads it, with the interleaved activation.
+    interleaved: bool,
+    /// The Mega MoE scales of this weight (one exponent per row and 32 columns, UTCCP order).
+    mega_scales: Option<DeviceBuf>,
 }
 
 struct Activation {
     _module: Module,
     entry: Raw,
     launch: Activate,
+    /// `run_activation_interleaved` of `libactivation_interleaved.so`, for interleaved GateUps.
+    interleaved: Option<(Module, Raw)>,
+}
+
+/// The startup check of the interleaved shared experts: while they are made the Mega MoE
+/// layout, each layer's BF16 MLP runs on the same synthetic rows (1, 8, 32 and 128 rows) before
+/// and after its GateUp is interleaved, and the outputs must be byte for byte the same; the
+/// first layer that differs stops the startup (Mega MoE verify does not run on it). The rows
+/// are deterministic, roughly uniform in [-2, 2).
+struct SharedProbe {
+    input: DeviceBuf,
+    output: DeviceBuf,
+    rows: Vec<usize>,
+    compared: usize,
+    mismatched: usize,
+}
+
+impl SharedProbe {
+    fn new(max_rows: usize) -> Result<Self> {
+        let rows: Vec<usize> = [1, 8, 32, 128].into_iter().filter(|&rows| rows <= max_rows).collect();
+        let most = rows.iter().copied().max().unwrap_or(1);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let values: Vec<u8> = (0..most * HIDDEN)
+            .flat_map(|_| {
+                state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                z ^= z >> 31;
+                let value = ((z >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 4.0;
+                ((value.to_bits() >> 16) as u16).to_le_bytes()
+            })
+            .collect();
+        let mut input = alloc(values.len())?;
+        input.write(0, &values).map_err(error)?;
+        Ok(Self { input, output: alloc(most * HIDDEN * 2)?, rows, compared: 0, mismatched: 0 })
+    }
+
+    /// The BF16 MLP outputs of `layer` for every row count, read back.
+    fn run(&mut self, dense: &Runtime, stream: &Stream, layer: u16) -> Result<Vec<Vec<u8>>> {
+        let mut outputs = Vec::with_capacity(self.rows.len());
+        for &rows in &self.rows {
+            let input = view(&self.input, rows * HIDDEN * 2);
+            let mut output = view(&self.output, rows * HIDDEN * 2);
+            dense.project_mlp_on(stream, &dense.scratch, layer, rows as u32, &input, &mut output, true, true, None)?;
+            sync_kernel_writes(stream, "shared-expert check").map_err(error)?;
+            let mut bytes = vec![0u8; rows * HIDDEN * 2];
+            output.read(0, &mut bytes).map_err(error)?;
+            outputs.push(bytes);
+        }
+        Ok(outputs)
+    }
+
+    /// Compare one layer's outputs; an error names the first differing row count.
+    fn compare(&mut self, rank: i32, layer: u16, before: &[Vec<u8>], after: &[Vec<u8>]) -> Result<()> {
+        for ((rows, a), b) in self.rows.iter().zip(before).zip(after) {
+            self.compared += 1;
+            let differing = a.iter().zip(b).filter(|(x, y)| x != y).count();
+            if differing > 0 {
+                self.mismatched += 1;
+                eprintln!("GLM53_MEGA_SHARED_CHECK rank={rank} layer={layer} rows={rows} mismatched_bytes={differing}");
+                return Err(error(format!(
+                    "the interleaved shared expert of layer {layer} gives other bytes than the release one on \
+                     {rows} probe rows ({differing} bytes); Mega MoE verify is refused"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Activation {
+    /// The activation entry that reads the output of `gate_up`'s GEMM.
+    fn entry_for(&self, gate_up: &Weight) -> Result<Raw> {
+        match (gate_up.interleaved, &self.interleaved) {
+            (false, _) => Ok(self.entry),
+            (true, Some((_, entry))) => Ok(*entry),
+            (true, None) => Err(error("an interleaved GateUp needs the interleaved activation")),
+        }
+    }
 }
 
 /// The shared expert computed beside the MoE combine, from the MoE input frame,
@@ -251,8 +337,90 @@ impl Runtime {
             _module: activation,
             entry,
             launch,
+            interleaved: None,
         });
         Ok(())
+    }
+
+    /// Make the shared experts of `layers` the Mega MoE layout, after packing, with the BF16
+    /// MLP configured and DeepGEMM initialized (the startup check below runs the BF16 MLP;
+    /// the MoE runtime initializes DeepGEMM): each GateUp's rows and release scales are interleaved in runs of 8 in
+    /// place, GateUp and Down keep their Mega MoE scales, and the BF16 MLP of those layers
+    /// switches to `run_activation_interleaved` of `directory`'s `libactivation_interleaved.so`
+    /// (the bundle that holds the activation library). Returns the bytes the scales add.
+    pub(super) fn prepare_mega_shared(
+        &mut self,
+        stream: &Stream,
+        directory: &Path,
+        layers: std::ops::Range<u16>,
+    ) -> Result<usize> {
+        self.check_stream(stream)?;
+        let activation = self
+            .activation
+            .as_mut()
+            .ok_or_else(|| error("Mega MoE shared experts need the BF16 MLP"))?;
+        if activation.interleaved.is_some() {
+            return Err(error("the shared experts are made the Mega MoE layout once"));
+        }
+        let manifest = std::fs::read(directory.join("manifest.json")).map_err(error)?;
+        let manifest = serde_json::from_slice(&manifest).map_err(error)?;
+        let library = module(directory, &manifest, "libactivation_interleaved.so")?;
+        let entry = library.symbol(b"__tvm_ffi_run_activation_interleaved\0")?;
+        activation.interleaved = Some((library, entry));
+        let (n, k, width) = (4096, HIDDEN, 2048);
+        let stage = (alloc(n * k)?, alloc(n * (k / 128))?);
+        let mut probe = SharedProbe::new(self.max_rows)?;
+        let mut added = 0;
+        for layer in layers.clone() {
+            let before = probe.run(self, stream, layer)?;
+            let down = self
+                .bank
+                .get_mut(&(layer, Role::Down))
+                .ok_or_else(|| error(format!("missing layer {layer} Down")))?;
+            if (down.left, down.right, down.k) != (k, 0, width) || down.mega_scales.is_some() {
+                return Err(error(format!("layer {layer} Down is not a shared expert's")));
+            }
+            let scales = crate::r5_native_moe::upload_mega_scales(&down.scales, 1, k, width, false)?;
+            added += scales.bytes();
+            down.mega_scales = Some(scales);
+            let up = self
+                .bank
+                .get_mut(&(layer, Role::GateUp))
+                .ok_or_else(|| error(format!("missing layer {layer} GateUp")))?;
+            if (up.left, up.right, up.k) != (width, width, k) || up.interleaved || up.mega_scales.is_some() {
+                return Err(error(format!("layer {layer} GateUp is not a shared expert's")));
+            }
+            let scales = crate::r5_native_moe::upload_mega_scales(&up.scales, 1, n, k, true)?;
+            added += scales.bytes();
+            up.mega_scales = Some(scales);
+            // Safety: both stages hold a whole GateUp and its scales; they and the weight stay
+            // alive until the drain below, and the stream orders each copy before its
+            // interleave.
+            let copied = unsafe { d2d_async(stream, raw(&stage.0), raw(&up.weight), n * k) }
+                .and_then(|()| interleave_async(stream, &up.weight, &stage.0, 1, n, k))
+                .and_then(|()| unsafe { d2d_async(stream, raw(&stage.1), raw(&up.scales), n * (k / 128)) })
+                .and_then(|()| interleave_async(stream, &up.scales, &stage.1, k / 512, n, 4));
+            drain_or_abort(stream);
+            copied.map_err(error)?;
+            up.interleaved = true;
+            let after = probe.run(self, stream, layer)?;
+            probe.compare(self.rank, layer, &before, &after)?;
+        }
+        eprintln!(
+            "GLM53_MEGA_MOE_VERIFY rank={} interleaved_shared_layers={} shared_scale_bytes={added}",
+            self.rank,
+            layers.len()
+        );
+        let rows: Vec<String> = probe.rows.iter().map(|r| r.to_string()).collect();
+        eprintln!(
+            "GLM53_MEGA_SHARED_CHECK_SUMMARY rank={} layers={} rows={} compared={} mismatched={}",
+            self.rank,
+            layers.len(),
+            rows.join(","),
+            probe.compared,
+            probe.mismatched
+        );
+        Ok(added)
     }
 
     /// Load the quantize-only and GEMM-only entries and DeepGEMM's SM limit.
@@ -403,6 +571,7 @@ impl Runtime {
             .bank
             .get(&(layer, Role::Down))
             .ok_or_else(|| error("missing Down"))?;
+        let entry = activation.entry_for(up)?;
         let m = rows as usize;
         let width = up.left;
         let (fp8, scales) = frame;
@@ -439,7 +608,7 @@ impl Runtime {
         let activated = view(&self.scratch.bf16, m * width * 2);
         let status = unsafe {
             (activation.launch)(
-                activation.entry,
+                entry,
                 self.set_stream,
                 stream.as_raw(),
                 self.rank,
@@ -656,6 +825,22 @@ impl Runtime {
         origin.wait(&shared.done).map_err(error)
     }
 
+    /// Layer `layer`'s shared expert in the Mega MoE layout ([`Self::prepare_mega_shared`]):
+    /// the interleaved GateUp, its Mega MoE scales, Down and its Mega MoE scales.
+    pub(super) fn mega_shared(&self, layer: u16) -> Result<[Raw; 4]> {
+        let up = self.bank.get(&(layer, Role::GateUp));
+        let down = self.bank.get(&(layer, Role::Down));
+        match (up, down) {
+            (Some(up), Some(down)) if up.interleaved => match (&up.mega_scales, &down.mega_scales) {
+                (Some(up_scales), Some(down_scales)) => {
+                    Ok([raw(&up.weight), raw(up_scales), raw(&down.weight), raw(down_scales)])
+                }
+                _ => Err(error(format!("layer {layer} shared expert has no Mega MoE scales"))),
+            },
+            _ => Err(error(format!("layer {layer} shared expert is not in the Mega MoE layout"))),
+        }
+    }
+
     pub(super) fn has_bf16_mlp(&self) -> bool {
         self.activation.is_some()
     }
@@ -783,6 +968,8 @@ impl Runtime {
                 left,
                 right,
                 k,
+                interleaved: false,
+                mega_scales: None,
             },
         );
         self.bank_bytes = total;
@@ -817,6 +1004,9 @@ impl Runtime {
             .bank
             .get(&(layer, role))
             .ok_or_else(|| error(format!("missing layer {layer} {role:?}")))?;
+        if bank.interleaved {
+            return Err(error(format!("layer {layer} {role:?} is interleaved: only the BF16 MLP reads it")));
+        }
         let m = rows as usize;
         let n = bank.left + bank.right;
         let k = bank.k;
@@ -1205,6 +1395,7 @@ impl Runtime {
             .bank
             .get(&(layer, Role::Down))
             .ok_or_else(|| error("missing Down"))?;
+        let entry = activation.entry_for(up)?;
         let m = rows as usize;
         let width = up.left;
         if !(1..=self.max_rows).contains(&m)
@@ -1233,7 +1424,7 @@ impl Runtime {
         let activated = view(&scratch.bf16, m * width * 2);
         let status = unsafe {
             (activation.launch)(
-                activation.entry,
+                entry,
                 self.set_stream,
                 stream.as_raw(),
                 self.rank,

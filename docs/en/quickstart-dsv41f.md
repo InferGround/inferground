@@ -88,7 +88,7 @@ The server binds to `127.0.0.1` by default; add `--host 0.0.0.0` to accept
 remote clients and `--api-key KEY` to require a bearer token.
 
 The default configuration is the official one, which the
-[performance page](../../models/dsv41f/b200x8/PERFORMANCE.md) measures:
+[performance page](../../models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) measures:
 
 - DSpark speculative decoding with draft block 5;
 - packed prefill of 65,536 tokens per step;
@@ -122,7 +122,7 @@ Common options:
 | `[scheduler] prefix_cache_mb` (in the `--config` file) | `0` (off) | Cross-request prefix cache: GPU memory per GPU in MiB, at most 16384. Off by default. It pays off when requests share long prefixes (multi-turn chat, a common system prompt, questions about the same document): with it on, a finished request's output is cached too, up to its last 128-token boundary, so the next turn of a conversation hits past the previous prompt. When prompts share nothing, it only costs: with `prefix_cache_mb = 1024` and no host tier, official-benchmark throughput was 2.6% lower than with the cache off (three server starts each, alternated on one host); on a mixed load of short chat requests the cost was larger and the time to first token less even (a higher p99). See [Known limitations](../../CHANGELOG.md#known-limitations) |
 | `[scheduler] persistent_jit` (in the `--config` file) | `true` | Kernels serve compiles on the fly (a rare request shape compiles once, about 40 s, while all 8 GPUs wait) are kept in `dsv41f/serve-jit/` under the cache directory (`--cache-dir`, default `~/.cache/inferground`) and loaded at the next start before the server is ready. The directory only grows, to about 100 MB at most. If it is not writable, serve warns and uses the launch's temporary directory. `false`: nothing is kept; on-the-fly compiles are deleted at shutdown and repeat after every restart |
 | `[scheduler] vision` (in the `--config` file) | `true` | Image input, on by default: chat requests may carry PNG, JPEG or WebP images; each GPU loads the vision tower when it gets its first image (about 0.35 GiB more memory there, and that first request takes about 1.4-1.6 s); requests with images use the prefix cache for their text before the first image. `false` serves text only (image parts get 400) and, with `--max-model-len` 32768 or less and the prefix cache off, gives the larger 46080 MiB pool |
-| `[scheduler] alloc_pool_mb` (in the `--config` file) | `0` (auto) | Device allocation pool per GPU, in MiB. `0` picks it at start from `--max-model-len`, the prefix cache and image input; 46080 with `--max-model-len` set to 32768 or less and the prefix cache and `vision` off, 40960 otherwise, the default 1048576 included. A value you set is used as is; only 40960 and 46080 are tested, and other values log a warning (a larger pool can run out of memory and leaves less room for long requests). `--print-config` shows the value in use as `derived.alloc_pool_mb`, with where it came from (`alloc_pool_mb_source`) and why (`alloc_pool_mb_basis`) |
+| `[scheduler] alloc_pool_mb` (in the `--config` file) | `0` (auto) | Device allocation pool per GPU, in MiB. `0` picks it at start from `--max-model-len`, the prefix cache and image input; 46080 with `--max-model-len` set to 32768 or less and the prefix cache and `vision` off, 40960 otherwise, the default 1048576 included. A value you set is used as is; only 40960 and 46080 are tested, and other values log a warning (a larger pool can run out of memory and leaves less room for long requests). `--print-config` shows the value in use as `derived.alloc_pool_mb`, with where it came from (`alloc_pool_mb_source`) and why (`alloc_pool_mb_basis`). On the default launch only (1M, the prefix cache and the pool at their defaults, `vision` on) the pool also keeps up to 20480 MiB of large prefill blocks beyond its size, which removes a stall at the end of long prefills; `DS41F_ALLOC_POOL_KEEP_HOT_MB=0` in the environment turns this off, and `derived.alloc_pool_keep_hot_mb` shows the value in use |
 | `[scheduler] long_kv_requests` (in the `--config` file) | `1` | Above the 32K tier: full-length requests of the tier that each GPU's KV cache holds beside its short requests; shorter long requests share that room. At least 1; each one more takes the KV memory of one full-length request (about 4.2 GiB per GPU at 1048576) |
 | `[scheduler] long_prefill_interval` (in the `--config` file) | `1` | Above the 32K tier: while other requests decode, decode steps per 2048 rows of a long prompt's prefill (as DeepSeek-V4-Pro's key; `1` matches Pro's pace of 4 decode steps per 8192-row block): one step after each 2048-row chunk on the 1048576 tier, eight after each 16384-row chunk on 131072. A larger value gives the other requests more of the GPU while the long prompt waits longer for its first token. `0`: no wait |
 | `[scheduler] alloc_pool_geometric_min_mb` (in the `--config` file) | `1` | Where the size classes of the device allocation pool start, in MiB (1 to 64). Prompts of varying length then reuse pooled buffers instead of allocating new ones for each length, which would stall all 8 GPUs. `64` restores the engine's own classes |
@@ -144,24 +144,28 @@ The server is ready when `curl http://127.0.0.1:30000/health` returns 200.
 ### Request routing
 
 `inferground serve` places each request on one of the eight GPUs with a cache-aware router.
-By default it does not follow prompt prefixes, with the prefix cache on or off:
+By default it follows prompt prefixes only when the prefix cache is on:
 
 | Prefix cache | `router_cache_threshold` | Behaviour |
 |---|---|---|
 | off (`prefix_cache_mb = 0`, the default) | `1.0` | No prefix affinity: each request goes to the GPU with the fewest requests in flight |
-| on (`prefix_cache_mb > 0`) | `1.0` | No prefix affinity either; each GPU's cache still serves the repeated prefixes it holds |
+| on (`prefix_cache_mb > 0`) | `0.5` | Prefix affinity: a request goes to the GPU that recently served the longest match of its prompt, when that match covers more than half of the prompt |
 
 With the cache off there is nothing to reuse, and affinity would only pile requests onto one GPU.
+With the cache on, each GPU caches only the prefixes of the requests it served, so without affinity a
+prompt seen before hits only when it lands on that GPU again, about one time in eight: sending 64
+prompts and then the same 64 again hit on 7 of the 64 repeats at `1.0` and on all 64 at `0.5`.
 Whatever the prefix cache setting, a request goes to the least-loaded GPU once the GPUs' loads differ by
 32 requests or by a factor of 1.1 (`router_balance_abs_threshold`, `router_balance_rel_threshold`).
 
 Image requests (image input is on by default) work with any threshold. An earlier build could stop the
 server when prefix affinity (a value below 1.0) let the GPUs that do not hold a shared prefix queue their
-image requests and encode them all in one step; this is fixed. The default stays `1.0` with the cache on
-because on a load where every request shares one prefix, `1.0` hits more: 256 GSM8K 5-shot prompts at 256
-concurrent with `prefix_cache_mb = 1024`, two runs each, hit on 248 and 247 requests (126,976 and 126,464
-tokens) at `1.0` against 226 and 189 requests (115,968 and 97,024 tokens) at `0.5`. Loads with several
-prefixes, each reused many times, have not been measured; there prefix affinity may do better.
+image requests and encode them all in one step; this is fixed, and a mixed text-and-image load with the
+cache on at `0.5` passes. The cost of `0.5` is on a load where every request shares one prefix: there
+`1.0` spreads that prefix over all eight GPUs and hits more. 256 GSM8K 5-shot prompts at 256 concurrent
+with `prefix_cache_mb = 1024`, two runs each, hit on 248 and 247 requests (126,976 and 126,464 tokens) at
+`1.0` against 226 and 189 requests (115,968 and 97,024 tokens) at `0.5`. For such a load, set
+`router_cache_threshold = 1.0` (below).
 
 To choose the threshold yourself, set it in the `[scheduler]` table of the `--config` file. Your value
 applies with the cache on or off:
@@ -173,6 +177,42 @@ router_cache_threshold = 0.7
 
 `inferground serve --print-config` prints the resolved value and where it came from
 (`router.cache_threshold`, and `router.cache_threshold_source`: `default`, `derived` or `user`).
+
+### Packed prefill steps
+
+Each GPU packs the prompts of several requests into one prefill step. DeepGEMM's Mega mHC kernel
+splits its hidden reduction into a number of parts it picks from the row count of the call: 40 up to
+192 rows, then 27, 20 and 16. The parts are added in a different order for each count, so a prompt
+that shared a large prefill step could get a slightly different first-token distribution than when
+served alone. Prefix affinity makes such steps common with the prefix cache on: many requests for one
+prompt go to the same GPU and are prefilled together. Sending each of four prompts 2000 times at
+temperature 1 with the prefix cache and affinity on, one prompt's two most likely first tokens came
+out at 0.63 and 0.30; with affinity off, where the steps stay small, at 0.44 and 0.49.
+
+By default every Mega mHC call uses 40 splits, the count DeepGEMM itself picks for calls of up to 192
+rows. Decode steps and prefill steps of up to 192 rows keep the count they had; a larger prefill step
+gives each row the same split count as a step of its own, and the prompt above then samples 0.44 and
+0.49 with affinity on as well. The cost is in large prefill steps only. Measured per call on 8x B200:
+
+| Rows in the call | DeepGEMM's choice | 40 splits |
+|---|---|---|
+| 512 | 25.6 µs (16 splits) | 26.0 µs |
+| 2048 | 61.6 µs (16 splits) | 69.6 µs |
+| 8192 | 189.1 µs (16 splits) | 228.7 µs |
+
+A prefill step makes about 80 such calls (two per layer), so a step of 8192 rows takes about 3 ms
+longer (estimated from the attention-side call above). On the official throughput test (512 requests
+of 8,192 prompt and 1,024 output tokens, the default launch with the prefix cache off), two launches
+with 40 splits and two with DeepGEMM's choice, alternated, gave 24,785 and 24,760 output tokens/s on
+the second pass of each launch: +0.1%, inside the spread between launches of the same setting (2.1%
+and 3.3%). Prefill took 2.3% longer per prompt token (15.68 against 15.32 µs); the median time to
+first token was 1.73 s against 1.76 s.
+
+`DS41F_MEGA_MHC_FIXED_SPLITS=off` in the environment of `inferground serve` keeps DeepGEMM's per-call
+choice; `DS41F_MEGA_MHC_FIXED_SPLITS=<n>` (1 to 64) sets another count. Each GPU prints its setting at
+start, for example `DS41F-MEGA-MHC-SPLITS rank=0 splits=40 source=default`. A smaller dependence on the
+row count remains in a cuBLASLt GEMM whose algorithm also changes with the row count; it moves
+first-token distributions much less.
 
 ## 5. Send requests
 

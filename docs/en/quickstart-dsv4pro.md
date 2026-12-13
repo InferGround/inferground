@@ -77,7 +77,7 @@ reason for each. Common options:
 |---|---|---|
 | `--served-model-name` | `deepseek-v4-pro` | Name reported by `/v1/models` |
 | `--max-model-len` | `1048576` | Longest prompt plus output, up to `1048576`. For requests past 9472 each GPU sets aside a long-context KV region sized from it (about 5.4 GiB per GPU at 1048576) and keeps 8 GiB of device memory in reserve instead of 16 GiB. A smaller value shrinks the region; 9472 or less sets aside none and refuses longer requests. See [Long context](#long-context) |
-| `--max-queued-requests` | `512` | Queue bound; requests beyond it get 503 |
+| `--max-queued-requests` | `512` | Requests waiting beyond the running ones (32 per GPU, 256 in all); more get 503 |
 | `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the deployment (split across the 8 workers, pinned at startup); used only with `[scheduler] prefix_cache` on. A size (for example `64G`), or `auto`: half of the free host memory left after 96 GiB (32 GiB for the server and 64 GiB more), at most 512 GiB, off below 8 GiB. Pinning makes startup longer, see [Known limitations](#known-limitations). `serve --print-config` shows the size and where it came from |
 | `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier: an absolute directory (a relative path is refused) shared by the eight workers, and the total size of its files |
 | `--config FILE.toml` | none | Override any option above |
@@ -226,6 +226,21 @@ tokens ...`):
   256 concurrent requests: greedy 8,654 output tokens/s, T=1 sampling 6,474 (median of three runs,
   6,423-6,695; SGLang on the same machine: 6,885), greedy with `frequency_penalty` 0.5 5,351. The `[scheduler]` keys `sampled_drafts` and
   `penalty_drafts` (both `true` by default) turn the drafts off for those requests.
+- **A burst of whole prompts trades some throughput for a sooner first token.** When a wave of
+  8192-token prompts arrives at once, the server decodes 4 passes after every 8 prefill passes of the
+  wave (`[scheduler] full_wave_decode_every = 8` and `full_wave_decode_passes = 4`, the defaults)
+  instead of prefilling the whole wave first, so its first requests start streaming sooner and the
+  rest later. Measured once on 8x B200 with the official throughput test (256 concurrent requests,
+  8K-token prompts, 1K output tokens): median time to first token 3.57 s instead of 7.96 s, median
+  time per output token 26.3 ms instead of 21.7 ms, output throughput 8,499 instead of 8,595 tokens/s
+  (-1.1%). For the previous behavior, in the `--config` file (the passes then default to 1;
+  `no_mixed_steps = false` turns both off too, and `serve --print-config` shows the values in effect
+  under `derived`):
+
+  ```toml
+  [scheduler]
+  full_wave_decode_every = 0
+  ```
 - **Results can change with the prompts prefilled alongside.** Prompts admitted in the same prefill step
   are computed in one forward pass, and its FP8 arithmetic depends on which prompts the step holds. The
   same greedy request can therefore return a different token, or logprobs that differ by about 0.1,
@@ -294,6 +309,28 @@ tokens ...`):
   cuts give about 5% more output on its soak phase and up to 2.5% more on its interactive phases, with a
   median time to first token about 5-11% longer on two of the interactive phases. `--print-config`
   shows the cuts in effect under `derived`.
+  **Long prefix cache.** With the prefix cache on and a long-context region (`--max-model-len` past
+  9472), `[scheduler] long_prefix_cache` is on by default: the prefix cache keeps a long request's
+  whole context, its pages in the long-context region included, instead of only its first 9472
+  positions, so the next turn of a long conversation starts from where the last one ended instead of
+  prefilling it again. Those pages are evicted when the long region runs short, and a request the
+  server takes out of its slot is matched against them again before it prefills anew. With
+  `--kv-host-cache-size` the host tier backs up and loads back those pages too. With the prefix cache
+  off, or with `--max-model-len` at 9472 or less, the key has no effect. At the default
+  `--max-model-len` of 1048576 it makes the long region at least 9,068 pages per GPU (about 12.1 GiB
+  instead of 5.4 GiB), so it takes about 6.7 GiB more device memory per GPU; `serve --print-config`
+  shows the region under `derived` (`long_pool_pages`). To keep the prefix cache and turn the long
+  prefix cache off, in the `--config` file:
+
+  ```toml
+  [scheduler]
+  prefix_cache = true
+  long_prefix_cache = false
+  ```
+
+  `--print-config` shows the value in effect and why under `derived` (`long_prefix_cache`,
+  `long_prefix_cache_source`, `long_prefix_cache_basis`). Long-conversation throughput with it on:
+  not yet measured.
 - **Disk tier hits have no counter of their own.** A prefix found on disk is first read into host
   memory and then counts as a host-tier hit (`dsv4pro_prefix_host_hit_tokens_total`), together with the
   hits the host tier still held. `dsv4pro_prefix_disk_prefetched_tokens_total` counts the tokens read in

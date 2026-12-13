@@ -610,6 +610,8 @@ mod real {
     pub use pro_woa_fp8::ProWoaFp8Artifacts;
     /// R3 9.25: FlashMLA fused prefill attention (in-place WQ_B / WoA layouts).
     mod pro_r3_mega;
+    /// Weight layout switches between decode and full prefill: kernel choice and GPU timing.
+    mod pro_layout_switch;
     /// R3 FP4 attention weights: load-time accuracy simulation.
     mod pro_r3_fp4_sim;
     /// R3 FP4 stage A: MXFP4 WQ_B / WO_B / fused WQKV weights.

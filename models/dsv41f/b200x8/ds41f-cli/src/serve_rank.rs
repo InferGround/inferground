@@ -198,7 +198,53 @@ struct StepLog {
     install_ns: u128,
     captures: u32,
     capture_ns: u128,
+    /// The serving loop's wait for this step's grammar masks (`note_mask_wait`).
+    mask_wait_ns: u128,
     pool: crate::allocpool::PoolStats,
+    /// The verify rows of the dispatch (`ServeRank::verify`).
+    verify: VerifyTally,
+    /// The dispatch's wait for a draft step's readback (`ServeRank::settle_draft`), if it read one.
+    draft_read_ns: Option<u128>,
+}
+
+/// A verify dispatch on its `DS41F_SERVE_STEP_LOG` line: the drafts its rows proposed, the
+/// tokens they emitted (accepted drafts plus the bonus token, before the output-length cap and
+/// stop handling), and how many rows emitted 1, 2, ... tokens.
+#[derive(Default)]
+struct VerifyTally {
+    drafted: usize,
+    emitted: usize,
+    /// `emitted_rows[n - 1]`: the rows that emitted `n` tokens.
+    emitted_rows: Vec<u32>,
+}
+
+impl VerifyTally {
+    /// Buckets printed at least: one to six tokens (five drafts plus the bonus token).
+    const MIN_BUCKETS: usize = 6;
+
+    /// One verify launch: the drafts per row and the emitted count per row.
+    fn add(&mut self, drafts: &[usize], counts: &[usize]) {
+        self.drafted += drafts.iter().sum::<usize>();
+        self.emitted += counts.iter().sum::<usize>();
+        for &n in counts.iter().filter(|&&n| n > 0) {
+            if self.emitted_rows.len() < n {
+                self.emitted_rows.resize(n, 0);
+            }
+            self.emitted_rows[n - 1] += 1;
+        }
+    }
+
+    /// ` emitted=E drafted=D emitted_hist=r1,...,r6` (more buckets when a row emitted more),
+    /// or nothing when the dispatch verified no row.
+    fn fields(&self) -> String {
+        if self.emitted_rows.is_empty() {
+            return String::new();
+        }
+        let buckets = self.emitted_rows.len().max(Self::MIN_BUCKETS);
+        let hist: Vec<String> =
+            (0..buckets).map(|i| self.emitted_rows.get(i).copied().unwrap_or(0).to_string()).collect();
+        format!(" emitted={} drafted={} emitted_hist={}", self.emitted, self.drafted, hist.join(","))
+    }
 }
 
 /// A request's prefix-cache state on this rank.
@@ -250,6 +296,125 @@ enum Planned {
 struct PendingStep {
     dispatch: super::decode_scheduler::Dispatch,
     planned: Planned,
+}
+
+/// `DS41F_GRAMMAR_OVERLAP` (default on): a verify step with constrained rows enqueues its
+/// forward and head before it waits for the frontend's grammar masks, which it then applies
+/// before sampling ([`ServeRank::step_finish_late`]), so the wait overlaps the device. `0`: the
+/// step waits for the masks first and then launches (the same tokens, bit for bit).
+pub fn grammar_overlap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("DS41F_GRAMMAR_OVERLAP").as_deref() {
+        Ok("0") => false,
+        Err(_) | Ok("1") => true,
+        Ok(other) => panic!("DS41F_GRAMMAR_OVERLAP must be 0 or 1, got {other}"),
+    })
+}
+
+/// `DS41F_HOSTGAP_VERIFY_IDS_IN_PLACE` (default on): a verify step appends each row's drafts to
+/// its request's ids in place for the launch and truncates them right after it, instead of
+/// handing the engine a copy of the whole context per row. `0`: the per-row copy.
+pub const VERIFY_IDS_IN_PLACE_ENV: &str = "DS41F_HOSTGAP_VERIFY_IDS_IN_PLACE";
+
+/// `DS41F_HOSTGAP_DEFER_DRAFT_READ` (default on): a decode dispatch only launches its draft step
+/// and the drafts are read back when the next dispatch starts ([`ServeRank::settle_draft`]), so
+/// the commit, the serving loop and the next step's votes and plan run while the draft runs on
+/// the device. A step whose constrained verify rows send their drafts to the frontend reads them
+/// back in `step_begin`, and an idle group reads back what is left. `0`: the readback follows
+/// the launch.
+pub const DEFER_DRAFT_READ_ENV: &str = "DS41F_HOSTGAP_DEFER_DRAFT_READ";
+
+/// Whether a planned dispatch reads a deferred draft step back in `step_begin` rather than when
+/// it starts: a verify whose constrained rows send their drafts to the frontend there.
+fn settles_in_begin(work: &Work, planned: &Planned, grammar: impl Fn(usize) -> bool) -> bool {
+    match (work, planned) {
+        (Work::Decode { rows, .. }, Planned::Verify) => rows.iter().any(|row| grammar(row.request)),
+        _ => false,
+    }
+}
+
+/// The drafts of a draft step to the requests it ran for (`owners`, in draft-request order); a
+/// request that left meanwhile (finished or stopped) is skipped.
+fn hand_out_drafts(requests: &mut BTreeMap<usize, Request>, owners: Vec<usize>, drafted: Vec<[usize; DSPARK_BLOCK]>) {
+    for (owner, draft) in owners.into_iter().zip(drafted) {
+        if let Some(request) = requests.get_mut(&owner) {
+            request.drafts = Some(draft);
+        }
+    }
+}
+
+/// Verify contexts in place: `drafts[r]` appended to the ids of request `owners[r]`. Returns
+/// each request's committed length for [`remove_drafts`].
+fn append_drafts(requests: &mut BTreeMap<usize, Request>, owners: &[usize], drafts: &[Vec<usize>]) -> Vec<usize> {
+    owners
+        .iter()
+        .zip(drafts)
+        .map(|(owner, draft)| {
+            let ids = &mut requests.get_mut(owner).expect("planned request").ids;
+            let committed = ids.len();
+            ids.extend_from_slice(draft);
+            committed
+        })
+        .collect()
+}
+
+/// Undo [`append_drafts`]: each request's ids back to its committed length (requests it did not
+/// extend, `committed` empty, are left as they are).
+fn remove_drafts(requests: &mut BTreeMap<usize, Request>, owners: &[usize], committed: &[usize]) {
+    for (owner, &len) in owners.iter().zip(committed) {
+        if let Some(request) = requests.get_mut(owner) {
+            request.ids.truncate(len);
+        }
+    }
+}
+
+/// One launch row as [`select_mask_rows`] sees it: its request's index, its mask row (draft
+/// position), the request id, and whether the request is constrained.
+#[derive(Debug, Clone, Copy)]
+struct MaskKey {
+    index: usize,
+    row: usize,
+    rid: u64,
+    grammar: bool,
+}
+
+/// The mask of each launch row (`ServeRank::mask_rows`), and the requests whose masks cannot be
+/// used, with the reason.
+fn select_mask_rows<'m>(
+    keys: &[MaskKey],
+    masks: &'m HashMap<u64, RequestMask>,
+) -> (Vec<Option<&'m [u32]>>, Vec<(usize, String)>) {
+    let mut failed: Vec<(usize, String)> = Vec::new();
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        if !key.grammar || failed.iter().any(|(f, _)| *f == key.index) {
+            out.push(None);
+            continue;
+        }
+        let row = match masks.get(&key.rid) {
+            None => Err(format!("no grammar mask for request {}", key.rid)),
+            Some(mask) => match mask.rows.get(key.row) {
+                None => Ok(None),
+                Some(row) if row.len() != BITMASK_WORDS => Err(format!("a grammar mask row must hold {BITMASK_WORDS} words")),
+                Some(row) if !mask_allows_any(row) => Err("a grammar mask row allows no token".to_string()),
+                Some(row) => Ok(Some(row.as_slice())),
+            },
+        };
+        match row {
+            Ok(row) => out.push(row),
+            Err(reason) => {
+                failed.push((key.index, format!("grammar: {reason}")));
+                out.push(None);
+            }
+        }
+    }
+    // Rows of a failed request staged before its failure was seen run unmasked too.
+    for (row, key) in out.iter_mut().zip(keys) {
+        if failed.iter().any(|(f, _)| *f == key.index) {
+            *row = None;
+        }
+    }
+    (out, failed)
 }
 
 /// The bitmask of one launch's rows (`set_token_bitmask`): the rows that carry
@@ -389,7 +554,7 @@ impl LaunchPlan {
 }
 
 /// The device side of the processors: dsv41f-serve's implementation on the shared sampling
-/// kernels (`inferground-sampling-cuda`). It owns `slots` penalty slots.
+/// kernels (`dsv41f-sampling-cuda`). It owns `slots` penalty slots.
 pub trait LogitDevice {
     fn slots(&self) -> usize;
     fn stage(&mut self, plan: LaunchPlan) -> Result<Box<dyn LaunchStage>, String>;
@@ -536,6 +701,12 @@ pub struct ServeRank {
     pending_aborts: Vec<u64>,
     /// The planned dispatch between `step_begin` and `step_finish`.
     pending: Option<PendingStep>,
+    /// [`VERIFY_IDS_IN_PLACE_ENV`], read at open.
+    ids_in_place: bool,
+    /// [`DEFER_DRAFT_READ_ENV`], read at open, and the requests of the draft step launched at the
+    /// end of the last decode dispatch while its drafts are not read back yet.
+    defer_draft_read: bool,
+    pending_draft: Option<Vec<usize>>,
     prefill_placeholder: Option<NativeDecodeBatch>,
     sampler: NativeSampler,
     /// The logit processors' device side (none: requests with processors are refused) and
@@ -547,7 +718,8 @@ pub struct ServeRank {
     /// Prefix cache: the rank's cache index, once set (`set_prefix_index`).
     prefix_index: Option<Box<dyn PrefixIndex>>,
     /// Diagnostics (`DS41F_SERVE_STEP_LOG=1`, default off): one stderr line per dispatch with
-    /// its kind, rows, host time and the prefix cache's installs and captures in it.
+    /// its kind, rows, host time and the prefix cache's installs and captures in it, and on a
+    /// verify dispatch the tokens its rows emitted and drafted ([`VerifyTally`]).
     step_log: Option<StepLog>,
     votes: GroupVotes,
     scheduler: DecodeScheduler,
@@ -630,6 +802,13 @@ impl ServeRank {
         }
         let native_engram = crate::native_engram::ModelEngramPaths::from_env()?
             .ok_or("the serving adapter needs the native Engram runtime")?;
+        let ids_in_place = super::batch_decode::env_switch_default_on(VERIFY_IDS_IN_PLACE_ENV)?;
+        let defer_draft_read = super::batch_decode::env_switch_default_on(DEFER_DRAFT_READ_ENV)?;
+        // Checked here, so a bad value stops the start rather than the first draft step.
+        let draft_one_upload = super::batch_decode::draft_one_upload()?;
+        // The same for the Mega mHC split setting and the first forward.
+        let mhc_splits = crate::layer0::mega_mhc_fixed_splits()?;
+        eprintln!("{}", crate::layer0::mega_mhc_fixed_splits_line(config.rank, mhc_splits));
         // The serving worker enters through `inferground worker`, not `cli_main`:
         // the same device prelude (rank's GPU, forward stream) before the model loads,
         // without which every entry call refuses.
@@ -680,6 +859,9 @@ impl ServeRank {
             mid_dispatch: false,
             pending_aborts: Vec::new(),
             pending: None,
+            ids_in_place,
+            defer_draft_read,
+            pending_draft: None,
             prefill_placeholder: None,
             sampler,
             logit_device: None,
@@ -698,6 +880,23 @@ impl ServeRank {
         if let Some(device) = logit_device {
             rank.set_logit_device(device)?;
         }
+        // The decode host-gap switches this rank runs with, one line in one write.
+        let line = format!(
+            "DS41F-SERVE-HOSTGAP rank={} defer_draft_read={} verify_ids_in_place={} draft_one_upload={} sampler_pinned_io={}\n",
+            rank.rank, u8::from(defer_draft_read), u8::from(ids_in_place), u8::from(draft_one_upload),
+            u8::from(rank.sampler.pinned_io()),
+        );
+        use std::io::Write;
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
+        // The allocation pool's hot reserve this rank runs with (`DS41F_ALLOC_POOL_KEEP_HOT_MB`,
+        // 0: off) and its ceiling, one line in one write.
+        let line = format!(
+            "DS41F-SERVE-KEEPHOT rank={} keep_hot_mb={} pool_cap_mb={}\n",
+            rank.rank,
+            crate::allocpool::keep_hot_bytes() >> 20,
+            crate::allocpool::cap_bytes() >> 20,
+        );
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
         Ok(rank)
     }
 
@@ -800,6 +999,8 @@ impl ServeRank {
         if self.scheduler.has_unfinished() || !self.requests.is_empty() {
             return Err("busy: the rank holds requests".into());
         }
+        // An idle rank may still have its last draft step in flight.
+        self.settle_draft(false)?;
         match self.prefix_index.as_mut() {
             Some(prefix) => prefix.flush_tiers(device, host),
             None if host => Err("this rank has no host cache tier".into()),
@@ -1128,6 +1329,12 @@ impl ServeRank {
     /// (none for a prompt's first token or a plain sampled row).
     pub fn step_begin(&mut self) -> Result<Vec<(u64, Vec<u32>)>, String> {
         self.plan_step()?;
+        // Constrained verify rows send their drafts to the frontend now: read a deferred draft
+        // step back first.
+        let pending = self.pending.as_ref().expect("planned above");
+        if settles_in_begin(&pending.dispatch.work, &pending.planned, |index| self.requests[&index].grammar) {
+            self.settle_draft(true)?;
+        }
         let pending = self.pending.as_ref().expect("planned above");
         let mut constrained = Vec::new();
         match (&pending.dispatch.work, &pending.planned) {
@@ -1161,6 +1368,36 @@ impl ServeRank {
         Ok(constrained)
     }
 
+    /// Diagnostics: how long the serving loop waited for the grammar masks of the step
+    /// `step_begin` planned, reported on that step's `DS41F_SERVE_STEP_LOG` line (nothing
+    /// is kept without the log).
+    pub fn note_mask_wait(&mut self, waited: std::time::Duration) {
+        if let Some(log) = self.step_log.as_mut() {
+            log.mask_wait_ns += waited.as_nanos();
+        }
+    }
+
+    /// Read back the draft step a decode dispatch launched and hand its drafts to their
+    /// requests; nothing when none is pending. With `DS41F_HOSTGAP_DEFER_DRAFT_READ=0` the
+    /// dispatch calls it right after the launch. `logged`: the wait goes on the current
+    /// dispatch's `DS41F_SERVE_STEP_LOG` line.
+    fn settle_draft(&mut self, logged: bool) -> Result<(), String> {
+        let Some(owners) = self.pending_draft.take() else { return Ok(()) };
+        let wait = std::time::Instant::now();
+        let drafted = self.engine.finish_draft()?;
+        if let Some(log) = self.step_log.as_mut().filter(|_| logged) {
+            *log.draft_read_ns.get_or_insert(0) += wait.elapsed().as_nanos();
+        }
+        hand_out_drafts(&mut self.requests, owners, drafted);
+        Ok(())
+    }
+
+    /// The group is idle (no rank holds a request): read back a draft step the last
+    /// dispatch left in flight.
+    pub fn idle(&mut self) -> Result<(), String> {
+        self.settle_draft(false)
+    }
+
     /// One lockstep scheduling point of the group (no grammar masks).
     pub fn step(&mut self) -> Result<ServeStep, String> {
         if self.pending.is_none() {
@@ -1172,10 +1409,50 @@ impl ServeRank {
     /// The second half of a two-phase step: run the planned dispatch with the
     /// constrained requests' masks, then commit.
     pub fn step_finish(&mut self, masks: &HashMap<u64, RequestMask>) -> Result<ServeStep, String> {
+        self.finish_dispatch(masks, None)
+    }
+
+    /// Whether the dispatch `step_begin` planned takes its grammar masks late
+    /// ([`Self::step_finish_late`]): a verify step while `DS41F_GRAMMAR_OVERLAP` is on.
+    pub fn masks_late(&self) -> bool {
+        grammar_overlap()
+            && self.pending.as_ref().is_some_and(|p| matches!((&p.dispatch.work, &p.planned), (Work::Decode { .. }, Planned::Verify)))
+    }
+
+    /// [`Self::step_finish`] with the masks `wait` returns. A dispatch that takes them late
+    /// (`masks_late`) calls `wait` from its verify launch, once the forward and the head are
+    /// enqueued, and logs that wait itself; any other dispatch calls it first.
+    pub fn step_finish_late(
+        &mut self,
+        wait: &mut dyn FnMut() -> Result<HashMap<u64, RequestMask>, String>,
+    ) -> Result<ServeStep, String> {
+        if !self.masks_late() {
+            let asked = std::time::Instant::now();
+            let masks = wait()?;
+            self.note_mask_wait(asked.elapsed());
+            return self.step_finish(&masks);
+        }
+        self.finish_dispatch(&HashMap::new(), Some(wait))
+    }
+
+    /// The planned dispatch under `masks`, or, for a late verify, under the masks `late` returns.
+    fn finish_dispatch(
+        &mut self,
+        masks: &HashMap<u64, RequestMask>,
+        mut late: Option<&mut dyn FnMut() -> Result<HashMap<u64, RequestMask>, String>>,
+    ) -> Result<ServeStep, String> {
         let PendingStep { dispatch, planned } = self.pending.take().ok_or("step_finish without a planned dispatch")?;
+        if late.is_some() && !matches!((&dispatch.work, &planned), (Work::Decode { .. }, Planned::Verify)) {
+            return Err("only a verify step takes its grammar masks late".into());
+        }
+        // The masks a late verify received (the step's masks from here on).
+        let mut received = None;
         let mut out = ServeStep::default();
         let mut counts: Option<Vec<usize>> = None;
         let started = std::time::Instant::now();
+        // The last decode dispatch's draft step, if its readback was deferred: before any device
+        // work of this dispatch (the engine refuses a forward while a draft step is pending).
+        self.settle_draft(true)?;
         let shape = self.step_log.is_some().then(|| match (&dispatch.work, &planned) {
             (Work::Prefill(rows), _) => {
                 format!("prefill rows={} tokens={}", rows.len(), rows.iter().map(|r| r.tokens.len()).sum::<usize>())
@@ -1193,11 +1470,12 @@ impl ServeRank {
                 self.snapshot_generated(rows);
             }
             (Work::Decode { rows, .. }, _) => {
-                counts = Some(self.verify(rows, masks, &mut out)?);
+                counts = Some(self.verify(rows, masks, late.take(), &mut received, &mut out)?);
                 self.real_decodes += 1;
                 self.snapshot_generated(rows);
             }
         }
+        let masks = received.as_ref().unwrap_or(masks);
         // The frontend ended these (their grammar refused the committed tokens):
         // nothing of this step is reported, and they stop after the commit.
         let refused: Vec<u64> = masks.iter().filter(|(_, m)| !m.accepted).map(|(&rid, _)| rid).collect();
@@ -1231,11 +1509,20 @@ impl ServeRank {
             let taken = std::mem::replace(log, StepLog { pool, ..StepLog::default() });
             let line = format!(
                 "DS41F-SERVE-STEP rank={} {shape} host_us={} installs={} install_us={} captures={} capture_us={} running={} \
-                 waiting={} pool_requests={} pool_fresh={} pool_evicted={} pool_retained_mib={} pool_live_mib={}{}{}\n",
+                 waiting={} pool_requests={} pool_fresh={} pool_evicted={} pool_retained_mib={} pool_live_mib={} \
+                 grammar_rows={} grammar_wait_us={} t_us={}{}{}{}{}{}{}\n",
                 self.rank, started.elapsed().as_micros(), taken.installs, taken.install_ns / 1000, taken.captures,
                 taken.capture_ns / 1000, self.scheduler.running_count(), self.scheduler.waiting_count(),
                 pool.requests - taken.pool.requests, pool.fresh - taken.pool.fresh, pool.evicted - taken.pool.evicted,
-                pool.retained_bytes >> 20, pool.live_bytes >> 20,
+                pool.retained_bytes >> 20, pool.live_bytes >> 20, masks.len(), taken.mask_wait_ns / 1000,
+                // Wall clock at the end of the dispatch (Unix microseconds): places the line in a measured
+                // window, since the log itself carries no time.
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros()),
+                // After t_us, so the parsers that read the fields up to it keep matching.
+                evict_fields(&pool, &taken.pool, crate::allocpool::take_evict_max()),
+                hot_fields(&pool, &taken.pool),
+                taken.verify.fields(),
+                taken.draft_read_ns.map_or(String::new(), |ns| format!(" draft_read_us={}", ns / 1000)),
                 if self.admit_diag.is_empty() { "" } else { " " },
                 std::mem::take(&mut self.admit_diag)
             );
@@ -1255,39 +1542,19 @@ impl ServeRank {
     /// every logit to -inf and the draw invalid) fails alone: its rows run unmasked, and
     /// `step_finish` drops what they produced and retires it with the reason.
     fn mask_rows<'m>(&mut self, masks: &'m HashMap<u64, RequestMask>, rows: &[(usize, usize)]) -> Vec<Option<&'m [u32]>> {
-        let mut failed: Vec<(usize, String)> = Vec::new();
-        let mut out = Vec::with_capacity(rows.len());
-        for &(index, i) in rows {
-            let request = &self.requests[&index];
-            if !request.grammar || failed.iter().any(|(f, _)| *f == index) {
-                out.push(None);
-                continue;
-            }
-            let row = match masks.get(&request.rid) {
-                None => Err(format!("no grammar mask for request {}", request.rid)),
-                Some(mask) => match mask.rows.get(i) {
-                    None => Ok(None),
-                    Some(row) if row.len() != BITMASK_WORDS => Err(format!("a grammar mask row must hold {BITMASK_WORDS} words")),
-                    Some(row) if !mask_allows_any(row) => Err("a grammar mask row allows no token".to_string()),
-                    Some(row) => Ok(Some(row.as_slice())),
-                },
-            };
-            match row {
-                Ok(row) => out.push(row),
-                Err(reason) => {
-                    failed.push((index, format!("grammar: {reason}")));
-                    out.push(None);
-                }
-            }
-        }
-        // Rows of a failed request staged before its failure was seen run unmasked too.
-        for (row, &(index, _)) in out.iter_mut().zip(rows) {
-            if failed.iter().any(|(f, _)| *f == index) {
-                *row = None;
-            }
-        }
+        let (out, failed) = select_mask_rows(&self.mask_keys(rows), masks);
         self.launch_failures.extend(failed);
         out
+    }
+
+    /// What [`select_mask_rows`] needs of a launch's rows, `(request index, mask row)` per row.
+    fn mask_keys(&self, rows: &[(usize, usize)]) -> Vec<MaskKey> {
+        rows.iter()
+            .map(|&(index, row)| {
+                let request = &self.requests[&index];
+                MaskKey { index, row, rid: request.rid, grammar: request.grammar }
+            })
+            .collect()
     }
 
     fn apply_masks(&self, rows: &[Option<&[u32]>]) -> Result<(), String> {
@@ -1337,6 +1604,9 @@ impl ServeRank {
     }
 
     fn verify_draft(&self, row: &super::decode_scheduler::DecodeRow) -> Result<(usize, Vec<usize>), String> {
+        if self.pending_draft.is_some() {
+            return Err("a verify row read its drafts before the pending draft step was read back".into());
+        }
         let request = &self.requests[&row.request];
         if request.ids.len() != row.position + 1 {
             return Err("scheduler and live decode position disagree".into());
@@ -1576,7 +1846,11 @@ impl ServeRank {
         // The draft MoE is three EP collectives per step; a rank without rows
         // runs an all-padding draft in lockstep.
         if r11_nextn() != 0 {
-            self.engine.step_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &[])?;
+            self.engine.launch_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &[])?;
+            self.pending_draft = Some(Vec::new());
+            if !self.defer_draft_read {
+                self.settle_draft(true)?;
+            }
         }
         Ok(())
     }
@@ -1625,28 +1899,44 @@ impl ServeRank {
 
     /// DSpark verify of the scheduled rows, then the next drafts. Returns
     /// the emitted count per row (accepted drafts plus the bonus token).
+    /// One verify dispatch under `masks`, or, with `late`, under the masks `late` returns when
+    /// the launch asks for them (its forward and head enqueued); those land in `received`.
     fn verify(
         &mut self,
         rows: &[super::decode_scheduler::DecodeRow],
         masks: &HashMap<u64, RequestMask>,
+        late: Option<&mut dyn FnMut() -> Result<HashMap<u64, RequestMask>, String>>,
+        received: &mut Option<HashMap<u64, RequestMask>>,
         out: &mut ServeStep,
     ) -> Result<Vec<usize>, String> {
-        let mut exts = Vec::with_capacity(rows.len());
         let mut drafts = Vec::with_capacity(rows.len());
+        let mut draft_tokens = Vec::with_capacity(rows.len());
         for row in rows {
             let (k, draft) = self.verify_draft(row)?;
-            let mut ext = self.requests[&row.request].ids.clone();
-            ext.extend_from_slice(&draft);
-            exts.push(ext);
             drafts.push(k);
+            draft_tokens.push(draft);
         }
-        let mut verify_requests = Vec::new();
+        let row_requests: Vec<usize> = rows.iter().map(|row| row.request).collect();
+        // `DS41F_HOSTGAP_VERIFY_IDS_IN_PLACE=0`: each row's context is a copy of its request's ids
+        // with the drafts appended.
+        let exts: Vec<Vec<usize>> = if self.ids_in_place {
+            Vec::new()
+        } else {
+            row_requests
+                .iter()
+                .zip(&draft_tokens)
+                .map(|(owner, draft)| {
+                    let mut ext = self.requests[owner].ids.clone();
+                    ext.extend_from_slice(draft);
+                    ext
+                })
+                .collect()
+        };
         let mut seeds = Vec::new();
         let mut params = Vec::new();
         let mut ks = Vec::new();
-        for ((row, ext), &k) in rows.iter().zip(&exts).zip(&drafts) {
-            for i in 0..=k {
-                verify_requests.push(BatchDecodeRequest { slot: row.slot, ids: &ext[..row.position + 1 + i] });
+        for (row, &k) in rows.iter().zip(&drafts) {
+            for _ in 0..=k {
                 seeds.push(self.requests[&row.request].seed);
                 params.push(self.requests[&row.request].params);
                 ks.push(logprob_rows(self.requests[&row.request].logprobs));
@@ -1661,11 +1951,60 @@ impl ServeRank {
             .zip(&drafts)
             .flat_map(|(row, &k)| (0..=k).map(move |i| (row.request, i)))
             .collect();
-        let mask_rows = self.mask_rows(masks, &launch);
-        self.apply_masks(&mask_rows)?;
+        let keys = late.is_some().then(|| self.mask_keys(&launch));
+        if late.is_none() {
+            let mask_rows = self.mask_rows(masks, &launch);
+            self.apply_masks(&mask_rows)?;
+        }
         self.stage_launch(&launch, LaunchKind::Verify)?;
+        // In place: the drafts go onto the requests' ids only now, after the logit processors
+        // were planned from the committed tokens, and come off right after the launch. The
+        // engine sees the same slices either way.
+        let committed = if self.ids_in_place { append_drafts(&mut self.requests, &row_requests, &draft_tokens) } else { Vec::new() };
+        let mut verify_requests = Vec::with_capacity(seeds.len());
+        for (r, (row, &k)) in rows.iter().zip(&drafts).enumerate() {
+            let ids: &[usize] = if self.ids_in_place { &self.requests[&row.request].ids } else { &exts[r] };
+            for i in 0..=k {
+                verify_requests.push(BatchDecodeRequest { slot: row.slot, ids: &ids[..row.position + 1 + i] });
+            }
+        }
         let model = &mut self.model;
-        let tokens = self.engine.step_verify(&model.geo, &model.topo, &mut model.weights, &verify_requests, &self.sampler, &seeds);
+        let tokens = match (late, keys) {
+            (Some(wait), Some(keys)) => {
+                let mut failed = Vec::new();
+                let mut waited = std::time::Duration::ZERO;
+                let mut source = || -> Result<Option<(Vec<usize>, Vec<u32>)>, String> {
+                    let asked = std::time::Instant::now();
+                    let got = wait()?;
+                    waited = asked.elapsed();
+                    let (rows, failures) = select_mask_rows(&keys, &got);
+                    failed = failures;
+                    if rows.iter().flatten().any(|mask| mask.len() != BITMASK_WORDS) {
+                        return Err(format!("a grammar mask row must hold {BITMASK_WORDS} words"));
+                    }
+                    let staged = launch_bitmask(&rows);
+                    *received = Some(got);
+                    Ok(staged)
+                };
+                let (tokens, asked) = self.sampler.with_late_bitmask(&mut source, || {
+                    self.engine.step_verify(&model.geo, &model.topo, &mut model.weights, &verify_requests, &self.sampler, &seeds)
+                });
+                if !asked {
+                    remove_drafts(&mut self.requests, &row_requests, &committed);
+                    // Read the masks anyway so the loop's messages stay in step, then fail the rank.
+                    source()?;
+                    tokens?;
+                    return Err("the verify launch did not ask for its grammar masks".into());
+                }
+                self.launch_failures.extend(failed);
+                if let Some(log) = self.step_log.as_mut() {
+                    log.mask_wait_ns += waited.as_nanos();
+                }
+                tokens
+            }
+            _ => self.engine.step_verify(&model.geo, &model.topo, &mut model.weights, &verify_requests, &self.sampler, &seeds),
+        };
+        remove_drafts(&mut self.requests, &row_requests, &committed);
         // A stage the target launch did not take must not reach the draft's sampling.
         self.sampler.set_launch_stage(None);
         let tokens = tokens?;
@@ -1676,12 +2015,14 @@ impl ServeRank {
         // the first mismatch is a draw from the residual.
         let mut counts = Vec::with_capacity(rows.len());
         let mut offset = 0;
-        for ((row, ext), &k) in rows.iter().zip(&exts).zip(&drafts) {
+        for (draft, &k) in draft_tokens.iter().zip(&drafts) {
             let targets = &tokens[offset..offset + k + 1];
-            let draft = &ext[row.position + 1..];
             let accepted = (0..k).take_while(|&j| draft[j] == targets[j]).count();
             counts.push(accepted + 1);
             offset += k + 1;
+        }
+        if let Some(log) = self.step_log.as_mut() {
+            log.verify.add(&drafts, &counts);
         }
         offset = 0;
         for ((row, &k), &n) in rows.iter().zip(&drafts).zip(&counts) {
@@ -1713,14 +2054,49 @@ impl ServeRank {
             });
             owners.push(row.request);
         }
-        let drafted = self.engine.step_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &draft_requests)?;
-        for (owner, draft) in owners.into_iter().zip(drafted) {
-            if let Some(request) = self.requests.get_mut(&owner) {
-                request.drafts = Some(draft);
-            }
+        // Deferred (default): the drafts are read back when the next dispatch starts.
+        self.engine.launch_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &draft_requests)?;
+        self.pending_draft = Some(owners);
+        if !self.defer_draft_read {
+            self.settle_draft(true)?;
         }
         Ok(counts)
     }
+}
+
+/// The pool's eviction frees of one dispatch on its `DS41F_SERVE_STEP_LOG` line, from the counters at
+/// this line and the previous one and the longest free since then (`allocpool::take_evict_max`): the
+/// timed driver frees, their bytes and host time, and the longest one with its bytes. Nothing when the
+/// dispatch evicted nothing.
+fn evict_fields(now: &crate::allocpool::PoolStats, before: &crate::allocpool::PoolStats, longest: (u64, u64)) -> String {
+    let calls = now.evict_calls - before.evict_calls;
+    if calls == 0 {
+        return String::new();
+    }
+    format!(
+        " pool_evict_calls={calls} pool_evict_bytes={} pool_evict_us={} pool_evict_max_us={} pool_evict_max_bytes={}",
+        now.evict_bytes - before.evict_bytes,
+        (now.evict_ns - before.evict_ns) / 1000,
+        longest.0 / 1000,
+        longest.1
+    )
+}
+
+/// The pool's hot reserve on a `DS41F_SERVE_STEP_LOG` line (`DS41F_ALLOC_POOL_KEEP_HOT_MB` set): the
+/// reserve's MiB at the end of the dispatch, and per dispatch the releases it kept, the misses it served
+/// at their own class and one or two classes larger, and the out-of-memory retries. Nothing when off.
+fn hot_fields(now: &crate::allocpool::PoolStats, before: &crate::allocpool::PoolStats) -> String {
+    if now.keep_hot_bytes == 0 {
+        return String::new();
+    }
+    format!(
+        " pool_hot_over_mib={} pool_hot_kept={} pool_hot_reuse={} pool_larger_reuse={} pool_oom_retries={}",
+        now.hot_over_bytes >> 20,
+        now.hot_kept - before.hot_kept,
+        now.hot_reused - before.hot_reused,
+        now.larger_reused - before.larger_reused,
+        now.oom_retries - before.oom_retries
+    )
 }
 
 /// Whether a grammar bitmap row allows any token of the vocabulary (bits past it are padding).
@@ -1861,8 +2237,52 @@ fn count(votes: &mut GroupVotes, vote: Vote, flag: bool) -> Result<usize, String
 
 #[cfg(test)]
 mod tests {
-    use super::{plan_launch, release_penalty_slot, LaunchKind, LogitProcessing, MinPRow, PenaltyRecord, Request, RowParams, VOCAB};
+    use super::{plan_launch, release_penalty_slot, LaunchKind, LogitProcessing, MinPRow, PenaltyRecord, Request, RowParams, VerifyTally, VOCAB};
     use std::collections::BTreeMap;
+
+    /// The pool's eviction fields of a step-log line: per-dispatch differences of the counters and the
+    /// longest free; none when the dispatch evicted nothing.
+    #[test]
+    fn evict_fields_report_the_dispatch_differences_and_the_longest_free() {
+        use crate::allocpool::PoolStats;
+        let before = PoolStats { evict_calls: 3, evict_bytes: 6 << 30, evict_ns: 9_000_000, ..PoolStats::default() };
+        assert_eq!(super::evict_fields(&before, &before, (0, 0)), "");
+        let now = PoolStats { evict_calls: 5, evict_bytes: (6 << 30) + (3 << 30), evict_ns: 9_000_000 + 71_250_999, ..before };
+        assert_eq!(
+            super::evict_fields(&now, &before, (70_000_999, 2 << 30)),
+            " pool_evict_calls=2 pool_evict_bytes=3221225472 pool_evict_us=71250 pool_evict_max_us=70000 \
+             pool_evict_max_bytes=2147483648"
+        );
+    }
+
+    /// The pool's hot-reserve fields of a step-log line: none with the reserve off; with it on, the
+    /// reserve's MiB and the per-dispatch differences of its counters.
+    #[test]
+    fn hot_fields_report_the_reserve_and_its_dispatch_differences() {
+        use crate::allocpool::PoolStats;
+        let before = PoolStats { hot_kept: 4, hot_reused: 7, larger_reused: 1, oom_retries: 0, ..PoolStats::default() };
+        assert_eq!(super::hot_fields(&before, &before), "", "off: nothing");
+        let on = PoolStats { keep_hot_bytes: 20 << 30, ..before };
+        let now = PoolStats { hot_over_bytes: (9 << 30) + (512 << 20), hot_kept: 6, hot_reused: 10, larger_reused: 2, oom_retries: 1, ..on };
+        assert_eq!(
+            super::hot_fields(&now, &on),
+            " pool_hot_over_mib=9728 pool_hot_kept=2 pool_hot_reuse=3 pool_larger_reuse=1 pool_oom_retries=1"
+        );
+    }
+
+    /// The verify fields of a step-log line: totals and one bucket per emitted count, six at least.
+    #[test]
+    fn verify_tally_fields() {
+        let mut tally = VerifyTally::default();
+        assert_eq!(tally.fields(), "");
+        tally.add(&[5, 5, 0], &[6, 2, 1]);
+        assert_eq!(tally.fields(), " emitted=9 drafted=10 emitted_hist=1,1,0,0,0,1");
+        tally.add(&[5], &[3]);
+        assert_eq!(tally.fields(), " emitted=12 drafted=15 emitted_hist=1,1,1,0,0,1");
+        let mut wide = VerifyTally::default();
+        wide.add(&[7], &[8]);
+        assert_eq!(wide.fields(), " emitted=8 drafted=7 emitted_hist=0,0,0,0,0,0,0,1");
+    }
 
     fn request(prompt: &[usize], outputs: &[usize], processing: LogitProcessing, params: RowParams) -> Request {
         Request {
@@ -1935,6 +2355,80 @@ mod tests {
         assert!(plan.padded(2).is_err());
         let one = plan_launch(&mut requests, &mut owner, &[(5, 0)], LaunchKind::Verify).unwrap();
         assert_eq!(one.padded(6).unwrap().slot_of_row, vec![0; 6], "one real row in a launch of six");
+    }
+
+    /// Verify contexts in place: the engine gets the same slices as from the per-row copies
+    /// (`ids[..position + 1 + i]` for draft rows `i` of each request), and the ids come back
+    /// exactly, also for a request without drafts and one that left meanwhile.
+    #[test]
+    fn verify_drafts_appended_in_place_give_the_copies_slices_and_come_off_again() {
+        use super::{append_drafts, remove_drafts};
+        let greedy = RowParams::new(0.0, 1.0, 0).unwrap();
+        let mut requests = BTreeMap::new();
+        requests.insert(3, request(&[11, 12, 13], &[14, 15], LogitProcessing::NONE, greedy));
+        requests.insert(8, request(&[21; 40], &[22], LogitProcessing::NONE, greedy));
+        requests.insert(9, request(&[31, 32], &[], LogitProcessing::NONE, greedy));
+        let before: Vec<Vec<usize>> = requests.values().map(|r| r.ids.clone()).collect();
+        let owners = [8, 3, 9];
+        let drafts = [vec![7, 7, 6, 5, 4], vec![1, 2], vec![]];
+        let copies: Vec<Vec<usize>> = owners
+            .iter()
+            .zip(&drafts)
+            .map(|(owner, draft)| requests[owner].ids.iter().chain(draft).copied().collect())
+            .collect();
+        let committed = append_drafts(&mut requests, &owners, &drafts);
+        assert_eq!(committed, [41, 5, 2]);
+        for ((owner, draft), copy) in owners.iter().zip(&drafts).zip(&copies) {
+            let position = committed[owners.iter().position(|o| o == owner).unwrap()] - 1;
+            for i in 0..=draft.len() {
+                assert_eq!(&requests[owner].ids[..position + 1 + i], &copy[..position + 1 + i], "request {owner} row {i}");
+            }
+        }
+        remove_drafts(&mut requests, &owners, &committed);
+        let after: Vec<Vec<usize>> = requests.values().map(|r| r.ids.clone()).collect();
+        assert_eq!(after, before);
+        // The switch off: nothing was appended, nothing is removed.
+        remove_drafts(&mut requests, &owners, &[]);
+        assert_eq!(requests.values().map(|r| r.ids.clone()).collect::<Vec<_>>(), before);
+        // A request gone between the two (it cannot be, inside one verify) is skipped.
+        let committed = append_drafts(&mut requests, &owners[..2], &drafts[..2]);
+        requests.remove(&8);
+        remove_drafts(&mut requests, &owners[..2], &committed);
+        assert_eq!(requests[&3].ids, before[0]);
+    }
+
+    /// The in-place verify contexts are appended after the launch's logit processors are
+    /// planned (they read the committed tokens) and removed before the launch's result is
+    /// checked, on the late-mask refusal path too.
+    #[test]
+    fn verify_appends_drafts_after_planning_and_removes_them_before_any_way_out() {
+        let full = include_str!("serve_rank.rs");
+        let this = &full[..full.find("#[cfg(test)]").expect("the tests")];
+        let start = this.find("    fn verify(\n").expect("verify");
+        let verify = &this[start..start + this[start..].find("\n    }\n").expect("end of fn")];
+        let at = |needle: &str| verify.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let order = [
+            "self.stage_launch(&launch, LaunchKind::Verify)?;",
+            "append_drafts(&mut self.requests, &row_requests, &draft_tokens)",
+            "self.engine.step_verify(",
+            "remove_drafts(&mut self.requests, &row_requests, &committed);\n                    // Read the masks anyway",
+            "return Err(\"the verify launch did not ask for its grammar masks\".into());",
+            "remove_drafts(&mut self.requests, &row_requests, &committed);\n        // A stage the target launch",
+            "let tokens = tokens?;",
+        ];
+        for pair in order.windows(2) {
+            assert!(at(pair[0]) < at(pair[1]), "{} before {}", pair[0], pair[1]);
+        }
+        assert_eq!(verify.matches("remove_drafts(").count(), 2);
+        // Between the two, no `?` leaves the function (the closure's own returns stay inside it).
+        let (appended, removed) = (at("append_drafts(&mut self.requests"), verify.rfind("remove_drafts(").unwrap());
+        let between = &verify[appended..removed];
+        let closure = between.find("let mut source = ||").expect("the late closure");
+        let closure_end = closure + between[closure..].find("\n                };").expect("its end");
+        for (i, _) in between.match_indices(")?;").chain(between.match_indices(")?\n")) {
+            assert!((closure..closure_end).contains(&i) || between[..i].contains("// Read the masks anyway"),
+                    "a `?` between the append and the removal: {}", &between[i.saturating_sub(80)..i + 3]);
+        }
     }
 
     #[test]
@@ -2020,7 +2514,7 @@ mod tests {
         let launch = prefill.find("self.engine.prefill_packed_sampled(&mut self.model, &packed").expect("launch");
         assert!(prefill.find("self.install_hits(rows)?").expect("install") < launch);
         assert!(prefill.find("self.capture_points(rows)").expect("capture") > launch);
-        let finish = body("    pub fn step_finish(");
+        let finish = body("    fn finish_dispatch(");
         assert!(finish.find("self.prefill(rows, masks, &mut out)").unwrap() < finish.find("commit_with_counts").unwrap());
         assert!(finish.contains("self.finish_cached(&request, Some(finished.slot))"), "retired requests");
         assert!(
@@ -2030,7 +2524,7 @@ mod tests {
         );
         let stop = body("    fn stop_now(");
         assert!(stop.find("self.finish_cached(&request, slot)").expect("stopped requests") < stop.find("self.engine.release_slot(slot)").unwrap());
-        let verify = finish.find("counts = Some(self.verify(rows, masks, &mut out)?)").unwrap();
+        let verify = finish.find("counts = Some(self.verify(rows, masks, late.take(), &mut received, &mut out)?)").unwrap();
         assert!(verify < finish.rfind("self.snapshot_generated(rows)").unwrap(), "rings staged after the verify");
         assert!(finish.rfind("self.snapshot_generated(rows)").unwrap() < finish.find("commit_with_counts").unwrap());
         let submit = body("    pub fn submit_images(");
@@ -2137,8 +2631,8 @@ mod tests {
         let enable = decode.find(".enable_placeholder_graph(").expect("the graph attempt");
         assert!(guard < enable, "the graph placeholder is tried before the guard");
         assert_eq!(this.matches(".enable_placeholder_graph(").count(), 1, "only placeholder_decode enables the graph");
-        let step = body("pub fn step_finish(");
-        for call in ["self.sampled(rows, masks, &mut out)?;", "counts = Some(self.verify(rows, masks, &mut out)?);"] {
+        let step = body("fn finish_dispatch(");
+        for call in ["self.sampled(rows, masks, &mut out)?;", "counts = Some(self.verify(rows, masks, late.take(), &mut received, &mut out)?);"] {
             let at = step.find(call).unwrap_or_else(|| panic!("{call}"));
             assert!(step[at..].trim_start_matches(call).trim_start().starts_with("self.real_decodes += 1;"),
                     "{call} is not followed by the real decode count");
@@ -2171,5 +2665,98 @@ mod tests {
         assert_eq!(abort_request(&mut scheduler, &mut progress, 1), None);
         assert_eq!(abort_request(&mut scheduler, &mut progress, 99), None);
         assert_eq!(scheduler.waiting_count(), 0);
+    }
+
+    /// Deferred draft read: a verify whose constrained rows send their drafts to the frontend
+    /// reads the draft step back in `step_begin`, no other planned dispatch does; the drafts go to
+    /// the requests that are still there, in draft-request order.
+    #[test]
+    fn deferred_drafts_are_read_back_where_they_are_needed_and_handed_out_in_order() {
+        use super::super::decode_scheduler::{DecodeRow, PrefillRow, Work};
+        use super::{hand_out_drafts, settles_in_begin, Planned, DSPARK_BLOCK};
+        let rows = || {
+            vec![DecodeRow { request: 3, slot: 0, position: 10 }, DecodeRow { request: 4, slot: 1, position: 20 }]
+        };
+        let decode = || Work::Decode { rows: rows(), graph_bucket: 2 };
+        let grammar = |constrained: usize| move |index: usize| index == constrained;
+        assert!(settles_in_begin(&decode(), &Planned::Verify, grammar(4)));
+        assert!(!settles_in_begin(&decode(), &Planned::Verify, grammar(9)));
+        for planned in [Planned::Sampled, Planned::Placeholder, Planned::Prefill] {
+            assert!(!settles_in_begin(&decode(), &planned, grammar(3)));
+        }
+        let prefill = Work::Prefill(vec![PrefillRow { request: 3, slot: 0, tokens: 0..8, finishes_prompt: true }]);
+        assert!(!settles_in_begin(&prefill, &Planned::Prefill, grammar(3)));
+
+        let mut requests = BTreeMap::new();
+        for index in [3, 4, 6] {
+            requests.insert(index, request(&[1, 2], &[5], LogitProcessing::NONE, RowParams::GREEDY));
+        }
+        requests.get_mut(&6).unwrap().drafts = Some([9; DSPARK_BLOCK]);
+        // Request 5 left between the launch and the readback.
+        hand_out_drafts(&mut requests, vec![4, 5, 3], vec![[40; DSPARK_BLOCK], [50; DSPARK_BLOCK], [30; DSPARK_BLOCK]]);
+        assert_eq!(requests[&3].drafts, Some([30; DSPARK_BLOCK]));
+        assert_eq!(requests[&4].drafts, Some([40; DSPARK_BLOCK]));
+        assert_eq!(requests[&6].drafts, Some([9; DSPARK_BLOCK]), "not an owner");
+        assert!(!requests.contains_key(&5));
+    }
+
+    /// Deferred draft read (ordering rules): every launched draft step is pending until
+    /// `settle_draft` reads it back, which happens before any device work of the next dispatch,
+    /// before a constrained verify hands drafts to the frontend, before a cache flush and on an
+    /// idle group; a verify row refuses to read drafts while one is pending; off, the readback
+    /// follows the launch. The engine refuses a forward while a draft step is pending, and the
+    /// KV chunks of a request retired meanwhile stay mapped until a device sync.
+    #[test]
+    fn a_deferred_draft_step_is_read_back_before_anything_uses_it() {
+        let full = include_str!("serve_rank.rs");
+        let this = &full[..full.find("#[cfg(test)]").expect("the tests")];
+        let body = |name: &str| {
+            let start = this.find(name).unwrap_or_else(|| panic!("{name}"));
+            &this[start..start + this[start..].find("\n    }\n").expect("end of fn")]
+        };
+        assert!(!this.contains(".step_draft("), "every draft step goes through launch_draft and settle_draft");
+        assert_eq!(this.matches(".finish_draft()").count(), 1, "settle_draft is the only readback");
+        let deferred = "self.pending_draft = Some(";
+        let off = "if !self.defer_draft_read {";
+        for (name, owners) in [("    fn verify(\n", "owners);"), ("    fn placeholder_decode(", "Vec::new());")] {
+            let function = body(name);
+            let launch = function.find("self.engine.launch_draft(").unwrap_or_else(|| panic!("{name} launches"));
+            let pending = function.find(&format!("{deferred}{owners}")).unwrap_or_else(|| panic!("{name} keeps the owners"));
+            let settle = function.find(off).unwrap_or_else(|| panic!("{name} reads back when off"));
+            assert!(function[settle + off.len()..].trim_start().starts_with("self.settle_draft(true)?;"), "{name}");
+            assert!(launch < pending && pending < settle, "{name}");
+        }
+        assert_eq!(this.matches("self.engine.launch_draft(").count(), 2);
+        let finish = body("    fn finish_dispatch(");
+        let settle = finish.find("self.settle_draft(true)?;").expect("finish_dispatch reads back");
+        assert!(settle < finish.find("match (&dispatch.work, planned) {").expect("the dispatch"));
+        let begin = body("    pub fn step_begin(");
+        let planned = begin.find("self.plan_step()?;").unwrap();
+        let settle = begin.find("self.settle_draft(true)?;").expect("step_begin reads back");
+        assert!(planned < settle && settle < begin.find("self.verify_draft(row)?").unwrap());
+        assert!(body("    fn verify_draft(").find("if self.pending_draft.is_some() {").expect("guard") < body("    fn verify_draft(").find("request.drafts").unwrap());
+        let flush = body("    pub fn flush_prefix_cache_tiers(");
+        assert!(flush.find("busy: the rank holds requests").unwrap() < flush.find("self.settle_draft(false)?;").expect("flush"));
+        assert!(body("    pub fn idle(").contains("self.settle_draft(false)"));
+        let decode = include_str!("decode_batch.rs");
+        assert!(decode.contains(
+            "if self.draft_pending.is_some() {\n            return Err(\"A decode dispatch cannot run before the pending draft step is read back\".into());"
+        ));
+        assert!(include_str!("prefill_batch_forward.rs").contains(
+            "if self.draft_pending() {\n            return Err(\"A packed prefill cannot run before the pending draft step is read back\".into());"
+        ));
+        let arena = include_str!("kv_arena.rs");
+        let take = &arena[arena.find("    fn take_chunk(").unwrap()..];
+        assert!(take[..take.find("\n    }\n").unwrap()].contains("self.reclaim_idle()?;"), "the pool reclaims through reclaim_idle");
+        // Every unmap in the arena is reclaim_idle's, after its device synchronisation: a new unmap
+        // path elsewhere (one that could pull a chunk from under a kernel in flight) fails here.
+        let reclaim = arena.find("    pub(crate) fn reclaim_idle(").expect("reclaim_idle");
+        let reclaim_end = reclaim + arena[reclaim..].find("\n    }\n").expect("end of reclaim_idle");
+        let sync = reclaim + arena[reclaim..reclaim_end].find("self.device.sync()?;").expect("reclaim_idle syncs");
+        let unmaps: Vec<usize> = arena.match_indices("self.device.unmap(").map(|(at, _)| at).collect();
+        assert!(!unmaps.is_empty() && unmaps.iter().all(|&at| sync < at && at < reclaim_end),
+                "every unmap is in reclaim_idle, after its sync: {unmaps:?} (sync at {sync}, end {reclaim_end})");
+        assert!(arena.contains("fn sync(&self) -> Result<(), String> {\n            crate::cudamem::device_sync()\n        }"),
+                "the CUDA device's sync is a device synchronisation");
     }
 }

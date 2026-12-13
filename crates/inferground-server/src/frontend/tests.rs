@@ -205,7 +205,7 @@ async fn collect(g: &mut Generation<MockBackend>) -> (String, FinishOut, infergr
     loop {
         match g.next().await.expect("step") {
             Step::Text { delta, .. } => text.push_str(&delta),
-            Step::Done { tail, finish, usage } => {
+            Step::Done { tail, finish, usage, .. } => {
                 text.push_str(&tail);
                 return (text, finish, usage);
             }
@@ -341,11 +341,16 @@ async fn health_endpoints_agree_during_warmup() {
 }
 
 /// Records what it was asked to compile; constrains nothing.
-struct RecordingCompiler(Mutex<Vec<(super::Constraint, bool)>>);
+struct RecordingCompiler(Mutex<Vec<(super::Constraint, bool, bool)>>);
 
 impl super::GrammarCompiler for RecordingCompiler {
-    fn compile(&self, c: &super::Constraint, force_reasoning: bool) -> anyhow::Result<Option<inferground_backend::GrammarHandle>> {
-        self.0.lock().unwrap().push((c.clone(), force_reasoning));
+    fn compile(
+        &self,
+        c: &super::Constraint,
+        force_reasoning: bool,
+        ignore_eos: bool,
+    ) -> anyhow::Result<Option<inferground_backend::GrammarHandle>> {
+        self.0.lock().unwrap().push((c.clone(), force_reasoning, ignore_eos));
         Ok(None)
     }
 }
@@ -410,10 +415,15 @@ fn tool_choice_constraints_and_conflicts() {
     assert_eq!(pick_constraint(None, Some(req.clone()), false).unwrap(), Some(req.clone()));
     assert_eq!(pick_constraint(None, None, false).unwrap(), None);
 
-    // build_params hands the constraint and force_reasoning to the compiler.
-    let k = Knobs { constraint: Some(req), force_reasoning: true, ..knobs() };
-    assert!(build_params(&with_grammar, ids("hi"), k).unwrap().grammar.is_none());
-    assert!(matches!(rec.0.lock().unwrap().last(), Some((Constraint::Tools(_), true))));
+    // build_params hands the constraint, force_reasoning and ignore_eos to the compiler; a
+    // constraint the model does not apply leaves ignore_eos as it is.
+    for ignore_eos in [false, true] {
+        let k = Knobs { constraint: Some(req.clone()), force_reasoning: true, ignore_eos, ..knobs() };
+        let p = build_params(&with_grammar, ids("hi"), k).unwrap();
+        assert!(p.grammar.is_none());
+        assert_eq!(p.stop_token_ids.is_empty(), ignore_eos);
+        assert!(matches!(rec.0.lock().unwrap().last(), Some((Constraint::Tools(_), true, i)) if *i == ignore_eos));
+    }
 }
 
 /// A non-boolean `function.strict` fails request parsing (400) before any
@@ -534,6 +544,46 @@ async fn body_limit_follows_max_model_len_and_413_is_json() {
     let (st, err) = post_raw(&a, "/v1/messages", big).await;
     assert_eq!(st, 413);
     assert_eq!((err["type"].as_str(), err["error"]["type"].as_str()), (Some("error"), Some("request_too_large")), "{err}");
+}
+
+/// `text_offset` counts characters after an echoed Chinese prompt, streaming and not.
+#[tokio::test]
+async fn completion_text_offsets_count_characters_after_echo() {
+    use tower::ServiceExt as _;
+    let a = app(1);
+    let body = |stream: bool| {
+        json!({"model": "mock", "prompt": "\u{4f60}\u{597d}", "echo": true, "logprobs": 1, "max_tokens": 6, "ignore_eos": true, "stream": stream})
+    };
+    let (st, v) = post_raw(&a, "/v1/completions", serde_json::to_vec(&body(false)).unwrap()).await;
+    assert_eq!(st, 200, "{v}");
+    let choice = &v["choices"][0];
+    assert!(choice["text"].as_str().unwrap().starts_with("\u{4f60}\u{597d}"), "{v}");
+    let check = |lp: &serde_json::Value, mut want: u64| {
+        let tokens = lp["tokens"].as_array().unwrap();
+        for (token, offset) in tokens.iter().zip(lp["text_offset"].as_array().unwrap()) {
+            assert_eq!(offset.as_u64(), Some(want), "{lp}");
+            want += token.as_str().unwrap().chars().count() as u64;
+        }
+        tokens.len()
+    };
+    assert!(check(&choice["logprobs"], 2) > 0, "{v}");
+
+    let req = axum::http::Request::post("/v1/completions")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body(true).to_string()))
+        .unwrap();
+    let res = super::router(a.clone()).oneshot(req).await.unwrap();
+    let sse = String::from_utf8(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    let (mut text, mut tokens) = (String::new(), 0);
+    for data in sse.lines().filter_map(|l| l.strip_prefix("data: ")).filter(|d| *d != "[DONE]") {
+        let v: serde_json::Value = serde_json::from_str(data).unwrap();
+        let choice = &v["choices"][0];
+        if choice["logprobs"].is_object() {
+            tokens += check(&choice["logprobs"], text.chars().count() as u64);
+        }
+        text.push_str(choice["text"].as_str().unwrap_or(""));
+    }
+    assert!(text.starts_with("\u{4f60}\u{597d}") && tokens > 0, "{sse}");
 }
 
 /// The thinking switch the reasoning parser uses follows SGLang's
@@ -693,6 +743,15 @@ async fn flush_cache_waits_for_idle_up_to_its_timeout() {
 /// The mock backend without its own `flush_cache`: a backend whose prefix
 /// cache is off or absent.
 struct NoCache(MockBackend);
+
+/// A backend that does not override `served_max_model_len` serves the length as resolved.
+#[test]
+fn served_max_model_len_defaults_to_the_resolved_length() {
+    let sched = inferground_backend::ConfigTable::new();
+    for len in [1, 4096, 917_110] {
+        assert_eq!(NoCache::served_max_model_len(&sched, len), len);
+    }
+}
 
 impl ModelBackend for NoCache {
     fn build_info() -> inferground_backend::BuildInfo {
@@ -1395,4 +1454,307 @@ async fn routed_dp_rank_out_of_range_is_a_400() {
     assert_eq!(post_full(&a, "/v1/completions", &body(json!(null))).await.0, 200);
     let chat = json!({"model": "mock", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}], "routed_dp_rank": 9});
     assert_eq!(post_full(&a, "/v1/chat/completions", &chat).await.0, 400);
+}
+
+/// Status and body text of a POST.
+async fn post_text<B: ModelBackend>(a: &Arc<App<B>>, path: &str, body: serde_json::Value) -> (u16, String) {
+    use tower::ServiceExt as _;
+    let req = axum::http::Request::post(path)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+    let res = super::router(a.clone()).oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// The JSON events of an SSE body (`[DONE]` left out).
+fn sse_events(body: &str) -> Vec<serde_json::Value> {
+    body.lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter(|d| *d != "[DONE]")
+        .map(|d| serde_json::from_str(d).unwrap())
+        .collect()
+}
+
+/// What a client sees of one completion: text, the tokens of its logprobs, `completion_tokens`,
+/// finish reason and matched stop.
+type Seen = (String, Vec<String>, u64, String, serde_json::Value);
+
+/// `body` through a route, streamed or not, reduced to what the client sees.
+async fn seen<B: ModelBackend>(a: &Arc<App<B>>, chat: bool, stream: bool, mut body: serde_json::Value) -> Seen {
+    let path = if chat { "/v1/chat/completions" } else { "/v1/completions" };
+    let prompt = body.as_object_mut().unwrap().remove("text").unwrap();
+    if chat {
+        body["messages"] = json!([{"role": "user", "content": prompt}]);
+    } else {
+        body["prompt"] = prompt;
+    }
+    body["model"] = json!("mock");
+    body["temperature"] = json!(0);
+    if stream {
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({"include_usage": true});
+    }
+    let (status, text) = post_text(a, path, body).await;
+    assert_eq!(status, 200, "{text}");
+    let events = if stream { sse_events(&text) } else { vec![serde_json::from_str(&text).unwrap()] };
+    let mut out: Seen = Default::default();
+    for e in &events {
+        if let Some(u) = e.get("usage") {
+            out.2 = u["completion_tokens"].as_u64().unwrap();
+            assert_eq!(u["total_tokens"].as_u64().unwrap(), u["prompt_tokens"].as_u64().unwrap() + out.2);
+        }
+        let Some(c) = e["choices"].get(0) else { continue };
+        let piece = match (chat, stream) {
+            (true, true) => &c["delta"]["content"],
+            (true, false) => &c["message"]["content"],
+            _ => &c["text"],
+        };
+        out.0.push_str(piece.as_str().unwrap_or_default());
+        let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+        if chat {
+            for l in list(&c["logprobs"]["content"]) {
+                assert_eq!(l["top_logprobs"].as_array().unwrap().len(), 2, "{l}");
+                out.1.push(l["token"].as_str().unwrap().to_string());
+            }
+        } else {
+            let lp = &c["logprobs"];
+            assert_eq!(list(&lp["tokens"]).len(), list(&lp["top_logprobs"]).len());
+            assert_eq!(list(&lp["tokens"]).len(), list(&lp["token_logprobs"]).len());
+            assert_eq!(list(&lp["tokens"]).len(), list(&lp["text_offset"]).len());
+            out.1.extend(list(&lp["tokens"]).iter().map(|t| t.as_str().unwrap().to_string()));
+        }
+        if let Some(f) = c["finish_reason"].as_str() {
+            out.3 = f.to_string();
+        }
+        if let Some(m) = c.get("matched_stop") {
+            out.4 = m.clone();
+        }
+    }
+    out
+}
+
+fn counting(extra: &[(&str, serde_json::Value)]) -> Arc<App<MockBackend>> {
+    let mut extra = extra.to_vec();
+    extra.push(("counts_stop_token", json!(true)));
+    app_cfg(1, 256, &extra)
+}
+
+/// A backend that counts the stop token: `completion_tokens` and the logprobs have one more
+/// entry for an end on EOS or a stop id, on both routes, streamed or not; the text is the same.
+/// Length and stop-string ends, and `ignore_eos`, change nothing. Without it, nothing changes.
+#[tokio::test]
+async fn counted_stop_token_is_in_usage_and_logprobs() {
+    for per_step in [1, 4] {
+        let step = [("tokens_per_step", json!(per_step))];
+        let off = app_cfg(1, 256, &step);
+        let on = counting(&step);
+        for chat in [true, false] {
+            let lp = if chat { json!({"logprobs": true, "top_logprobs": 2}) } else { json!({"logprobs": 2}) };
+            let with_lp = |v: serde_json::Value| {
+                let mut v = v;
+                v.as_object_mut().unwrap().extend(lp.as_object().unwrap().clone());
+                v
+            };
+            // (request, counted): the mock echoes the prompt, then samples the first stop id.
+            let cases = [
+                (json!({"text": "hello", "max_tokens": 50}), true),
+                (json!({"text": "hello", "max_tokens": 50, "stop_token_ids": [2], "ignore_eos": true}), true),
+                // The stop token is the last one the length allows.
+                (json!({"text": "hello", "max_tokens": if chat { 6 } else { 7 }}), true),
+                (json!({"text": "hello", "max_tokens": 3}), false),
+                (json!({"text": "hello", "max_tokens": 9, "ignore_eos": true}), false),
+                (json!({"text": "hello", "max_tokens": 50, "stop": ["ll"]}), false),
+                // A prefix of the stop string is still held back when the stop token ends it.
+                (json!({"text": "hello", "max_tokens": 50, "stop": ["lox"]}), true),
+                (json!({"text": "hello", "max_tokens": 50, "min_tokens": 9}), true),
+            ];
+            for (req, counted) in cases {
+                let mut modes = Vec::new();
+                for stream in [false, true] {
+                    let what = format!("chat={chat} stream={stream} per_step={per_step} {req}");
+                    let a = seen(&off, chat, stream, with_lp(req.clone())).await;
+                    let b = seen(&on, chat, stream, with_lp(req.clone())).await;
+                    assert_eq!((&a.0, &a.3, &a.4), (&b.0, &b.3, &b.4), "{what}");
+                    assert_eq!(b.2, a.2 + u64::from(counted), "{what}");
+                    assert!(!b.0.contains("<|"), "the stop token is not shown: {what} {b:?}");
+                    assert_eq!(a.1.len() as u64, a.2, "{what}");
+                    assert_eq!(b.1.len() as u64, b.2, "one logprob entry per counted token: {what}");
+                    if counted {
+                        assert_eq!(b.1[..b.1.len() - 1], a.1[..], "{what}");
+                        assert!(b.1.last().unwrap().starts_with("<|"), "{what} {b:?}");
+                        assert_eq!(b.3, "stop", "{what}");
+                    } else {
+                        assert_eq!(b.1, a.1, "{what}");
+                    }
+                    // Without logprobs the count is the same and no entry appears.
+                    let c = seen(&on, chat, stream, req.clone()).await;
+                    assert_eq!((c.2, c.1.len()), (b.2, 0), "{what}");
+                    modes.push((b.0, b.1, b.2));
+                }
+                assert_eq!(modes[0], modes[1], "streamed and not: chat={chat} {req}");
+                // Up to the second "l", however many tokens a step yields (a completion's echo
+                // starts with the prompt's `<|bos|>`).
+                if req.get("stop") == Some(&json!(["ll"])) {
+                    let want = if chat { &["h", "e", "l", "l"][..] } else { &["<|bos|>", "h", "e", "l", "l"] };
+                    assert_eq!(modes[0], (String::from("he"), want.iter().map(|t| t.to_string()).collect(), want.len() as u64));
+                }
+            }
+        }
+    }
+}
+
+/// A backend that does not count the stop token (the default) answers exactly as before: every
+/// field of the four OpenAI answer shapes for a request that ends on EOS.
+#[tokio::test]
+async fn uncounted_stop_token_answers_are_unchanged() {
+    let a = app(1);
+    assert!(!a.backend.counts_stop_token());
+    let norm = |mut v: serde_json::Value| {
+        v["id"] = json!("id");
+        v["created"] = json!(0);
+        v.to_string()
+    };
+    let ask = |chat: bool, stream: bool| {
+        let mut b = json!({"model": "mock", "temperature": 0, "max_tokens": 9});
+        if chat {
+            b["messages"] = json!([{"role": "user", "content": "h"}]);
+            b["logprobs"] = json!(true);
+        } else {
+            b["prompt"] = json!([108]);
+            b["logprobs"] = json!(0);
+        }
+        if stream {
+            b["stream"] = json!(true);
+            b["stream_options"] = json!({"include_usage": true});
+        }
+        post_text(&a, if chat { "/v1/chat/completions" } else { "/v1/completions" }, b)
+    };
+    let mut got = String::new();
+    for (chat, stream) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (st, body) = ask(chat, stream).await;
+        assert_eq!(st, 200, "{body}");
+        if stream {
+            for d in body.lines().filter_map(|l| l.strip_prefix("data: ")) {
+                got += &serde_json::from_str(d).map(norm).unwrap_or_else(|_| d.to_string());
+                got += "\n";
+            }
+        } else {
+            got += &norm(serde_json::from_str(&body).unwrap());
+            got += "\n";
+        }
+    }
+    assert_eq!(got, UNCOUNTED_STOP_ANSWERS);
+}
+
+const UNCOUNTED_STOP_ANSWERS: &str = r#"{"id":"id","object":"chat.completion","created":0,"model":"mock","choices":[{"index":0,"message":{"role":"assistant","content":"h","reasoning_content":null},"finish_reason":"stop","logprobs":{"content":[{"token":"h","logprob":-0.009999999776482582,"bytes":[104],"top_logprobs":[]}]},"matched_stop":1}],"usage":{"prompt_tokens":20,"completion_tokens":1,"total_tokens":21,"prompt_tokens_details":{"cached_tokens":0}}}
+{"id":"id","object":"chat.completion.chunk","created":0,"model":"mock","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+{"id":"id","object":"chat.completion.chunk","created":0,"model":"mock","choices":[{"index":0,"delta":{"content":"h"},"logprobs":{"content":[{"token":"h","logprob":-0.009999999776482582,"bytes":[104],"top_logprobs":[]}]},"finish_reason":null}]}
+{"id":"id","object":"chat.completion.chunk","created":0,"model":"mock","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop","matched_stop":1}]}
+{"id":"id","object":"chat.completion.chunk","created":0,"model":"mock","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":1,"total_tokens":21,"prompt_tokens_details":{"cached_tokens":0}}}
+[DONE]
+{"id":"id","object":"text_completion","created":0,"model":"mock","choices":[{"index":0,"text":"h","finish_reason":"stop","logprobs":{"tokens":["h"],"token_logprobs":[-0.009999999776482582],"top_logprobs":[{}],"text_offset":[0]},"matched_stop":1}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"prompt_tokens_details":{"cached_tokens":0}}}
+{"id":"id","object":"text_completion","created":0,"model":"mock","choices":[{"index":0,"text":"h","logprobs":{"tokens":["h"],"token_logprobs":[-0.009999999776482582],"top_logprobs":[{}],"text_offset":[0]},"finish_reason":null}]}
+{"id":"id","object":"text_completion","created":0,"model":"mock","choices":[{"index":0,"text":"","logprobs":null,"finish_reason":"stop"}]}
+{"id":"id","object":"text_completion","created":0,"model":"mock","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"prompt_tokens_details":{"cached_tokens":0}}}
+[DONE]
+"#;
+
+/// A request whose first token is the stop token: one counted token, its TTFT and the
+/// generation counter included.
+#[tokio::test]
+async fn counted_stop_token_as_the_first_token() {
+    for (count, want) in [(false, 0), (true, 1)] {
+        let a = app_cfg(1, 64, &[("counts_stop_token", json!(count)), ("dp_ranks", json!(4)), ("late_bind_shift", json!(1))]);
+        // Only stop ids in the prompt: the mock's echo is the prompt, its first token a stop id.
+        let p = build_params(&a, vec![3], Knobs { top_logprobs: Some(1), ..knobs() }).unwrap();
+        let mut g = Generation::start(&a, "s".into(), p).unwrap();
+        let routed = g.routed_rank.unwrap();
+        let Some(Step::Done { tail, logprobs, finish, usage }) = g.next().await else { panic!("no end") };
+        assert_eq!((tail.as_str(), finish), ("", FinishOut::Stop(Some(json!(3)))));
+        assert_eq!((usage.completion_tokens, logprobs.len()), (want, want as usize));
+        assert_eq!(g.first_token.is_some(), count);
+        assert_eq!(g.counted_rank, Some(if count { (routed + 1) % 4 } else { routed }));
+        if count {
+            assert_eq!((logprobs[0].token.as_str(), logprobs[0].top.len()), ("<|im_end|>", 1));
+        }
+    }
+}
+
+/// `/v1/messages` reports the counted stop token in `output_tokens`, streamed or not.
+#[tokio::test]
+async fn counted_stop_token_in_anthropic_usage() {
+    for (a, want) in [(app_cfg(1, 256, &[]), 5), (counting(&[]), 6)] {
+        let mut body = json!({"model": "mock", "max_tokens": 50, "temperature": 0.0,
+            "messages": [{"role": "user", "content": "hello"}]});
+        let (st, text) = post_text(&a, "/v1/messages", body.clone()).await;
+        assert_eq!(st, 200, "{text}");
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((v["usage"]["output_tokens"].as_u64(), v["content"][0]["text"].as_str()), (Some(want), Some("hello")));
+        assert_eq!(v["stop_reason"], "end_turn");
+        body["stream"] = json!(true);
+        let (_, text) = post_text(&a, "/v1/messages", body).await;
+        let d = sse_events(&text).into_iter().find(|e| e["type"] == "message_delta").unwrap();
+        assert_eq!(d["usage"]["output_tokens"], want);
+    }
+}
+
+/// A matcher for the bytes of `text`, then EOS (id 1), then EOS for ever, as a finished grammar
+/// whose request went on. It never says it ended: the model backends go by the stop ids alone.
+struct TextThenEos {
+    text: Vec<u32>,
+    pos: usize,
+}
+
+impl inferground_backend::GrammarMatcher for TextThenEos {
+    fn fill_mask(&mut self, bitmap: &mut [u32]) {
+        bitmap.fill(0);
+        let t = self.text.get(self.pos).copied().unwrap_or(1);
+        bitmap[t as usize / 32] |= 1 << (t % 32);
+    }
+    fn accept(&mut self, tokens: &[u32]) -> bool {
+        self.pos += tokens.len();
+        true
+    }
+    fn valid_prefix(&mut self, _draft: &[u32]) -> usize {
+        0
+    }
+    fn rollback(&mut self, n: usize) {
+        self.pos -= n;
+    }
+    fn is_terminated(&self) -> bool {
+        false
+    }
+    fn vocab_words(&self) -> usize {
+        9
+    }
+}
+
+struct TextThenEosCompiler;
+
+impl super::GrammarCompiler for TextThenEosCompiler {
+    fn compile(&self, _: &super::Constraint, _: bool, _: bool) -> anyhow::Result<Option<inferground_backend::GrammarHandle>> {
+        Ok(Some(inferground_backend::GrammarHandle::new(TextThenEos { text: ids("ok"), pos: 0 })))
+    }
+}
+
+/// `ignore_eos` does not outlive a grammar: the EOS that ends the constrained text ends the
+/// request with `stop`, as SGLang ends a request whose grammar terminated. Without a constraint
+/// `ignore_eos` still runs to the length.
+#[tokio::test]
+async fn the_grammar_end_stops_a_request_with_ignore_eos() {
+    let mut a = counting(&[]);
+    Arc::get_mut(&mut a).unwrap().format.grammar = Some(Arc::new(TextThenEosCompiler));
+    for ignore_eos in [false, true] {
+        for stream in [false, true] {
+            let body = json!({"text": "hello", "max_tokens": 20, "regex": "ok", "ignore_eos": ignore_eos,
+                "stop_token_ids": [2]});
+            let got = seen(&a, true, stream, body).await;
+            assert_eq!((got.0.as_str(), got.2, got.3.as_str(), got.4), ("ok", 3, "stop", json!(1)), "{ignore_eos} {stream}");
+        }
+    }
+    let got = seen(&a, true, false, json!({"text": "hello", "max_tokens": 20, "ignore_eos": true})).await;
+    assert_eq!((got.2, got.3.as_str()), (20, "length"));
 }

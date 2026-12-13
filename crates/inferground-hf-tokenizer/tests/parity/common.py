@@ -39,7 +39,7 @@ MODEL_DIR_VARS = {
 
 # Families with their own reference environment, generated only when named:
 # Hy4 against SGLang 74c6c8e (`gen_*_hy4.py`, `gen_tokenize.py hy4`).
-OTHER_MODEL_DIR_VARS = {"hy4": "IG_PARITY_HY4_DIR"}
+OTHER_MODEL_DIR_VARS = {"hy4": "IG_PARITY_HY4_DIR", "mimo": "IG_PARITY_MIMO_DIR"}
 
 
 class _ModelDirs(dict):
