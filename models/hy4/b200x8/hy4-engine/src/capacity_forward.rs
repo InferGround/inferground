@@ -3106,7 +3106,8 @@ mod tests {
         let bound = 55_255_911_428u64;
         let free_without = 56_272_633_852u64;
         let (fixed, default) = (620_838_908u64, 3_305_193_468u64);
-        let no_share: Option<fn(u64) -> Result<[u64; 8]>> = None;
+        type Share = fn(u64) -> Result<[u64; 8]>;
+        let no_share: Option<Share> = None;
         // Off: the plain check, as before.
         assert_eq!(startup_fit(free_without, bound, no_share).unwrap(), StartupFit::Resident);
         let e = startup_fit(bound - 1, bound, no_share).unwrap_err().to_string();

@@ -63,13 +63,17 @@
   {
    "artifact": {
     "path": "artifacts/deepinfer/accuracy.gsm8k.acc.json.gz",
-    "sha256": "8e5b4c366d167c6a033f9c41fbe9335a1d61c92803b4eb13093e75ac8cba07eb"
+    "sha256": "7d038e17ad9b6d27b9137a4a323106618c7de928d69f50944016e59ca3dcc540"
    },
    "case": "accuracy.gsm8k",
    "decoding": "greedy",
-   "mean": 0.9158453373768006,
+   "mean": 0.9166034874905231,
    "metric": "acc",
    "n": 1319,
+   "outputs": {
+    "path": "artifacts/deepinfer/accuracy.gsm8k.outputs.json.gz",
+    "sha256": "7c98d29e8b28f50050d10b8011d58ebfb0b16d8bd728ede2e4f9ab46d60814e0"
+   },
    "provenance": {
     "commit": "774ce244",
     "config": "DeepInfer 774ce244 LLMEngine, one rank process per GPU (DP8 x EP8), behind an OpenAI-compatible front that routes requests round-robin over the ranks and renders chat prompts with the model's own encoding (the front is not part of this repository); env DEEPINFER_USE_NEXTN_DECODE=5 DEEPINFER_ENABLE_MTP_VARLEN=1 DEEPINFER_BATCH_INVARIANT=0 DEEPINFER_ZERO_OVERHEAD_SCHEDULING=1 DEEPINFER_YOCO_PREFILL_TRUNCATION_MODE=compact DEEPINFER_YOCO_PREFILL_KEEP_TOKENS=140 DEEPINFER_PREFILL_STORE_EXTRA_STATE=1 DEEPINFER_ENGRAM_FORCE_GPU_STORAGE=1 DEEPINFER_DECODE_PERF_CACHE_TTL_SEC=604800 DEEPINFER_OVERRIDE_NUM_EXTRA_EXPERTS=0; NVLink Engram transport; LLM max_num_seqs=32 max_num_batched_tokens=65536 max_model_len=65536 gpu_memory_utilization=0.9; sampler_force_topk=1024 override_experts=False enable_eplb=False",
@@ -86,11 +90,13 @@
      "correctness.raw_output_len": 1024,
      "sha256": "a8ac025e7b3b0adcbfed8a3fdf10be83c8b0b7079f9dedba264b4b7451c0ccb1"
     },
+    "rescored": "2026-12-15, from the recorded outputs (the outputs artifact); the earlier rule (last number) gave 0.9158",
     "runs": 1,
+    "scoring": "first answer line, else last number (v2)",
     "version": "r9-reference-v1",
     "weights_sha256": "9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c"
    },
-   "stderr": 0.0076441247008889514
+   "stderr": 0.007612762826660982
   },
   {
    "case": "accuracy.gsm8k",

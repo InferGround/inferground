@@ -95,3 +95,37 @@ def test_reused_pid_is_not_taken():
     finally:
         p.kill()
         p.wait()
+
+
+def test_recheck_drops_a_process_that_exits_late(tmp_path, monkeypatch):
+    """A process found at clean-up that goes away a moment later (a GPU worker the engine force-killed)
+    is not a leftover on the second look; one still there after the wait is."""
+    srv = _server(tmp_path, "session", tmp_path / "late.pid")
+    late = subprocess.Popen([PY, "-c", "import time; time.sleep(2)"])
+    stays = subprocess.Popen([PY, "-c", "import time; time.sleep(60)"])
+    try:
+        first = [{"pid": late.pid, "cmd": ""}, {"pid": stays.pid, "cmd": ""}]
+
+        def live():
+            out = []
+            for p in (late, stays):
+                if p.poll() is None:
+                    out.append((p.pid, 100))
+            return out
+
+        monkeypatch.setattr(launch, "gpu_compute_pids", live)
+        left = srv.recheck_leftovers(first, wait=6.0, every=0.2)
+        assert [x["pid"] for x in left] == [stays.pid], left
+    finally:
+        for p in (late, stays):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+def test_recheck_returns_nothing_when_all_gone(tmp_path, monkeypatch):
+    srv = _server(tmp_path, "session", tmp_path / "gone.pid")
+    monkeypatch.setattr(launch, "gpu_compute_pids", lambda: [])
+    t = time.monotonic()
+    assert srv.recheck_leftovers([{"pid": 2 ** 22 + 7, "cmd": ""}], wait=5.0) == []
+    assert time.monotonic() - t < 2.0, "a clean second look returns at once"

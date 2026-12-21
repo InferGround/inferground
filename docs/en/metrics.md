@@ -257,6 +257,6 @@ All with the `inferground:` prefix and the `model_name` label, summed over the r
 | `inferground:dsv4pro_prefix_ensure_room_ns_total` | counter | Room checks before a step, evictions included (ns, all owners) |
 | `inferground:dsv4pro_prefix_tree_full_tokens` | gauge | Full-KV tokens the trees hold |
 | `inferground:dsv4pro_prefix_tree_swa_tokens` | gauge | SWA tokens the trees hold |
-| `inferground:dsv4pro_prefix_unstarted_releases_total` | counter | Prefix matches released for requests cancelled before their first prefill step ran |
+| `inferground:dsv4pro_prefix_unstarted_releases_total` | counter | Prefix matches released for requests cancelled, or returned to the queue, before their first prefill step ran |
 | `inferground:dsv4pro_prefix_held_locks` | gauge | Prefix tree locks held (all owners, as each owner last reported; every owner reports when the server goes idle) |
 | `inferground:dsv4pro_prefix_waiting_pins` | gauge | SWA pages pinned for matched requests not resident yet (all owners, as each owner last reported) |

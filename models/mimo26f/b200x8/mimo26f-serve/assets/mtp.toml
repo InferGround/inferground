@@ -1,0 +1,13 @@
+# MiMo-V2.6-Flash kernel group mtp as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
+# 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (14 files).
+[[asset]]
+name = "mtp"
+version = "01be2ec5ad2b"
+license = "Apache-2.0 AND MIT AND Apache-2.0 WITH LLVM-exception AND BSD-3-Clause AND BSL-1.0 AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/triton.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/cccl-3.0.1.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "scripts/mimo26f/p5e-kit.sh"
+dest = "mimo26f/mtp"
+kind = "kernel"
+toolchain = {"sglang" = "0.5.23", "flashinfer" = "0.7.2", "triton" = "3.8.0", "cuda" = "13.0"}

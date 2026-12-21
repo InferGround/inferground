@@ -70,6 +70,25 @@ pub struct RenderedPrompt {
     pub images: Vec<String>,
 }
 
+/// The V4.1-Flash-1214 encoder's `tokenize_prompt` (and deepseek-recipe's
+/// token-first encode, for V4): the template's control tokens by id, the text
+/// between them without the added vocabulary, so a special-token spelling in
+/// that text encodes as ordinary text.
+fn tokenize_controlled(tokenizer: &HfTokenizer, prompt: &deepseek::Prompt) -> HfResult<Vec<u32>> {
+    let mut ids = Vec::new();
+    for (piece, control) in prompt.pieces() {
+        if control {
+            let id = tokenizer
+                .token_to_id(piece)
+                .ok_or_else(|| HfError(format!("the tokenizer does not define the control token {piece:?}")))?;
+            ids.push(id);
+        } else {
+            ids.extend(tokenizer.encode_plain(piece)?);
+        }
+    }
+    Ok(ids)
+}
+
 /// Renders chat requests for one checkpoint.
 pub struct ChatFormatter {
     format: ChatFormat,
@@ -179,14 +198,15 @@ impl ChatFormatter {
                     profile: self.effort_profile,
                 };
                 let rendered = deepseek::render(variant, request, defaults, self.image_token.as_deref())?;
-                let mut token_ids = tokenizer.encode(&rendered.prompt, true)?;
+                // `tokenize_prompt`; the continuation prefix is assistant
+                // content, where only the grounding markers are control tokens
+                // (deepseek-recipe's `dsv4` encodes a continued message so too).
+                let mut token_ids = tokenize_controlled(tokenizer, &rendered.prompt)?;
                 if !rendered.prefix.is_empty() {
-                    let suffix = tokenizer.encode(&rendered.prefix, true)?;
-                    let skip = usize::from(!suffix.is_empty() && suffix.first().copied() == tokenizer.bos_token_id());
-                    token_ids.extend_from_slice(&suffix[skip..]);
+                    token_ids.extend(tokenize_controlled(tokenizer, &deepseek::Prompt::assistant_text(&rendered.prefix))?);
                 }
                 Ok(RenderedPrompt {
-                    text: rendered.prompt + &rendered.prefix,
+                    text: rendered.prompt.text + &rendered.prefix,
                     token_ids,
                     force_reasoning: rendered.thinking,
                     images: rendered.images,

@@ -397,6 +397,8 @@ fn signal_all(children: &mut [(usize, Child)], sig: libc::c_int) {
 
 fn run_ranks(resolved: &Path) -> Result<ExitCode> {
     install_stop_handler(on_signal);
+    // Before any rank starts, so they inherit it too: rank 0 serves the HTTP front.
+    raise_open_file_limit();
     let exe = std::env::current_exe().context("locate the running executable")?;
     let mut lib_path: Vec<PathBuf> = runtime_lib_dirs()?;
     if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
@@ -545,9 +547,57 @@ fn run_rank(_: &Resolved, _: usize) -> Result<ExitCode> {
     bail!("this binary was built without the mxh3 service (cargo feature `serve`)")
 }
 
+/// The open-file soft limit the server raises itself to (SGLang's `set_ulimit` target).
+const OPEN_FILES_TARGET: u64 = 65_535;
+
+/// The soft limit to set: `OPEN_FILES_TARGET`, or the hard limit when that is lower; `None`
+/// when the soft limit already reaches it.
+fn open_file_target(soft: u64, hard: u64) -> Option<u64> {
+    let target = OPEN_FILES_TARGET.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raise the open-file soft limit as SGLang and vLLM do at start-up. Every client connection
+/// holds a descriptor while its request waits or runs: under a login shell's usual soft limit
+/// of 1024 the frontend stops accepting at about a thousand open connections, so a burst past
+/// that gets neither a reply nor a 503 (the backend never fills, the rest wait in the listen
+/// backlog until the clients give up).
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let (soft, hard) = (limit.rlim_cur, limit.rlim_max);
+    let Some(target) = open_file_target(soft, hard) else { return };
+    let raised = libc::rlimit { rlim_cur: target, rlim_max: hard };
+    // SAFETY: setrlimit only reads the struct passed in.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+        eprintln!("inferground: mxh3 open-file limit {soft} -> {target}");
+    } else {
+        eprintln!(
+            "inferground: mxh3 open-file limit stays {soft} (raising it to {target} failed: {}); \
+             about that many client connections can be open at once",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
+    /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
+        assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(1024, 4096), Some(4096));
+        assert_eq!(open_file_target(1024, u64::MAX), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(OPEN_FILES_TARGET, 1_048_576), None);
+        assert_eq!(open_file_target(1_048_576, 1_048_576), None);
+        assert_eq!(open_file_target(4096, 4096), None);
+    }
 
     #[test]
     fn utc_text_matches_known_instants() {

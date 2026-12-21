@@ -28,6 +28,85 @@
 //! of the range.
 
 use crate::layer0::Buffer;
+use std::cell::Cell;
+use std::time::Instant;
+
+/// Host time this thread (one serving rank's) spent on KV memory work, summed since the thread
+/// started: the arena's chunk mapping and reclaiming, and the prefix cache's copy submissions
+/// (installs, captures, ring snapshots). The serving loop reads it around its phases
+/// ([`host_cost`], [`HostCost::since`]) to log where a step's host time went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostCost {
+    /// Chunks [`KvArena::grow`] mapped, and its time (mapping, access rights, clears and any
+    /// reclaim it triggered).
+    pub(crate) chunks: u64,
+    pub(crate) map_ns: u64,
+    /// [`KvArena::reclaim_idle`] runs that unmapped chunks, and their time (a device
+    /// synchronisation, then the unmapping).
+    pub(crate) reclaims: u64,
+    pub(crate) reclaim_ns: u64,
+    /// Copy submissions of the prefix cache: calls, entries (one per run of consecutive pages per
+    /// buffer, and one per ring) and the time of building and submitting them.
+    pub(crate) calls: u64,
+    pub(crate) entries: u64,
+    pub(crate) copy_ns: u64,
+}
+
+impl HostCost {
+    const ZERO: Self = Self { chunks: 0, map_ns: 0, reclaims: 0, reclaim_ns: 0, calls: 0, entries: 0, copy_ns: 0 };
+
+    /// What was added since the totals were `before`.
+    pub(crate) fn since(self, before: Self) -> Self {
+        Self {
+            chunks: self.chunks.saturating_sub(before.chunks),
+            map_ns: self.map_ns.saturating_sub(before.map_ns),
+            reclaims: self.reclaims.saturating_sub(before.reclaims),
+            reclaim_ns: self.reclaim_ns.saturating_sub(before.reclaim_ns),
+            calls: self.calls.saturating_sub(before.calls),
+            entries: self.entries.saturating_sub(before.entries),
+            copy_ns: self.copy_ns.saturating_sub(before.copy_ns),
+        }
+    }
+
+    /// The sum of two spans' costs.
+    pub(crate) fn plus(self, other: Self) -> Self {
+        Self {
+            chunks: self.chunks + other.chunks,
+            map_ns: self.map_ns + other.map_ns,
+            reclaims: self.reclaims + other.reclaims,
+            reclaim_ns: self.reclaim_ns + other.reclaim_ns,
+            calls: self.calls + other.calls,
+            entries: self.entries + other.entries,
+            copy_ns: self.copy_ns + other.copy_ns,
+        }
+    }
+
+    pub(crate) fn is_zero(&self) -> bool {
+        *self == Self::ZERO
+    }
+}
+
+thread_local! {
+    static HOST_COST: Cell<HostCost> = const { Cell::new(HostCost::ZERO) };
+}
+
+/// This thread's totals so far.
+pub(crate) fn host_cost() -> HostCost {
+    HOST_COST.with(Cell::get)
+}
+
+/// Adds to this thread's totals.
+pub(crate) fn note_host_cost(add: impl FnOnce(&mut HostCost)) {
+    HOST_COST.with(|cell| {
+        let mut totals = cell.get();
+        add(&mut totals);
+        cell.set(totals);
+    });
+}
+
+fn elapsed_ns(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
 
 /// The driver calls the arena makes. The CUDA implementation is `imp::Device`; the tests keep
 /// the books of a device instead, so the mapping rules can be checked without one.
@@ -173,6 +252,8 @@ impl<D: ChunkDevice> KvArena<D> {
         if pages <= have {
             return Ok(());
         }
+        let started = Instant::now();
+        let mut mapped = 0u64;
         for index in 0..self.regions.len() {
             let old = self.span(&self.regions[index], slot, have);
             let new = self.span(&self.regions[index], slot, pages);
@@ -184,6 +265,7 @@ impl<D: ChunkDevice> KvArena<D> {
                     self.device.map(address, self.chunk, handle)?;
                     self.regions[index].mapped[position] = Some(handle);
                     fresh.push(position);
+                    mapped += 1;
                 } else if self.regions[index].refs[position] == 0 {
                     self.idle.retain(|&item| item != (index, position));
                 }
@@ -197,6 +279,10 @@ impl<D: ChunkDevice> KvArena<D> {
             }
         }
         self.slot_pages[slot] = pages;
+        note_host_cost(|cost| {
+            cost.chunks += mapped;
+            cost.map_ns += elapsed_ns(started);
+        });
         Ok(())
     }
 
@@ -230,6 +316,7 @@ impl<D: ChunkDevice> KvArena<D> {
         if self.idle.is_empty() {
             return Ok(());
         }
+        let started = Instant::now();
         // The idle chunks may still be read by kernels in flight for their last request.
         self.device.sync()?;
         for (index, position) in std::mem::take(&mut self.idle) {
@@ -239,6 +326,10 @@ impl<D: ChunkDevice> KvArena<D> {
                 self.free.push(handle);
             }
         }
+        note_host_cost(|cost| {
+            cost.reclaims += 1;
+            cost.reclaim_ns += elapsed_ns(started);
+        });
         Ok(())
     }
 
@@ -258,13 +349,14 @@ fn contiguous_runs(positions: &[usize]) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{contiguous_runs, ChunkDevice, KvArena};
+    use super::{contiguous_runs, host_cost, note_host_cost, ChunkDevice, HostCost, KvArena};
     use ds41f_sys::abi::dtype;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
     const CHUNK: usize = 2 << 20;
-    /// The index-K page stride and the smallest main-KV page stride of the engine.
+    /// The interleaved index-K page stride (compact pages are smaller) and the smallest main-KV
+    /// page stride of the engine.
     const INDEX_PAGE: usize = 114_048;
     const MAIN_PAGE: usize = 18_432;
     const PAGES_PER_SLOT: usize = 64;
@@ -280,13 +372,14 @@ mod tests {
         mapped: RefCell<BTreeMap<usize, u64>>,
         unmaps: Cell<usize>,
         syncs: Cell<usize>,
+        maps: Cell<usize>,
     }
 
     impl Books {
         fn new() -> Self {
             Self {
                 next_base: Cell::new(1 << 40), created: Cell::new(0), bases: RefCell::new(Vec::new()),
-                mapped: RefCell::new(BTreeMap::new()), unmaps: Cell::new(0), syncs: Cell::new(0),
+                mapped: RefCell::new(BTreeMap::new()), unmaps: Cell::new(0), syncs: Cell::new(0), maps: Cell::new(0),
             }
         }
 
@@ -325,6 +418,7 @@ mod tests {
         fn map(&self, address: usize, bytes: usize, handle: u64) -> Result<(), String> {
             assert_eq!((address % CHUNK, bytes), (0, CHUNK));
             assert!(self.mapped.borrow_mut().insert(address, handle).is_none(), "{address:#x} mapped twice");
+            self.maps.set(self.maps.get() + 1);
             Ok(())
         }
         fn set_access(&self, address: usize, bytes: usize) -> Result<(), String> {
@@ -427,6 +521,48 @@ mod tests {
             assert!(!books.is_mapped(index_base + CHUNK), "slot 0's second chunk is gone");
             assert_eq!(books.is_mapped(index_base), pin, "page 0 is mapped exactly when pinned");
         }
+    }
+
+    /// The host-cost totals count the chunks a growth maps and each reclaim that unmapped
+    /// something, on this thread only; a growth that maps nothing adds no chunk and no reclaim.
+    #[test]
+    fn host_cost_counts_mapped_chunks_and_reclaims() {
+        let books = Books::new();
+        let mut first = arena(&books, 14, true);
+        let (maps, before) = (books.maps.get(), host_cost());
+        for slot in 0..2 {
+            first.grow(slot, PAGES_PER_SLOT).unwrap();
+        }
+        first.release(0);
+        first.grow(2, PAGES_PER_SLOT).unwrap();
+        first.grow(3, PAGES_PER_SLOT).unwrap();
+        let cost = host_cost().since(before);
+        assert_eq!(cost.chunks, (books.maps.get() - maps) as u64, "every chunk the growths mapped");
+        assert_eq!(cost.reclaims, 1, "slot 3's growth reclaimed once");
+        assert!(cost.map_ns >= cost.reclaim_ns, "the growth's time includes the reclaim it triggered");
+        assert_eq!((cost.calls, cost.entries), (0, 0), "no copy was submitted");
+        let books = Books::new();
+        let mut second = arena(&books, 14, true);
+        let again = host_cost();
+        second.grow(1, 8).unwrap();
+        let mapped = host_cost().since(again).chunks;
+        second.grow(1, 8).unwrap();
+        assert_eq!(host_cost().since(again).chunks, mapped, "the same pages again map nothing");
+        assert_eq!(host_cost().since(again).reclaims, 0);
+        let other = std::thread::spawn(host_cost).join().unwrap();
+        assert!(other.is_zero(), "another thread's totals are its own");
+        let mut copy = HostCost::default();
+        note_host_cost(|cost| {
+            cost.calls += 2;
+            cost.entries += 9;
+            cost.copy_ns += 5;
+        });
+        copy.calls = 2;
+        copy.entries = 9;
+        copy.copy_ns = 5;
+        let latest = host_cost().since(again);
+        assert_eq!((latest.calls, latest.entries, latest.copy_ns), (2, 9, 5));
+        assert_eq!(copy.plus(copy).entries, 18);
     }
 
     /// The pinned chunks come from outside the pool, so the scheduler's account (the pool's

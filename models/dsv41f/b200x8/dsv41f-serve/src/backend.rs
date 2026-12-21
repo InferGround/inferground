@@ -541,12 +541,20 @@ fn sched_defaults() -> ConfigTable {
 ///   each in one producer dispatch while the rest waited at DeepGEMM's 60 s barrier); that hang is
 ///   fixed and the cache-on, 0.5, mixed text-and-image case passes. `router_cache_threshold` in
 ///   `--config` still sets affinity explicitly, with the cache on or off.
-static PINNED_ROUTER_DEFAULTS: std::sync::LazyLock<[(&str, serde_json::Value); 5]> = std::sync::LazyLock::new(|| [
+/// - capacity divert off: a prefix match goes to the rank that holds it even when that rank's
+///   in-flight count has reached its running limit, as upstream's cache-aware rule (the balance
+///   thresholds still send the request to the least-loaded rank once the loads differ by that
+///   much). Diverted, the request missed its whole prefix on another rank: under the
+///   long-conversation C256 load on 8x B200 turning it off took the total from 0.35 to 0.89 of
+///   the reference's. Without prefix affinity (the cache off) no match is computed, so it changes
+///   nothing there.
+static PINNED_ROUTER_DEFAULTS: std::sync::LazyLock<[(&str, serde_json::Value); 6]> = std::sync::LazyLock::new(|| [
     ("router_cache_threshold", serde_json::json!(1.0)),
     ("router_cache_threshold_with_prefix_cache", serde_json::json!(0.5)),
     ("router_balance_abs_threshold", serde_json::json!(32)),
     ("router_balance_rel_threshold", serde_json::json!(1.1)),
     ("router_eviction_interval_secs", serde_json::json!(30)),
+    ("router_capacity_divert", serde_json::json!(false)),
 ]);
 
 /// The image preprocessing the frontend runs (inferground-image `geometry` and
@@ -732,6 +740,49 @@ const ENGRAM_TOKEN_MAP: &[u8] = &[];
 /// One u32 per vocabulary entry (129,280).
 #[cfg(feature = "engine")]
 const _: () = assert!(ENGRAM_TOKEN_MAP.len() == 129_280 * 4);
+/// The engine build serves on the device, so the index chunk probe (`DS41F_INDEX_CHUNK_PROBE`,
+/// diagnostics) has its device path in the same binary.
+#[cfg(feature = "engine")]
+const _: () = assert!(
+    ds41f_cli::serve_rank::INDEX_CHUNK_PROBE_DEVICE_BUILD,
+    "the engine build must compile the index chunk probe's device path"
+);
+
+/// The open-file soft limit the server raises itself to (SGLang's `set_ulimit` target).
+const OPEN_FILES_TARGET: u64 = 65_535;
+
+/// The soft limit to set: `OPEN_FILES_TARGET`, or the hard limit when that is lower; `None`
+/// when the soft limit already reaches it.
+fn open_file_target(soft: u64, hard: u64) -> Option<u64> {
+    let target = OPEN_FILES_TARGET.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raise the open-file soft limit as SGLang and vLLM do at start-up. Every client connection
+/// holds a descriptor while its request waits or runs: under a login shell's usual soft limit
+/// of 1024 the frontend stops accepting at about a thousand open connections, so a burst past
+/// that gets neither a reply nor a 503 (the backend never fills, the rest wait in the listen
+/// backlog until the clients give up).
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let (soft, hard) = (limit.rlim_cur, limit.rlim_max);
+    let Some(target) = open_file_target(soft, hard) else { return };
+    let raised = libc::rlimit { rlim_cur: target, rlim_max: hard };
+    // SAFETY: setrlimit only reads the struct passed in.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+        eprintln!("inferground: dsv41f open-file limit {soft} -> {target}");
+    } else {
+        eprintln!(
+            "inferground: dsv41f open-file limit stays {soft} (raising it to {target} failed: {}); \
+             about that many client connections can be open at once",
+            std::io::Error::last_os_error()
+        );
+    }
+}
 
 /// Write the carried Engram token map to `<session_dir>/engram-token-map.u32le` (through a
 /// per-rank temporary file and a rename, so concurrent ranks never see a partial file) and
@@ -782,7 +833,7 @@ fn open_engine(payload: &WorkerPayload, rank: u16) -> Result<Box<dyn RankEngine>
         // The same length the worker exported as DS41F_OSS_MAX_MODEL_LEN (`launch`).
         max_context: engine_model_len(payload.max_model_len.min(ENGINE_LIMITS.max_model_len)) as usize,
         vote_group: payload.group.clone(),
-        prefix_cache: crate::prefix_cache::size_for_mb(payload.prefix_cache_mb).map(|(pages, state_slots)| {
+        prefix_cache: crate::prefix_cache::size_for_mb(payload.prefix_cache_mb, crate::prefix_cache::page_bytes()).map(|(pages, state_slots)| {
             ds41f_cli::serve_rank::PrefixCacheSize { pages: pages as usize, state_slots: state_slots as usize }
         }),
     };
@@ -808,7 +859,7 @@ fn open_engine(payload: &WorkerPayload, rank: u16) -> Result<Box<dyn RankEngine>
             "dsv41f worker rank {rank}: prefix cache reserved {} MiB ({} pages of {} B, {} snapshot slots of {} B)",
             bytes >> 20, layout.pages, layout.page_bytes, layout.state_slots, layout.state_slot_bytes
         );
-        if layout.page_bytes as u64 != crate::prefix_cache::PAGE_BYTES
+        if layout.page_bytes as u64 != crate::prefix_cache::page_bytes()
             || layout.state_slot_bytes as u64 != crate::cache_spec::swa_snapshot_bytes()
         {
             eprintln!("dsv41f worker rank {rank}: the engine's prefix cache page or slot size differs from the documented one");
@@ -861,7 +912,8 @@ fn open_engine(payload: &WorkerPayload, rank: u16) -> Result<Box<dyn RankEngine>
 #[cfg(any(feature = "engine", feature = "mock-engine"))]
 fn disk_tier(payload: &WorkerPayload) -> Option<(std::path::PathBuf, u64, String)> {
     payload.disk_cache.clone().map(|(dir, bytes)| {
-        (dir, bytes, crate::host_tier::storage_format_tag(&inferground_backend::prepare::kernel_stamp(KERNELS_TOML), &payload.weights))
+        let stamp = inferground_backend::prepare::kernel_stamp(KERNELS_TOML);
+        (dir, bytes, crate::host_tier::storage_format_tag(&stamp, &payload.weights, crate::prefix_cache::page_bytes()))
     })
 }
 
@@ -872,8 +924,9 @@ fn open_engine(payload: &WorkerPayload, rank: u16) -> Result<Box<dyn RankEngine>
     use crate::mock_engine::{GroupHandle, MockEngine, SocketGroup};
     let group = SocketGroup::join(&payload.group, rank, usize::from(WORLD), ACCEPT_TIMEOUT)?;
     // The mock pins nothing: its HOST_TIER line has the engine's format with pin_ms 0.
-    if let Some((pages, slots)) = crate::host_tier::host_split(payload.host_cache_bytes) {
-        let bytes = u64::from(pages) * crate::prefix_cache::PAGE_BYTES + u64::from(slots) * crate::cache_spec::swa_snapshot_bytes();
+    let page_bytes = crate::prefix_cache::page_bytes();
+    if let Some((pages, slots)) = crate::host_tier::host_split(payload.host_cache_bytes, page_bytes) {
+        let bytes = u64::from(pages) * page_bytes + u64::from(slots) * crate::cache_spec::swa_snapshot_bytes();
         eprintln!("{}", host_tier_line(rank, payload, Ok(bytes), 0));
     }
     Ok(Box::new(MockEngine::with_tiers(rank, GroupHandle::Socket(group), None, payload.host_cache_bytes, disk_tier(payload))))
@@ -1175,6 +1228,7 @@ impl ModelBackend for Backend {
             cache.disk_bytes,
             crate::tunables::prefix_cache_mb(sched),
             WORLD,
+            crate::prefix_cache::page_bytes(),
         )
     }
 
@@ -1239,6 +1293,8 @@ impl ModelBackend for Backend {
     fn launch(spec: LaunchSpec) -> Result<Self> {
         // Must run on the main thread: PR_SET_PDEATHSIG follows the spawning thread.
         crate::tunables::validate(&spec.sched).map_err(|e| anyhow!(e))?;
+        // Before any worker starts, so they inherit it too.
+        raise_open_file_limit();
         // Variable length: every engine (main, placeholder, draft RoPE
         // table) is sized for this length; prompt plus output must fit it.
         // The DeepGEMM JIT's inputs, checked before any worker starts: a worker without them
@@ -1248,6 +1304,16 @@ impl ModelBackend for Backend {
             bail!("{problem}");
         }
         let model_len = launch_model_len(spec.max_model_len);
+        // The index-K page layout (an exported switch, not a `[scheduler]` key): the workers
+        // inherit it and the engine refuses an unknown value, so refuse it before they start.
+        let index_k = std::env::var(crate::prefix_cache::INDEX_K_COMPACT_ENV).ok();
+        if crate::prefix_cache::index_k_compact_from(index_k.as_deref()).map_err(|e| anyhow!(e))? {
+            eprintln!(
+                "dsv41f index-K pages: compact ({} B per cache page; {}=1)",
+                crate::prefix_cache::page_bytes(),
+                crate::prefix_cache::INDEX_K_COMPACT_ENV
+            );
+        }
         let mut tunable_env: Vec<(String, String)> =
             crate::tunables::engine_env(&spec.sched, spec.speculative_enabled(), model_len)
                 .into_iter()
@@ -1310,6 +1376,7 @@ impl ModelBackend for Backend {
             spec.cache.disk_bytes,
             crate::tunables::prefix_cache_mb(&spec.sched),
             WORLD,
+            crate::prefix_cache::page_bytes(),
         )
         .map_err(|e| anyhow!(e))?;
         for line in &tiers.log {
@@ -2082,6 +2149,18 @@ fn flush_outcome(answers: &[(u16, Option<String>)]) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
+    /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
+        assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(1024, 4096), Some(4096));
+        assert_eq!(open_file_target(1024, u64::MAX), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(OPEN_FILES_TARGET, 1_048_576), None);
+        assert_eq!(open_file_target(1_048_576, 1_048_576), None);
+        assert_eq!(open_file_target(4096, 4096), None);
+    }
+
     /// Prepare runs in the frontend process, where no worker exported the JIT inputs: with no
     /// DS41F_* variable set, every input prepare reads resolves from the installed tree (a
     /// release `inferground prepare` run as the quickstart says once failed on DS41F_DEEPGEMM_ROOT).
@@ -2293,6 +2372,8 @@ mod tests {
         assert_eq!(table["router_balance_abs_threshold"], serde_json::json!(32));
         assert_eq!(table["router_balance_rel_threshold"], serde_json::json!(1.1));
         assert_eq!(table["router_eviction_interval_secs"], serde_json::json!(30));
+        // A prefix match is not diverted from a full owner rank.
+        assert_eq!(table["router_capacity_divert"], serde_json::json!(false));
         assert!(!table.contains_key("router_max_tree_size"));
         assert_eq!(Backend::validate_config(&table), Ok(()));
     }

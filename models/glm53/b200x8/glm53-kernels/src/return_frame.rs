@@ -280,7 +280,7 @@ impl ReturnFramePool {
         let ptr = backing.allocation.as_ref().expect("actual allocation owner").ptr_at(GUARD_BYTES);
         Ok(DeviceBuf {
             ptr: ptr as *mut _, host: std::ptr::null_mut(), bytes: OUTPUT_BYTES,
-            dev: backing.metrics.owner, owned: false,
+            dev: backing.metrics.owner, owned: false, mapped: 0,
             return_lease: Some(Lease { backing: Arc::clone(&self.backing), stamp }),
             retained_parent: None,
         })

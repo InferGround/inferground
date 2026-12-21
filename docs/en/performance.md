@@ -17,6 +17,7 @@ language models.
 | DeepSeek-V4-Pro | [models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md](../../models/dsv4/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-dsv4` |
 | DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md](../../models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-dsv41f` |
 | Hy4 | [models/hy4/b200x8/PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-hy4` |
+| MiMo-V2.6-Flash | [models/mimo26f/b200x8/PERFORMANCE.md](../../models/mimo26f/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-mimo26f` |
 
 Each page has the same sections: version and setup, results of this release, competitors (with the
 cases where a competitor is better or equal), how to reproduce, distance to the hardware limit, and
@@ -37,7 +38,7 @@ OpenAI-compatible HTTP server, with the same client and the same requests for ev
 | Hardware | One node with 8x B200, nothing else running on it |
 | InferGround | The release build (`./build.sh --model <model> --hw b200x8`), started by `inferground serve` with its default configuration |
 | Parallel layout | Data-parallel attention over 8 GPUs and experts parallel over 8 GPUs (DP8 + EP8), for InferGround and every competitor |
-| Prefix cache | `perf.official` and `perf.latency` run InferGround with its default prefix-cache setting (off on all four models; where a published run had it on, as some GLM-5.3 and Hy4 runs did, the model's page says so) and each competitor with its own default, and flush the cache (`/flush_cache`, or `/reset_prefix_cache` on vLLM) before each timed window. The `perf.official` prompts share practically no prefixes (on Hy4, two pairs of the 512 prompts are identical: at most 0.4% of the prompt tokens can hit), so the official numbers include practically no cache hits. `perf.mix` runs every engine with the prefix cache off, and the test kit checks that it is off before it measures |
+| Prefix cache | `perf.official` and `perf.latency` run InferGround with its default prefix-cache setting (off on all five models; where a published run had it on, as some GLM-5.3 and Hy4 runs did, the model's page says so) and each competitor with its own default, and flush the cache (`/flush_cache`, or `/reset_prefix_cache` on vLLM) before each timed window. The `perf.official` prompts share practically no prefixes (on Hy4, two pairs of the 512 prompts are identical: at most 0.4% of the prompt tokens can hit), so the official numbers include practically no cache hits. `perf.mix` runs every engine with the prefix cache off, and the test kit checks that it is off before it measures |
 | Client | testkit; each run writes a `result.json` |
 
 The test kit has three throughput methods:
@@ -132,6 +133,7 @@ testkit data import official-c256-sharegpt-glm53 --allow-network
 testkit data import official-c256-sharegpt-dsv4 --allow-network
 testkit data import official-c256-sharegpt-dsv41f --allow-network
 testkit data import official-c256-sharegpt-hy4 --allow-network
+testkit data import official-c256-sharegpt-mimo26f --allow-network
 testkit data import prompts-512 conversations-256 --allow-network
 ```
 
@@ -145,6 +147,7 @@ file that differs from the manifest is an error. The expected values:
 | `official-c256-sharegpt-dsv4` | `0f9077696fc8bb1053aff66c0d6ac83fe1de2521059ac78ecd06cbbdec3488f0` |
 | `official-c256-sharegpt-dsv41f` | `0f9077696fc8bb1053aff66c0d6ac83fe1de2521059ac78ecd06cbbdec3488f0` |
 | `official-c256-sharegpt-hy4` | `daa72d0255065d7034071610b3230ec5e3c8be6b92251af819eb38e05e693446` |
+| `official-c256-sharegpt-mimo26f` | `2aa9cd15bb05020cfe8c7d550f441dc4b9ced6f440074dd7749a45ee2e2b7db5` |
 | `prompts-512` | `03be3d3bde89d53794954b5e7c1f2b34fdafc216f7e4fdd8792e6a1ea26f6555` |
 | `conversations-256` | `7b38341c51ced8840918ec37a514fce192d611fd26285e821c5af4d8c9be3247` |
 

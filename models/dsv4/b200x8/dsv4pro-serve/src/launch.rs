@@ -57,13 +57,23 @@ pub const RELOCATED_SPEC: &str = include_str!("../launch/r3u.json");
 /// The long FlashMLA bridge's hash changes once more when release packaging relocates its RUNPATH.
 pub const LONG_ASSETS: &str = include_str!("../launch/long-assets.json");
 
+/// The two long C4 selection libraries compiled over SGLang 1.0.0's exact top-k
+/// (`scripts/dsv4/pro-exact-topk-build.py`), same symbols and buffers as the long section's own.
+pub const LONG_EXACT_TOPK: &str = include_str!("../launch/long-exact-topk.json");
+
 /// `spec` with the long section in its packed-slot artifacts when `long_pages` > 0 (the workers
-/// require it with a long region and take none without one).
-pub fn with_long_assets(mut spec: Spec, long_pages: u64) -> Result<Spec> {
+/// require it with a long region and take none without one). `exact_topk` (`[scheduler]
+/// long_exact_topk`) names the exact top-k libraries in it.
+pub fn with_long_assets(mut spec: Spec, long_pages: u64, exact_topk: bool) -> Result<Spec> {
     if long_pages == 0 {
         return Ok(spec);
     }
-    let long: Value = serde_json::from_str(LONG_ASSETS)?;
+    let mut long: Value = serde_json::from_str(LONG_ASSETS)?;
+    if exact_topk {
+        let mut exact: Value = serde_json::from_str(LONG_EXACT_TOPK)?;
+        long["c4_index"]["score"]["metadata"] = exact["metadata"].take();
+        long["c4_nonpaged"]["bridge"] = exact["bridge"].take();
+    }
     spec.files.get_mut("packed-assets.json").and_then(Value::as_object_mut)
         .ok_or_else(|| anyhow::anyhow!("the launch spec has no packed-assets.json"))?
         .insert("long".into(), long);
@@ -483,7 +493,8 @@ pub fn launch(spec: LaunchSpec, plan: LaunchPlan) -> Result<Backend> {
         // Transitional: one official run's out-of-tree artifacts.
         Some(path) => PathBuf::from(path),
         None => with_long_assets(Spec::parse(RELOCATED_SPEC)?,
-                                 plan.sched.get("long_pool_pages").and_then(Value::as_u64).unwrap_or(0))?
+                                 plan.sched.get("long_pool_pages").and_then(Value::as_u64).unwrap_or(0),
+                                 plan.sched.get("long_exact_topk").and_then(Value::as_bool) == Some(true))?
             .materialize(&Places {
             kernels: crate::kernels::kernels_dir(&spec.worker_exe),
             run: fresh.path.clone(),
@@ -758,8 +769,8 @@ mod tests {
     #[test]
     fn the_long_artifacts_join_the_packed_assets_with_a_long_region() {
         let packed = |spec: &Spec| spec.files["packed-assets.json"].clone();
-        assert!(packed(&with_long_assets(Spec::parse(RELOCATED_SPEC).unwrap(), 0).unwrap()).get("long").is_none());
-        let spec = with_long_assets(Spec::parse(RELOCATED_SPEC).unwrap(), 4059).unwrap();
+        assert!(packed(&with_long_assets(Spec::parse(RELOCATED_SPEC).unwrap(), 0, true).unwrap()).get("long").is_none());
+        let spec = with_long_assets(Spec::parse(RELOCATED_SPEC).unwrap(), 4059, false).unwrap();
         let assets = packed(&spec);
         let long = &assets["long"];
         let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
@@ -805,6 +816,26 @@ mod tests {
         let (short_dir, _) = short_flash.rsplit_once('/').unwrap();
         assert!(long_flash.starts_with(&format!("{short_dir}/long/")) && long_flash.ends_with("/libnative-flashmla-long.so"),
                 "{long_flash}");
+    }
+
+    /// `long_exact_topk` swaps the two C4 selection libraries for the ones in `long/exact/` and
+    /// changes nothing else of the workers' artifacts.
+    #[test]
+    fn the_exact_topk_swaps_the_two_selection_libraries() {
+        let long = |exact| with_long_assets(Spec::parse(RELOCATED_SPEC).unwrap(), 4059, exact).unwrap()
+            .files["packed-assets.json"]["long"].clone();
+        let (fast, mut exact) = (long(false), long(true));
+        let directory = "{kernels}/dsv4pro/packed-attention/run/packed-build/long/exact/";
+        for pointer in ["/c4_index/score/metadata", "/c4_nonpaged/bridge"] {
+            let (old, new) = (fast.pointer(pointer).unwrap(), exact.pointer(pointer).unwrap().clone());
+            let name = |file: &Value| file["path"].as_str().unwrap().rsplit_once('/').unwrap().1.to_string();
+            assert_eq!(new["path"].as_str().unwrap(), format!("{directory}{}", name(old)), "{pointer}");
+            let sha = new["sha256"].as_str().unwrap();
+            assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) && old["sha256"] != new["sha256"], "{pointer}");
+            *exact.pointer_mut(pointer).unwrap() = old.clone();
+        }
+        assert_eq!(fast, exact);
+        assert_eq!(crate::profile::sched_defaults()["long_exact_topk"], true);
     }
 
     #[test]

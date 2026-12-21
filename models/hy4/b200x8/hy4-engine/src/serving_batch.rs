@@ -1721,6 +1721,38 @@ mod tests {
     }
 
     #[test]
+    fn page_tables_of_a_very_long_request_beside_many_short_ones_fit_the_stage() {
+        // One rank, one request with 900,000 tokens of context beside short ones: 32 requests of
+        // four verify rows, and the default speculative shape of 19 requests of six rows beside 13
+        // of one. Either step's page tables exceed 8 MiB.
+        let tokens = [5_u32; 6];
+        for shape in [vec![4; 32], [vec![6; 19], vec![1; 13]].concat()] {
+            let mut arenas = arenas(8192, 1_048_576);
+            let mut own = ReqOwnership::new(8).unwrap();
+            let handles: Vec<_> = (0..shape.len() as u32)
+                .map(|i| attach(&mut arenas[0], &mut own, i * 8, u64::from(i * 8), if i == 0 { 7040 } else { 32 }))
+                .collect();
+            let inputs: Vec<_> = handles
+                .iter()
+                .zip(&shape)
+                .enumerate()
+                .map(|(i, (handle, &rows))| {
+                    let prefix = if i == 0 { 900_000 } else { 4_000 };
+                    let phase = if rows == 1 { RequestPhase::Decode } else { RequestPhase::Verify };
+                    input(i as u32 * 8, 0, handle, prefix, &tokens[..rows], phase)
+                })
+                .collect();
+            let limits = BatchLimits { active_per_rank: 32, ..limits() };
+            let batch = PackedBatch::build(&own, arenas.each_ref(), limits, &inputs).unwrap();
+            assert_eq!(batch.mode(), CollectiveMode::Decode);
+            let dsa = DsaMetadata::build(&batch, 0, 512 << 20).unwrap();
+            let tables = (dsa.page_table_64().len() + dsa.sequence_pages_64().len()) * 4;
+            assert!(tables > 8 << 20, "{tables} bytes of page tables");
+            assert!(tables + batch.rows().len() * 44 < crate::serving_dsa::STAGE_BYTES, "{tables} bytes of page tables");
+        }
+    }
+
+    #[test]
     fn dsa_million_token_boundary_uses_page_view_and_bounded_query_chunks() {
         let mut arenas = arenas(8192, 1_048_576);
         let mut own = ReqOwnership::new(8).unwrap();

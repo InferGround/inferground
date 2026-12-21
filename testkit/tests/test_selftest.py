@@ -47,6 +47,8 @@ FAULTS = [
     ("sampling_hot", "correctness", "correctness.sampling.reference"),
     ("min_p_first_only", "correctness", "correctness.sampling.min_p_multi"),
     ("temperature_ignored", "correctness", "correctness.sampling.not_greedy"),
+    ("stop_token_no_logprob", "correctness", "correctness.stop_token"),
+    ("stop_token_in_text", "correctness", "correctness.stop_token"),
     ("odd_long_prompt", "api", "api.prompt_lengths"),
     ("leak", "stability", "stability.soak"),
 ]
@@ -152,14 +154,30 @@ def test_result_schema(tk_tmp):
 
 def test_missing_guard_is_error(tk_tmp):
     """With guard numbers unavailable (GPU sampler on a GPU-less host) the suite is ERROR, never PASS."""
-    import shutil
+    from testkit.core import nvidia_smi
 
-    if shutil.which("nvidia-smi"):
-        pytest.skip("host has nvidia-smi")
+    if nvidia_smi():
+        pytest.skip("nvidia-smi is in use")
     out = tk_tmp / "noguard"
     _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "smoke", "--launch", "fake", "--guard-gpu", "auto",
           "--out", str(out)], tk_tmp)
     assert _result(out)["verdict"] == "ERROR"
+
+
+def test_cpu_self_tests_never_run_nvidia_smi(tk_tmp, tmp_path):
+    """A testkit run the self-tests start does not query the GPU driver, even with guard-gpu auto."""
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    called = tmp_path / "called"
+    (shim / "nvidia-smi").write_text(f"#!/bin/sh\necho \"$@\" >> {called}\nexit 1\n")
+    (shim / "nvidia-smi").chmod(0o755)
+    env = _env(tk_tmp)
+    env["PATH"] = f"{shim}{os.pathsep}{env['PATH']}"
+    out = tmp_path / "run"
+    subprocess.run([PY, "-m", "testkit", "run", "--model", "fake", "--hw", "cpu", "--suite", "smoke", "--launch",
+                    "fake", "--guard-gpu", "auto", "--out", str(out)], cwd=ROOT, env=env, capture_output=True,
+                   text=True, timeout=600)
+    assert (out / "result.json").exists() and not called.exists()
 
 
 MODEL_WORDS = re.compile(r"glm|deepseek|dsv4|dsv41|v4\.1|kimi|qwen|llama|minimax", re.I)
@@ -367,6 +385,27 @@ def test_preflight_perf_needs_release_profile(tmp_path):
     assert p.returncode == 0, p.stdout
 
 
+def test_preflight_only_checks_the_stage_cases(tmp_path):
+    """preflight --only (the cases a stage runs) checks those cases' baselines only: a stage that
+    leaves a case out is not refused for that case's missing baseline."""
+    prov = {"engine": "sglang", "version": "v", "weights_sha256": "w", "config": "c", "hw": "cpu",
+            "date": "2026-12-14", "runs": 1, "job_ids": ["j"]}
+    doc = {"schema": 1, "model": "fake", "hw": "cpu", "suite": "accuracy",
+           "entries": [{"case": "accuracy.gsm8k", "metric": "acc", "mean": 0.9, "n": 10, "provenance": prov}]}
+    d = tmp_path / "baselines" / "fake" / "cpu"
+    d.mkdir(parents=True)
+    (d / "accuracy.json").write_text(json.dumps(doc))
+    base = ["preflight", "--model", "fake", "--hw", "cpu", "--suite", "accuracy"]
+    p = _run(base, tmp_path)
+    assert p.returncode == 1 and "baseline accuracy.mmlu_pro/" in p.stdout and ": MISSING" in p.stdout, p.stdout
+    p = _run(base + ["--only", "accuracy.gsm8k"], tmp_path)
+    lines = [ln for ln in p.stdout.splitlines() if "baseline accuracy." in ln]
+    assert any("accuracy.gsm8k/acc: ok" in ln for ln in lines), p.stdout
+    assert not any("MISSING" in ln for ln in lines), p.stdout
+    assert not any(c in p.stdout for c in ("accuracy.mmlu_pro/", "accuracy.gpqa_diamond/", "accuracy.longbench_v2/")), \
+        p.stdout
+
+
 def test_preflight_warns_on_jit_root_override(tmp_path):
     """A JIT cache root set outside inferground serve (environment, or a launcher script that exports
     it) is a WARN, never a problem: preflight still passes."""
@@ -406,21 +445,115 @@ def test_preflight_warns_on_jit_root_override(tmp_path):
 
 
 def test_runtime_crash_aborts_suite_fast(tmp_path):
-    """The server dies mid-suite: the running case is ERROR, the rest are not run, the crash excerpt
-    is in result.json, and the next suite gets a fresh server."""
+    """The server dies mid-suite and keeps dying (the fake crashes after 12 requests of every start): the
+    runner restarts it runner.crash_restarts times (2), each crashing case FAILs with its evidence in
+    crash-<n>/, then the rest are not run (ERROR), and the next suite gets a fresh server."""
     import time as _t
 
     t0 = _t.monotonic()
     _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "correctness,smoke", "--launch", "fake", "--quick",
           "--fake-fault", "crash_mid", "--out", str(tmp_path / "crash")], tmp_path, timeout=600)
-    res = _result(tmp_path / "crash" / "correctness")
+    out = tmp_path / "crash" / "correctness"
+    res = _result(out)
     assert res["verdict"] == "ERROR" and res["server_crash"]["excerpt"], res.get("server_crash")
+    assert len(res["restarts"]) == 2 and all("restart_s" in r for r in res["restarts"]), res.get("restarts")
+    assert len(res["server_crashes"]) == 3, res.get("server_crashes")
+    for c in res["server_crashes"]:
+        d = out / c["forensics"]
+        assert (d / "README.txt").is_file() and list(d.glob("server.*.log")), c
+    crashed = [c for c in res["cases"] if (c.get("reason") or "").startswith("server crashed during this case")]
+    assert crashed and all(c["verdict"] == "FAIL" for c in crashed), crashed
     verdicts = [c["verdict"] for c in res["cases"]]
-    assert verdicts and set(verdicts) <= {"ERROR", "SKIP", "PASS"}, verdicts
+    assert verdicts and set(verdicts) <= {"ERROR", "SKIP", "PASS", "FAIL"}, verdicts
     assert any("not run: server crashed" in (c.get("reason") or "") for c in res["cases"])
-    assert _t.monotonic() - t0 < 240
+    assert _t.monotonic() - t0 < 360
+    # runner.crash_restarts=0: the first crash ends the suite, as before
+    _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "correctness", "--launch", "fake", "--quick",
+          "--fake-fault", "crash_mid", "--set", "runner.crash_restarts=0", "--out", str(tmp_path / "crash0")], tmp_path,
+         timeout=600)
+    r0 = _result(tmp_path / "crash0")
+    assert r0["verdict"] == "ERROR" and "restarts" not in r0 and len(r0["server_crashes"]) == 1, r0.get("server_crashes")
     smoke = _result(tmp_path / "crash" / "smoke")
     assert {c["id"]: c["verdict"] for c in smoke["cases"]}["smoke.health"] == "PASS"
+
+
+def test_round_dry_run_parses_the_command_line(tmp_path):
+    """round.sh's dry run hands the stage's final testkit command line to testkit's own argument
+    parsing: a serve argument string that starts with -- and has no space still passes, and a line
+    testkit would reject fails the dry run (DRY_RUN_FAIL, rc 3) instead of a lease."""
+    hosts = sorted((ROOT / "jobs" / "internal" / "hosts").glob("*.env"))
+    if not hosts:
+        pytest.skip("no internal host file")
+    script = ROOT / "jobs" / "internal" / "round.sh"
+
+    def dry(**env):
+        e = dict(os.environ, DRY_RUN="1", TK_BIN="__BIN__", **env)
+        return subprocess.run(["bash", str(script), str(hosts[0]), "hy4", "correctness", str(tmp_path / "r")],
+                              env=e, capture_output=True, text=True, timeout=300)
+
+    for args in ("--disable-speculative-decoding", "--config=/x/serve.toml"):
+        r = dry(TK_SERVE_ARGS=args)
+        assert r.returncode == 0 and "DRY_RUN_OK" in r.stdout, r.stdout + r.stderr
+    r = dry(TK_ONLY="--bogus")
+    assert r.returncode == 3 and "DRY_RUN_FAIL" in r.stdout and "DRY_RUN_OK" not in r.stdout, r.stdout + r.stderr
+    assert not (tmp_path / "r").exists()
+
+
+def test_dry_run_refuses_a_launch_the_profile_does_not_have(tmp_path):
+    """robust.launch NAME is resolved at start, after the lease began: a dry run resolves it too, so a
+    lifecycle line naming a launch its model's profile lacks fails the dry run (DRY_RUN_FAIL, rc 3)."""
+    hosts = sorted((ROOT / "jobs" / "internal" / "hosts").glob("*.env"))
+    if not hosts:
+        pytest.skip("no internal host file")
+    script = ROOT / "jobs" / "internal" / "round.sh"
+
+    def dry(model, launch):
+        e = dict(os.environ, DRY_RUN="1", TK_BIN="__BIN__", TK_SET=f"robust.launch={launch}", TK_ONLY="robust.pressure")
+        return subprocess.run(["bash", str(script), str(hosts[0]), model, "lifecycle", str(tmp_path / f"r-{model}")],
+                              env=e, capture_output=True, text=True, timeout=300)
+
+    from testkit import profiles
+
+    assert profiles.load_model("hy4").get("robust.launches.pressure") is None
+    r = dry("hy4", "pressure")
+    assert r.returncode == 3 and "DRY_RUN_FAIL" in r.stdout and "DRY_RUN_OK" not in r.stdout, r.stdout + r.stderr
+    assert "robust.launch 'pressure'" in r.stdout + r.stderr
+    assert profiles.load_model("dsv4pro").get("robust.launches.pressure")
+    r = dry("dsv4pro", "pressure")
+    assert r.returncode == 0 and "DRY_RUN_OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_serve_config_file_is_published_as_its_settings(tmp_path):
+    """An inferground --config file in a baseline's recorded launch is expanded into its settings; a file
+    that cannot be read, sets nothing or names a machine path has no published form and is refused, and
+    a perf-baseline dry run with such a file fails before any lease."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("public_config", ROOT / "jobs" / "internal" / "public_config.py")
+    pc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pc)
+    off = tmp_path / "off.toml"
+    off.write_text("[scheduler]\nihc_hpc = false\nmega_moe = false\n[cache.host]\nsize_gb = 64\n")
+    want = "inferground serve --config '[scheduler] ihc_hpc = false; mega_moe = false [cache.host] size_gb = 64'"
+    assert pc.public(f"inferground serve --config={off} ") == want
+    assert pc.public(f"inferground serve --config {off}") == want
+    assert pc.public("inferground serve --disable-speculative-decoding") == "inferground serve --disable-speculative-decoding"
+    empty, local = tmp_path / "empty.toml", tmp_path / "local.toml"
+    empty.write_text("# nothing\n")
+    local.write_text('[cache]\ndir = "/data/x"\n')
+    for bad in (tmp_path / "missing.toml", empty, local):
+        with pytest.raises(ValueError):
+            pc.public(f"inferground serve --config={bad}")
+    hosts = sorted((ROOT / "jobs" / "internal" / "hosts").glob("*.env"))
+    if not hosts:
+        return
+    script = ROOT / "jobs" / "internal" / "round.sh"
+    for args, rc in ((f"--config={off}", 0), (f"--config={tmp_path / 'missing.toml'}", 3)):
+        e = dict(os.environ, DRY_RUN="1", TK_BIN="__BIN__", TK_SERVE_ARGS=args)
+        r = subprocess.run(["bash", str(script), str(hosts[0]), "hy4", "perf-baseline", str(tmp_path / "r")],
+                           env=e, capture_output=True, text=True, timeout=300)
+        assert r.returncode == rc and ("DRY_RUN_OK" in r.stdout) == (rc == 0), r.stdout + r.stderr
+        assert rc == 0 or "DRY_RUN_FAIL" in r.stdout
 
 
 def test_every_plan_line_is_valid():
@@ -748,6 +881,46 @@ def test_serve_config_merges_into_the_single_config_file(tmp_path):
         merged_serve_config({}, ["--config", "a", "--config", "b"], tmp_path / "m3.toml")
 
 
+def test_recorded_serve_config_is_the_merged_launch(tmp_path, monkeypatch):
+    """result.json's env.serve_config is --print-config of the start itself: when the run merges the
+    profile's config (here the prefix cache of a correctness run) into the --config file the serve
+    arguments pass, the recorded configuration is that of server/serve-config.toml, not of the given file."""
+    import json as _json
+
+    from testkit import cli, runner, tomlcompat
+
+    stub = tmp_path / "engine"
+    stub.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, sys, tomllib\n"
+        "a = sys.argv[1:]\n"
+        "if a[:1] == ['info']:\n"
+        "    print(json.dumps({'git_sha': 'stub'})); sys.exit(0)\n"
+        "cfg = {}\n"
+        "for i, x in enumerate(a):\n"
+        "    if x == '--config': cfg = tomllib.load(open(a[i + 1], 'rb'))\n"
+        "    elif x.startswith('--config='): cfg = tomllib.load(open(x.split('=', 1)[1], 'rb'))\n"
+        "print(json.dumps(cfg))\n")
+    stub.chmod(0o755)
+    given = tmp_path / "given.toml"
+    given.write_text("[scheduler]\nmax_running = 32\n")
+    seen = {}
+    real = runner.serve_config
+
+    def capture(binary, model_path, serve_args=""):
+        seen["cfg"] = real(binary, model_path, serve_args)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(runner, "serve_config", capture)
+    out = tmp_path / "o"
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--model", "glm53", "--hw", "cpu", "--suite", "correctness", "--out", str(out),
+                  "--launch", str(stub), "--model-path", str(tmp_path), f"--serve-args=--config={given}"])
+    launched = tomlcompat.load_path(out / "server" / "serve-config.toml")
+    assert launched["scheduler"]["prefix_cache"] is True and launched["scheduler"]["max_running"] == 32
+    assert _json.loads(_json.dumps(seen["cfg"])) == launched, seen
+
+
 def test_round_summary_use_and_binaries(tmp_path):
     """--use STAGE=DIR supersedes the round's own stage; every part names its build."""
     def res(d: Path, suite, job, sha, verdict="PASS"):
@@ -894,3 +1067,61 @@ def test_max_context_uses_the_served_limit(tmp_path):
     assert c["verdict"] == "PASS", c
     m = c["metrics"]
     assert m["max_model_len"] == 32768 and m["max_model_len_source"] == "server" and m["profile_max_model_len"] == 65536, m
+
+
+def test_gsm8k_reference_scored_another_way_is_not_compared(tmp_path):
+    """A GSM8K reference records its scoring rule in its provenance; a run against one scored with
+    another rule (or none recorded) is an ERROR that asks for a rescore, not a verdict."""
+    from testkit.evals import simple_evals as se
+
+    _run(["baseline", "--engine", "sglang", "--engine-version", "fake", "--engine-config", "fake default",
+          "--model", "fake", "--hw", "cpu", "--suite", "accuracy", "--only", "accuracy.gsm8k",
+          "--launch", "fake", "--quick", "--into-tree", "--out", str(tmp_path / "bl")], tmp_path)
+    f = tmp_path / "baselines" / "fake" / "cpu" / "accuracy.json"
+    doc = json.loads(f.read_text())
+    [e] = [x for x in doc["entries"] if x["case"] == "accuracy.gsm8k" and x["metric"] == "acc"]
+    assert e["provenance"]["scoring"] == se.GSM8K_SCORING and "scoring" not in {k for k in e if k != "provenance"}
+    run = tmp_path / "run"
+    _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "accuracy", "--only", "accuracy.gsm8k",
+          "--launch", "fake", "--quick", "--out", str(run)], tmp_path)
+    c = _result(run)["cases"][0]
+    assert c["verdict"] == "PASS" and c["metrics"]["scoring"] == se.GSM8K_SCORING, c
+    del e["provenance"]["scoring"]
+    f.write_text(json.dumps(doc))
+    run2 = tmp_path / "run2"
+    _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "accuracy", "--only", "accuracy.gsm8k",
+          "--launch", "fake", "--quick", "--out", str(run2)], tmp_path)
+    c = _result(run2)["cases"][0]
+    assert c["verdict"] == "ERROR" and "rescore" in c["reason"], c
+
+
+def test_timed_readings_after_a_crash_restart_are_void(tmp_path):
+    """perf after a crash and restart: the crashing case FAILs, a case that ran on the restarted server is
+    ERROR marked void (its numbers kept), and the restarts are listed."""
+    _run(["run", "--model", "fake", "--hw", "cpu", "--suite", "perf", "--launch", "fake", "--quick",
+          "--fake-fault", "crash_mid", "--guard-gpu", "none", "--out", str(tmp_path / "pv")], tmp_path, timeout=600)
+    res = _result(tmp_path / "pv")
+    by = {c["id"]: c for c in res["cases"]}
+    assert by["perf.official"]["verdict"] == "FAIL", by["perf.official"]
+    void = [c for c in res["cases"] if c["reason"].startswith("void: ran on a server restarted after a crash")]
+    assert void and all(c["verdict"] == "ERROR" and c["metrics"].get("void_after_restart") for c in void), res["cases"]
+    assert res["restarts"] and res["forensics"], res.get("restarts")
+
+
+def test_round_summary_lists_the_escapes_of_its_release(tmp_path):
+    """--escapes FILE --release V: the records caught from V are listed with their proof; one without proof
+    is marked (and would fail a passing round)."""
+    rnd = tmp_path / "round" / "smoke"
+    rnd.mkdir(parents=True)
+    (rnd / "result.json").write_text(json.dumps({
+        "suite": "smoke", "job_id": "j1", "verdict": "PASS", "counts": {}, "guard": {"guard": "ok"},
+        "env": {"binary_sha256": "ab" * 32, "binary_info": {"git_sha": "a1b2" * 5, "kernel_stamp": "k"}}}))
+    esc = tmp_path / "escapes.toml"
+    esc.write_text('[[escape]]\nid = "a"\ncaught_from = "9.9.9"\nproof = "tests/x.py::t"\n'
+                   '[[escape]]\nid = "b"\ncaught_from = "9.9.9"\n[[escape]]\nid = "c"\ncaught_from = "1.1.1"\n')
+    p = _run(["round-summary", str(tmp_path / "round"), "--escapes", str(esc), "--release", "9.9.9"], tmp_path)
+    doc = json.loads((tmp_path / "round" / "round.json").read_text())
+    assert [r["id"] for r in doc["escapes"]["records"]] == ["a", "b"] and doc["escapes"]["no_proof"] == ["b"]
+    assert "NO PROOF" in p.stdout
+    p = _run(["round-summary", str(tmp_path / "round"), "--escapes", str(esc)], tmp_path)
+    assert p.returncode != 0 and "needs --release" in p.stderr

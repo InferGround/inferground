@@ -29,7 +29,8 @@ bitwise_deterministic = false
 # The server runs a request on the DP rank in its body's routed_dp_rank (as SGLang does; the shared
 # front end since 2026-12-03, the backend's own placement takes the routed rank): cases that need one
 # rank's cache or one forward pin their requests. Unpinned requests go to the least-loaded rank
-# (router_cache_threshold 1.0, also with the prefix cache on).
+# (router_cache_threshold 1.0 with the prefix cache off; from 2026.12.14 the release default with it on is 0.5,
+# prefix affinity).
 routed_dp_rank = true
 tools = true
 parallel_tools = true
@@ -63,6 +64,7 @@ repeats = 1
 longbench_max_chars = 220000      # 64K for both sides; 171 of 180 short items, longest 60,982 tokens (+4096 out <= 65536); longer contexts are covered by the V4.1F long-context release gates
 
 [correctness]
+stop_token_counted = true   # the token that ends a reply is in completion_tokens and the logprobs; false with --set for an older build
 max_tokens = 256
 # correctness.cache_equiv.generated runs. 160 generated tokens: the engine keeps a page of the generated
 # part only when decoding crosses a page boundary, and the last 144 prompt tokens are recomputed
@@ -120,8 +122,9 @@ uncached_tail_tokens = 144
 # Requests with images read and write only the text before their first image (whole pages); nothing
 # after it is cached, and the same image in two prompts does not match.
 image_requests = "text_prefix"
-# Eight DP ranks, each with its own prefix cache, behind a router without prefix affinity
-# (router_cache_threshold 1.0 by default): a prefix is cached only on the rank that served it.
+# Eight DP ranks, each with its own prefix cache. From 2026.12.14 the router keeps prefix affinity when the
+# cache is on (router_cache_threshold 0.5, the release default); otherwise a prefix is cached only on the
+# rank that served it.
 dp_ranks = 8
 page_tokens = 128
 
@@ -186,8 +189,8 @@ required_max = 1048576
 # model has a device prefix cache only, so SGLang runs without HiCache there).
 interactive = 8
 throughput = 64
-# Ours with the release routing (router_cache_threshold 1.0, least loaded) against the agent launch's prefix
-# affinity (0.5): agent sessions are many prefixes each reused, a load the routing default was not measured on.
+# Ours with router_cache_threshold 1.0 (least loaded; the default with the cache on before 2026.12.14) against
+# the agent launch's prefix affinity (0.5, from 2026.12.14 the same as the release default with the cache on).
 throughput_route_default = { concurrency = 64, side = "ours", compare_with = "throughput", report_only = "routing A/B: release default router_cache_threshold 1.0 (2026-12-07)", config = { scheduler = { router_cache_threshold = 1.0 } } }
 # SGLang as AgentX deploys it from C48: DP attention + HiCache (ratio 2) on each worker; reference side only,
 # never gated: shows the dashboard's configuration and what the host tier is worth.
@@ -195,14 +198,17 @@ throughput_hicache = { concurrency = 64, side = "reference", report_only = "Agen
 # c256 (2026-12-09): the C256 point of the "no worse than the competitors at C256" rule. The reference
 # runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
 # sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
-# Ours: the agent launch below (router_cache_threshold 0.5, not the release default 1.0).
+# Ours: the agent launch below (router_cache_threshold 0.5, from 2026.12.14 the same as the release default
+# with the cache on).
 c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" }
 
 [perf.agent_launch]
 # The agent launch (2026-12-07, V4.1-Flash optimisation session): allocation pool on auto (40,960 with the
 # cache on); prefix cache 16,384 MiB per rank, the configuration's maximum (minimum free memory about
 # 10.5 GiB measured, above the 6 GiB line); router_cache_threshold 0.5, prefix affinity on (the reference
-# routes cache-aware too; the release default is 1.0, recorded with the results); long_kv_requests default.
+# routes cache-aware too). From 2026.12.14 0.5 is the release default with the cache on (it was 1.0); the key
+# stays here while builds from before that change are still measured, and goes on 2026-12-21;
+# long_kv_requests default.
 # DS41F_SERVE_STEP_LOG=1: verify lines carry emitted / drafted, perf.agent's acceptance length (cost <= 0.25 %).
 config = { scheduler = { prefix_cache_mb = 16384, router_cache_threshold = 0.5 } }
 env = { DS41F_SERVE_STEP_LOG = "1" }
@@ -244,3 +250,23 @@ gaps = [
 not_applicable = [
   { name = "requeue / retraction / preemption", note = "no such path" },
 ]
+
+# robust.thresholds: prompts on both sides of each length where the engine switches path (draft read from the
+# lifecycle notes above; the model line confirms and adds the batch thresholds and the served context limit).
+
+[[robust.thresholds]]
+name = "prefill_chunk"
+kind = "tokens"
+at = 1024
+where = "1,024-row prefill chunks"
+
+[[robust.thresholds]]
+name = "long_prefill"
+kind = "tokens"
+at = 2048
+where = "2,048-row long-prefill pacing (the W4A4 path changes at 2,048)"
+
+# robust.pairs: request features combined by a pairwise cover, on the release launch and on the agent launch
+# (prefix cache on); the model line adds a launch switch (at most four launches in all).
+[robust.pairs]
+launches = ["default", "agent"]

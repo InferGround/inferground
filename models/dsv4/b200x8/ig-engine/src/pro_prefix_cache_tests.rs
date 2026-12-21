@@ -457,59 +457,90 @@ fn a_request_no_match_saw_finishes_cold_and_a_mismatch_is_not_fatal() {
     w.check();
 }
 
-/// MTP: a verify step writes the draft row, and when the request stops on the token that
-/// draft carried (max_tokens, or a stop token among the accepted), the batcher's committed
-/// tokens (prompt and outputs but the last) end one row before the KV cursor.
+/// A waiting request's lookup reports the hit its match would get, in its namespace, takes
+/// nothing (no lock, nothing admitted), and leaves its prefix the last to be evicted.
 #[test]
-fn a_finish_one_row_behind_the_cursor_after_an_accepted_draft() {
+fn a_lookup_reports_the_hit_and_keeps_the_prefix_from_eviction() {
     for bigram in [false, true] {
         let mut w = World::new(bigram);
-        let request = RequestId { epoch: EPOCH, ordinal: 960 };
-        let slot = SlotId { owner: 0, index: 0, generation: 70 };
-        let prompt = tokens(101, 1000);
-        let outputs = tokens(102, 400);
-        assert_eq!(w.cache.admit(960, None, &prompt, &mut w.pages).unwrap().device_len, 0);
-        w.cache.ensure_room(&mut w.pages, 1).unwrap();
-        w.ordinal += 1;
-        w.pages.test_step(w.ordinal, Phase::Prefill, &[(request, slot, 0..prompt.len())]).unwrap();
-        for logical in 0..prompt.len() / 256 {
-            w.pages.mark_state_rows(request, logical).unwrap();
-        }
-        w.cache.checkpoint_ready(&mut w.pages).unwrap();
-        // Rows for the prompt, every output but the last, and the last output once more as the
-        // accepted draft of the final verify step: cursor = committed + 1.
-        let committed = prompt.len() + outputs.len() - 1;
-        w.decode_together(&[(request, slot)], prompt.len(), committed + 1 - prompt.len());
-        for logical in prompt.len() / 256..(committed + 1) / 256 {
-            w.pages.mark_state_rows(request, logical).unwrap();
-        }
-        let retired = w.pages.retire_to_tree(request, slot).unwrap();
-        assert_eq!(retired.cursor, committed + 1);
-        let mut done = prompt.clone();
-        done.extend_from_slice(&outputs[..outputs.len() - 1]);
-        w.cache.finish(960, None, &done, prompt.len(), retired, &mut w.pages).unwrap();
-        let counts = w.cache.stats().checkpoints;
-        assert_eq!((w.cache.stats().finish_skips, counts.finish_skip_cursor_ahead, counts.finish_ahead_inserts), (0, 0, 1),
-                   "bigram {bigram}");
+        let (first, second) = (tokens(121, 1000), tokens(122, 1000));
+        let next = |prompt: &[u32], seed: u32| [prompt, &tokens(seed, 300)[..]].concat();
+        assert_eq!(w.serve(0, None, &first, &tokens(123, 4)), 0);
+        assert_eq!(w.serve(0, None, &second, &tokens(124, 4)), 0);
+        let (a, b) = (next(&first, 125), next(&second, 126));
+        let hits = |w: &mut World, waiting: &[(Option<&str>, &[u32])]| {
+            w.cache.look_up(waiting.iter().copied(), &mut w.pages).unwrap()
+        };
+        assert_eq!(hits(&mut w, &[(None, &b), (Some("other"), &a), (None, &a)]), [768, 0, 768], "bigram {bigram}");
+        assert_eq!(w.cache.held_locks(), 0, "a lookup locks nothing");
+        // The older prefix was looked up last: an eviction takes the other one first.
+        w.cache.evict(256, &mut w.pages).unwrap();
+        assert_eq!(hits(&mut w, &[(None, &a)]), [768], "bigram {bigram}: kept");
+        assert!(hits(&mut w, &[(None, &b)])[0] < 768, "bigram {bigram}: evicted");
+        assert_eq!(w.serve(1, None, &a, &tokens(127, 4)), 768, "the match finds what the lookup reported");
         w.check();
-        // The next turn re-sends the whole reply: it hits the reply's last complete page
-        // (1,399 committed positions: boundary 1280, its window 1152..1279 still live).
-        let mut next = prompt.clone();
-        next.extend_from_slice(&outputs);
-        next.extend_from_slice(&tokens(103, 200));
-        assert_eq!(w.serve(1, None, &next, &tokens(104, 8)), 1280, "the reply went in (bigram {bigram})");
     }
 }
 
-/// A cursor further ahead than one verify step's drafts is still bookkeeping the cache cannot
+/// MTP: a verify step writes the draft row, and when the request stops on the token that
+/// draft carried (max_tokens, or a stop token among the accepted), the batcher's committed
+/// tokens (prompt and outputs but the last) end one row before the KV cursor; when the workers
+/// already ran the verify step after the last, its rows are past them too. The committed
+/// tokens go in either way, also when the extra rows open the next page.
+#[test]
+fn a_finish_behind_the_cursor_by_a_draft_and_a_continued_step_goes_in() {
+    for bigram in [false, true] {
+        for ahead in 1..=super::FINISH_AHEAD_ROWS {
+            for (replies, hit) in [(400, 1280), (538, 1536)] {
+                let case = format!("bigram {bigram}, {ahead} rows ahead, {replies} outputs");
+                let mut w = World::new(bigram);
+                let request = RequestId { epoch: EPOCH, ordinal: 960 };
+                let slot = SlotId { owner: 0, index: 0, generation: 70 };
+                let prompt = tokens(101, 1000);
+                let outputs = tokens(102, replies);
+                assert_eq!(w.cache.admit(960, None, &prompt, &mut w.pages).unwrap().device_len, 0);
+                w.cache.ensure_room(&mut w.pages, 1).unwrap();
+                w.ordinal += 1;
+                w.pages.test_step(w.ordinal, Phase::Prefill, &[(request, slot, 0..prompt.len())]).unwrap();
+                for logical in 0..prompt.len() / 256 {
+                    w.pages.mark_state_rows(request, logical).unwrap();
+                }
+                w.cache.checkpoint_ready(&mut w.pages).unwrap();
+                // Rows for the prompt, every output but the last, and then the rows past them.
+                let committed = prompt.len() + outputs.len() - 1;
+                w.decode_together(&[(request, slot)], prompt.len(), committed + ahead - prompt.len());
+                for logical in prompt.len() / 256..(committed + ahead) / 256 {
+                    w.pages.mark_state_rows(request, logical).unwrap();
+                }
+                let retired = w.pages.retire_to_tree(request, slot).unwrap();
+                assert_eq!(retired.cursor, committed + ahead);
+                let mut done = prompt.clone();
+                done.extend_from_slice(&outputs[..outputs.len() - 1]);
+                w.cache.finish(960, None, &done, prompt.len(), retired, &mut w.pages).unwrap();
+                let counts = w.cache.stats().checkpoints;
+                assert_eq!((w.cache.stats().finish_skips, counts.finish_skip_cursor_ahead, counts.finish_ahead_inserts), (0, 0, 1),
+                           "{case}");
+                w.check();
+                // The next turn re-sends the whole reply: it hits the reply's last complete page
+                // (1,399 committed positions: boundary 1280; 1,537: boundary 1536).
+                let mut next = prompt.clone();
+                next.extend_from_slice(&outputs);
+                next.extend_from_slice(&tokens(103, 200));
+                assert_eq!(w.serve(1, None, &next, &tokens(104, 8)), hit, "the reply went in ({case})");
+            }
+        }
+    }
+}
+
+/// A cursor further ahead than a draft and one continued step is bookkeeping the cache cannot
 /// reconcile: freed without an insert, counted by reason.
 #[test]
-fn a_finish_further_behind_the_cursor_than_one_verify_step_is_skipped() {
+fn a_finish_further_behind_the_cursor_than_a_continued_step_is_skipped() {
     let mut w = World::new(false);
     let request = RequestId { epoch: EPOCH, ordinal: 970 };
     let slot = SlotId { owner: 0, index: 0, generation: 80 };
     let prompt = tokens(111, 600);
-    let ahead = super::FINISH_DRAFT_ROWS + 1;
+    let ahead = super::FINISH_AHEAD_ROWS + 1;
     w.ordinal += 1;
     w.pages.test_step(w.ordinal, Phase::Prefill, &[(request, slot, 0..prompt.len())]).unwrap();
     w.decode_together(&[(request, slot)], prompt.len(), 10 + ahead);
@@ -1678,6 +1709,64 @@ fn a_load_back_takes_long_room_from_the_tree_or_runs_from_its_device_hit() {
     }
 }
 
+/// The long prefix cache with a host tier, a load that needs the pages of a request that has just
+/// finished: path A went to the host, path B fills the long region and finished while its host
+/// copies are in flight, which lock its whole path on the device. The load waits for the copies
+/// (a fraction of a second) and then takes B's pages, alone or after another match of the same
+/// wave; it does not give up the host's copy and leave the request to prefill the whole prompt.
+/// Only copies that never land make it run from the device hit.
+#[test]
+fn a_load_back_waits_for_the_copies_that_lock_a_finished_path() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let extend = |prompt: &[u32], seed: u32| {
+        let mut longer = prompt.to_vec();
+        longer.extend_from_slice(&tokens(seed, 300));
+        longer
+    };
+    for (bigram, wave) in [(false, false), (true, false), (false, true)] {
+        let (mut w, memory) = World::with_long_host(bigram, 64);
+        let (a, b, c) = (tokens(501, 20_000), tokens(502, 20_000), tokens(503, 1_000));
+        assert_eq!(w.serve(0, None, &a, &tokens(504, 2)), 0);
+        assert_eq!(w.serve(0, None, &c, &tokens(505, 2)), 0);
+        w.evict_to_host();
+        memory.hold.store(true, SeqCst);
+        assert_eq!(w.serve(1, None, &b, &tokens(506, 2)), 0);
+        assert!(w.cache.pending_write_throughs() > 0, "B's copies are in flight");
+        assert_eq!(w.pages.long_available(), 64 - 41, "A's load needs 41 long pages");
+        let landing = {
+            let memory = Arc::clone(&memory);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                memory.hold.store(false, SeqCst);
+            })
+        };
+        if wave {
+            w.cache.begin_match_wave();
+            assert_eq!(w.cache.admit(90, None, &extend(&c, 507), &mut w.pages).unwrap().host_len, 768);
+        }
+        let hit = w.cache.admit(91, None, &extend(&a, 508), &mut w.pages).unwrap();
+        landing.join().unwrap();
+        assert_eq!((hit.device_len, hit.host_len), (0, 19_968), "bigram {bigram} wave {wave}: A comes back whole");
+        if wave {
+            w.cache.finish_match_wave().unwrap();
+        }
+        let loads = w.cache.stats().loads;
+        assert_eq!((loads.no_room, loads.lent_long_pages, loads.probe_mismatches), (0, 41, 0), "bigram {bigram} wave {wave}: {loads:?}");
+    }
+    let (mut w, memory) = World::with_long_host(false, 64);
+    let (a, b) = (tokens(511, 20_000), tokens(512, 20_000));
+    w.serve(0, None, &a, &tokens(513, 2));
+    w.evict_to_host();
+    memory.hold.store(true, SeqCst);
+    w.serve(1, None, &b, &tokens(514, 2));
+    let started = std::time::Instant::now();
+    let hit = w.cache.admit(91, None, &extend(&a, 515), &mut w.pages).unwrap();
+    assert_eq!((hit.device_len, hit.host_len), (0, 0), "no room while the copies are held");
+    assert!(started.elapsed() >= LONG_ROOM_WAIT, "it waited for the copies");
+    assert_eq!((w.cache.stats().loads.no_room, w.pages.long_available()), (1, 64 - 41), "a refused load lends nothing");
+    memory.hold.store(false, SeqCst);
+}
+
 /// Host tier: five prompts evicted to the host. Matched one at a time, each match issues its own
 /// load-back and the framework's three load-back slots stay busy until the next step's event
 /// check, so the fourth and fifth requests run from their device hits (none). Matched as one wave,
@@ -1782,6 +1871,57 @@ fn rounds_of_a_head_then_the_whole_prompt_keep_tree_and_pool_in_step() {
         let loads = w.cache.stats().loads;
         assert_eq!((loads.late_starts, loads.probe_mismatches), (u64::from(bigram), 0), "bigram {bigram}");
     }
+}
+
+/// The long prefix cache with a host tier, a load that starts past the device hit: after the
+/// rounds above the prompt's head is on the device with a window at its own end only, so the
+/// whole prompt's device hit is 0 and the probe's lock holds none of the head's pages. The other
+/// path has just finished and its host copies lock it, so the head is all that could be evicted
+/// for the rest, and the load would grow by as much. Making room spares the load's own path, as
+/// SGLang does, and waits for the copies: the load stays the 15 pages the head lacks.
+#[test]
+fn room_for_a_load_never_comes_from_its_own_path() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (mut w, memory) = World::with_long_host(true, 64);
+    let base = tokens(601, 20_000);
+    let ask = |prompt: &[u32], k: u32| {
+        let mut asked = prompt.to_vec();
+        asked.extend_from_slice(&tokens(609, 12));
+        asked.extend_from_slice(&tokens(610 + k, 13));
+        asked
+    };
+    assert_eq!(w.serve(0, None, &ask(&base, 0), &tokens(620, 2)), 0);
+    for k in 1..=3 {
+        w.cache.check_events(&mut w.pages).unwrap();
+        w.evict_to_host();
+        w.serve(1, None, &ask(&base[..16_384], k), &tokens(620 + 2 * k, 2));
+        if k < 3 {
+            w.serve(2, None, &ask(&base, k), &tokens(621 + 2 * k, 2));
+        }
+    }
+    w.cache.check_events(&mut w.pages).unwrap();
+    memory.hold.store(true, SeqCst);
+    assert_eq!(w.serve(2, None, &tokens(630, 17_000), &tokens(631, 2)), 0);
+    assert!(w.cache.pending_write_throughs() > 0, "the other path's copies are in flight");
+    let before = w.cache.stats().loads;
+    assert!(w.pages.long_available() < 14, "{} long pages free", w.pages.long_available());
+    let landing = {
+        let memory = Arc::clone(&memory);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            memory.hold.store(false, SeqCst);
+        })
+    };
+    let hit = (w.serve(3, None, &ask(&base, 3), &tokens(632, 2)), w.last_host);
+    landing.join().unwrap();
+    let loads = w.cache.stats().loads;
+    assert_eq!(hit, (19_968, 19_968), "the whole prompt comes back: {loads:?}");
+    assert_eq!(loads.lent_long_pages - before.lent_long_pages, 15, "{loads:?}");
+    assert_eq!((loads.late_starts - before.late_starts, loads.probe_mismatches - before.probe_mismatches), (1, 0), "{loads:?}");
+    let prefix = w.last_adopted.clone().expect("the hit was adopted");
+    assert_loaded_back(&memory, &prefix.full, &prefix.swa);
+    w.cache.check_events(&mut w.pages).unwrap();
+    w.check();
 }
 
 /// A seeded generator for [`interleave`] (splitmix64), so a failing seed replays.

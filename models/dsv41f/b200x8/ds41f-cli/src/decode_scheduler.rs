@@ -340,6 +340,95 @@ fn long_interval_of(per_rows: u64, long_rows: usize) -> u64 {
     (per_rows * long_rows as u64).div_ceil(LONG_INTERVAL_ROWS as u64)
 }
 
+/// `DS41F_LONG_DISPATCH_ROWS` (dual geometry): the rows of one packed dispatch of long prompts,
+/// a multiple of 1024 in 2048..=16384 within the prefill capacity. Unset or 0: the long tier's
+/// packed budget (2048 rows at 1M, 16384 at 128K), as before. A dispatch above the index plane
+/// bound runs its packed index selection in query-row chunks (`model40::index_chunk_rows`).
+fn long_dispatch_rows_setting() -> Result<usize, String> {
+    env_usize("DS41F_LONG_DISPATCH_ROWS").map(Option::unwrap_or_default)
+}
+
+/// The long budget for a `DS41F_LONG_DISPATCH_ROWS` of `setting` (0: `default`), within `capacity`.
+fn long_dispatch_rows_of(setting: usize, capacity: usize, default: usize) -> Result<usize, String> {
+    if setting == 0 {
+        return Ok(default);
+    }
+    let unit = crate::layer0::ENGINE_MAX_TOKENS;
+    if !setting.is_multiple_of(unit) || !(LONG_DISPATCH_ROWS_MIN..=LONG_DISPATCH_ROWS_MAX).contains(&setting)
+        || setting > capacity
+    {
+        return Err(format!(
+            "DS41F_LONG_DISPATCH_ROWS must be 0 or a multiple of {unit} in {LONG_DISPATCH_ROWS_MIN}..={LONG_DISPATCH_ROWS_MAX} \
+             within the prefill budget ({capacity}), got {setting}"
+        ));
+    }
+    Ok(setting)
+}
+
+/// Bounds of `DS41F_LONG_DISPATCH_ROWS`.
+pub(in crate::decode40) const LONG_DISPATCH_ROWS_MIN: usize = 2048;
+pub(in crate::decode40) const LONG_DISPATCH_ROWS_MAX: usize = 16384;
+
+/// `DS41F_LONG_PREFILL_MAX_SUM_K` default: the prompt tokens one dispatch of several long prompts
+/// may carry (DeepInfer's `prefill_max_sum_seqlen_k`), which bounds its packed KV gather.
+pub(in crate::decode40) const LONG_PREFILL_MAX_SUM_K: usize = 1 << 21;
+
+fn env_usize(name: &str) -> Result<Option<usize>, String> {
+    match std::env::var(name) {
+        Err(_) => Ok(None),
+        Ok(text) => text.parse().map(Some).map_err(|_| format!("{name} is not a non-negative integer: {text}")),
+    }
+}
+
+fn env_switch(name: &str) -> Result<bool, String> {
+    match std::env::var(name).as_deref() {
+        Err(_) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(other) => Err(format!("{name} must be 0 or 1, got {other}")),
+    }
+}
+
+/// The long dispatch switches, all off by default (dual geometry; each one also a
+/// `[scheduler]` key of the serving configuration).
+/// - `DS41F_LONG_PACK=1`: a producer dispatch of long prompts takes every waiting long prompt in
+///   order (FIFO: it stops at the first one without a slot or KV room) within the long budget and
+///   `DS41F_LONG_PREFILL_MAX_SUM_K` prompt tokens (the first one always fits); without it the first
+///   long prompt runs alone. A long tail still runs alone: the first ready one.
+/// - `DS41F_LONG_TAILS_PACKED=1`: a tail dispatch of long prompts takes every ready long tail in
+///   order, within 8,192 rows and the same prompt-token bound.
+/// - `DS41F_UPGRADE_HEADROOM=1`: while running requests wait for their KV upgrade, a long request
+///   is admitted when the room left after it still covers every waiting upgrade, instead of never.
+/// - `DS41F_SHORT_PREFILL_FIRST=1`: a rank with short rows of the elected kind ready dispatches
+///   them ahead of its long prompts' chunks, whatever the long pace; the long rows take the rank's
+///   next dispatch without short rows. Without it a long prompt that has waited its pace (always,
+///   at `long_prefill_interval` 0) runs first and the short rows wait for every chunk of it. As
+///   the reference's shortest-prefill-first order, which lets short prompts overtake a long
+///   prompt's remaining chunks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::decode40) struct LongDispatch {
+    pub long_pack: bool,
+    pub long_tails_packed: bool,
+    pub max_sum_k: usize,
+    pub upgrade_headroom: bool,
+    pub short_first: bool,
+}
+
+impl LongDispatch {
+    fn from_env() -> Result<Self, String> {
+        let max_sum_k = env_usize("DS41F_LONG_PREFILL_MAX_SUM_K")?.unwrap_or(LONG_PREFILL_MAX_SUM_K);
+        if max_sum_k == 0 {
+            return Err("DS41F_LONG_PREFILL_MAX_SUM_K must be positive".into());
+        }
+        Ok(Self {
+            long_pack: env_switch("DS41F_LONG_PACK")?,
+            long_tails_packed: env_switch("DS41F_LONG_TAILS_PACKED")?,
+            max_sum_k,
+            upgrade_headroom: env_switch("DS41F_UPGRADE_HEADROOM")?,
+            short_first: env_switch("DS41F_SHORT_PREFILL_FIRST")?,
+        })
+    }
+}
+
 /// Long context: the rows of one packed dispatch whose index logits plane (rows x the context
 /// limit, bf16) is no larger than the 32K tier's at the full 65536-row budget (4.3 GB), in
 /// 1024-row units: no cap at 16K or 32K, 16384 rows at 128K, 2048 at 1M (65536 rows would
@@ -347,9 +436,7 @@ fn long_interval_of(per_rows: u64, long_rows: usize) -> u64 {
 /// DeepSelect's input stride, the candidate kernels), so this bounds memory, not overflow.
 /// DeepInfer chunks the same plane by query rows inside the indexer.
 pub(super) fn packed_budget_cap(context: usize) -> usize {
-    const PLANE_ELEMENTS: usize = 65536 * (32768 + 16);
-    let unit = crate::layer0::ENGINE_MAX_TOKENS;
-    (PLANE_ELEMENTS / context.max(1)) / unit * unit
+    crate::layer0::index_plane_rows(context)
 }
 
 /// Bucketed verify graphs (`DS41F_R11_VERIFY_BUCKETS=1`). DeepInfer captures one
@@ -439,6 +526,105 @@ pub(super) struct PrefillRow {
     pub(super) finishes_prompt: bool,
 }
 
+/// Why a rank's rows of a prefill dispatch fall short of its row cap
+/// ([`DecodeScheduler::prefill_shortfall`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PrefillShortfall {
+    /// The row cap this rank's rows are measured against.
+    pub(super) cap: usize,
+    pub(super) why: ShortfallWhy,
+}
+
+/// The reasons of [`PrefillShortfall`], in four classes ([`ShortfallWhy::class`]): (a) no prefill
+/// left on the rank, (b) a long prompt (or one held by the lazy long rule) waits but cannot run,
+/// (c) a row cap bounds the dispatch, (d) anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ShortfallWhy {
+    /// The rows reach the cap.
+    Full,
+    /// (a) Nothing waits on this rank.
+    Idle,
+    /// (a) Every waiting request's rows of the elected kind are in the dispatch.
+    Drained,
+    /// (b) A long prompt waits for its pace: requests decode (or short rows run) and the group has
+    /// not decoded `long_prefill_interval` steps since its last chunk.
+    LongPacing,
+    /// (b) A long prompt is not admitted while a running request waits for its upgrade.
+    LongUpgrade,
+    /// (b) A long prompt's chunks do not fit the KV account.
+    LongKv,
+    /// (b) No free slot for a long prompt.
+    LongSlot,
+    /// (b) A long prompt's rows are of the other kind (its producer rows in a tail dispatch, or the reverse).
+    LongKind,
+    /// (b) A long prompt waits behind this rank's short rows (`short_prefill_first`).
+    LongAfterShort,
+    /// (b) A request of the short geometry is not admitted while a running request waits for its upgrade.
+    Upgrade,
+    /// (c) A long prompt's chunk fills the long budget (`packed_budget_cap`) and more of it follows.
+    LongCap,
+    /// (c) A long prompt's last chunk runs alone (a long dispatch takes one long prompt).
+    LongAlone,
+    /// (c) The next request does not fit the rows left (row budget, chunk alignment, vision budget,
+    /// image boundary, slot reserve).
+    Budget,
+    /// (d) The waiting requests left out are of the other kind.
+    Kind,
+    /// (d) No free slot for the next request.
+    Slot,
+    /// (d) The next request's chunks do not fit the KV account.
+    Kv,
+    /// (d) Above the cache watermark.
+    Watermark,
+    /// (d) Anything else.
+    Other,
+}
+
+impl ShortfallWhy {
+    #[cfg(test)]
+    pub(super) const ALL: [Self; 18] = [
+        Self::Full, Self::Idle, Self::Drained, Self::LongPacing, Self::LongUpgrade, Self::LongKv, Self::LongSlot,
+        Self::LongKind, Self::LongAfterShort, Self::Upgrade, Self::LongCap, Self::LongAlone, Self::Budget, Self::Kind, Self::Slot, Self::Kv,
+        Self::Watermark, Self::Other,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Idle => "idle",
+            Self::Drained => "drained",
+            Self::LongPacing => "long_pacing",
+            Self::LongUpgrade => "long_upgrade",
+            Self::LongKv => "long_kv",
+            Self::LongSlot => "long_slot",
+            Self::LongKind => "long_kind",
+            Self::LongAfterShort => "long_after_short",
+            Self::Upgrade => "upgrade",
+            Self::LongCap => "long_cap",
+            Self::LongAlone => "long_alone",
+            Self::Budget => "budget",
+            Self::Kind => "kind",
+            Self::Slot => "slot",
+            Self::Kv => "kv",
+            Self::Watermark => "watermark",
+            Self::Other => "other",
+        }
+    }
+
+    /// `full`, or the class: `a` no prefill left, `b` a long prompt held back, `c` a row cap,
+    /// `d` anything else.
+    pub(super) fn class(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Idle | Self::Drained => "a",
+            Self::LongPacing | Self::LongUpgrade | Self::LongKv | Self::LongSlot | Self::LongKind | Self::LongAfterShort
+            | Self::Upgrade => "b",
+            Self::LongCap | Self::LongAlone | Self::Budget => "c",
+            Self::Kind | Self::Slot | Self::Kv | Self::Watermark | Self::Other => "d",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct DecodeRow {
     pub(super) request: usize,
@@ -481,6 +667,9 @@ struct Waiting {
     /// Prefix cache (snapshot point): a producer chunk of this request ends here
     /// (128-aligned, before its tail), the point the caller snapshots after that dispatch.
     snapshot_point: Option<usize>,
+    /// Prefix cache (branch point): a producer chunk also ends here, before `snapshot_point`
+    /// (`branch_last_submitted`), the point the caller captures first.
+    branch_point: Option<usize>,
     /// Prefix cache: the producer rows end at this page boundary below `prompt - tail` (the
     /// deepest snapshot point, or a hit there), so the tail dispatch takes `[tail_from, prompt)`
     /// and the snapshot needs no producer chunk of its own (`submit_cached`).
@@ -557,8 +746,10 @@ struct SlotGrant<I: Iterator<Item = usize>> {
 }
 
 impl<I: Iterator<Item = usize>> SlotGrant<I> {
-    fn take(&mut self, need: usize) -> Option<usize> {
-        if self.chunks_left.is_some_and(|left| left < need) {
+    /// A free slot for a request of `need` chunks, which leaves at least `headroom` chunks free;
+    /// only `need` is taken.
+    fn take_with_headroom(&mut self, need: usize, headroom: usize) -> Option<usize> {
+        if self.chunks_left.is_some_and(|left| left < need + headroom) {
             return None;
         }
         let slot = self.free.next()?;
@@ -660,6 +851,8 @@ pub(super) struct DecodeScheduler {
     /// without dual geometry), and whether the KV budget admits it (`set_kv_budget`).
     short_reserve_tokens: usize,
     lazy_long: bool,
+    /// The long dispatch switches ([`LongDispatch`]).
+    long_dispatch: LongDispatch,
 }
 
 impl DecodeScheduler {
@@ -694,6 +887,14 @@ impl DecodeScheduler {
         if packed_budget != 0 && (yoco_keep == 0 || !r11_continuous()) {
             return Err("DS41F_R11_PACKED_PREFILL needs YOCO truncation and continuous batching".into());
         }
+        let dual = packed_budget != 0 && crate::layer0::dual_geometry();
+        let long_budget = if dual {
+            long_dispatch_rows_of(long_dispatch_rows_setting()?, crate::layer0::r11_prefill_capacity(),
+                                  packed_prefill_budget_of(crate::layer0::Geometry::Long))?
+        } else {
+            0
+        };
+        let long_dispatch = LongDispatch::from_env()?;
         Ok(Self {
             waiting: VecDeque::new(),
             running: (0..width).map(|_| None).collect(),
@@ -729,16 +930,8 @@ impl DecodeScheduler {
             } else {
                 0
             },
-            long_budget: if packed_budget != 0 && crate::layer0::dual_geometry() {
-                packed_prefill_budget_of(crate::layer0::Geometry::Long)
-            } else {
-                0
-            },
-            long_prefill_interval: if packed_budget != 0 && crate::layer0::dual_geometry() {
-                long_prefill_interval(packed_prefill_budget_of(crate::layer0::Geometry::Long))
-            } else {
-                0
-            },
+            long_budget,
+            long_prefill_interval: if dual { long_prefill_interval(long_budget) } else { 0 },
             decode_since_long: 0,
             group_long_active: false,
             group_decode_idle: true,
@@ -748,16 +941,24 @@ impl DecodeScheduler {
                 0
             },
             lazy_long: false,
+            long_dispatch,
         })
         .inspect(|scheduler| {
             if scheduler.long_budget != 0 {
+                let long_limit = crate::layer0::Geometry::Long.limit();
+                let long = scheduler.long_dispatch;
                 static LOG: std::sync::Once = std::sync::Once::new();
                 LOG.call_once(|| eprintln!(
-                    "DS41F-DUAL-GEOMETRY short_limit={} long_limit={} short_packed_rows={} long_packed_rows={} \
-                     long_prefill_interval={} (per 2048 rows: {})",
-                    crate::layer0::Geometry::Short.limit(), crate::layer0::Geometry::Long.limit(),
+                    "DS41F-DUAL-GEOMETRY short_limit={} long_limit={long_limit} short_packed_rows={} long_packed_rows={} \
+                     long_prefill_interval={} (per 2048 rows: {}) index_plane_rows={} index_chunk_rows={} \
+                     long_pack={} long_tails_packed={} long_prefill_max_sum_k={} upgrade_headroom={} \
+                     short_prefill_first={}",
+                    crate::layer0::Geometry::Short.limit(),
                     scheduler.packed_budget, scheduler.long_budget, scheduler.long_prefill_interval,
-                    long_prefill_interval_setting(),
+                    long_prefill_interval_setting(), crate::layer0::index_plane_rows(long_limit),
+                    crate::model40::index_chunk_rows(scheduler.long_budget, long_limit, 2),
+                    u8::from(long.long_pack), u8::from(long.long_tails_packed), long.max_sum_k,
+                    u8::from(long.upgrade_headroom), u8::from(long.short_first),
                 ));
             }
         })
@@ -796,13 +997,18 @@ impl DecodeScheduler {
             && self.decode_step != 0 && self.decode_step % self.long_prefill_interval == 0
     }
 
-    /// Override the dual-geometry prefill split (tests): prompts past `threshold` run alone in
-    /// dispatches of at most `budget` rows, every `interval` decode steps while requests decode.
-    #[cfg(test)]
-    pub(super) fn set_long_prefill(&mut self, threshold: usize, budget: usize, interval: u64) {
+    /// Override the dual-geometry prefill split (tests, the corpus check): prompts past `threshold`
+    /// run on the long geometry in dispatches of at most `budget` rows, every `interval` decode
+    /// steps while requests decode.
+    pub(in crate::decode40) fn set_long_prefill(&mut self, threshold: usize, budget: usize, interval: u64) {
         self.long_threshold = threshold;
         self.long_budget = budget;
         self.long_prefill_interval = interval;
+    }
+
+    /// Override the long dispatch switches (tests, the corpus check).
+    pub(in crate::decode40) fn set_long_dispatch(&mut self, long_dispatch: LongDispatch) {
+        self.long_dispatch = long_dispatch;
     }
 
     /// Override the lazy long reservation's short length (tests; before `set_kv_budget`).
@@ -853,14 +1059,44 @@ impl DecodeScheduler {
     /// Chunks a waiting request needs to be admitted. While a running request waits for its
     /// upgrade, a request that would reserve more than the short tier's length is not admitted:
     /// the upgrade takes the long room first, so a parked request cannot be passed over for good.
+    /// With `DS41F_UPGRADE_HEADROOM` such a request needs its own chunks and leaves
+    /// [`Self::admit_headroom`] free instead.
     fn admit_need(&self, item: &Waiting) -> usize {
-        let tokens = self.lazy_long_tokens(item.prompt_tokens, item.output_tokens);
         match self.kv_budget.as_ref() {
-            Some(budget) if self.lazy_long && tokens > self.short_reserve_tokens && self.upgrade_pending() => {
-                budget.chunks + 1
-            }
-            _ => self.kv_need(tokens),
+            Some(budget) if self.upgrade_holds(item) => budget.chunks + 1,
+            _ => self.kv_need(self.lazy_long_tokens(item.prompt_tokens, item.output_tokens)),
         }
+    }
+
+    /// Lazy long reservation: `item` would reserve more than the short tier's length while a
+    /// running request waits for its upgrade, so [`Self::admit_need`] holds it back. With
+    /// `DS41F_UPGRADE_HEADROOM` it is not held: it leaves [`Self::admit_headroom`] free instead.
+    fn upgrade_holds(&self, item: &Waiting) -> bool {
+        self.lazy_long
+            && self.lazy_long_tokens(item.prompt_tokens, item.output_tokens) > self.short_reserve_tokens
+            && self.upgrade_pending()
+            && !self.long_dispatch.upgrade_headroom
+    }
+
+    /// Upgrade headroom (`DS41F_UPGRADE_HEADROOM`): the chunks a request that would reserve more
+    /// than the short tier's length must leave free, those every running request near the end of
+    /// its reservation still needs for its upgrade; 0 otherwise.
+    fn admit_headroom(&self, item: &Waiting) -> usize {
+        let tokens = self.lazy_long_tokens(item.prompt_tokens, item.output_tokens);
+        if !(self.long_dispatch.upgrade_headroom && self.lazy_long && tokens > self.short_reserve_tokens) {
+            return 0;
+        }
+        self.running.iter().flatten().filter(|active| Self::wants_upgrade(active))
+            .map(|active| {
+                self.kv_need(active.prompt_tokens + active.output_tokens)
+                    .saturating_sub(self.kv_need(active.reserved_tokens))
+            })
+            .sum()
+    }
+
+    /// A slot of `grant` for `item`, within its admission need and headroom.
+    fn admit_into<I: Iterator<Item = usize>>(&self, grant: &mut SlotGrant<I>, item: &Waiting) -> Option<usize> {
+        grant.take_with_headroom(self.admit_need(item), self.admit_headroom(item))
     }
 
     /// Lazy long reservation: the request is near the end of what it reserved and has more to
@@ -933,9 +1169,8 @@ impl DecodeScheduler {
         SlotGrant { free, chunks_left }
     }
 
-    /// Override the variable-length switches (tests).
-    #[cfg(test)]
-    pub(super) fn set_variable_length(&mut self, max_model_len: Option<usize>, short_prompt_tail: bool, chunk_align: usize) {
+    /// Override the variable-length switches (tests, the corpus check).
+    pub(in crate::decode40) fn set_variable_length(&mut self, max_model_len: Option<usize>, short_prompt_tail: bool, chunk_align: usize) {
         self.max_model_len = max_model_len;
         self.short_prompt_tail = short_prompt_tail;
         self.chunk_align = chunk_align;
@@ -975,6 +1210,7 @@ impl DecodeScheduler {
     }
 
     /// Eager prefill: full mode on or off (tests).
+    #[cfg(test)]
     pub(super) fn set_prefill_eager(&mut self, enabled: bool) {
         self.prefill_eager = if enabled { PrefillEager::Full } else { PrefillEager::Off };
     }
@@ -1016,7 +1252,7 @@ impl DecodeScheduler {
         if self.wants_prefill(at_or_below_cache_watermark) {
             let mut grant = self.slot_grant();
             for item in self.waiting.iter().take(cap) {
-                if item.slot.is_none() && grant.take(self.admit_need(item)).is_none() {
+                if item.slot.is_none() && self.admit_into(&mut grant, item).is_none() {
                     break;
                 }
                 startable += 1;
@@ -1082,7 +1318,7 @@ impl DecodeScheduler {
         self.packed() && self.waiting.iter().any(|item| {
             item.prefetched == self.producer_split(item)
                 && (item.slot.is_some() || ((item.prefetched == 0 || item.tail_from == Some(item.prefetched))
-                    && self.slot_grant().take(self.admit_need(item)).is_some()))
+                    && self.admit_into(&mut self.slot_grant(), item).is_some()))
         })
     }
 
@@ -1133,7 +1369,7 @@ impl DecodeScheduler {
                 && self.waiting.iter().any(|item| {
                     let split = self.producer_split(item);
                     item.slot.is_none() && item.prefetched == split && (split == 0 || item.tail_from == Some(split))
-                        && self.slot_grant().take(self.admit_need(item)).is_some()
+                        && self.admit_into(&mut self.slot_grant(), item).is_some()
                 });
         }
         let Some(head) = self.waiting.iter().find(|item| item.slot.is_none()) else {
@@ -1141,7 +1377,7 @@ impl DecodeScheduler {
         };
         let split = self.producer_split(head);
         head.prefetched == split && (split == 0 || head.tail_from == Some(split))
-            && self.slot_grant().take(self.admit_need(head)).is_some()
+            && self.admit_into(&mut self.slot_grant(), head).is_some()
     }
 
     /// Refill overtake applies: the switch, and the tail planner skips prompts that are not ready.
@@ -1188,6 +1424,7 @@ impl DecodeScheduler {
     }
 
     /// Override the process prefill-round limit (tests).
+    #[cfg(test)]
     pub(super) fn set_prefill_round_limit(&mut self, dispatches: usize) {
         self.prefill_round_limit = dispatches;
     }
@@ -1290,7 +1527,7 @@ impl DecodeScheduler {
             output_tokens,
             prefetched: 0,
             slot: None,
-            images: Vec::new(), snapshot_point: None, tail_from: None });
+            images: Vec::new(), snapshot_point: None, branch_point: None, tail_from: None });
         // Mixed loads (`DS41F_OSS_SHORT_PROMPT_MAX`): a prompt up to that length runs whole as
         // one tail dispatch; `submit_cached` and `submit_with_images` set their own tail start.
         if self.short_prompt_tail && self.yoco_keep != 0 && prompt_tokens > tail && prompt_tokens <= self.short_prompt_max {
@@ -1299,8 +1536,7 @@ impl DecodeScheduler {
         Ok(())
     }
 
-    /// Tests: `DS41F_OSS_SHORT_PROMPT_MAX` for this scheduler.
-    #[cfg(test)]
+    /// Tests and the corpus check: `DS41F_OSS_SHORT_PROMPT_MAX` for this scheduler.
     pub(super) fn set_short_prompt_max(&mut self, rows: usize) {
         self.short_prompt_max = rows;
     }
@@ -1431,6 +1667,29 @@ impl DecodeScheduler {
         Ok(())
     }
 
+    /// Prefix cache (branch point): the request just queued by `submit_cached` also ends a
+    /// producer chunk at `point`, a page boundary past its hit and before its snapshot point, so
+    /// the caller captures it there too (the prefix it shares with other prompts). Not for a
+    /// request with images (their chunks stay image-safe).
+    pub(in crate::decode40) fn branch_last_submitted(&mut self, point: usize) -> Result<(), String> {
+        let item = self.waiting.back_mut().ok_or("No request was submitted")?;
+        if !point.is_multiple_of(KV_ALLOCATION_PAGE) || point <= item.prefetched || item.slot.is_some() || !item.images.is_empty()
+            || item.snapshot_point.is_none_or(|end| point >= end)
+        {
+            return Err("A branch point must be a page boundary past the hit and before the snapshot point \
+                        of a text request not started yet".into());
+        }
+        item.branch_point = Some(point);
+        Ok(())
+    }
+
+    /// Where `item`'s next producer chunk must end, if before `split`: its branch point, then its
+    /// snapshot point, else the forced cut (`DS41F_OSS_SPLIT_AT`).
+    fn chunk_cut(&self, item: &Waiting, split: usize) -> Option<usize> {
+        let ahead = |h: &usize| item.prefetched < *h && *h < split;
+        item.branch_point.filter(ahead).or_else(|| item.snapshot_point.or(self.split_at).filter(ahead))
+    }
+
     /// Prefix cache with images (interface E3): `submit_cached` for a prompt that holds images
     /// (`images` as for `submit_with_images`). Only the text before the first image can be cached:
     /// `hit` and `snapshot_point` must also be at or below the last page boundary at or before
@@ -1544,6 +1803,104 @@ impl DecodeScheduler {
             );
         }
         out
+    }
+
+    /// Why this rank's rows of the planned prefill dispatch (`rows`, before the commit) fall short
+    /// of the dispatch's row cap: host-side diagnostics for the step log, planning ignores it. The
+    /// cap is the long budget for a long prompt's dispatch, else the packed budget (a tail dispatch
+    /// at most `TAIL_DISPATCH_ROWS_MAX`). A long prompt's dispatch is never `Full`: its chunk fills
+    /// the long budget while more rows follow (`LongCap`) or is its last one (`LongAlone`). Rows
+    /// below any other cap take the reason of the first waiting request left out (or cut short)
+    /// in waiting order that is not just of the other kind; `Kind` when all are, `Drained` when
+    /// none is.
+    pub(super) fn prefill_shortfall(&self, rows: &[PrefillRow], at_or_below_cache_watermark: bool) -> PrefillShortfall {
+        use ShortfallWhy::*;
+        let total: usize = rows.iter().map(|row| row.tokens.len()).sum();
+        let find = |request: usize| self.waiting.iter().find(|item| item.request == request);
+        let long_dispatch = rows.first().and_then(|row| find(row.request)).is_some_and(|item| self.is_long(item));
+        let tail_kind = self.prefill_kind == Some(PrefillKind::Tail);
+        let cap = match (self.packed(), long_dispatch) {
+            (false, _) => PREFILL_TOKEN_BUDGET,
+            (true, true) => self.long_budget,
+            (true, false) if tail_kind => self.packed_budget.min(TAIL_DISPATCH_ROWS_MAX),
+            (true, false) => self.packed_budget,
+        };
+        let shortfall = |why| PrefillShortfall { cap, why };
+        if long_dispatch {
+            let more = rows.iter().any(|row| {
+                find(row.request).is_some_and(|item| row.tokens.end < item.prompt_tokens)
+            });
+            return shortfall(if total >= cap && more { LongCap } else { LongAlone });
+        }
+        if total >= cap {
+            return shortfall(Full);
+        }
+        if self.waiting.is_empty() {
+            return shortfall(Idle);
+        }
+        if !self.wants_prefill(at_or_below_cache_watermark) {
+            return shortfall(Watermark);
+        }
+        let planned: std::collections::BTreeMap<usize, usize> =
+            rows.iter().map(|row| (row.request, row.tokens.end)).collect();
+        // Free slots and chunks: before the dispatch (a long prompt is planned first) and once its
+        // new requests took theirs (the short ones are planned in waiting order).
+        let starts: Vec<&Waiting> = self.waiting.iter()
+            .filter(|item| item.slot.is_none() && planned.contains_key(&item.request)).collect();
+        let slots_free = self.free_slot_count();
+        let kv_free = self.kv_budget.as_ref().map(|budget| budget.chunks.saturating_sub(self.kv_chunks_in_use()));
+        let slots_left = slots_free.saturating_sub(starts.len());
+        let kv_left = kv_free.map(|free| free.saturating_sub(starts.iter().map(|item| self.held_need(item)).sum::<usize>()));
+        let waited = self.decode_since_long >= self.long_prefill_interval;
+        let idle = self.group_decode_idle && !self.running.iter().flatten().any(|active| !active.finished());
+        let mut kind = false;
+        for item in &self.waiting {
+            let split = self.producer_split(item);
+            let tail_ready = item.prefetched >= split;
+            let wrong_kind = match self.prefill_kind {
+                Some(PrefillKind::Tail) => !tail_ready,
+                Some(PrefillKind::Producer) => tail_ready,
+                None => false,
+            };
+            if let Some(&end) = planned.get(&item.request) {
+                // Taken: cut short of the rows of its kind (to its snapshot or forced cut) only by
+                // the row budget.
+                let cut = self.chunk_cut(item, split);
+                let limit = if tail_kind || tail_ready { item.prompt_tokens } else { cut.unwrap_or(split) };
+                if end < limit {
+                    return shortfall(Budget);
+                }
+                continue;
+            }
+            let long = self.is_long(item);
+            // A long prompt runs alone, once the group decoded its interval (or nothing decodes and
+            // no short rows run): beside short rows, or before that, it waits for its pace.
+            if long && !(waited || (rows.is_empty() && idle)) {
+                return shortfall(LongPacing);
+            }
+            // Short prompts first: the rows are this rank's short ones, the long prompt runs next.
+            if long && self.long_dispatch.short_first && !rows.is_empty() && !wrong_kind {
+                return shortfall(LongAfterShort);
+            }
+            let (slots, chunks) = if long { (slots_free, kv_free) } else { (slots_left, kv_left) };
+            let why = if wrong_kind {
+                if long { LongKind } else { kind = true; continue }
+            } else if item.slot.is_some() {
+                if long { Other } else { Budget }
+            } else if slots == 0 {
+                if long { LongSlot } else { Slot }
+            } else if self.kv_budget.is_some() && self.upgrade_holds(item) {
+                if long { LongUpgrade } else { Upgrade }
+            } else if chunks.is_some_and(|left| self.admit_need(item) > left) {
+                if long { LongKv } else { Kv }
+            } else if long {
+                Other
+            } else {
+                Budget
+            };
+            return shortfall(why);
+        }
+        shortfall(if kind { Kind } else { Drained })
     }
 
     pub(super) fn running_count(&self) -> usize {
@@ -1668,8 +2025,7 @@ impl DecodeScheduler {
         let mut budget = PREFILL_TOKEN_BUDGET;
         let mut rows = Vec::new();
         for item in &self.waiting {
-            let need = self.admit_need(item);
-            let Some(slot) = item.slot.or_else(|| grant.take(need)) else {
+            let Some(slot) = item.slot.or_else(|| self.admit_into(&mut grant, item)) else {
                 break;
             };
             // YOCO keep: a prompt first runs its producer rows [0, len - tail) in budget-sized
@@ -1705,23 +2061,48 @@ impl DecodeScheduler {
     /// first long prompt's chunks in dispatches of their own on the long geometry (its packed
     /// rows): when no short rows are ready and no request decodes on any rank (a prefill dispatch
     /// stops every rank's decode), or once `long_prefill_interval` decode steps of the group passed
-    /// since its last chunk (also ahead of short rows).
+    /// since its last chunk (also ahead of short rows, unless `short_prefill_first`).
     fn packed_rows_of(&self, kind: Option<PrefillKind>) -> Vec<PrefillRow> {
         if self.long_budget == 0 {
-            return self.packed_rows_with(kind, self.packed_budget, |_| true);
+            return self.packed_rows_with(kind, self.packed_budget, |_| true, usize::MAX);
         }
-        let short = self.packed_rows_with(kind, self.packed_budget, |item| !self.is_long(item));
+        let short = self.packed_rows_with(kind, self.packed_budget, |item| !self.is_long(item), usize::MAX);
+        if self.long_dispatch.short_first && !short.is_empty() {
+            return short;
+        }
         let waited = self.decode_since_long >= self.long_prefill_interval;
         let idle = self.group_decode_idle && !self.running.iter().flatten().any(|active| !active.finished());
         if waited || (short.is_empty() && idle) {
-            if let Some(long) = self.waiting.iter().find(|item| self.is_long(item)) {
-                let rows = self.packed_rows_with(kind, self.long_budget, |item| item.request == long.request);
-                if !rows.is_empty() {
-                    return rows;
-                }
+            let rows = self.long_rows_of(kind);
+            if !rows.is_empty() {
+                return rows;
             }
         }
         short
+    }
+
+    /// Rows of one packed dispatch of long prompts ([`LongDispatch`]): by default the first long
+    /// prompt's alone; with `long_pack` every waiting long prompt's producer rows in order, and with
+    /// `long_tails_packed` every ready long tail, within the long budget and the prompt-token bound.
+    fn long_rows_of(&self, kind: Option<PrefillKind>) -> Vec<PrefillRow> {
+        let packs = match kind {
+            Some(PrefillKind::Producer) => self.long_dispatch.long_pack,
+            Some(PrefillKind::Tail) => self.long_dispatch.long_tails_packed,
+            None => false,
+        };
+        if packs {
+            return self.packed_rows_with(kind, self.long_budget, |item| self.is_long(item), self.long_dispatch.max_sum_k);
+        }
+        // Several long prompts in flight (`long_pack`): their tails still run one at a time, the
+        // first ready one, so a prompt mid-producer does not hold back a ready tail behind it.
+        let lone = if self.long_dispatch.long_pack && kind == Some(PrefillKind::Tail) {
+            self.waiting.iter().find(|item| self.is_long(item) && item.prefetched == self.producer_split(item))
+        } else {
+            self.waiting.iter().find(|item| self.is_long(item))
+        };
+        lone.map_or_else(Vec::new, |long| {
+            self.packed_rows_with(kind, self.long_budget, |item| item.request == long.request, usize::MAX)
+        })
     }
 
     /// A prompt that runs on the long geometry: longer than the short tier.
@@ -1729,12 +2110,18 @@ impl DecodeScheduler {
         self.long_budget != 0 && item.prompt_tokens > self.long_threshold
     }
 
-    /// [`Self::packed_rows_of`] for the waiting requests `admit` keeps, within `dispatch_budget`.
+    /// [`Self::packed_rows_of`] for the waiting requests `admit` keeps, within `dispatch_budget`
+    /// rows and `max_sum_k` prompt tokens (the first request always fits; `usize::MAX`: no bound).
     fn packed_rows_with(
         &self, kind: Option<PrefillKind>, dispatch_budget: usize, admit: impl Fn(&Waiting) -> bool,
+        max_sum_k: usize,
     ) -> Vec<PrefillRow> {
         let mut budget = dispatch_budget;
         let mut rows = Vec::new();
+        let mut sum_k = 0usize;
+        let over_sum_k = |rows: &[PrefillRow], sum_k: usize, item: &Waiting| {
+            !rows.is_empty() && sum_k.saturating_add(item.prompt_tokens) > max_sum_k
+        };
         // Vision budget (`r11_vision_budget`): estimated tower time taken so far, and whether a request
         // of this dispatch brought images (the first such request is always taken).
         let (mut vision_used, mut vision_any) = (0.0f64, false);
@@ -1786,7 +2173,7 @@ impl DecodeScheduler {
                         None if item.prefetched == split && (split == 0 || item.tail_from == Some(split))
                             && starts_left > 0 && (!reserve || free_left > ahead) =>
                         {
-                            match free_slots.take(self.admit_need(item)) {
+                            match self.admit_into(&mut free_slots, item) {
                                 Some(slot) => {
                                     starts_left -= 1;
                                     free_left -= 1;
@@ -1798,6 +2185,10 @@ impl DecodeScheduler {
                         _ if skip => continue,
                         _ => break,
                     };
+                    if over_sum_k(&rows, sum_k, item) {
+                        break;
+                    }
+                    sum_k += item.prompt_tokens;
                     rows.push(PrefillRow { request: item.request, slot, tokens: split..item.prompt_tokens, finishes_prompt: true });
                     budget -= tail;
                     if new_images > 0.0 {
@@ -1814,12 +2205,14 @@ impl DecodeScheduler {
                         // A ready tail waits for the next tail dispatch.
                         continue;
                     }
-                    let need = self.admit_need(item);
-                    let Some(slot) = item.slot.or_else(|| free_slots.take(need)) else { break };
+                    let Some(slot) = item.slot.or_else(|| self.admit_into(&mut free_slots, item)) else { break };
+                    if over_sum_k(&rows, sum_k, item) {
+                        break;
+                    }
                     // Cache-hit check (`DS41F_OSS_SPLIT_AT`): a forced cut at H (0 < H < split)
                     // ends the first chunk at H; [H, split) follows in the next dispatch.
                     // Prefix cache (interface B): a request's own snapshot point takes precedence.
-                    let cut = item.snapshot_point.or(self.split_at).filter(|&h| item.prefetched < h && h < split);
+                    let cut = self.chunk_cut(item, split);
                     if let Some(h) = cut {
                         let mut count = h - item.prefetched;
                         if count > budget {
@@ -1834,6 +2227,7 @@ impl DecodeScheduler {
                             }
                         }
                         budget -= count;
+                        sum_k += item.prompt_tokens;
                         rows.push(PrefillRow {
                             request: item.request,
                             slot,
@@ -1877,6 +2271,7 @@ impl DecodeScheduler {
                         vision_used += new_images;
                         vision_any = true;
                     }
+                    sum_k += item.prompt_tokens;
                     rows.push(PrefillRow {
                         request: item.request,
                         slot,
@@ -2216,6 +2611,175 @@ mod tests {
         }
     }
 
+    /// Plan one prefill dispatch of the elected kind, classify its shortfall, commit it.
+    fn prefill_why(scheduler: &mut DecodeScheduler, tail: bool) -> (Vec<(usize, Range<usize>)>, PrefillShortfall) {
+        scheduler.elect_prefill_kind(tail);
+        let dispatch = scheduler.plan(Phase::Prefill, true);
+        let Work::Prefill(rows) = &dispatch.work else { panic!("prefill") };
+        let why = scheduler.prefill_shortfall(rows, true);
+        let rows = rows.iter().map(|row| (row.request, row.tokens.clone())).collect();
+        scheduler.commit(dispatch).unwrap();
+        (rows, why)
+    }
+
+    /// One geometry, 8 slots, the 65,536-row packed budget.
+    fn plain_scheduler(width: usize) -> DecodeScheduler {
+        let mut scheduler = DecodeScheduler::new(width).unwrap();
+        scheduler.set_yoco_keep(140).unwrap();
+        scheduler.set_packed_budget(65536);
+        scheduler.set_variable_length(Some(16384), true, 1024);
+        scheduler
+    }
+
+    /// Every reason has its own label and one class; the step log prints them.
+    #[test]
+    fn shortfall_reasons_have_distinct_labels_and_four_classes() {
+        let labels: std::collections::BTreeSet<_> = ShortfallWhy::ALL.iter().map(|why| why.label()).collect();
+        assert_eq!(labels.len(), ShortfallWhy::ALL.len());
+        let class = |class: &str| ShortfallWhy::ALL.iter().filter(|why| why.class() == class).count();
+        assert_eq!([class("full"), class("a"), class("b"), class("c"), class("d")], [1, 2, 7, 3, 5]);
+    }
+
+    /// A lone long prompt: every producer chunk that fills the long budget (2,048 rows on the 1M
+    /// tier) is capped by it while more rows follow; its last chunk and its tail run alone. Once a
+    /// request decodes elsewhere in the group, the next chunk waits for its pace. Nothing left: idle.
+    #[test]
+    fn prefill_shortfall_names_the_long_cap_the_pace_and_an_idle_rank() {
+        let mut scheduler = dual_scheduler(4);
+        assert_eq!(prefill_why(&mut scheduler, false).1, PrefillShortfall { cap: 65536, why: ShortfallWhy::Idle });
+        let prompt = 40_000 + 140;
+        scheduler.submit(0, prompt).unwrap();
+        let (rows, why) = prefill_why(&mut scheduler, false);
+        assert_eq!(rows, vec![(0, 0..2048)]);
+        assert_eq!(why, PrefillShortfall { cap: 2048, why: ShortfallWhy::LongCap });
+        scheduler.set_group_decode_idle(false);
+        let (rows, why) = prefill_why(&mut scheduler, false);
+        assert!(rows.is_empty());
+        assert_eq!((why.why, why.why.class()), (ShortfallWhy::LongPacing, "b"));
+        scheduler.set_group_decode_idle(true);
+        let mut whys = Vec::new();
+        loop {
+            let tail = scheduler.has_ready_tail();
+            let (rows, why) = prefill_why(&mut scheduler, tail);
+            if rows.is_empty() {
+                break;
+            }
+            whys.push(why.why);
+        }
+        // Chunks from 2,048 to 38,912 fill the long budget; the last 1,084 producer rows and the
+        // tail run alone.
+        let mut expected = vec![ShortfallWhy::LongCap; 18];
+        expected.extend([ShortfallWhy::LongAlone; 2]);
+        assert_eq!(whys, expected);
+        assert_eq!(scheduler.running_count(), 1);
+    }
+
+    /// Short prompts beside a long one: their dispatches fall short of the 65,536 rows while the
+    /// long prompt waits for its pace (b), on any kind of dispatch.
+    #[test]
+    fn prefill_shortfall_counts_a_paced_long_prompt_beside_short_rows() {
+        let mut scheduler = dual_scheduler(4);
+        scheduler.submit(0, 40_000).unwrap();
+        for request in 1..=4 {
+            scheduler.submit(request, 8192).unwrap();
+        }
+        let (rows, why) = prefill_why(&mut scheduler, false);
+        assert_eq!(rows.len(), 4);
+        assert_eq!((why.cap, why.why), (65536, ShortfallWhy::LongPacing));
+        let (rows, why) = prefill_why(&mut scheduler, true);
+        assert_eq!(rows.len(), 4, "the tails");
+        assert_eq!((why.cap, why.why), (TAIL_DISPATCH_ROWS_MAX, ShortfallWhy::LongPacing));
+    }
+
+    /// One geometry: a dispatch that takes every waiting prompt is drained (a); a tail dispatch
+    /// that leaves producer work out falls short by kind (d); with no slot left the next prompt
+    /// stays out for its slot (d); a prompt that does not fit the rows left is the row budget (c);
+    /// above the cache watermark nothing runs (d).
+    #[test]
+    fn prefill_shortfall_names_drained_kind_slot_budget_and_watermark() {
+        let mut scheduler = plain_scheduler(8);
+        scheduler.submit(0, 8192).unwrap();
+        scheduler.submit(1, 8192).unwrap();
+        assert_eq!(prefill_why(&mut scheduler, false).1.why, ShortfallWhy::Drained);
+        scheduler.submit(2, 8192).unwrap();
+        let (rows, why) = prefill_why(&mut scheduler, true);
+        assert_eq!(rows.len(), 2, "the two tails");
+        assert_eq!((why.why, why.why.class()), (ShortfallWhy::Kind, "d"));
+        assert_eq!(prefill_why(&mut scheduler, false).1.why, ShortfallWhy::Drained);
+        assert_eq!(prefill_why(&mut scheduler, true).1.why, ShortfallWhy::Drained);
+        assert_eq!(prefill_why(&mut scheduler, false).1.why, ShortfallWhy::Idle);
+
+        let mut one = plain_scheduler(1);
+        one.submit(0, 8192).unwrap();
+        one.submit(1, 8192).unwrap();
+        let (rows, why) = prefill_why(&mut one, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(why.why, ShortfallWhy::Slot);
+
+        let mut small = plain_scheduler(8);
+        small.set_packed_budget(16384);
+        for request in 0..3 {
+            small.submit(request, 8192).unwrap();
+        }
+        let (rows, why) = prefill_why(&mut small, false);
+        assert_eq!(rows.iter().map(|(_, tokens)| tokens.len()).sum::<usize>(), 2 * (8192 - 144), "two producer chunks and their tails' budget");
+        assert_eq!((why.cap, why.why, why.why.class()), (16384, ShortfallWhy::Budget, "c"));
+
+        let mut full = plain_scheduler(8);
+        full.set_packed_budget(8192);
+        full.submit(0, 16_000).unwrap();
+        assert_eq!(prefill_why(&mut full, false).1, PrefillShortfall { cap: 8192, why: ShortfallWhy::Full });
+
+        let mut above = plain_scheduler(8);
+        above.submit(0, 8192).unwrap();
+        above.elect_prefill_kind(false);
+        let dispatch = above.plan(Phase::Prefill, false);
+        let Work::Prefill(rows) = &dispatch.work else { panic!("prefill") };
+        assert_eq!(above.prefill_shortfall(rows, false).why, ShortfallWhy::Watermark);
+    }
+
+    /// The KV account: a long prompt whose chunks do not fit it, and one held back while a running
+    /// request waits for its upgrade (the lazy long rule), are long reasons (b); a short prompt
+    /// short of chunks is a KV reason (d), one held by the lazy long rule an upgrade (b).
+    #[test]
+    fn prefill_shortfall_names_kv_and_the_lazy_long_rule() {
+        // Lazy long: short tier 2K, long prompts past 2,064 tokens in 1,024-row chunks, no pace.
+        let lazy = || {
+            let mut scheduler = lazy_scheduler(1);
+            scheduler.set_long_prefill(2048 + 16, 1024, 0);
+            scheduler
+        };
+        // Admitted into the arena, which then has one chunk left (as when other slots hold the rest).
+        let mut kv = lazy();
+        kv.submit_with_output(0, 4096, 64).unwrap();
+        kv.kv_budget.as_mut().unwrap().chunks = 1;
+        assert_eq!(prefill_why(&mut kv, false).1.why, ShortfallWhy::LongKv);
+        let mut kv = lazy();
+        kv.submit_with_output(0, 512, 64).unwrap();
+        kv.kv_budget.as_mut().unwrap().chunks = 1;
+        assert_eq!(prefill_why(&mut kv, false).1.why, ShortfallWhy::Kv);
+
+        // A running request at the end of its short reservation with more to generate.
+        let parked = || {
+            let mut scheduler = lazy();
+            scheduler.running[7] = Some(Running {
+                request: 99, prompt_tokens: 512, ready_tokens: 1500, output_tokens: 16384 - 512,
+                reserved_tokens: 2048, upgrade_waited: true,
+            });
+            assert!(scheduler.upgrade_pending());
+            scheduler
+        };
+        let mut long = parked();
+        long.submit_with_output(0, 4096, 64).unwrap();
+        assert_eq!(prefill_why(&mut long, false).1.why, ShortfallWhy::LongUpgrade);
+        let mut short = parked();
+        short.submit_with_output(0, 2056, 64).unwrap();
+        assert_eq!(prefill_why(&mut short, false).1.why, ShortfallWhy::Upgrade);
+        let mut fits = parked();
+        fits.submit_with_output(0, 512, 64).unwrap();
+        assert_eq!(prefill_why(&mut fits, false).1.why, ShortfallWhy::Drained, "a short request still starts");
+    }
+
     /// Dual geometry (1M default, 12-04): alone, a long prompt's chunks run back to back at the
     /// long budget (2048 rows on the 1M tier), producer rows then its tail.
     #[test]
@@ -2270,6 +2834,31 @@ mod tests {
         decode_steps(&mut scheduler, 4);
         scheduler.submit(10, 8192).unwrap();
         assert_eq!(prefill_of(&mut scheduler, false), vec![(0, 2048..4096)], "the long chunk goes first once it waited");
+    }
+
+    /// `short_prefill_first`: at `long_prefill_interval` 0 a long prompt's chunk goes ahead of a
+    /// short prompt that waits beside it; with the switch the short prompt's producer rows and tail
+    /// go first (the long prompt waits behind them, a long reason) and the long chunk takes the
+    /// next dispatch without short rows.
+    #[test]
+    fn short_prefill_first_puts_short_rows_ahead_of_a_long_chunk() {
+        let split = 8192 - yoco_tail_rows(140);
+        let mut paced = dual_scheduler(0);
+        paced.submit(0, 40_000).unwrap();
+        paced.submit(1, 8192).unwrap();
+        assert_eq!(prefill_of(&mut paced, false), vec![(0, 0..2048)], "the long chunk goes first");
+
+        let mut scheduler = dual_scheduler(0);
+        scheduler.set_long_dispatch(LongDispatch { short_first: true, ..scheduler.long_dispatch });
+        scheduler.submit(0, 40_000).unwrap();
+        scheduler.submit(1, 8192).unwrap();
+        let (rows, why) = prefill_why(&mut scheduler, false);
+        assert_eq!(rows, vec![(1, 0..split)]);
+        assert_eq!((why.why, why.why.class(), why.why.label()), (ShortfallWhy::LongAfterShort, "b", "long_after_short"));
+        let rows = prefill_of(&mut scheduler, true);
+        assert_eq!(rows, vec![(1, split..8192)], "the short tail");
+        assert_eq!(prefill_of(&mut scheduler, false), vec![(0, 0..2048)], "then the long chunk");
+        assert_eq!(prefill_of(&mut scheduler, false), vec![(0, 2048..4096)], "and the next one");
     }
 
     /// A prefill dispatch stops every rank: while another rank decodes (the group's decode vote is
@@ -2705,6 +3294,42 @@ mod tests {
 
     /// Prefix cache (interface B): a request's own snapshot point ends a producer chunk there;
     /// hits and points must be 128-aligned before the tail, and a hit resumes at the hit.
+    #[test]
+    fn a_branch_point_ends_a_producer_chunk_before_the_snapshot_point() {
+        let new = || {
+            let mut scheduler = DecodeScheduler::new_g1024().unwrap();
+            scheduler.set_yoco_keep(140).unwrap();
+            scheduler.set_packed_budget(65536);
+            scheduler.set_variable_length(Some(16384), true, 128);
+            scheduler
+        };
+        let mut scheduler = new();
+        scheduler.submit_cached(0, 3000, 8, 256, Some(2560)).unwrap();
+        scheduler.branch_last_submitted(1024).unwrap();
+        let mut chunks = Vec::new();
+        for _ in 0..16 {
+            let (_, dispatch) = packed_step(&mut scheduler);
+            if let Work::Prefill(rows) = &dispatch.work {
+                chunks.extend(rows.iter().filter(|row| row.request == 0).map(|row| row.tokens.clone()));
+            }
+            scheduler.commit(dispatch).unwrap();
+            if !scheduler.has_unfinished() {
+                break;
+            }
+        }
+        assert_eq!(chunks[..2], [256..1024, 1024..2560], "{chunks:?}");
+        assert!(!scheduler.has_unfinished(), "drains");
+        // Refused: unaligned, not past the hit, not before the snapshot point, no snapshot point.
+        let mut bad = new();
+        bad.submit_cached(1, 3000, 8, 256, Some(2560)).unwrap();
+        assert!(bad.branch_last_submitted(1000).is_err());
+        assert!(bad.branch_last_submitted(256).is_err());
+        assert!(bad.branch_last_submitted(2560).is_err());
+        bad.submit_cached(2, 3000, 8, 0, None).unwrap();
+        assert!(bad.branch_last_submitted(1024).is_err());
+        assert!(new().branch_last_submitted(1024).is_err(), "nothing submitted");
+    }
+
     #[test]
     fn submit_cached_ends_a_producer_chunk_at_the_snapshot_point() {
         let new = || {
@@ -3683,6 +4308,239 @@ mod tests {
                     *expected.iter().find(|&&size| size > request).unwrap()
                 );
             }
+        }
+    }
+
+    fn long_switches(long_pack: bool, long_tails_packed: bool, max_sum_k: usize) -> LongDispatch {
+        LongDispatch { long_pack, long_tails_packed, max_sum_k, upgrade_headroom: false, short_first: false }
+    }
+
+    /// `DS41F_LONG_DISPATCH_ROWS` unset keeps today's long budget and interval on each tier (the
+    /// packed budget cap: 2048 rows and 1 decode step at 1M, 16384 and 8 at 128K); a setting
+    /// replaces the rows, the interval follows from the same per-2,048-row rate (8192: 4 steps).
+    #[test]
+    fn long_dispatch_rows_default_to_the_tier_budget_and_keep_the_interval_rate() {
+        for (limit, rows, interval) in [((1 << 20) + 16, 2048, 1), (131072 + 16, 16384, 8)] {
+            let default = packed_budget_cap(limit).min(65536);
+            let budget = long_dispatch_rows_of(0, 65536, default).unwrap();
+            assert_eq!((budget, long_interval_of(1, budget)), (rows, interval), "{limit}");
+        }
+        assert_eq!(long_dispatch_rows_of(8192, 65536, 2048), Ok(8192));
+        assert_eq!(long_interval_of(1, 8192), 4);
+        assert_eq!(long_dispatch_rows_of(16384, 65536, 2048), Ok(16384));
+        for bad in [1000, 1024, 3000, 17408, 32768] {
+            assert!(long_dispatch_rows_of(bad, 65536, 2048).is_err(), "{bad}");
+        }
+        assert!(long_dispatch_rows_of(16384, 8192, 2048).is_err(), "above the prefill capacity");
+        assert_eq!(dual_scheduler(1).long_dispatch, LongDispatch::from_env().unwrap(), "all off by default");
+        assert!(!dual_scheduler(1).long_dispatch.long_pack);
+    }
+
+    /// Drives long producer dispatches (the group idle: they run back to back) until none is left.
+    fn long_producers(scheduler: &mut DecodeScheduler) -> Vec<Vec<(usize, Range<usize>)>> {
+        let mut dispatches = Vec::new();
+        loop {
+            let rows = prefill_of(scheduler, false);
+            if rows.is_empty() {
+                return dispatches;
+            }
+            dispatches.push(rows);
+        }
+    }
+
+    /// With `long_pack` a long dispatch takes the waiting long prompts in order: the head's
+    /// last 3,088 producer rows (and its tail's budget) and the next one's first 4,096 aligned rows
+    /// share one 8,192-row dispatch; short prompts never join a long dispatch; the prompt-token bound
+    /// stops the second request, never the first.
+    #[test]
+    fn long_pack_packs_waiting_long_prompts_in_order() {
+        let tail = yoco_tail_rows(140);
+        let plan = |max_sum_k: usize| {
+            let mut scheduler = dual_scheduler(4);
+            scheduler.set_long_prefill(32784, 8192, 4);
+            scheduler.set_long_dispatch(long_switches(true, false, max_sum_k));
+            scheduler.submit(0, 36_000).unwrap();
+            scheduler.submit(1, 40_000).unwrap();
+            scheduler.submit(2, 8192).unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..64 {
+                let rows = prefill_of(&mut scheduler, false);
+                if rows.is_empty() {
+                    break;
+                }
+                seen.push(rows);
+            }
+            seen
+        };
+        let seen = plan(LONG_PREFILL_MAX_SUM_K);
+        let long: Vec<_> = seen.iter().filter(|rows| rows.iter().any(|(r, _)| *r < 2)).collect();
+        assert!(long.iter().all(|rows| rows.iter().all(|(r, _)| *r < 2)), "no short prompt in a long dispatch: {seen:?}");
+        let split = 36_000 - tail;
+        assert_eq!(long[..4].iter().map(|rows| (*rows).clone()).collect::<Vec<_>>(),
+                   (0..4).map(|k| vec![(0, k * 8192..(k + 1) * 8192)]).collect::<Vec<_>>());
+        assert_eq!(*long[4], vec![(0, 32768..split), (1, 0..4096)], "the head's rest and the next prompt");
+        assert!(long[5..].iter().all(|rows| rows.iter().all(|(r, _)| *r == 1)));
+        // The bound below the two prompts' sum: the head alone (always admitted, even under 1).
+        for bound in [36_000 + 40_000 - 1, 1] {
+            let seen = plan(bound);
+            assert!(seen.iter().all(|rows| rows.len() == 1), "{bound}: {seen:?}");
+        }
+        // Without the switch the first long prompt runs alone.
+        let mut scheduler = dual_scheduler(4);
+        scheduler.set_long_prefill(32784, 8192, 4);
+        scheduler.submit(0, 36_000).unwrap();
+        scheduler.submit(1, 40_000).unwrap();
+        assert!(long_producers(&mut scheduler).iter().all(|rows| rows.len() == 1));
+    }
+
+    /// `long_pack` keeps a long tail alone (the first ready one); `long_tails_packed` takes every
+    /// ready long tail in order in one tail dispatch, within 8,192 rows.
+    #[test]
+    fn long_tails_run_alone_unless_packed() {
+        let tail = yoco_tail_rows(140);
+        for tails_packed in [false, true] {
+            let mut scheduler = dual_scheduler(4);
+            scheduler.set_long_prefill(32784, 16384, 8);
+            scheduler.set_long_dispatch(long_switches(true, tails_packed, LONG_PREFILL_MAX_SUM_K));
+            let prompt = 17 * 2048 + tail;
+            for request in 0..3 {
+                scheduler.submit(request, prompt).unwrap();
+            }
+            let producers = long_producers(&mut scheduler);
+            assert!(producers.iter().any(|rows| rows.len() > 1), "{producers:?}");
+            let tails = prefill_of(&mut scheduler, true);
+            let expected: Vec<_> = if tails_packed { (0..3).collect() } else { vec![0] };
+            assert_eq!(tails, expected.iter().map(|&r| (r, prompt - tail..prompt)).collect::<Vec<_>>());
+            if !tails_packed {
+                // Request 0 decodes now: the next long tail waits the long interval first.
+                assert!(prefill_of(&mut scheduler, true).is_empty());
+                decode_steps(&mut scheduler, 8);
+                assert_eq!(prefill_of(&mut scheduler, true), vec![(1, prompt - tail..prompt)]);
+            }
+        }
+        // Thirty ready long tails of 144 rows (4,320) in one dispatch; 8,192 rows would stop at 56.
+        let mut scheduler = dual_scheduler(4);
+        scheduler.set_long_prefill(32784, 16384, 8);
+        scheduler.set_long_dispatch(long_switches(true, true, usize::MAX));
+        let prompt = 16 * 2048 + 1024 + tail;
+        for request in 0..30 {
+            scheduler.submit(request, prompt).unwrap();
+        }
+        long_producers(&mut scheduler);
+        assert_eq!(prefill_of(&mut scheduler, true).len(), 30, "the width (32 slots) holds 30");
+        assert_eq!(TAIL_DISPATCH_ROWS_MAX / tail, 56);
+    }
+
+    /// `upgrade_headroom`: while a request waits for its upgrade, a long request needs its own chunks plus every
+    /// waiting upgrade's; refused when the room covers less, admitted when it covers both, and the
+    /// next commit still grants the upgrade. An upgrade waits only while its chunks exceed the free
+    /// ones (upgrades are granted at every commit), so the room covers both only once chunks come
+    /// back outside a commit (here: a larger budget, as after an abort).
+    #[test]
+    fn upgrade_headroom_admits_a_long_request_beside_the_waiting_upgrades() {
+        let mut scheduler = lazy_scheduler(1);
+        scheduler.submit_with_output(0, 512, 16384 - 512).unwrap();
+        scheduler.submit_with_output(1, 512, 16384 - 512).unwrap();
+        let budget = scheduler.kv_budget.as_mut().unwrap();
+        let (short, full) = (budget.need(2048), budget.need(16384));
+        budget.chunks = 2 * short + (full - short) + 5;
+        let mut iterations = 0;
+        while !scheduler.upgrade_pending() {
+            iterations += 1;
+            assert!(iterations < 100_000, "no upgrade wait");
+            let (_, dispatch) = packed_step(&mut scheduler);
+            let counts = match &dispatch.work { Work::Decode { rows, .. } => Some(vec![6; rows.len()]), _ => None };
+            scheduler.commit_with_counts(dispatch, counts.as_deref()).unwrap();
+        }
+        scheduler.submit_with_output(2, 4096, 64).unwrap();
+        let long = scheduler.waiting.iter().find(|item| item.request == 2).unwrap();
+        let (need, headroom) = (scheduler.kv_need(4096 + 64), full - short);
+        assert_eq!(scheduler.admit_headroom(long), 0, "off: no headroom, the old refusal");
+        assert!(scheduler.admit_into(&mut scheduler.slot_grant(), long).is_none());
+        scheduler.long_dispatch.upgrade_headroom = true;
+        let long = scheduler.waiting.iter().find(|item| item.request == 2).unwrap();
+        assert_eq!((scheduler.admit_need(long), scheduler.admit_headroom(long)), (need, headroom));
+        assert!(scheduler.admit_into(&mut scheduler.slot_grant(), long).is_none(), "5 free chunks");
+        // Room for the long request and the upgrade, less one chunk: refused; exactly both: admitted.
+        let free = scheduler.kv_capacity().unwrap().free_chunks;
+        scheduler.kv_budget.as_mut().unwrap().chunks += need + headroom - free - 1;
+        let long = scheduler.waiting.iter().find(|item| item.request == 2).unwrap();
+        assert!(scheduler.admit_into(&mut scheduler.slot_grant(), long).is_none(), "one chunk short");
+        scheduler.kv_budget.as_mut().unwrap().chunks += 1;
+        let long = scheduler.waiting.iter().find(|item| item.request == 2).unwrap();
+        assert!(scheduler.admit_into(&mut scheduler.slot_grant(), long).is_some());
+        // Its producer rows start, and the commit grants the waiting upgrade beside it.
+        scheduler.elect_prefill_kind(false);
+        let dispatch = scheduler.plan(Phase::Prefill, true);
+        let Work::Prefill(rows) = &dispatch.work else { panic!("prefill") };
+        assert_eq!(rows.iter().map(|row| row.request).collect::<Vec<_>>(), vec![2]);
+        scheduler.commit(dispatch).unwrap();
+        assert!(!scheduler.upgrade_pending(), "the upgrade is granted");
+        assert_eq!(scheduler.running.iter().flatten().filter(|a| a.reserved_tokens > 2048).count(), 2);
+    }
+
+    /// Fixed-seed random loads: with every long switch on, a rank drains, every prompt's rows are
+    /// prefilled exactly once, no long dispatch holds a short prompt or exceeds its budget, and no
+    /// dispatch's long prompts exceed the prompt-token bound (beyond its first request).
+    #[test]
+    fn long_switches_drain_random_loads() {
+        let mut rng = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |high: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng % high as u64) as usize
+        };
+        for case in 0..6 {
+            let mut scheduler = dual_scheduler(1 + case as u64 % 3);
+            let rows = [8192, 16384][case % 2];
+            scheduler.set_long_prefill(32784, rows, (rows / 2048) as u64);
+            let max_sum_k = [LONG_PREFILL_MAX_SUM_K, 100_000][case / 3];
+            scheduler.set_long_dispatch(long_switches(true, case % 2 == 1, max_sum_k));
+            let mut lengths = std::collections::BTreeMap::new();
+            for request in 0..24 {
+                let len = if next(3) == 0 { 200 + next(1800) } else { 33_000 + next(160_000) };
+                lengths.insert(request, len);
+                scheduler.submit_with_output(request, len, 1 + next(40)).unwrap();
+            }
+            let mut done = std::collections::BTreeMap::new();
+            for step in 0..200_000 {
+                if !scheduler.has_unfinished() {
+                    break;
+                }
+                assert!(step < 199_999, "stalled");
+                scheduler.set_group_decode_idle(next(2) == 0);
+                if scheduler.wants_prefill(true) && next(3) != 0 {
+                    scheduler.elect_prefill_kind(scheduler.has_ready_tail());
+                    let dispatch = scheduler.plan(Phase::Prefill, true);
+                    if let Work::Prefill(rows) = &dispatch.work {
+                        if !rows.is_empty() {
+                            let long = rows.iter().filter(|row| lengths[&row.request] > 32784).count();
+                            assert!(long == 0 || long == rows.len(), "a long dispatch with a short prompt");
+                            let n: usize = rows.iter().map(|row| row.tokens.len()).sum();
+                            if long > 0 {
+                                assert!(n <= scheduler.long_budget, "{n}");
+                                let sum: usize = rows.iter().map(|row| lengths[&row.request]).sum();
+                                assert!(rows.len() == 1 || sum <= max_sum_k, "{sum}");
+                            }
+                            for row in rows {
+                                let at = done.entry(row.request).or_insert(0usize);
+                                assert_eq!(*at, row.tokens.start, "rows in order, once");
+                                *at = row.tokens.end;
+                            }
+                            scheduler.commit(dispatch).unwrap();
+                            continue;
+                        }
+                    }
+                }
+                let dispatch = scheduler.plan(Phase::Decode, true);
+                let counts = match &dispatch.work {
+                    Work::Decode { rows, .. } if !rows.is_empty() => Some(vec![1 + next(6); rows.len()]),
+                    _ => None,
+                };
+                scheduler.commit_with_counts(dispatch, counts.as_deref()).unwrap();
+            }
+            assert_eq!(done, lengths, "case {case}");
         }
     }
 }

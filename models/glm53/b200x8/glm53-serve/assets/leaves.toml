@@ -8,7 +8,7 @@
 # after the first release (2026.12.7).
 [[asset]]
 name = "leaves"
-version = "48ebd71cd82b"
+version = "b4a18c056976"
 license = "Apache-2.0 AND BSD-3-Clause"
 files = ["**/*"]
 licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE"]

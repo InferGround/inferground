@@ -112,7 +112,10 @@ def _validate_model(data: dict, path: Path) -> None:
     m = data.get("model")
     if not isinstance(m, dict):
         raise ValueError(f"{path}: missing [model]")
-    for key in ("id", "served_name", "max_model_len"):
+    kind = m.get("kind", "language")
+    if kind not in ("language", "video"):
+        raise ValueError(f"{path}: [model].kind {kind!r}: language or video")
+    for key in ("id", "served_name") + (("max_model_len",) if kind == "language" else ()):
         if key not in m:
             raise ValueError(f"{path}: [model].{key} is required")
 

@@ -69,7 +69,7 @@
       {"width": 8320, "cubin": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/c128-combine/combine-c128-w8320.cubin", "sha256": "43b6e19e2c2770f7b9172149d6dac01e5ed46e42d3b267ce37ba824ea0bddfdc"}}
     ]
   },
-  "flash_bridge": {"path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/long/s3/libnative-flashmla-long.so", "sha256": "8c3727467cf3561c74b86d52ce0e92b7859d4cae44777ab31e3483b67ed4ab4d"},
+  "flash_bridge": {"path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/long/s3/libnative-flashmla-long.so", "sha256": "3b012949fdcc75b51ecdea03f73290505c0be7240d141c8f88ef3f854c194552"},
   "c4_index": {
     "store": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/libnative-pro-c4-index-cache.so", "sha256": "29acc670b75af4ae3029dbd4c8dc5a0dec6063ebb534b58c93603ef09e1afd30"},
     "fused_k": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/libnative-pro-c4-index-k.so", "sha256": "b5e11e278fed7a11e052823e8404fa6ca75a7c9c84efafc858e1b7afa854ba45"},
@@ -81,7 +81,7 @@
     }
   },
   "c4_nonpaged": {
-    "bridge": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/s3/libnative-pro_c4_nonpaged_long.so", "sha256": "b053fe4e425756680ad56c13722f7bef6ccdc510bbbd399c47f03eb954c67008"},
+    "bridge": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/s3/libnative-pro_c4_nonpaged_long.so", "sha256": "e46caa7f8751cb7b8bd439487fb098abb337ffae580cd66f1b6928436e080a2c"},
     "gather": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/pro_c4_nonpaged_long_gather.cubin", "sha256": "42ca3a0f02066e5b46ba7fcde75e5b35c2a2ae1e2c1cfe72f3b1305b38ac2ee0"},
     "gather_kernel": "_get_k_and_s_triton_kernel",
     "gather_shared_bytes": 1024

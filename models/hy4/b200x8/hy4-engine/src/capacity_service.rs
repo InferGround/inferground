@@ -86,7 +86,10 @@
 //!   {"event":"tiers",...}            once the cache is built, then whenever its counters
 //!     change: host and disk (the tiers this rank runs with), host_hit_tokens,
 //!     host_backup_tokens, disk_prefetched_tokens, disk_prefetch_unfulfilled_tokens,
-//!     disk_backup_pages, host_load_slot_full (cumulative)
+//!     disk_backup_pages, host_load_slot_full, load_back_no_slot, load_back_no_room,
+//!     load_back_skipped_tokens, load_back_backup_waits, load_back_backup_wait_ns,
+//!     load_back_backup_wait_max_ns, load_back_backup_slow_waits (cumulative; the max is the
+//!     longest so far)
 //!   {"event":"stopped","rank":R,"torch_cache":{..}}   with the fields of the stop's
 //!     `HY4_TORCH_CACHE_STATS` line
 //!
@@ -802,13 +805,41 @@ fn torch_cache_line(rank: u8, epoch: Option<u64>, fields: &Value) -> Value {
     line
 }
 
-/// The `tiers` event: the tiers this rank runs with and their counters.
-fn tiers_event(c: &super::cache::TierCounters, host: bool, disk: bool) -> Value {
+/// What this rank's host tier holds: the bytes the launch planned for it, the bytes it pinned
+/// (less when a size failed and a smaller one was pinned, 0 when the tier is off) and how long
+/// the pinning took. The same in every `tiers` event of the rank.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HostPin {
+    planned_bytes: u64,
+    pinned_bytes: u64,
+    pin_ms: u64,
+}
+
+/// The bytes a rank's host tier plans for: the size asked for in whole pages of the pinned
+/// tier, the unit it pins in, so that a whole pin is not below the plan. A rank without the
+/// tier keeps the size asked for.
+fn planned_host_bytes(asked: u64, page_bytes: Option<u64>) -> u64 {
+    match page_bytes {
+        Some(page_bytes) => inferground_cache::host_size::pin_attempts(asked, page_bytes).first().copied().unwrap_or(0),
+        None => asked,
+    }
+}
+
+/// The `tiers` event: the tiers this rank runs with, its host pin and the counters.
+fn tiers_event(c: &super::cache::TierCounters, host: bool, disk: bool, pin: HostPin) -> Value {
     json!({"event":"tiers", "host": host, "disk": disk,
+        "host_planned_bytes": pin.planned_bytes, "host_pinned_bytes": pin.pinned_bytes,
+        "host_pin_ms": pin.pin_ms,
         "host_hit_tokens": c.host_hit_tokens, "host_backup_tokens": c.host_backup_tokens,
         "disk_prefetched_tokens": c.disk_prefetched_tokens,
         "disk_prefetch_unfulfilled_tokens": c.disk_prefetch_unfulfilled_tokens,
-        "disk_backup_pages": c.disk_backup_pages, "host_load_slot_full": c.host_load_slot_full})
+        "disk_backup_pages": c.disk_backup_pages, "host_load_slot_full": c.host_load_slot_full,
+        "load_back_no_slot": c.load_back_no_slot, "load_back_no_room": c.load_back_no_room,
+        "load_back_skipped_tokens": c.load_back_skipped_tokens,
+        "load_back_backup_waits": c.load_back_backup_waits,
+        "load_back_backup_wait_ns": c.load_back_backup_wait_ns,
+        "load_back_backup_wait_max_ns": c.load_back_backup_wait_max_ns,
+        "load_back_backup_slow_waits": c.load_back_backup_slow_waits})
 }
 
 /// How long the ranks wait for each other after their startup work (`run`).
@@ -969,12 +1000,19 @@ fn run(
         step_rows,
         crate::serve_scheduler::overflow_rows(step_rows)
     );
+    let mut pin = HostPin::default();
     let mut cache = if service.prefix_cache {
+        let started = Instant::now();
         let tier = host_tier(service, runtime, options.rank)?;
+        pin = HostPin {
+            planned_bytes: planned_host_bytes(service.host_cache_bytes, tier.as_ref().map(|t| t.page_bytes)),
+            pinned_bytes: tier.as_ref().map_or(0, |t| u64::from(t.pages) * t.page_bytes),
+            pin_ms: started.elapsed().as_millis() as u64,
+        };
         let cache = super::cache::RankCache::new(options.mtp, tier)?;
         // The tiers this rank runs with (a pin or a disk directory may have failed here).
         let (host, disk) = cache.tiers();
-        emit(writer, &tiers_event(&cache.counters(), host, disk))?;
+        emit(writer, &tiers_event(&cache.counters(), host, disk, pin))?;
         Some(cache)
     } else {
         None
@@ -1158,7 +1196,7 @@ fn run(
             if counters != reported {
                 reported = counters;
                 let (host, disk) = cache.tiers();
-                emit(writer, &tiers_event(&counters, host, disk))?;
+                emit(writer, &tiers_event(&counters, host, disk, pin))?;
             }
         } else {
             for key in scheduler.retire_finished() {
@@ -1820,6 +1858,56 @@ mod p3_batch_metadata;
 mod tests {
     use super::*;
 
+    /// Every counter of the `tiers` event reaches the front end's copy under its own name.
+    #[test]
+    fn the_tiers_event_carries_every_counter_to_the_front_end() {
+        let c = super::super::cache::TierCounters {
+            host_hit_tokens: 1,
+            host_backup_tokens: 2,
+            disk_prefetched_tokens: 3,
+            disk_prefetch_unfulfilled_tokens: 4,
+            disk_backup_pages: 5,
+            host_load_slot_full: 6,
+            load_back_no_slot: 7,
+            load_back_no_room: 8,
+            load_back_skipped_tokens: 9,
+            load_back_backup_waits: 10,
+            load_back_backup_wait_ns: 11,
+            load_back_backup_wait_max_ns: 12,
+            load_back_backup_slow_waits: 13,
+        };
+        let pin = HostPin { planned_bytes: 14, pinned_bytes: 15, pin_ms: 16 };
+        let event = tiers_event(&c, true, false, pin);
+        let front = crate::serve_front::tier_counters_of(&event).unwrap();
+        assert_eq!(
+            front,
+            crate::serve_front::TierCounters {
+                host: true,
+                disk: false,
+                host_hit_tokens: 1,
+                host_backup_tokens: 2,
+                disk_prefetched_tokens: 3,
+                disk_prefetch_unfulfilled_tokens: 4,
+                disk_backup_pages: 5,
+                host_load_slot_full: 6,
+                load_back_no_slot: 7,
+                load_back_no_room: 8,
+                load_back_skipped_tokens: 9,
+                load_back_backup_waits: 10,
+                load_back_backup_wait_ns: 11,
+                load_back_backup_wait_max_ns: 12,
+                load_back_backup_slow_waits: 13,
+                host_planned_bytes: 14,
+                host_pinned_bytes: 15,
+                host_pin_ms: 16,
+            }
+        );
+        // An event without one of them is refused, by name.
+        let mut short = event.clone();
+        short.as_object_mut().unwrap().remove("load_back_backup_wait_ns");
+        assert!(crate::serve_front::tier_counters_of(&short).unwrap_err().contains("load_back_backup_wait_ns"));
+    }
+
     /// The stop token's logprob goes out with its stop item, from the scheduler's deliveries
     /// down: a verify step that emits a token, a `stop_token_ids` id and a token past it (its
     /// value left unused), an EOS as a prefill's only token, and a request without logprobs,
@@ -1900,6 +1988,36 @@ mod tests {
         assert!(got.is_none());
         assert_eq!(tried, vec![64, 32, 16]);
         assert!(why.unwrap().contains("16384 B"));
+    }
+
+    /// The plan is in whole pages, as the pin: a rank that pins its whole plan is not below it
+    /// in the start-up line, with a page that does not divide the size asked for.
+    #[test]
+    fn a_rank_that_pins_its_whole_plan_is_not_below_it() {
+        const GIB: u64 = 1 << 30;
+        let (asked, page_bytes) = (64 * GIB, 3 * 1024 * 1024 + 4096);
+        let sizes = inferground_cache::host_size::pin_attempts(asked, page_bytes);
+        let event = |pin: HostPin| {
+            let c = super::super::cache::TierCounters::default();
+            crate::serve_front::tier_counters_of(&tiers_event(&c, pin.pinned_bytes > 0, false, pin)).unwrap()
+        };
+        let (got, why) = pin_first(&sizes, page_bytes, 0, Ok::<u32, String>);
+        assert!(why.is_none());
+        let pinned_bytes = u64::from(got.unwrap().1) * page_bytes;
+        assert!(pinned_bytes < asked);
+        let whole = HostPin { planned_bytes: planned_host_bytes(asked, Some(page_bytes)), pinned_bytes, pin_ms: 38_600 };
+        let line = crate::serve_front::host_tier_summary(&[event(whole); 8]);
+        assert!(line.starts_with("HY4_HOST_TIER pinned 512.0 GiB of host memory over 8 ranks (64.0 GiB planned per rank)"), "{line}");
+        assert!(line.ends_with("below the plan: none"), "{line}");
+        // A rank that pinned half (whole pages) or nothing is below the plan.
+        let half_pages = u32::try_from(sizes[1] / page_bytes).unwrap();
+        let (got, _) = pin_first(&sizes, page_bytes, 0, |pages| if pages <= half_pages { Ok(pages) } else { Err(String::new()) });
+        let half = HostPin { pinned_bytes: u64::from(got.unwrap().1) * page_bytes, ..whole };
+        let off = HostPin { planned_bytes: planned_host_bytes(asked, None), pinned_bytes: 0, pin_ms: 1 };
+        let mut ranks = [event(whole); 8];
+        (ranks[2], ranks[6]) = (event(half), event(off));
+        let line = crate::serve_front::host_tier_summary(&ranks);
+        assert!(line.ends_with("below the plan: rank 2 32.0 GiB of 64.0 GiB, rank 6 0.0 GiB of 64.0 GiB"), "{line}");
     }
 
     /// The disk tier's KV format names HY4's FP8 MLA rows and indexer keys.

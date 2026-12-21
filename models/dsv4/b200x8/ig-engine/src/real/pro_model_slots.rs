@@ -672,7 +672,6 @@ fn prepare_graph_replay(
     {
         return Err("Pro resident FULL requires the same requests, contiguous positions and committed tokens at every rank".into());
     }
-    let page_scoped = pages.prefix_cache();
     rank_local_sizes(next, committed.id.epoch, context, MAX_PLANNER_SLOTS_PER_OWNER,
         MAX_PLANNER_SLOTS_PER_OWNER, FULL_PREFILL_PROMPT)?;
     for span in &next.ranks[owner].sequences {
@@ -680,12 +679,7 @@ fn prepare_graph_replay(
             return Err("Pro resident FULL cannot open a fresh slot".into());
         }
     }
-    super::packed_slots::prepare_continuation(pages, cache, next)?;
-    if page_scoped {
-        // Form B: a resident FULL step is a B32 graph replay.
-        pages.set_page_scoped(next.id)?;
-    }
-    Ok(())
+    super::packed_slots::prepare_continuation(pages, cache, next)
 }
 
 fn slot_step_sizes(
@@ -1623,6 +1617,18 @@ impl ProModel {
         // so it counts like a device hit.
         let hit = cache.admit(request.ordinal, salt, prompt, &mut packed.pages)?;
         Ok((hit.device_len + hit.host_len) as usize)
+    }
+
+    /// Prefix cache: the hit [`Self::match_prefix`] would give each waiting request's prompt
+    /// now (0 with the cache off), refreshing its recency; nothing is locked or loaded.
+    pub fn look_up_prefixes<'a>(&mut self, waiting: impl IntoIterator<Item = (Option<&'a str>, &'a [u32])>) -> Result<Vec<usize>> {
+        self.owner.check()?;
+        let packed = self.slot_epoch.as_mut().and_then(|state| state.packed.as_mut())
+            .ok_or("Pro prefix lookup needs a packed slot epoch")?;
+        match packed.prefix_cache.as_mut() {
+            Some(cache) => Ok(cache.look_up(waiting, &mut packed.pages)?),
+            None => Ok(waiting.into_iter().map(|_| 0).collect()),
+        }
     }
 
     /// Prefix cache: open a wave of [`Self::match_prefix`] calls whose host-tier load-backs
@@ -4747,8 +4753,9 @@ mod cancel_tests {
                     self.packed.pages.prepare(&plan).unwrap();
                 }
             }
-            if self.packed.prefix_cache.is_some() {
-                // The eager compressors leave the page-scoped state rows of every boundary.
+            if self.packed.prefix_cache.is_some() && continuation.is_none() {
+                // The eager compressors leave the page-scoped state rows of every boundary; a
+                // continuation marks its own step.
                 self.packed.pages.set_page_scoped(plan.id).unwrap();
             }
             self.packed.pages.mark_dispatched(plan.id).unwrap();
@@ -5055,6 +5062,33 @@ mod cancel_tests {
         run
     }
 
+    /// A reply decoded inside a graph or verify episode enters the tree when its request
+    /// finishes, as one decoded by eager steps does: the next turn, the same text and more, hits
+    /// the prompt and the reply up to its last whole page.
+    #[test]
+    fn a_reply_decoded_inside_an_episode_is_a_hit_for_the_next_turn() {
+        let evicting: &Continuation = &|packed, plan| {
+            super::super::packed_slots::prepare_continuation(&mut packed.pages, packed.prefix_cache.as_mut(), plan)
+        };
+        for continuation in [None, Some(evicting)] {
+            let mut scheduler = cache_scheduler();
+            let mut owner = Owner::new(true);
+            owner.texts = Some(Default::default());
+            let mut text = prompt(50, 600);
+            let id = scheduler.submit(0, text.clone(), 500).unwrap();
+            assert_eq!(owner.match_prefix(&mut scheduler, id, &text), 0);
+            let mut episode = false;
+            while let Some((plan, events)) = owner.pass_with(&mut scheduler, continuation.filter(|_| episode)).unwrap() {
+                text.extend(events.iter().filter_map(|event| event.token));
+                episode |= plan.rank_modes[0] == Some(Phase::Decode);
+            }
+            assert_eq!(text.len(), 1100);
+            text.extend(prompt(51, 40));
+            let next = scheduler.submit(0, text.clone(), 1).unwrap();
+            assert_eq!(owner.match_prefix(&mut scheduler, next, &text), 1024, "episode {}", continuation.is_some());
+        }
+    }
+
     /// The episode with a retirement inside it ([`episode_with_a_retirement`]): the free lists
     /// alone (the episode's step preparation as it was) run out while the planner still counts
     /// room (`Exhausted(C4)`, the worker failing); the episode's preparation now evicts the
@@ -5062,7 +5096,10 @@ mod cancel_tests {
     /// requests finish with every output token, the long-room flag up throughout.
     #[test]
     fn an_episode_step_after_a_retirement_inside_it_evicts_the_tree_for_its_long_pages() {
-        let free_lists_only: &Continuation = &|packed, plan| Ok(packed.pages.prepare(plan)?);
+        let free_lists_only: &Continuation = &|packed, plan| {
+            packed.pages.prepare(plan)?;
+            Ok(packed.pages.set_page_scoped(plan.id)?)
+        };
         let before = episode_with_a_retirement(free_lists_only, false, false);
         let (pass, error) = before.failure.expect("the free lists alone run out");
         assert!(error.contains("Exhausted(C4)"), "pass {pass}: {error}");

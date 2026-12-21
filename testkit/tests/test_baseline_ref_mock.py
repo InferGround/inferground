@@ -49,3 +49,33 @@ def test_mock_prewarm_writes_only_under_out(tmp_path):
     rows = [json.loads(line) for line in (out / "mock-cache" / real_cache.name / "prewarm-reports.jsonl")
             .read_text().splitlines()]
     assert [r["stage"] for r in rows] == ["prewarm-perf-mix"], rows
+
+
+@pytest.mark.skipif(not SCRIPT.exists(), reason="internal job scripts are not published")
+def test_mock_api_structured_runs_only_the_structured_cases(tmp_path):
+    """api-structured: SGLang on V4.1-Flash runs the three structured-output cases and nothing else."""
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "config.json").write_text("{}")
+    cache = tmp_path / "sglang-297e54fd"
+    cache.mkdir()
+    stub = tmp_path / "venv" / "bin" / "python"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("#!/bin/sh\necho 0.0.0-mock\n")
+    stub.chmod(0o755)
+    host = tmp_path / "host.env"
+    host.write_text("\n".join([
+        f"TK_PY={sys.executable}",
+        f"TESTKIT_DATA={os.environ.get('TESTKIT_DATA', ROOT / 'data' / 'cache')}",
+        f"MODEL_PATH_DSV41F={weights}",
+        f"SGLANG_PRO_PY={stub}",
+        f"SGLANG_PRO_CACHE={cache}",
+    ]) + "\n")
+    out = tmp_path / "out"
+    env = dict(os.environ, MOCK="1", CUDA_VISIBLE_DEVICES="", TESTKIT_BASELINES=str(tmp_path / "baselines"))
+    p = subprocess.run(["bash", str(SCRIPT), str(host), "sglang", "dsv41f", "api-structured", str(out)],
+                       env=env, capture_output=True, text=True, timeout=900)
+    results = list(out.rglob("result.json"))
+    assert results, p.stdout[-3000:] + p.stderr[-3000:]
+    ids = sorted(c["id"] for r in results for c in json.loads(r.read_text())["cases"])
+    assert ids == ["api.structured.json_object", "api.structured.json_schema", "api.structured.regex"], ids

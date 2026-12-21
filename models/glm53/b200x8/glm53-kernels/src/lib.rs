@@ -42,7 +42,7 @@ pub use host::{
     can_access_peer, current_device_index, d2d_async, d2d_sync, d2h_async, device_count,
     device_memory_info,
     enable_peer_access, h2d_async, pinned_alloc, pinned_free, set_device, CaptureGuard, DeviceBuf,
-    Event, Graph, Stream,
+    Event, Graph, HostCopies, Stream,
 };
 
 /// True when the CUDA entry points are the declarations-only host stubs, i.e. the

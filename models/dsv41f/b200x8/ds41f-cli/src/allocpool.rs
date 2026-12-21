@@ -898,6 +898,9 @@ struct Inner {
     /// Bytes on `free` and `ws_free`: what the ceiling bounds.
     retained: usize,
     live_bytes: usize,
+    /// Highest `live_bytes` since the last [`take_live_high`] (the serving step log's per-dispatch
+    /// transient peak, which the live figure at the end of a dispatch does not show).
+    live_high: usize,
     peak_reserved: usize,
     requests: u64,
     fresh: u64,
@@ -947,6 +950,7 @@ impl Inner {
             oom_retries: 0,
             retained: 0,
             live_bytes: 0,
+            live_high: 0,
             peak_reserved: 0,
             requests: 0,
             fresh: 0,
@@ -1410,6 +1414,7 @@ fn alloc_reported(
         let dispatch = pool.dispatch;
         pool.live.insert(ptr, (class, ordinal, true, dispatch));
         pool.live_bytes += class;
+        pool.live_high = pool.live_high.max(pool.live_bytes);
         if census {
             pool.note_request(class, ptr, false);
             pool.note_shape(request);
@@ -1456,6 +1461,7 @@ fn alloc_reported(
     let dispatch = pool.dispatch;
     pool.live.insert(ptr, (class, ordinal, true, dispatch));
     pool.live_bytes += class;
+    pool.live_high = pool.live_high.max(pool.live_bytes);
     if census {
         pool.note_request(class, ptr, true);
         pool.note_shape(class);
@@ -1553,6 +1559,7 @@ fn alloc_slot(
         let ordinal = pool.ordinal;
         pool.live.insert(ptr, (capacity, ordinal, true, 0));
         pool.live_bytes += capacity;
+        pool.live_high = pool.live_high.max(pool.live_bytes);
         pool.slot_bytes += capacity;
         pool.slot_ptrs.insert(ptr, key);
         pool.slot_requests += 1;
@@ -1616,6 +1623,7 @@ fn alloc_slot(
     pool.slot_ptrs.insert(ptr, key);
     pool.live.insert(ptr, (capacity, ordinal, true, 0));
     pool.live_bytes += capacity;
+    pool.live_high = pool.live_high.max(pool.live_bytes);
     pool.slot_bytes += capacity;
     pool.slot_requests += 1;
     pool.slot_created += 1;
@@ -2103,6 +2111,15 @@ fn evict_largest_enabled() -> bool {
     }
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("DS41F_ALLOC_POOL_EVICT_LARGEST").as_deref() == Ok("1"))
+}
+
+/// The highest live byte count since the previous call (or since the start), then restarts the
+/// count from the bytes live now: called once per serving dispatch, it is that dispatch's peak.
+pub fn take_live_high() -> usize {
+    let mut pool = inner();
+    let high = pool.live_high.max(pool.live_bytes);
+    pool.live_high = pool.live_bytes;
+    high
 }
 
 /// The pool's counters.

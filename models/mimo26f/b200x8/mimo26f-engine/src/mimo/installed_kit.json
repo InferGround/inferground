@@ -1,0 +1,285 @@
+{
+ "kind": "MIMO26F_INSTALLED_KIT",
+ "stage": "s5",
+ "libraries": {
+  "act_quant": {
+   "path": "mimo26f/jit/act_quant.so",
+   "sha256": "91e8a124f669f5bce67858a54e83f1974e5f456a7d517057c3c0e9b7bb85be30",
+   "source_sha256": "2ffd4b9832246acfab673c5a09258ac7a0298e25d65c3354ab46fd3b0a50c535"
+  },
+  "communicator": {
+   "path": "mimo26f/jit/communicator.so",
+   "sha256": "ca191379bfb34c43526a9f6585c1f8995ed4813f5a906db128d27a6caddf515f",
+   "source_sha256": "aadfb856a7a29134ea1dfca2a621e19877aef9d3233bb87670afb7872fa985f2"
+  },
+  "custom_all_reduce": {
+   "path": "mimo26f/jit/custom_all_reduce.so",
+   "sha256": "68a3cd41b7d45ccc91de80385ae8500b83817eb440b8bc93d97b0b7d04334217",
+   "source_sha256": "75a139f3aa438ccc706f23452f78ac57215a897f90d596abdcce55052bd83a0d"
+  },
+  "deepgemm": {
+   "path": "mimo26f/deepgemm-runtime/_C.so",
+   "sha256": "07577179e26167d7d4af8a9a49b4cc4f96d417ab7303890f10fb53d7396cf6f6",
+   "source_sha256": "07577179e26167d7d4af8a9a49b4cc4f96d417ab7303890f10fb53d7396cf6f6"
+  },
+  "fa4_combine_354c4977": {
+   "path": "mimo26f/cute/fa4_combine_354c4977.so",
+   "sha256": "e151c2f78886843046e2aaa35be43596b4f5a148e47219b4c9fd0594acaaf813",
+   "source_sha256": "efce3afb0b848b872a299f783e64e6eb0929050d782a95ccf8496182b475f2fd"
+  },
+  "fa4_combine_7094b0ad": {
+   "path": "mimo26f/cute/fa4_combine_7094b0ad.so",
+   "sha256": "9fc57b9bcb469e88c8769fc0efaca7127d3ec28cf80b78ee3c5497d87797d237",
+   "source_sha256": "120a07dc2a7f4538cde864e9bcf4b52c56913aaa242b60a35afde820dfd4deef"
+  },
+  "fa4_fwd_262c3e50": {
+   "path": "mimo26f/cute/fa4_fwd_262c3e50.so",
+   "sha256": "8babfca5ac4152761566a2eba99ad9d98302c0934cbd1e27753780620f8e859b",
+   "source_sha256": "8d1c2524f3598b99aac67da236e3f6ee1cdb5a516025a8fa623330300f6566ff"
+  },
+  "fa4_fwd_3a0449aa": {
+   "path": "mimo26f/cute/fa4_fwd_3a0449aa.so",
+   "sha256": "f9ac3e355f4243085769adaebec365d96c221ea7aeb30635c4abd822ed136077",
+   "source_sha256": "04b1ff3c5ec7c4ce8971ed50755a180385cad21cb04ed4ed55c1de9b6537a1ef"
+  },
+  "fa4_fwd_5b891df4": {
+   "path": "mimo26f/cute/fa4_fwd_5b891df4.so",
+   "sha256": "f196fbe7e90f10c71d0a3d0647358b7a3793cc61476ce3d6c43818101b3f10bb",
+   "source_sha256": "86f1df416e94a1de226c877a8a80d9611fc9770f58830bda482338e7bbf76048"
+  },
+  "fa4_fwd_7e752f2e": {
+   "path": "mimo26f/cute/fa4_fwd_7e752f2e.so",
+   "sha256": "4d23a82bb53dddca701f4b996bb45b4383c5f6cb3ff2b65c7c8e5d606c567311",
+   "source_sha256": "f87d670450f09919b10aca47d70f4429f9d8595c5d25dfcc3472b2b49025f29c"
+  },
+  "fa4_fwd_9f634a1d": {
+   "path": "mimo26f/cute/fa4_fwd_9f634a1d.so",
+   "sha256": "aa68991633b01d641504215d1de988bff4bef174cd75d0796a539ffb80219259",
+   "source_sha256": "87fe2a2f700734f2cccc7ab3a4b4370950645dd9270ffc5201790a0a8dfeac87"
+  },
+  "fa4_fwd_e91f90fd": {
+   "path": "mimo26f/cute/fa4_fwd_e91f90fd.so",
+   "sha256": "fcf1d57836a2ed1f9229ed0a29ec437507b96d942e7a7a14951e04de86565a16",
+   "source_sha256": "49d9d82ed078a311417b3a561fb43d461c86692bbfa5c26079ac0d42cae1bbb1"
+  },
+  "flashinfer_sampling": {
+   "path": "mimo26f/flashinfer-sampling/flashinfer_sampling.so",
+   "sha256": "a7a9635bb80ded4a75b6e6196889ff0d272ee5175ec3429376d817999da18fff",
+   "source_sha256": "3e3e15a5ece75e119092866f64e4f2d40401eb2f8e41a83dc9c6236557603d8f"
+  },
+  "fused_add_rmsnorm": {
+   "path": "mimo26f/cute/fused_add_rmsnorm.so",
+   "sha256": "4417f7872c57deb831fa4b41207554aca0f708b70152ee7c2db03726e58eba58",
+   "source_sha256": "6ea395cb83fef77b2c30ff9d8dc25c35e2ebf9339a301b18eadcd6d7746598af"
+  },
+  "fused_moe": {
+   "path": "mimo26f/jit/fused_moe.so",
+   "sha256": "8e77b583485dcb9b3795f5c15bcb5be8a18478eddeed7da363c3b122a1d73b84",
+   "source_sha256": "0f33eca8fd1ec9cbf3e2f79c4eaea7c249dcf3438a3af417850e9472d0b38530"
+  },
+  "kv_store_ga": {
+   "path": "mimo26f/jit/kv_store_ga.so",
+   "sha256": "474459b667cc8b4d728af57ff8ba9e81d2eebb42ab3eee3237c8bbc29155faae",
+   "source_sha256": "399fcd216c2794262e225b97d3110ebabee01e611d486332de5a518008b2fdf6"
+  },
+  "kv_store_swa": {
+   "path": "mimo26f/jit/kv_store_swa.so",
+   "sha256": "8fa65d6aac58a36e86e335ed3fa572f18475225b25a45d4dd2c06f462ec49284",
+   "source_sha256": "a5bc7f4db459efc64e185f8d7f18b06996f1cb1e19281d4096238481584b7028"
+  },
+  "mxfp8_2t": {
+   "path": "mimo26f/cute/mxfp8_2t.so",
+   "sha256": "83da479bbef7df0f9f06e2e2afaa03c433dbb6d8b175a07756cbaf6f6b336a6e",
+   "source_sha256": "65d3e11235c0db30e3cfbafb0b60927bf9c7a11d8f700335fcf0b2121f85c28f"
+  },
+  "mxfp8_4t": {
+   "path": "mimo26f/cute/mxfp8_4t.so",
+   "sha256": "f014cb08075285d2d8e85c77f5a49c5a523d8ec5eb8392da292bdf91a4df7a82",
+   "source_sha256": "08b83df711e1bda02abeaa21f10db58b670fd4a68cf5e045a4a290d01c9a1d50"
+  },
+  "rmsnorm": {
+   "path": "mimo26f/cute/rmsnorm.so",
+   "sha256": "99968a59efcdfd6f0ed69acf2d1959e49075407fcae4fc47b4d91be69a6ce819",
+   "source_sha256": "4a1f970590aff993f30581746fc2926fef41fb9d8b25e96b6f75ffb9b6699590"
+  },
+  "rope": {
+   "path": "mimo26f/jit/rope.so",
+   "sha256": "d3439d07408106b55ce04005d42df24b336952276cff5242fcb129a8e997b55d",
+   "source_sha256": "44e73b4bff2b42827cc3df1f7bc3548c7dcd2266c2326becfb0a8bf022e7af88"
+  },
+  "rope_scale_store": {
+   "path": "mimo26f/mtp/rope_scale_store.so",
+   "sha256": "9eb03f838668c7c48e60ef8f8117b1d383c226b4cc36729e793f3821ef27b496",
+   "source_sha256": "94a331c1262a2ea66a3a42fb4230176103ef3013a8c2ed3975637b546ce669c1"
+  },
+  "silu_and_mul": {
+   "path": "mimo26f/jit/silu_and_mul.so",
+   "sha256": "88ae80d728c14c167e023f4178e191d36cd460dbf294ed03a7b5bbb748cef62b",
+   "source_sha256": "89b488f63c751f8d891ad3f598e8eb1ab0389c4101ac2ae014404a41d748055c"
+  },
+  "speculative_sampling": {
+   "path": "mimo26f/mtp/speculative_sampling.so",
+   "sha256": "2d9d6499014fcdbef8dffe18055f7a42925502b6cb87005a95e670f2e8c1d597",
+   "source_sha256": "43065f89c9149648b6207f567ab3670e5834306484a360a7aabb44e0be37b3ba"
+  },
+  "speculative_tree": {
+   "path": "mimo26f/mtp/speculative_tree.so",
+   "sha256": "c7ca925f826b943b7dab8a21de08e49bd11a550112e5623bc1a1cbdf640e0c5c",
+   "source_sha256": "a656f3756bdf442fef1e1969415aa89df717fc268f5c1fdf4f6ca1b4780112ae"
+  }
+ },
+ "preload": [
+  {
+   "path": "runtime/nvrtc/nvidia/cu13/lib/libnvrtc.so.13",
+   "sha256": "a49e67e8e74590f1e98de55c39c6287efd3f59e3c3797464d7bbe0fe01349b11"
+  },
+  {
+   "path": "runtime/torch/torch/lib/libc10.so",
+   "sha256": "d8bcc0e6cc3d0b78875b32d04f13887b23e042aaaad4f5b2e399e18237d59234"
+  },
+  {
+   "path": "runtime/torch/torch/lib/libc10_cuda.so",
+   "sha256": "82c0926b881dc5626b9f1b28bacccbf098a71321305098fda8f1248c4c0175e5"
+  },
+  {
+   "path": "runtime/torch/torch/lib/libtorch_cpu.so",
+   "sha256": "cda140dde94c6160710e3266ba0e05429649c08c25d80a5e6dc5329adf660c83"
+  },
+  {
+   "path": "runtime/torch/torch/lib/libtorch_cuda.so",
+   "sha256": "20748ec5b2061ebb02b44c32d809ce5cb84094791ace0d240c199823d9002ab1"
+  },
+  {
+   "path": "runtime/torch/torch/lib/libtorch.so",
+   "sha256": "745bf5b70c96b7bc369292449f2dec3284f435e99c0ada242bbfc7e6ade88872"
+  }
+ ],
+ "tvm_ffi": {
+  "path": "runtime/tvm-ffi/tvm_ffi/lib/libtvm_ffi.so",
+  "sha256": "8cb7bdda84545ad7eb5294198bb02fe16930e47e4c3c6de67ab87cad19f6bb7e"
+ },
+ "cublas": {
+  "path": "runtime/cublas/nvidia/cu13/lib/libcublas.so.13",
+  "sha256": "25cde432108543626df85d887c730bf2cab96803ca16f9654e4abc8d2b45833e"
+ },
+ "cublaslt": {
+  "path": "runtime/cublas/nvidia/cu13/lib/libcublasLt.so.13",
+  "sha256": "1489aeb75d55ee55782798343ac66f57771d561cc1fe1e0491568deefa0e6515"
+ },
+ "nccl": {
+  "path": "runtime/nccl/nvidia/nccl/lib/libnccl.so.2",
+  "sha256": "618968ee277041751512e619190132a9bdf351c3ce7129c73484f6ef441ad692"
+ },
+ "cute_runtime": {
+  "path": "runtime/cutlass-dsl/nvidia_cutlass_dsl/cu13/lib/libcute_dsl_runtime.so",
+  "sha256": "e1fd67130827e49253c43c0a9997712eff78c82f1a066d80d583c439424fefd5"
+ },
+ "torch_version_py": {
+  "path": "runtime/torch/torch/version.py",
+  "sha256": "86bad1aa31351afc840c225024f16a76b6821c354ed618df523d4554f26d16e0"
+ },
+ "router_cubin": {
+  "path": "mimo26f/router/router_triton_kernel.cubin",
+  "sha256": "11be0bad95304c86cc6235f7d26db61a6e2dc7d668fe2d4a52fbf633f7e149cb"
+ },
+ "tgv": {
+  "path": "mimo26f/cute/libmimo26f_tgv_t18.so",
+  "sha256": "46c8579aff11bd5c79bcc77dcefecea79358092f7b9dc01e43da2b1fbaa5d5b9",
+  "source_sha256": "8ddb1bcad4f15775ad2863dedf6acfcf921e1d5f55fc27799dadabe91627f70c"
+ },
+ "sampler": {
+  "path": "mimo26f/sampler/libmimo26f_torch_sampler.so",
+  "sha256": "ccd80f6968e69e5e2d83c791473267b5effb14d1ce816ae86a158eb37ce1375b",
+  "source_sha256": "c17fc14ad9fdf50d0dfbb2da331e112ad1052c8f53bbe9ec63f82fcb27272011",
+  "torch_version": "2.14.1"
+ },
+ "mtp_triton": {
+  "rotate": {
+   "path": "mimo26f/mtp/triton/rotate_select.cubin",
+   "sha256": "4a3aa888d246ec5c368e3344859f9d83c0aca3c087667bba1d4ff99050a29849",
+   "function": "rotate_input_ids_kernel",
+   "shared": 0,
+   "warps": 4,
+   "params": 7
+  },
+  "fill": {
+   "tdrdbd": {
+    "path": "mimo26f/mtp/triton/fill_tdrdbd.cubin",
+    "sha256": "2bcfe3c2bdb5ea12aeb1c5cb7c7fe31ff51aab4eeccd0203c135cac6154e5564",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   },
+   "tdrdbn": {
+    "path": "mimo26f/mtp/triton/fill_tdrdbn.cubin",
+    "sha256": "2bcfe3c2bdb5ea12aeb1c5cb7c7fe31ff51aab4eeccd0203c135cac6154e5564",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   },
+   "tdrnbd": {
+    "path": "mimo26f/mtp/triton/fill_tdrnbd.cubin",
+    "sha256": "2bcfe3c2bdb5ea12aeb1c5cb7c7fe31ff51aab4eeccd0203c135cac6154e5564",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   },
+   "tdrnbn": {
+    "path": "mimo26f/mtp/triton/fill_tdrnbn.cubin",
+    "sha256": "2bcfe3c2bdb5ea12aeb1c5cb7c7fe31ff51aab4eeccd0203c135cac6154e5564",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   },
+   "tnr1b1": {
+    "path": "mimo26f/mtp/triton/fill_tnr1b1.cubin",
+    "sha256": "3e24ae34fcf5a66f4d24a58d18cb0b3bd82b2b096d2814788a5d285fcac6eda3",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 30
+   },
+   "tnr1bd": {
+    "path": "mimo26f/mtp/triton/fill_tnr1bd.cubin",
+    "sha256": "0df205a392f98ed8f525ed7e55af580966e28113daeed156dc56a2434767ebe2",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 31
+   },
+   "tnr1bn": {
+    "path": "mimo26f/mtp/triton/fill_tnr1bn.cubin",
+    "sha256": "0df205a392f98ed8f525ed7e55af580966e28113daeed156dc56a2434767ebe2",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 31
+   },
+   "tnrnbd": {
+    "path": "mimo26f/mtp/triton/fill_tnrnbd.cubin",
+    "sha256": "e7beba98f8abb03ecd573b005c66e4709e6d871e4fe59396301f1d4fc7e758da",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   },
+   "tnrnbn": {
+    "path": "mimo26f/mtp/triton/fill_tnrnbn.cubin",
+    "sha256": "e7beba98f8abb03ecd573b005c66e4709e6d871e4fe59396301f1d4fc7e758da",
+    "function": "fill_draft_extend_prepare_buffers_kernel",
+    "shared": 4096,
+    "warps": 4,
+    "params": 32
+   }
+  }
+ },
+ "flashinfer_cubins": "mimo26f/flashinfer-cubin/flashinfer_cubin/cubins",
+ "deepgemm": {
+  "package": "mimo26f/deepgemm-runtime",
+  "cache": "mimo26f/deepgemm"
+ }
+}

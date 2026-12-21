@@ -1,6 +1,6 @@
 [package]
 name = "inferground"
-version = "2026.12.14"
+version = "2026.12.21"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.87"
@@ -18,15 +18,17 @@ path = "src/main.rs"
 #   model-dsv4pro DeepSeek-V4-Pro
 #   model-dsv41f  DeepSeek-V4.1-Flash
 #   model-hy4     Tencent Hy4
+#   model-mimo26f Xiaomi MiMo-V2.6-Flash
 #   model-mock    CPU mock backend for protocol tests (not a product build)
 model-glm53 = ["dep:glm53-serve"]
 model-dsv4pro = ["dep:dsv4pro-serve"]
 model-dsv41f = ["dep:dsv41f-serve", "inferground-image/jpeg", "inferground-image/webp"]
 model-hy4 = ["dep:hy4-serve"]
+model-mimo26f = ["dep:mimo26f-serve"]
 model-mock = []
 # Hardware axis: exactly one per build. Forwarded only to the selected model
 # crate with the weak-dependency syntax ("<model>-serve?/hw-b200x8").
-hw-b200x8 = ["glm53-serve?/hw-b200x8", "dsv4pro-serve?/hw-b200x8", "dsv41f-serve?/hw-b200x8", "hy4-serve?/hw-b200x8"]
+hw-b200x8 = ["glm53-serve?/hw-b200x8", "dsv4pro-serve?/hw-b200x8", "dsv41f-serve?/hw-b200x8", "hy4-serve?/hw-b200x8", "mimo26f-serve?/hw-b200x8"]
 
 [dependencies]
 inferground-backend = { path = "../inferground-backend", version = "0.1.0" }
@@ -46,6 +48,7 @@ glm53-serve = { path = "../../models/glm53/b200x8/glm53-serve", optional = true 
 dsv4pro-serve = { path = "../../models/dsv4/b200x8/dsv4pro-serve", optional = true }
 dsv41f-serve = { path = "../../models/dsv41f/b200x8/dsv41f-serve", optional = true }
 hy4-serve = { path = "../../models/hy4/b200x8/hy4-serve", optional = true }
+mimo26f-serve = { path = "../../models/mimo26f/b200x8/mimo26f-serve", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

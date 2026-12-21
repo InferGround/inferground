@@ -305,6 +305,53 @@ pub struct PrefixMatch {
     /// where a snapshot would let the Full KV hit extend (upstream
     /// `mamba_branching_seqlen`).
     pub state_branching_seqlen: Option<usize>,
+    /// Whether the host part of the match was loaded back, and if not, why.
+    pub load_back: LoadBackReport,
+}
+
+/// What became of a match's host part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LoadBackOutcome {
+    /// Nothing past the device hit was on host.
+    #[default]
+    NoHostHit,
+    /// The load-back is queued; `PrefixHit::host_len` counts its tokens.
+    Loaded,
+    /// The Full part is below the load-back threshold and is recomputed,
+    /// as upstream.
+    BelowThreshold,
+    /// All three per-layer event sets are in flight.
+    NoSlot,
+    /// The device pool had no room for it, even after the backups in
+    /// flight landed and eviction ran again.
+    NoRoom,
+}
+
+/// A match's host part and what became of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LoadBackReport {
+    /// Full tokens past the device hit that the host tier holds.
+    pub host_hit_len: u32,
+    pub outcome: LoadBackOutcome,
+}
+
+impl LoadBackReport {
+    /// A host hit that was not loaded for want of an event set or device
+    /// room: admitting now recomputes `host_hit_len` tokens the host holds,
+    /// while a later attempt may load them.
+    pub fn deferrable(&self) -> bool {
+        self.host_hit_len > 0 && matches!(self.outcome, LoadBackOutcome::NoSlot | LoadBackOutcome::NoRoom)
+    }
+}
+
+/// The result of `PrefixCache::match_prefix_or_defer`.
+#[derive(Debug)]
+pub enum Admission {
+    Admitted(PrefixMatch),
+    /// The host hit could not be loaded now. Nothing is locked or counted
+    /// as a match; keep the request queued and match it again later
+    /// (upstream `AddReqResult::NO_TOKEN`).
+    Deferred(LoadBackReport),
 }
 
 impl PrefixMatch {
@@ -315,6 +362,25 @@ impl PrefixMatch {
             ..RequestCacheState::admitted(&self.hit)
         }
     }
+}
+
+/// What a waiting request would hit now (`PrefixCache::peek_prefix`).
+/// Write-back victims of one device walk whose copies are queued and whose
+/// demotes wait for one shared copy wait.
+#[derive(Default)]
+struct WriteBackBatch {
+    nodes: Vec<NodeId>,
+    /// Full tokens the queued demotes free.
+    tokens: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PrefixPeek {
+    /// Tokens resident on device: what admission would hit on device now.
+    pub device_len: usize,
+    /// Further tokens backed up on host past `device_len`. Admission loads
+    /// them back only when a load-back slot and device room are free.
+    pub host_len: usize,
 }
 
 /// Per-request cache bookkeeping the scheduler keeps (upstream `req.kv`
@@ -406,6 +472,33 @@ pub struct CacheCounters {
     pub storage_backup_pages: u64,
     /// Sum of timed load-back durations, when the backend times events.
     pub load_back_ms_total: f64,
+    /// Write-back: nodes copied to host as eviction took them off the device.
+    pub write_back_backups: u64,
+    /// Write-back: tokens eviction dropped because the host tier had no room.
+    pub write_back_dropped_tokens: u64,
+    /// Write-back: blocking waits for eviction's copies, and their total time.
+    pub write_back_waits: u64,
+    pub write_back_wait_ns: u64,
+    /// Write-back: batches the forward stream was fenced on instead of a
+    /// wait, or (deferred) retired for a later `await_write_backs`.
+    pub write_back_fences: u64,
+    /// Write-back (deferred): `await_write_backs` calls that fenced copies.
+    pub write_back_awaits: u64,
+    /// Admissions whose host hit was not loaded, by reason.
+    pub load_back_skipped_no_slot: u64,
+    pub load_back_skipped_no_room: u64,
+    pub load_back_skipped_below_threshold: u64,
+    /// Host-hit tokens admitted without their load-back (no slot or no
+    /// room): the request recomputes them although the host holds them.
+    pub load_back_skipped_tokens: u64,
+    /// Matches deferred by `match_prefix_or_defer`.
+    pub load_back_deferrals: u64,
+    /// Load-backs that waited for backups in flight to free device room,
+    /// the time spent, the longest wait, and the waits of 100 ms or more.
+    pub load_back_backup_waits: u64,
+    pub load_back_backup_wait_ns: u64,
+    pub load_back_backup_wait_max_ns: u64,
+    pub load_back_backup_slow_waits: u64,
 }
 
 struct HeldLock {
@@ -420,6 +513,24 @@ struct OngoingLoadBack {
 
 /// Upstream `load_back_threshold`: smaller Full loads are recomputed.
 const LOAD_BACK_THRESHOLD: usize = 10;
+
+/// A wait for backups in flight at least this long counts as slow.
+const SLOW_BACKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Device room one load-back needs, per pool.
+#[derive(Clone, Copy)]
+struct LoadRoom {
+    kv_tokens: usize,
+    swa_tokens: usize,
+    state_slots: usize,
+}
+
+/// What `load_back` did.
+enum LoadBackStep {
+    Loaded,
+    BelowThreshold,
+    NoRoom,
+}
 
 struct OngoingWriteThrough {
     lock_node_id: NodeId,
@@ -448,6 +559,11 @@ where
     ongoing_load_back: BTreeMap<NodeId, OngoingLoadBack>,
     storage: Option<StorageState>,
     counters: CacheCounters,
+    /// See `set_write_back_deferred`.
+    write_back_deferred: bool,
+    /// Whether a load-back short of device room waits for the backups in
+    /// flight before giving up (on by default).
+    load_back_waits_for_backups: bool,
 }
 
 impl<K, B, A, R> PrefixCache<K, B, A, R>
@@ -544,8 +660,16 @@ where
                     c.write_policy()
                 )));
             }
-        if config.write_policy == Some(WritePolicy::WriteBack) {
-            return Err(CacheError::Unsupported("write_back is not wired so far".into()));
+        // Write-back is wired for a Full tree on one rank: Swa / State
+        // eviction would back up component state mid-walk, and a group of
+        // ranks would have to agree on every blocking ack.
+        if config.write_policy == Some(WritePolicy::WriteBack) && (has_swa || has_state) {
+            return Err(CacheError::Unsupported(
+                "write_back is wired for a Full tree only (no Swa or State component)".into(),
+            ));
+        }
+        if config.write_policy == Some(WritePolicy::WriteBack) && consensus.group_size() > 1 {
+            return Err(CacheError::Unsupported("write_back is wired for a group of one rank".into()));
         }
         let mut components = vec![FULL];
         if has_swa {
@@ -570,6 +694,8 @@ where
             ongoing_load_back: BTreeMap::new(),
             storage: None,
             counters: CacheCounters::default(),
+            write_back_deferred: false,
+            load_back_waits_for_backups: true,
         })
     }
 
@@ -775,11 +901,39 @@ where
 
     /// Admission match over the first `input_len - 1` tokens of `tokens`
     /// (the last prompt token is always recomputed). Locks the matched path.
+    /// A host hit that cannot be loaded now is left out of the hit and
+    /// recomputed; `PrefixMatch::load_back` says why.
     pub fn match_prefix(
         &mut self,
         tokens: &[u32],
         namespace: Namespace<'_>,
     ) -> Result<PrefixMatch, CacheError> {
+        match self.admit_match(tokens, namespace, false)? {
+            Admission::Admitted(m) => Ok(m),
+            Admission::Deferred(_) => unreachable!("a match that may not defer never defers"),
+        }
+    }
+
+    /// `match_prefix`, except that a host hit which cannot be loaded now
+    /// for want of an event set or device room (`LoadBackReport::deferrable`)
+    /// returns `Admission::Deferred`: nothing is locked and no match is
+    /// counted, so the caller can keep the request queued and try again
+    /// (upstream returns `NO_TOKEN` and the request stays in the waiting
+    /// queue). Eviction already done for the attempt stands.
+    pub fn match_prefix_or_defer(
+        &mut self,
+        tokens: &[u32],
+        namespace: Namespace<'_>,
+    ) -> Result<Admission, CacheError> {
+        self.admit_match(tokens, namespace, true)
+    }
+
+    fn admit_match(
+        &mut self,
+        tokens: &[u32],
+        namespace: Namespace<'_>,
+        may_defer: bool,
+    ) -> Result<Admission, CacheError> {
         let limit = tokens.len().saturating_sub(1);
         let raw = self.page_aligned_raw(&tokens[..limit]);
         let key = K::key_from(Cow::Owned(raw));
@@ -795,22 +949,48 @@ where
         let last_device = result.last_device_node_id;
         let mut last_node = last_device;
         let mut host_len = 0;
+        let mut load_back = LoadBackReport {
+            host_hit_len: result.host_hit_length as u32,
+            outcome: LoadBackOutcome::NoHostHit,
+        };
         // Upstream `init_load_back`: load the host part of the match now.
         if self.controller.is_some()
-            && self.has_free_load_back_slot()
             && (result.host_hit_length > 0
                 || result.swa_host_hit_length > 0
                 || result.mamba_host_hit_length > 0
                 || self.tree.is_full_device_evicted(result.best_match_node_id)?)
-            && self.load_back(result.best_match_node_id)?
         {
-            let loaded = self
-                .tree
-                .collect_full_device_indices(result.best_match_node_id, last_device)?;
-            if loaded.numel() > 0 {
-                host_len = loaded.numel();
-                last_node = result.best_match_node_id;
+            load_back.outcome = if !self.has_free_load_back_slot() {
+                LoadBackOutcome::NoSlot
+            } else {
+                match self.load_back(result.best_match_node_id)? {
+                    LoadBackStep::Loaded => LoadBackOutcome::Loaded,
+                    LoadBackStep::BelowThreshold => LoadBackOutcome::BelowThreshold,
+                    LoadBackStep::NoRoom => LoadBackOutcome::NoRoom,
+                }
+            };
+            if load_back.outcome == LoadBackOutcome::Loaded {
+                let loaded = self
+                    .tree
+                    .collect_full_device_indices(result.best_match_node_id, last_device)?;
+                if loaded.numel() > 0 {
+                    host_len = loaded.numel();
+                    last_node = result.best_match_node_id;
+                }
             }
+        }
+        if may_defer && load_back.deferrable() {
+            self.counters.load_back_deferrals += 1;
+            return Ok(Admission::Deferred(load_back));
+        }
+        match load_back.outcome {
+            LoadBackOutcome::NoSlot => self.counters.load_back_skipped_no_slot += 1,
+            LoadBackOutcome::NoRoom => self.counters.load_back_skipped_no_room += 1,
+            LoadBackOutcome::BelowThreshold => self.counters.load_back_skipped_below_threshold += 1,
+            LoadBackOutcome::NoHostHit | LoadBackOutcome::Loaded => {}
+        }
+        if matches!(load_back.outcome, LoadBackOutcome::NoSlot | LoadBackOutcome::NoRoom) {
+            self.counters.load_back_skipped_tokens += u64::from(load_back.host_hit_len);
         }
         let device_indices = self.tree.collect_full_device_indices(last_node, root)?;
         if device_indices.numel() != device_len + host_len {
@@ -844,7 +1024,7 @@ where
         self.counters.match_input_tokens += tokens.len() as u64;
         self.counters.cached_tokens_device += device_len as u64;
         self.counters.cached_tokens_host += host_len as u64;
-        Ok(PrefixMatch {
+        Ok(Admission::Admitted(PrefixMatch {
             hit: PrefixHit {
                 device_len: device_len as u32,
                 host_len: host_len as u32,
@@ -855,6 +1035,30 @@ where
             swa_branching_seqlen: result.swa_branching_seqlen,
             state_slot,
             state_branching_seqlen: result.mamba_branching_seqlen,
+            load_back,
+        }))
+    }
+
+    /// The hit `match_prefix` would see for `tokens`, without admitting
+    /// (upstream `touch_prefix`, and the waiting-queue match of the
+    /// cache-aware policies). Same key as `match_prefix`; walks the tree,
+    /// refreshes recency along the matched path and applies the walk's
+    /// cache actions, but takes no lock, queues no load-back and counts
+    /// nothing. Call it on queued requests so eviction spares the prefixes
+    /// they are about to reuse, and to sort them by hit.
+    pub fn peek_prefix(&mut self, tokens: &[u32], namespace: Namespace<'_>) -> Result<PrefixPeek, CacheError> {
+        let limit = tokens.len().saturating_sub(1);
+        let raw = self.page_aligned_raw(&tokens[..limit]);
+        let key = K::key_from(Cow::Owned(raw));
+        let mut result = self.tree.match_prefix(&MatchPrefixParams {
+            key: key.as_ref(),
+            namespace: namespace.as_key_ref(),
+        });
+        let actions = std::mem::take(&mut result.cache_actions);
+        self.apply_cache_actions(actions)?;
+        Ok(PrefixPeek {
+            device_len: result.device_prefix_len,
+            host_len: result.host_hit_length,
         })
     }
 
@@ -868,15 +1072,15 @@ where
     }
 
     /// Load `node_id`'s host-resident path back to device (upstream
-    /// `load_back` / `_load_back_transfers`). False when nothing was loaded.
-    fn load_back(&mut self, node_id: NodeId) -> Result<bool, CacheError> {
+    /// `load_back` / `_load_back_transfers`).
+    fn load_back(&mut self, node_id: NodeId) -> Result<LoadBackStep, CacheError> {
         let host_anchor = self.tree.inc_host_lock_ref(node_id)?.to_dec_params();
         // Lock the path before building transfers (eviction may run below).
         let ancestor = self.tree.inc_lock_ref(node_id, ComponentSet::EMPTY)?.to_dec_params();
         let outcome = self.load_back_transfers(node_id);
         self.tree.dec_lock_ref(node_id, &ancestor, false)?;
         match outcome {
-            Ok(true) => {
+            Ok(LoadBackStep::Loaded) => {
                 let lock = self
                     .tree
                     .inc_lock_ref(node_id, ComponentSet::EMPTY)?
@@ -888,7 +1092,7 @@ where
                         host_lock: host_anchor,
                     },
                 );
-                Ok(true)
+                Ok(LoadBackStep::Loaded)
             }
             other => {
                 self.tree.dec_host_lock_ref(node_id, &host_anchor)?;
@@ -897,7 +1101,7 @@ where
         }
     }
 
-    fn load_back_transfers(&mut self, node_id: NodeId) -> Result<bool, CacheError> {
+    fn load_back_transfers(&mut self, node_id: NodeId) -> Result<LoadBackStep, CacheError> {
         let (kv_xfer, comp_xfers) = self
             .tree
             .build_load_back_spec(node_id, None)
@@ -911,32 +1115,23 @@ where
         // Component transfers still run when the Full load is below the
         // threshold (upstream: `kv_tokens < max(1, threshold) and not comp_xfers`).
         if kv_tokens < LOAD_BACK_THRESHOLD.max(1) && comp_xfers.is_empty() {
-            return Ok(false);
-        }
-        let avail = self.allocator.available_size();
-        if avail < kv_tokens {
-            self.evict_for_alloc(kv_tokens - avail)?;
-            if self.allocator.available_size() < kv_tokens {
-                return Ok(false);
-            }
+            return Ok(LoadBackStep::BelowThreshold);
         }
         // Upstream's SWA pool entry reclaims device room on allocation
         // failure (`device_swa_evict_fn` -> `_evict_swa_for_device_alloc`,
         // the shortfall); here the cache reclaims first.
         // The State pool likewise (`device_mamba_evict_fn` ->
         // `_evict_mamba_for_device_alloc`).
-        let swa_tokens = component_tokens(&comp_xfers, SWA, |t| t.host_indices.as_ref());
-        if swa_tokens > 0 {
-            let swa_avail = self.swa()?.swa_available_size();
-            if swa_avail < swa_tokens {
-                self.evict_for_alloc_components(0, swa_tokens - swa_avail)?;
-            }
-        }
-        let state_slots = component_tokens(&comp_xfers, MAMBA, |t| t.host_indices.as_ref());
-        if state_slots > 0 {
-            let avail = self.state()?.available_size();
-            if avail < state_slots {
-                self.evict_state_slots(state_slots - avail)?;
+        let room = LoadRoom {
+            kv_tokens,
+            swa_tokens: component_tokens(&comp_xfers, SWA, |t| t.host_indices.as_ref()),
+            state_slots: component_tokens(&comp_xfers, MAMBA, |t| t.host_indices.as_ref()),
+        };
+        if !self.reclaim_load_room(room)? && !self.wait_backups_for_load_room(room)? {
+            // A Full shortfall gives the load up, as before; an SWA or State
+            // one is left to the pools' own allocation.
+            if self.allocator.available_size() < kv_tokens {
+                return Ok(LoadBackStep::NoRoom);
             }
         }
         let mut pools = to_op_transfers(&comp_xfers);
@@ -950,7 +1145,7 @@ where
             None,
             None,
         ) else {
-            return Ok(false);
+            return Ok(LoadBackStep::NoRoom);
         };
         fill_from_resolved(&mut comp_xfers, resolved.as_deref(), |t, r| {
             t.device_indices = r.device_indices.clone();
@@ -959,7 +1154,89 @@ where
             .tree
             .commit_load_back(node_id, device_indices, kv_xfer, comp_xfers)?;
         self.apply_cache_actions(actions)?;
-        Ok(true)
+        Ok(LoadBackStep::Loaded)
+    }
+
+    /// Evict toward the device room a load-back needs. True when it fits.
+    fn reclaim_load_room(&mut self, room: LoadRoom) -> Result<bool, CacheError> {
+        let avail = self.allocator.available_size();
+        if avail < room.kv_tokens {
+            self.evict_for_alloc(room.kv_tokens - avail)?;
+        }
+        if self.allocator.available_size() < room.kv_tokens {
+            return Ok(false);
+        }
+        let mut fits = true;
+        if room.swa_tokens > 0 {
+            let swa_avail = self.swa()?.swa_available_size();
+            if swa_avail < room.swa_tokens {
+                self.evict_for_alloc_components(0, room.swa_tokens - swa_avail)?;
+            }
+            fits &= self.swa()?.swa_available_size() >= room.swa_tokens;
+        }
+        if room.state_slots > 0 {
+            let avail = self.state()?.available_size();
+            if avail < room.state_slots {
+                self.evict_state_slots(room.state_slots - avail)?;
+            }
+            fits &= self.state()?.available_size() >= room.state_slots;
+        }
+        Ok(fits)
+    }
+
+    /// A load-back short of device room: the nodes locked by backups in
+    /// flight (a request that has just finished keeps its path locked until
+    /// the host copy of its last pages lands) may hold the room it needs.
+    /// Retire the oldest backups one at a time, waiting for each copy, and
+    /// evict again after each, until the load fits or no backup is left.
+    /// True when it fits.
+    ///
+    /// The wait cannot deadlock: a backup's copy is ordered only behind
+    /// device work already submitted (the forward passes that wrote its
+    /// pages), never behind anything this thread does after the match, and
+    /// queued backups are submitted first. Ranks sharing one tree retire
+    /// the same acks in the same order, since they see the same queue and
+    /// the same room, so no time limit (which could stop them at different
+    /// acks) is needed: the wait is bounded by the copies in flight.
+    fn wait_backups_for_load_room(&mut self, room: LoadRoom) -> Result<bool, CacheError> {
+        if !self.load_back_waits_for_backups {
+            return Ok(false);
+        }
+        let Some(controller) = self.controller.as_mut() else {
+            return Ok(false);
+        };
+        controller.start_writing()?;
+        let started = std::time::Instant::now();
+        let mut waited = false;
+        let mut fits = false;
+        while let Some(ack) = self.controller.as_mut().expect("checked above").pop_write_ack() {
+            waited = true;
+            self.counters.backup_bytes += ack.num_bytes;
+            for ack_id in ack.node_ids {
+                self.finish_write_through_ack(ack_id)?;
+            }
+            if self.reclaim_load_room(room)? {
+                fits = true;
+                break;
+            }
+        }
+        if waited {
+            let elapsed = started.elapsed();
+            let ns = elapsed.as_nanos() as u64;
+            self.counters.load_back_backup_waits += 1;
+            self.counters.load_back_backup_wait_ns += ns;
+            self.counters.load_back_backup_wait_max_ns = self.counters.load_back_backup_wait_max_ns.max(ns);
+            if elapsed >= SLOW_BACKUP_WAIT {
+                self.counters.load_back_backup_slow_waits += 1;
+            }
+        }
+        Ok(fits)
+    }
+
+    /// Whether a load-back short of device room waits for the backups in
+    /// flight before giving up its host hit (default true).
+    pub fn set_load_back_waits_for_backups(&mut self, enabled: bool) {
+        self.load_back_waits_for_backups = enabled;
     }
 
     /// Sidecars riding their anchor pool's indices (upstream
@@ -1348,6 +1625,7 @@ where
         if self.config.has_state() {
             tracker.insert(MAMBA, 0);
         }
+        let write_back = self.config.write_policy == Some(WritePolicy::WriteBack);
         for (ct, request_cnt, target) in targets {
             if self.component_available(ct)? >= target {
                 continue;
@@ -1360,31 +1638,190 @@ where
                 request_cnt
             };
             self.tree.evict_device_start(ct, quota);
+            let mut batch = WriteBackBatch::default();
             let walk = (|| -> Result<(), CacheError> {
                 loop {
-                    let (node_id, made_progress) = self.evict_device_next_node(ct, &mut tracker)?;
+                    // Queued victims count as evicted toward the walk's quota.
+                    *tracker.entry(ct).or_insert(0) += batch.tokens;
+                    let next = self.evict_device_next_node(ct, &mut tracker);
+                    *tracker.get_mut(&ct).expect("seeded above") -= batch.tokens;
+                    let (node_id, made_progress) = next?;
                     match node_id {
+                        // Landing the batch can make queued victims' parents D-leaves.
+                        None if !made_progress && !batch.nodes.is_empty() => {
+                            self.land_write_back_batch(&mut batch, &mut tracker)?;
+                            continue;
+                        }
                         None if !made_progress => break,
                         None => {}
+                        // A re-admitted parent can sit in the heap twice.
+                        Some(node_id) if batch.nodes.contains(&node_id) => {}
                         Some(node_id) => {
-                            let (backup, step) =
-                                self.tree.evict_device_leaf(node_id, /* is_write_back */ false)?;
-                            debug_assert!(backup.is_none(), "write-through never defers a demote");
+                            let (backup, step) = self.tree.evict_device_leaf(node_id, write_back)?;
+                            debug_assert!(write_back || backup.is_none(), "write-through never defers a demote");
                             self.free_values(step.device_frees, step.host_frees)?;
                             accumulate(&mut tracker, step.tracker);
+                            if let Some(backup) = backup {
+                                self.queue_write_back(node_id, &backup, &mut batch, &mut tracker)?;
+                            }
                         }
                     }
-                    if self.component_available(ct)? >= target {
+                    let available = self.component_available(ct)?;
+                    if !batch.nodes.is_empty() && available + batch.tokens >= target {
+                        self.land_write_back_batch(&mut batch, &mut tracker)?;
+                    }
+                    if batch.nodes.is_empty() && self.component_available(ct)? >= target {
                         break;
                     }
                 }
                 Ok(())
             })();
+            let landed = self.land_write_back_batch(&mut batch, &mut tracker);
             self.tree.evict_device_end(ct);
             walk?;
+            landed?;
+        }
+        if write_back {
+            // Upstream `evict` ends with a blocking `writing_check`.
+            self.settle_write_backs()?;
         }
         self.counters.evicted_tokens += tracker[&FULL] as u64;
         Ok(tracker)
+    }
+
+    /// Write-back eviction of an unbacked device leaf: queue its copy to host
+    /// and its demote in `batch` (upstream `_evict_device_walk`). With no host
+    /// room even after landing the batch and host eviction, drop the subtree
+    /// uncopied; a subtree a lock or a load-back pins stays on device.
+    fn queue_write_back(
+        &mut self,
+        node_id: NodeId,
+        backup: &BackupKV,
+        batch: &mut WriteBackBatch,
+        tracker: &mut HashMap<ComponentType, usize>,
+    ) -> Result<(), CacheError> {
+        let mut written = self.execute_and_commit_kv_backup(backup, true)?;
+        if written == 0 && !batch.nodes.is_empty() {
+            // Landed victims become host-evictable, as they would be by now
+            // had each been demoted on its own.
+            self.land_write_back_batch(batch, tracker)?;
+            written = self.execute_and_commit_kv_backup(backup, true)?;
+        }
+        if written > 0 {
+            batch.nodes.push(node_id);
+            batch.tokens += written;
+            return Ok(());
+        }
+        let (dropped, step) = self.tree.drop_subtree_no_host(node_id)?;
+        let freed = step.tracker.get(&FULL).copied().unwrap_or(0);
+        self.free_values(step.device_frees, step.host_frees)?;
+        accumulate(tracker, step.tracker);
+        if dropped {
+            self.counters.write_back_dropped_tokens += freed as u64;
+        }
+        Ok(())
+    }
+
+    /// Wait once for every queued copy, then demote the queued victims in
+    /// order (upstream `_demote_backed_up`). The wait stalls the caller for
+    /// the batch's copy time (tokens x bytes per token / D2H bandwidth).
+    fn land_write_back_batch(
+        &mut self,
+        batch: &mut WriteBackBatch,
+        tracker: &mut HashMap<ComponentType, usize>,
+    ) -> Result<(), CacheError> {
+        if batch.nodes.is_empty() {
+            return Ok(());
+        }
+        self.settle_write_backs()?;
+        batch.tokens = 0;
+        for node_id in std::mem::take(&mut batch.nodes) {
+            let step = self.tree.demote(node_id).map_err(runtime_err)?;
+            self.free_values(step.device_frees, step.host_frees)?;
+            accumulate(tracker, step.tracker);
+            self.counters.write_back_backups += 1;
+            self.tree.readmit_parent_device_leaf(node_id)?;
+        }
+        Ok(())
+    }
+
+    /// Land every queued write-back copy before its device slots are reused:
+    /// fence the forward stream on the copies when the model enabled it and
+    /// no disk tier reads the host pages, else wait for them.
+    fn settle_write_backs(&mut self) -> Result<(), CacheError> {
+        let fence = self.storage.is_none() && self.controller.as_ref().is_some_and(|c| c.write_back_fence());
+        if !fence {
+            return self.writing_check_blocking();
+        }
+        if self.write_back_deferred { self.defer_write_backs() } else { self.fence_write_backs() }
+    }
+
+    /// Retire every queued and submitted write ack now and leave the copies
+    /// running unfenced: the model fences its forward with
+    /// `await_write_backs` before it writes slots this eviction freed.
+    fn defer_write_backs(&mut self) -> Result<(), CacheError> {
+        let controller = self.controller.as_mut().expect("deferring needs a host tier");
+        let acks = controller.defer_write_acks()?;
+        controller.retire_fenced_writes();
+        self.retire_write_back_acks(acks)
+    }
+
+    /// Order the forward stream behind every queued and submitted write ack
+    /// and retire them now (upstream `_fence_write_back_on_streams`); the
+    /// copies complete in the background.
+    fn fence_write_backs(&mut self) -> Result<(), CacheError> {
+        let controller = self.controller.as_mut().expect("fencing needs a host tier");
+        let acks = controller.fence_write_acks()?;
+        controller.retire_fenced_writes();
+        self.retire_write_back_acks(acks)
+    }
+
+    fn retire_write_back_acks(&mut self, acks: Vec<(Vec<NodeId>, u64)>) -> Result<(), CacheError> {
+        if !acks.is_empty() {
+            self.counters.write_back_fences += 1;
+        }
+        for (node_ids, num_bytes) in acks {
+            self.counters.backup_bytes += num_bytes;
+            for ack_id in node_ids {
+                self.finish_write_through_ack(ack_id)?;
+            }
+        }
+        if !self.ongoing_write_through.is_empty() {
+            return Err(CacheError::Tree(format!(
+                "{} backups still pending after every write ack was fenced",
+                self.ongoing_write_through.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Submit every queued backup and retire all write acks, waiting for
+    /// each copy (upstream `writing_check(write_back=True)`).
+    fn writing_check_blocking(&mut self) -> Result<(), CacheError> {
+        let Some(controller) = self.controller.as_mut() else {
+            return Ok(());
+        };
+        controller.start_writing()?;
+        let started = std::time::Instant::now();
+        let mut waited = false;
+        while let Some(ack) = self.controller.as_mut().expect("checked above").pop_write_ack() {
+            waited = true;
+            self.counters.backup_bytes += ack.num_bytes;
+            for ack_id in ack.node_ids {
+                self.finish_write_through_ack(ack_id)?;
+            }
+        }
+        if waited {
+            self.counters.write_back_waits += 1;
+            self.counters.write_back_wait_ns += started.elapsed().as_nanos() as u64;
+        }
+        if !self.ongoing_write_through.is_empty() {
+            return Err(CacheError::Tree(format!(
+                "{} backups still pending after every write ack retired",
+                self.ongoing_write_through.len()
+            )));
+        }
+        Ok(())
     }
 
     /// Capacity the component's next allocation could use (upstream
@@ -1582,7 +2019,7 @@ where
                     .set_component_device_value(node_id, SWA, swa_value)?;
                 Ok(())
             }
-            CacheAction::BackupKV(backup) => self.execute_and_commit_kv_backup(&backup).map(|_| ()),
+            CacheAction::BackupKV(backup) => self.execute_and_commit_kv_backup(&backup, false).map(|_| ()),
             CacheAction::ReplaceWriteThroughOnNodeSplit {
                 ack_id,
                 old_node_id,
@@ -1612,9 +2049,10 @@ where
     }
 
     /// Back up `action.node_ids` top-down, stopping at the first failure
-    /// (upstream `_execute_and_commit_kv_backup`, write-through). Returns the
-    /// tokens of the last successful backup.
-    fn execute_and_commit_kv_backup(&mut self, action: &BackupKV) -> Result<usize, CacheError> {
+    /// (upstream `_execute_and_commit_kv_backup`). Returns the tokens of the
+    /// last successful backup. A write-through backup locks its node until
+    /// the ack; a write-back one does not (its caller waits for the ack).
+    fn execute_and_commit_kv_backup(&mut self, action: &BackupKV, write_back: bool) -> Result<usize, CacheError> {
         let mut written = 0;
         for &node_id in &action.node_ids {
             let (device_value, comp_xfers) = self.tree.build_backup_spec(node_id)?;
@@ -1629,11 +2067,15 @@ where
             let publish_node_ids = backup_publish_node_ids(node_id, &comp_xfers);
             self.tree
                 .commit_backup(node_id, host_indices.shallow_clone(), comp_xfers)?;
-            let lock = Some(
-                self.tree
-                    .inc_lock_ref(node_id, ComponentSet::EMPTY)?
-                    .to_dec_params(),
-            );
+            let lock = if write_back {
+                None
+            } else {
+                Some(
+                    self.tree
+                        .inc_lock_ref(node_id, ComponentSet::EMPTY)?
+                        .to_dec_params(),
+                )
+            };
             let publish_node_ids = self
                 .tree
                 .mark_write_through_pending(publish_node_ids, node_id)?;
@@ -1754,9 +2196,10 @@ where
     /// `writing_check`).
     pub fn check_events(&mut self) -> Result<(), CacheError> {
         self.flush_pending_backups()?;
-        let Some(controller) = self.controller.as_ref() else {
+        let Some(controller) = self.controller.as_mut() else {
             return Ok(());
         };
+        controller.retire_fenced_writes();
         let mut ready = [
             controller.count_ready_write_acks() as i64,
             controller.count_ready_load_acks() as i64,
@@ -2365,6 +2808,65 @@ where
     /// Write-throughs submitted or queued but not yet acknowledged.
     pub fn pending_write_throughs(&self) -> usize {
         self.ongoing_write_through.len()
+    }
+
+    /// Let write-back eviction order the forward stream behind its copies
+    /// instead of blocking the host until they land. Off by default.
+    ///
+    /// The model must run its forward, and every other write into device KV
+    /// slots, on the stream the backend's `None` names, issued after the
+    /// eviction that freed the slots; loads are fenced behind that stream.
+    /// With a disk tier attached the copies are still waited for (it reads
+    /// the host pages on the host).
+    pub fn set_write_back_fence(&mut self, enabled: bool) -> Result<(), CacheError> {
+        if enabled && self.config.write_policy != Some(WritePolicy::WriteBack) {
+            return Err(CacheError::Unsupported("the write-back fence needs the write_back policy".into()));
+        }
+        if let Some(c) = self.controller.as_mut() {
+            c.set_write_back_fence(enabled);
+        }
+        Ok(())
+    }
+
+    /// Fenced write-back copies not yet seen complete by `check_events`.
+    pub fn fenced_write_backs_in_flight(&self) -> usize {
+        self.controller.as_ref().map_or(0, |c| c.fenced_writes_in_flight())
+    }
+
+    /// With the write-back fence on, leave eviction's copies unfenced until
+    /// the model calls `await_write_backs`. Off by default; implies the
+    /// fence.
+    ///
+    /// The model must call `await_write_backs` before any forward that
+    /// writes a device KV slot allocated after an eviction (on the stream
+    /// the backend's `None` names). A model that reserves a request's slots
+    /// at admission and never allocates during decode needs to call it only
+    /// before steps that write freshly admitted requests. Loads wait for the
+    /// copies on their own stream.
+    pub fn set_write_back_deferred(&mut self, enabled: bool) -> Result<(), CacheError> {
+        if enabled {
+            self.set_write_back_fence(true)?;
+        }
+        self.write_back_deferred = enabled;
+        Ok(())
+    }
+
+    /// Order the current (forward) stream behind every write-back copy left
+    /// unfenced; no host wait. Returns whether any copy was still running.
+    pub fn await_write_backs(&mut self) -> bool {
+        let Some(controller) = self.controller.as_mut() else {
+            return false;
+        };
+        let waited = controller.fence_deferred_writes() > 0;
+        if waited {
+            self.counters.write_back_awaits += 1;
+        }
+        waited
+    }
+
+    /// Write-back copies the forward stream is not yet fenced on.
+    pub fn deferred_write_backs_in_flight(&self) -> usize {
+        self.controller.as_ref().map_or(0, |c| c.deferred_writes_in_flight())
     }
 
     /// Check every tree invariant (tests and debug builds).

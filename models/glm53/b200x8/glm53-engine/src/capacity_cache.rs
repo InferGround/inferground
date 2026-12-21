@@ -11,8 +11,8 @@
 //! - device: the arena pages above;
 //! - host: pinned host pages of the same bytes ([`HostTier`], `capacity_l2`). Every page the
 //!   tree takes is backed up; a device eviction keeps the host copy, and a later match loads
-//!   it back into pages the pool lends for that match (`BlockPool::tree_alloc`) before the
-//!   request's prefill;
+//!   it back into pages the pool lends for that match (`BlockPool::tree_alloc`). Decode steps
+//!   run on while the copy is in flight; the next step with prompt rows waits for it;
 //! - disk: files behind the host tier ([`DiskTier`]); a request's uncached part is prefetched
 //!   into the host tier before its match, within the step's [`PREFETCH_STEP_BUDGET`].
 use super::Requests;
@@ -68,6 +68,12 @@ pub(crate) struct HostTier {
     pub pages: u32,
     /// Bytes of one page (every KV layer).
     pub page_bytes: u64,
+    /// Write-through copies a finished request's pages at once, write-back when the device
+    /// evicts them.
+    pub write_policy: WritePolicy,
+    /// Write-back without a wait: a device eviction frees its pages at once and their copies
+    /// run on; only a step with prompt rows waits for them ([`RankCache::await_copies`]).
+    pub write_back_async: bool,
     pub disk: Option<DiskTier>,
 }
 
@@ -149,9 +155,10 @@ impl DeviceKvAllocator<WorkerL2> for PoolAllocator {
     fn available_size(&self) -> usize {
         self.available.load(Ordering::Relaxed)
     }
-    /// No fence is needed: a load-back completes before the step that reads its pages runs
-    /// ([`RankCache::admit`] waits for it), and a page whose backup is in flight stays locked
-    /// in the tree, so the pool never hands it out meanwhile.
+    /// No fence is needed here: the step that first reads a loaded page, or first writes one
+    /// whose write-back copy is in flight, waits for the copy ([`RankCache::await_copies`]),
+    /// and a page whose write-through is in flight stays locked in the tree, so the pool never
+    /// hands it out meanwhile.
     fn set_transfer_done_event(&self, _direction: TransferDirection, _finish: &Opaque) {}
 }
 
@@ -220,6 +227,20 @@ pub(crate) struct TierCounters {
     /// Admissions that found every load-back slot busy (upstream's three per step): a host
     /// hit there is served as a device miss.
     pub host_load_slot_full: u64,
+    /// Write-back: how often and how long (ns) an eviction waited for its copies to the host.
+    pub host_write_back_waits: u64,
+    pub host_write_back_wait_ns: u64,
+    /// Write-back: tokens dropped uncopied because the host tier had no room.
+    pub host_write_back_dropped_tokens: u64,
+}
+
+/// What [`RankCache::await_copies`] made the forward stream wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Awaited {
+    /// Load-backs were issued since the last step with prompt rows.
+    pub loads: bool,
+    /// Write-back copies were still running.
+    pub write_backs: bool,
 }
 
 // `inferground_cache` does not export its key trait, so each key type gets its own
@@ -241,6 +262,8 @@ macro_rules! rank_cache_inner {
             prefetch_budget: Duration,
             /// [`TierCounters::host_load_slot_full`].
             load_slot_full: u64,
+            /// The load-backs issued since a step last waited for them (their event sets).
+            loads: Vec<usize>,
         }
 
         impl $name {
@@ -264,6 +287,7 @@ macro_rules! rank_cache_inner {
                         prefetch_left: PREFETCH_STEP_BUDGET,
                         prefetch_budget: PREFETCH_STEP_BUDGET,
                         load_slot_full: 0,
+                        loads: Vec::new(),
                     });
                 };
                 let per_token = usize::try_from(tier.page_bytes / PAGE as u64).map_err(error)?;
@@ -284,7 +308,7 @@ macro_rules! rank_cache_inner {
                     HostPoolGroup::new(anchor, Vec::new()),
                     PAGE,
                     1,
-                    WritePolicy::WriteThrough,
+                    tier.write_policy,
                     false,
                 );
                 let config = CacheConfig {
@@ -292,9 +316,12 @@ macro_rules! rank_cache_inner {
                     components: vec![TreeComponent::Full],
                     sidecars: Vec::new(),
                     eviction_policy: "lru".into(),
-                    write_policy: Some(WritePolicy::WriteThrough),
+                    write_policy: Some(tier.write_policy),
                 };
                 let mut cache = PrefixCache::new(config, Arc::clone(&alloc), Some(controller), LocalOnly).map_err(error)?;
+                if tier.write_back_async {
+                    cache.set_write_back_deferred(true).map_err(error)?;
+                }
                 let mut storage = false;
                 if let Some(disk) = tier.disk {
                     use inferground_cache::storage::{EvictionConfig, FileBackend, FileStorageConfig, StorageBackend};
@@ -335,6 +362,7 @@ macro_rules! rank_cache_inner {
                     prefetch_left: PREFETCH_STEP_BUDGET,
                     prefetch_budget: PREFETCH_STEP_BUDGET,
                     load_slot_full: 0,
+                    loads: Vec::new(),
                 })
             }
 
@@ -347,6 +375,11 @@ macro_rules! rank_cache_inner {
                 }
                 self.alloc.available.store(requests.available_tokens() as usize, Ordering::Relaxed);
                 Ok(())
+            }
+
+            fn peek(&mut self, salt: Option<&str>, prompt: &[u32]) -> Result<usize> {
+                let peek = self.cache.peek_prefix(prompt, namespace(salt)).map_err(error)?;
+                Ok(peek.device_len + peek.host_len)
             }
 
             fn admit(&mut self, key: u64, salt: Option<&str>, prompt: &[u32], requests: &mut Requests) -> Result<Admission> {
@@ -385,13 +418,6 @@ macro_rules! rank_cache_inner {
                 if matched.hit.storage_len != 0 || (matched.hit.host_len != 0 && !self.host) {
                     return Err(error("the cache matched a tier it does not have"));
                 }
-                if matched.hit.host_len != 0 {
-                    self.load_back()?;
-                    // Retire load-backs that already landed, freeing their slots (on the GPU
-                    // this one is usually still in flight: the forward stream waits for it,
-                    // the host does not).
-                    self.cache.check_events().map_err(error)?;
-                }
                 let blocks = blocks_of(&matched.device_indices.to_vec())?;
                 self.states.insert(key, matched.cache_state());
                 self.settle(requests)?;
@@ -420,15 +446,34 @@ macro_rules! rank_cache_inner {
                 outcome
             }
 
-            /// Issue the queued load-backs and wait until they landed: the request's
-            /// prefill (the next step on the forward stream) reads the pages.
-            fn load_back(&mut self) -> Result<()> {
+            /// Issue the load-backs the admissions queued, as one copy.
+            fn start_loads(&mut self) -> Result<()> {
                 if let Some(index) = self.cache.start_loading().map_err(error)? {
-                    let counter = self.cache.controller().ok_or_else(|| error("a load-back with no controller"))?.layer_done_counter();
+                    self.loads.push(index);
+                }
+                Ok(())
+            }
+
+            fn await_copies(&mut self) -> Result<Awaited> {
+                let write_backs = self.cache.await_write_backs();
+                if self.loads.is_empty() {
+                    return Ok(Awaited { loads: false, write_backs });
+                }
+                let counter = self.cache.controller().ok_or_else(|| error("a load-back with no controller"))?.layer_done_counter();
+                for index in self.loads.drain(..) {
                     counter.set_consumer(index);
                     counter.wait_until(0);
                 }
-                Ok(())
+                Ok(Awaited { loads: true, write_backs })
+            }
+
+            fn check_prompt_step(&self) -> Result<()> {
+                match (self.loads.len(), self.cache.deferred_write_backs_in_flight()) {
+                    (0, 0) => Ok(()),
+                    (loads, write_backs) => {
+                        Err(error(format!("a step with prompt rows is not ordered behind {loads} load-backs and {write_backs} write-backs")))
+                    }
+                }
             }
 
             fn finish(
@@ -495,6 +540,7 @@ macro_rules! rank_cache_inner {
             /// a copy landing after it. For the host tier also the disk backups: a node being
             /// backed up is host-locked until its backup retires, so `evict_host` would skip it.
             /// Waits at most `wait`; with copies still in flight then, nothing is evicted.
+            /// With write-back the device eviction first copies the pages the host lacks.
             fn flush(&mut self, device: bool, host: bool, requests: &mut Requests, wait: Duration) -> Result<FlushOutcome> {
                 let deadline = Instant::now() + wait;
                 loop {
@@ -542,6 +588,9 @@ macro_rules! rank_cache_inner {
                     disk_prefetch_unfulfilled_tokens: c.storage_prefetch_unfulfilled_tokens,
                     disk_backup_pages: c.storage_backup_pages,
                     host_load_slot_full: self.load_slot_full,
+                    host_write_back_waits: c.write_back_waits,
+                    host_write_back_wait_ns: c.write_back_wait_ns,
+                    host_write_back_dropped_tokens: c.write_back_dropped_tokens,
                 }
             }
         }
@@ -572,11 +621,40 @@ impl RankCache {
     pub(crate) fn new(bigram: bool, tier: Option<HostTier>) -> Result<Self> {
         Ok(if bigram { RankCache::Bigram(BigramInner::new(tier)?) } else { RankCache::Token(TokenInner::new(tier)?) })
     }
+    /// The tokens of a waiting request's `prompt` that the device and host tiers hold now, in
+    /// the namespace of its `salt`. Marks them as just used; locks and loads nothing.
+    pub(crate) fn peek(&mut self, salt: Option<&str>, prompt: &[u32]) -> Result<usize> {
+        each!(self, c => c.peek(salt, prompt))
+    }
     /// Match `prompt` for the request `key` (locks the hit) before it is admitted, within
     /// the namespace of its `salt` (pages of other salts never match). A host-tier part of
-    /// the hit is loaded back into device pages before this returns.
+    /// the hit gets device pages and a queued load-back: [`Self::start_loads`] after the
+    /// step's admissions, [`Self::await_copies`] before a step reads the pages.
     pub(crate) fn admit(&mut self, key: u64, salt: Option<&str>, prompt: &[u32], requests: &mut Requests) -> Result<Admission> {
         each!(self, c => c.admit(key, salt, prompt, requests))
+    }
+    /// Issue the load-backs the step's admissions queued, as one copy (one slot). It holds no
+    /// step up: the pages are locked until it lands, and only prompt rows of the requests
+    /// admitted since read them.
+    pub(crate) fn start_loads(&mut self) -> Result<()> {
+        each!(self, c => c.start_loads())
+    }
+    /// Before a step with prompt rows: its forward stream first waits, and the host does not,
+    /// - for the load-backs issued since the last such step: any of them may hold pages these
+    ///   rows read, also as a device hit of a later admission;
+    /// - for the write-back copies still running ([`HostTier::write_back_async`]): these rows
+    ///   write the pages the evictions freed.
+    ///
+    /// A step without prompt rows needs neither. Its requests got every page they will ever
+    /// write at admission, and a step with their prompt rows has run since.
+    pub(crate) fn await_copies(&mut self) -> Result<Awaited> {
+        each!(self, c => c.await_copies())
+    }
+    /// The check behind [`Self::await_copies`], right before the forward of a step with prompt
+    /// rows: an error if the forward stream is not ordered behind some copy. The forward would
+    /// overwrite pages being copied, or read pages not yet loaded, and nothing would show it.
+    pub(crate) fn check_prompt_step(&self) -> Result<()> {
+        each!(self, c => c.check_prompt_step())
     }
     /// A request that wrote `tokens` (`prompt ++ emitted`, up to its committed prefix)
     /// retires: hand its pages to the tree, in the namespace of its `salt` (the one it was
@@ -684,6 +762,9 @@ mod tests {
     fn serve_salted(cache: &mut RankCache, r: &mut Requests, key: u64, salt: Option<&str>, seq: u64, prompt: &[u32], output: &[u32]) -> u32 {
         let id = key as u32;
         let a = cache.admit(key, salt, prompt, r).unwrap();
+        cache.start_loads().unwrap();
+        cache.await_copies().unwrap();
+        cache.check_prompt_step().unwrap();
         let reserved = (prompt.len() + output.len() + 1) as u32;
         r.admit_with_prefix(id, seq, reserved, &a.blocks).unwrap();
         assert_eq!(r.prefix(id).unwrap(), a.cached());
@@ -807,6 +888,30 @@ mod tests {
         }
     }
 
+    /// A waiting request's look at the cache reports its hit, takes no lock and no page, and
+    /// keeps the prefix from the next eviction.
+    #[test]
+    fn a_peek_reports_the_hit_and_keeps_it_from_the_next_eviction() {
+        for bigram in [false, true] {
+            let mut r = requests(8192);
+            let mut cache = RankCache::new(bigram, None).unwrap();
+            let prompts: Vec<Vec<u32>> = (0..2u32).map(|p| (0..300).map(|i| 1000 * (p + 1) + i).collect()).collect();
+            for (k, p) in prompts.iter().enumerate() {
+                assert_eq!(cache.peek(None, p).unwrap(), 0);
+                serve(&mut cache, &mut r, k as u64 + 1, 8 * k as u64, p, &[5]);
+            }
+            let free = r.available_tokens();
+            assert_eq!(cache.peek(None, &prompts[0]).unwrap(), 256, "bigram={bigram}");
+            assert_eq!(cache.peek(Some("other"), &prompts[0]).unwrap(), 0, "bigram={bigram}");
+            assert_eq!((cache.held_locks(), r.available_tokens()), (0, free), "bigram={bigram}");
+            // The first prompt is the older one; the look made it the more recent.
+            cache.evict(256, &mut r).unwrap();
+            assert_eq!(cache.peek(None, &prompts[0]).unwrap(), 256, "bigram={bigram}");
+            assert_eq!(cache.peek(None, &prompts[1]).unwrap(), 0, "bigram={bigram}");
+            r.check_cache_counts().unwrap();
+        }
+    }
+
     #[test]
     fn a_repeated_prompt_hits_its_pages_and_the_pool_stays_balanced() {
         for bigram in [false, true] {
@@ -921,6 +1026,8 @@ mod tests {
             copier: AnyCopier::new(Arc::clone(copier)),
             pages,
             page_bytes: PAGE as u64 * 8,
+            write_policy: WritePolicy::WriteThrough,
+            write_back_async: false,
             disk: disk.map(|dir| DiskTier {
                 dir: dir.to_path_buf(),
                 bytes: 1 << 30,
@@ -935,6 +1042,9 @@ mod tests {
     fn run(cache: &mut RankCache, r: &mut Requests, key: u64, prompt: &[u32], output: &[u32]) -> (Admission, Vec<u32>) {
         let id = key as u32;
         let a = cache.admit(key, None, prompt, r).unwrap();
+        cache.start_loads().unwrap();
+        cache.await_copies().unwrap();
+        cache.check_prompt_step().unwrap();
         r.admit_with_prefix(id, key * 8, (prompt.len() + output.len() + 1) as u32, &a.blocks).unwrap();
         assert_eq!(r.prefix(id).unwrap(), a.cached());
         let table = r.table(id).unwrap().to_vec();
@@ -986,6 +1096,224 @@ mod tests {
             assert_eq!(r.available_tokens(), 8192);
             r.check_cache_counts().unwrap();
         }
+    }
+
+    /// Write-back: a finished request copies nothing; the device eviction copies the pages to
+    /// the host first, and they come back with their bytes. A page the host still holds is not
+    /// copied again.
+    #[test]
+    fn write_back_copies_pages_when_the_device_evicts_them() {
+        for bigram in [false, true] {
+            let copier = Arc::new(MemoryCopier::default());
+            let mut r = requests(8192);
+            let mut t = tier(&copier, 64, None);
+            t.write_policy = WritePolicy::WriteBack;
+            let mut cache = RankCache::new(bigram, Some(t)).unwrap();
+            let prompt: Vec<u32> = (0..300).collect();
+            let (_, table) = run(&mut cache, &mut r, 1, &prompt, &[5]);
+            assert_eq!((cache.pending(), cache.counters().host_backup_tokens), (0, 0), "bigram={bigram}");
+            assert_eq!(r.available_tokens(), 8192 - 256);
+            cache.evict(1 << 20, &mut r).unwrap();
+            assert_eq!((cache.pending(), cache.counters().host_backup_tokens), (0, 256), "bigram={bigram}");
+            assert!(cache.counters().host_write_back_waits > 0);
+            assert_eq!(r.available_tokens(), 8192);
+            let (second, _) = run(&mut cache, &mut r, 2, &prompt, &[5]);
+            assert_eq!((second.hit.device_len, second.hit.host_len), (0, 256), "bigram={bigram}");
+            let device = copier.device.lock().unwrap().clone();
+            for (i, &block) in second.blocks.iter().enumerate() {
+                assert_eq!(device[&block], MemoryCopier::seed(table[i]), "bigram={bigram} page {i}");
+            }
+            cache.evict(1 << 20, &mut r).unwrap();
+            assert_eq!(cache.counters().host_backup_tokens, 256, "bigram={bigram}");
+            assert_eq!((r.available_tokens(), cache.held_locks()), (8192, 0));
+            r.check_cache_counts().unwrap();
+        }
+    }
+
+    /// Write-back with a host tier smaller than what the device evicts: the device pages are
+    /// freed all the same and nothing stays locked. Older host pages make room for the newest
+    /// ones; pages that cannot fit at all are dropped and counted.
+    #[test]
+    fn write_back_frees_device_pages_when_the_host_is_full() {
+        for (host_pages, backed_up, dropped, hits) in [(3, 1024, 0, [0, 0, 0, 256]), (1, 0, 1024, [0; 4])] {
+            let copier = Arc::new(MemoryCopier::default());
+            let mut r = requests(8192);
+            let mut t = tier(&copier, host_pages, None);
+            t.write_policy = WritePolicy::WriteBack;
+            let mut cache = RankCache::new(true, Some(t)).unwrap();
+            let prompt = |k: u32| (k * 1000..k * 1000 + 300).collect::<Vec<u32>>();
+            for k in 0..4 {
+                run(&mut cache, &mut r, u64::from(k) + 1, &prompt(k), &[5]);
+            }
+            assert_eq!(r.available_tokens(), 8192 - 4 * 256);
+            cache.evict(1 << 20, &mut r).unwrap();
+            assert_eq!((r.available_tokens(), cache.pending(), cache.held_locks()), (8192, 0, 0));
+            r.check_cache_counts().unwrap();
+            let c = cache.counters();
+            assert_eq!((c.host_backup_tokens, c.host_write_back_dropped_tokens), (backed_up, dropped));
+            let hit = [0, 1, 2, 3].map(|k| run(&mut cache, &mut r, u64::from(k) + 11, &prompt(k), &[5]).0.hit.host_len);
+            assert_eq!(hit, hits, "{host_pages} host pages");
+        }
+    }
+
+    /// Write-back without a wait, on a copier whose copies land only when something waits for
+    /// them: the eviction frees the pages at once, and a prompt step that writes them is
+    /// refused until the forward stream waits for the copies. With the wait the host copies
+    /// keep the evicted pages' bytes; a step that wrote without it would spoil them.
+    #[test]
+    fn a_prompt_step_waits_for_the_write_backs_of_the_pages_it_writes() {
+        for waits in [true, false] {
+            let copier = Arc::new(MemoryCopier::default());
+            let mut r = requests(1024);
+            let mut t = tier(&copier, 64, None);
+            (t.write_policy, t.write_back_async) = (WritePolicy::WriteBack, true);
+            let mut cache = RankCache::new(true, Some(t)).unwrap();
+            let old: Vec<u32> = (0..900).collect();
+            let (_, table) = run(&mut cache, &mut r, 1, &old, &[5]);
+            copier.set_lazy(true);
+            // A request that needs every page: the old ones are evicted under a running copy.
+            let new: Vec<u32> = (5000..6000).collect();
+            let a = cache.admit(2, None, &new, &mut r).unwrap();
+            assert!(cache.make_room(1005, a.blocks.len(), &mut r).unwrap());
+            cache.start_loads().unwrap();
+            r.admit_with_prefix(2, 16, 1005, &a.blocks).unwrap();
+            let pages = r.table(2).unwrap().to_vec();
+            assert!(table[..7].iter().all(|p| pages.contains(p)));
+            assert_eq!((cache.counters().host_backup_tokens, cache.counters().host_write_back_waits), (896, 0));
+            // Decode steps of other requests may run here; a prompt step may not.
+            assert!(cache.check_prompt_step().is_err());
+            if waits {
+                assert_eq!(cache.await_copies().unwrap(), Awaited { loads: false, write_backs: true });
+                cache.check_prompt_step().unwrap();
+            }
+            // The prompt step writes its pages, then whatever is still running lands.
+            pages.iter().for_each(|&p| copier.write(p, 7));
+            copier.set_lazy(false);
+            cache.check_events(&mut r).unwrap();
+            cache.finish(2, None, &new, new.len(), &mut r, 2).unwrap();
+            unsafe { r.retire_quiescent(2, 16) }.unwrap();
+            let (again, _) = run(&mut cache, &mut r, 3, &old, &[5]);
+            assert_eq!(again.hit.host_len, 896);
+            let intact = again.blocks.iter().enumerate().all(|(i, &b)| copier.read(b) == MemoryCopier::seed(table[i]));
+            assert_eq!(intact, waits);
+            r.check_cache_counts().unwrap();
+        }
+    }
+
+    /// Pages evicted under a running copy come back from the host at once: the load-back runs
+    /// after the copy, also when its own target pages are ones that copy still reads.
+    #[test]
+    fn a_load_back_runs_after_the_write_back_of_its_pages() {
+        let copier = Arc::new(MemoryCopier::default());
+        let mut r = requests(1024);
+        let mut t = tier(&copier, 64, None);
+        (t.write_policy, t.write_back_async) = (WritePolicy::WriteBack, true);
+        let mut cache = RankCache::new(true, Some(t)).unwrap();
+        let prompt: Vec<u32> = (0..900).collect();
+        let (_, table) = run(&mut cache, &mut r, 1, &prompt, &[5]);
+        copier.set_lazy(true);
+        cache.evict(1 << 20, &mut r).unwrap();
+        let a = cache.admit(2, None, &prompt, &mut r).unwrap();
+        assert_eq!((a.hit.device_len, a.hit.host_len), (0, 896));
+        cache.start_loads().unwrap();
+        assert!(cache.check_prompt_step().is_err());
+        assert!(cache.await_copies().unwrap().loads);
+        cache.check_prompt_step().unwrap();
+        for (i, &block) in a.blocks.iter().enumerate() {
+            assert_eq!(copier.read(block), MemoryCopier::seed(table[i]), "page {i}");
+        }
+        copier.set_lazy(false);
+        cache.release(2, &mut r).unwrap();
+        cache.check_events(&mut r).unwrap();
+        cache.evict(1 << 20, &mut r).unwrap();
+        assert_eq!((r.available_tokens(), cache.held_locks()), (1024, 0));
+        r.check_cache_counts().unwrap();
+    }
+
+    /// The cache over copies issued by threads of their own, each landing late: prompts that
+    /// evict each other from a small device pool get their own pages back from the host every
+    /// time, under each write policy.
+    #[test]
+    fn pages_keep_their_bytes_when_copies_run_on_their_own_threads() {
+        use crate::forward_device::capacity_copy_thread::ThreadedCopier;
+        use crate::forward_device::capacity_l2::SlowCopier;
+        for (policy, no_wait) in [(WritePolicy::WriteThrough, false), (WritePolicy::WriteBack, false), (WritePolicy::WriteBack, true)] {
+            let copier = Arc::new(MemoryCopier::default());
+            let slow = Arc::new(SlowCopier(Arc::clone(&copier), Duration::from_millis(1)));
+            let mut t = tier(&copier, 64, None);
+            (t.copier, t.write_policy, t.write_back_async) = (AnyCopier::new(Arc::new(ThreadedCopier::new(slow))), policy, no_wait);
+            let mut r = requests(1024);
+            let mut cache = RankCache::new(true, Some(t)).unwrap();
+            let pages = [7u32, 3, 5, 6, 4];
+            let value = |prompt: u32, page: usize| u64::from(prompt) << 32 | page as u64;
+            let (mut key, mut host, mut seed) = (0u64, 0u32, 11u32);
+            for round in 0..80 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let k = (seed >> 16) % 5;
+                let len = pages[k as usize] * 128 + 4;
+                let prompt: Vec<u32> = (k * 10_000..k * 10_000 + len).collect();
+                key += 1;
+                let a = cache.admit(key, None, &prompt, &mut r).unwrap();
+                // Write-through locks pages until their copy lands.
+                let began = Instant::now();
+                while !cache.make_room(len + 2, a.blocks.len(), &mut r).unwrap() {
+                    assert!(began.elapsed() < Duration::from_secs(10), "{policy:?} round {round}: no room");
+                    cache.check_events(&mut r).unwrap();
+                }
+                cache.start_loads().unwrap();
+                cache.await_copies().unwrap();
+                cache.check_prompt_step().unwrap();
+                r.admit_with_prefix(key as u32, key * 8, len + 2, &a.blocks).unwrap();
+                let table = r.table(key as u32).unwrap().to_vec();
+                for (i, &block) in table.iter().enumerate() {
+                    if i < a.blocks.len() {
+                        assert_eq!(copier.read(block), value(k, i), "{policy:?} {no_wait} round {round} page {i}");
+                    } else {
+                        copier.write(block, value(k, i));
+                    }
+                }
+                host += a.hit.host_len;
+                cache.finish(key, None, &prompt, prompt.len(), &mut r, key as u32).unwrap();
+                unsafe { r.retire_quiescent(key as u32, key * 8) }.unwrap();
+                cache.check_events(&mut r).unwrap();
+            }
+            assert!(host > 40 * 128, "{policy:?} {no_wait}: {host} tokens from the host");
+            drain(&mut cache, &mut r);
+            r.check_cache_counts().unwrap();
+        }
+    }
+
+    /// A request gets every page it will write at admission, so a step without prompt rows
+    /// never writes a page that an eviction freed since ([`RankCache::await_copies`]).
+    #[test]
+    fn a_request_gets_all_its_pages_at_admission() {
+        let mut r = requests(4096);
+        let mut cache = RankCache::new(true, None).unwrap();
+        let prompt: Vec<u32> = (0..300).collect();
+        serve(&mut cache, &mut r, 1, 0, &prompt, &[5]);
+        for (key, seq) in [(2, 8), (3, 16)] {
+            let a = cache.admit(key, None, &prompt, &mut r).unwrap();
+            let reserved = 300 + 500 + 4;
+            r.admit_with_prefix(key as u32, seq, reserved, if key == 2 { &a.blocks } else { &[] }).unwrap();
+            assert_eq!(r.table(key as u32).unwrap().len(), reserved.div_ceil(PAGE as u32) as usize);
+        }
+    }
+
+    /// Write-back locks no finished page while a copy is in flight, so a request that needs
+    /// them fits at once (write-through keeps it queued until the copy lands).
+    #[test]
+    fn write_back_leaves_finished_pages_evictable() {
+        let copier = Arc::new(MemoryCopier::default());
+        let mut r = requests(1024);
+        let mut t = tier(&copier, 64, None);
+        t.write_policy = WritePolicy::WriteBack;
+        let mut cache = RankCache::new(true, Some(t)).unwrap();
+        run(&mut cache, &mut r, 1, &(0..300).collect::<Vec<u32>>(), &[5]);
+        let a = cache.admit(2, None, &(5000..5900).collect::<Vec<u32>>(), &mut r).unwrap();
+        assert!(cache.make_room(1024, a.blocks.len(), &mut r).unwrap());
+        assert_eq!(r.available_tokens(), 1024);
+        cache.release(2, &mut r).unwrap();
+        r.check_cache_counts().unwrap();
     }
 
     /// A load-back that finds no free page to load into is a device miss, not an error.
@@ -1269,6 +1597,7 @@ mod tests {
         let free_pages = r.available_tokens() / PAGE as u32;
         let held = r.pool_mut().tree_alloc(free_pages).unwrap();
         let a = cache.admit(3, None, &first, &mut r).unwrap();
+        cache.start_loads().unwrap();
         assert_eq!((a.hit.device_len, a.hit.host_len), (0, 256));
         let device = copier.device.lock().unwrap().clone();
         for (i, &block) in a.blocks.iter().enumerate() {
@@ -1276,15 +1605,17 @@ mod tests {
         }
         cache.release(3, &mut r).unwrap();
         r.pool_mut().tree_drop(&held).unwrap();
+        // The load-back holds its pages until the step boundary that sees it landed.
+        cache.check_events(&mut r).unwrap();
         cache.evict(1 << 20, &mut r).unwrap();
         assert_eq!(r.available_tokens(), 1024);
         r.check_cache_counts().unwrap();
     }
 
-    /// More host hits in one step than there are load-back slots, with copies that land at
-    /// once (as a fast copy does): every one loads.
+    /// More host hits in one step than there are load-back slots: they load as one copy, which
+    /// takes one slot, also while it is in flight.
     #[test]
-    fn every_host_hit_of_a_step_loads_when_the_copies_land() {
+    fn every_host_hit_of_a_step_loads_as_one_copy() {
         let copier = Arc::new(MemoryCopier::default());
         let mut r = requests(1 << 16);
         let mut cache = RankCache::new(true, Some(tier(&copier, 256, None))).unwrap();
@@ -1293,10 +1624,22 @@ mod tests {
             run(&mut cache, &mut r, k as u64 + 1, p, &[5]);
         }
         cache.evict(1 << 20, &mut r).unwrap();
+        copier.hold.store(true, Ordering::Relaxed);
+        copier.log.lock().unwrap().clear();
         for (k, p) in prompts.iter().enumerate() {
             let a = cache.admit(100 + k as u64, None, p, &mut r).unwrap();
             assert_eq!(a.hit.host_len, 256, "admission {k}");
         }
+        assert!(copier.log.lock().unwrap().is_empty());
+        cache.start_loads().unwrap();
+        assert_eq!(*copier.log.lock().unwrap(), vec![(false, 12)]);
+        assert_eq!(cache.counters().host_load_slot_full, 0);
+        // One wait for all of them, before the first step with prompt rows only.
+        assert!(cache.check_prompt_step().is_err());
+        assert!(cache.await_copies().unwrap().loads);
+        cache.check_prompt_step().unwrap();
+        assert!(!cache.await_copies().unwrap().loads);
+        copier.hold.store(false, Ordering::Relaxed);
         for k in 0..prompts.len() {
             cache.release(100 + k as u64, &mut r).unwrap();
         }
@@ -1305,9 +1648,8 @@ mod tests {
         r.check_cache_counts().unwrap();
     }
 
-    /// Load-backs still in flight (the GPU case): the step's first three host hits load, the
-    /// fourth finds every slot busy and is a device miss, counted; once the copies land the
-    /// slots free up again.
+    /// Load-backs of three steps still in flight: a host hit of the fourth step finds every slot
+    /// busy and is a device miss, counted; once the copies land the slots free up again.
     #[test]
     fn host_hits_past_the_load_back_slots_are_counted() {
         let copier = Arc::new(MemoryCopier::default());
@@ -1319,13 +1661,22 @@ mod tests {
         }
         cache.evict(1 << 20, &mut r).unwrap();
         copier.hold.store(true, Ordering::Relaxed);
-        let hits: Vec<u32> = (0..4).map(|k| cache.admit(100 + k as u64, None, &prompts[k], &mut r).unwrap().hit.host_len).collect();
+        let hits: Vec<u32> = (0..4)
+            .map(|k| {
+                let a = cache.admit(100 + k as u64, None, &prompts[k], &mut r).unwrap();
+                cache.start_loads().unwrap();
+                cache.check_events(&mut r).unwrap();
+                a.hit.host_len
+            })
+            .collect();
         assert_eq!(hits, vec![256, 256, 256, 0]);
         assert_eq!(cache.counters().host_load_slot_full, 1);
         cache.release(103, &mut r).unwrap();
         copier.hold.store(false, Ordering::Relaxed);
         cache.check_events(&mut r).unwrap();
         assert_eq!(cache.admit(104, None, &prompts[4], &mut r).unwrap().hit.host_len, 256);
+        cache.start_loads().unwrap();
+        assert!(cache.await_copies().unwrap().loads);
         for k in [100, 101, 102, 104] {
             cache.release(k, &mut r).unwrap();
         }
@@ -1346,6 +1697,7 @@ mod tests {
         cache.evict(1 << 20, &mut r).unwrap();
         copier.hold.store(true, Ordering::Relaxed);
         let a = cache.admit(2, None, &prompt, &mut r).unwrap();
+        cache.start_loads().unwrap();
         assert_eq!(a.hit.host_len, 256);
         cache.release(2, &mut r).unwrap();
         cache.check_events(&mut r).unwrap();

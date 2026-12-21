@@ -885,6 +885,7 @@ fn run_with(args: Vec<String>) -> R<()> {
             | "commit_slots"
             | "discard_prepared_slots"
             | "match_prefix"
+            | "look_up_prefixes"
             | "flush_prefix_cache"
             | "settle_prefix_backups"
             | "release_prefix_matches"

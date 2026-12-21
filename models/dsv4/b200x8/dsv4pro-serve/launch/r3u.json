@@ -3,7 +3,7 @@
   "full-prefill-assets.json": {
    "c128_writer": {
     "path": "{kernels}/dsv4pro/full-prefill/0d310b3677cdabef9b250c57416282dbaad06cdd/libnative-c128-full-prefill.so",
-    "sha256": "dd40f44c834d6a55d59d8bc72066f71d0ff99c7fbeaa8f294dddd45cbd1060f6"
+    "sha256": "f09038175ed6324e284a5f638682bcbe55d6f520ab5ee2986000172ef90881ef"
    },
    "c4": {
     "gather": {
@@ -14,7 +14,7 @@
     "gather_shared_bytes": 1024,
     "nonpaged": {
      "path": "{kernels}/dsv4pro/full-prefill/run/r3-c4np-bridge/libnative-pro_c4_nonpaged_8192.so",
-     "sha256": "9024c07e66e8586f1514a8e28b1db474967ddefe97b418a50a046bc73aa49a90"
+     "sha256": "c3f1eb9530a9caac083f286601c8d60eb37aa35ea77ed13b3b9d21adf9bcd211"
     },
     "query": {
      "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/query/libnative-pro-c4-index-query.so",
@@ -23,15 +23,15 @@
    },
    "c4_writer": {
     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/c4-writer/libnative-c4-full-cache.so",
-    "sha256": "9ebfbb0060337e960a3978c86ca492fd97a966fdba69e540fad54f09de043d76"
+    "sha256": "d9d78eab9c748cf28dc658659a847600bed0b45243227d29ad36232880a286d5"
    },
    "compressor": {
     "path": "{kernels}/dsv4pro/full-prefill/rows-7760c452fe5ff2b9/libnative-pro-compressor-joined-8192.so",
-    "sha256": "ae6151b131299772d632029852b5fbc7078a681fcd368fd9358afa2db096f97a"
+    "sha256": "06a509cbdc7bda37d8692fa95a6f824c8903dd5673460b65790564db337ef055"
    },
    "flash": {
     "path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/libnative-flashmla.so",
-    "sha256": "4b9a3bf20fdaf3c2df8a99d498dc2b0c3b4d539ced6bab553d8f6a9ffccaa647"
+    "sha256": "fae912ac71eca152ce547fbefce9690dba71f08f29970c0e4a5f656060cbf770"
    },
    "inverse_rope": {
     "path": "{kernels}/dsv4pro/full-prefill/5459998b5e2f19004036eb73017a927d81323034/payload/sgl_kernel_jit_dpsk_v4_fused_rope_true.so",
@@ -56,7 +56,7 @@
     },
     "tvm_runtime": {
      "path": "{kernels}/dsv4pro/vendor/tilelang/lib/libtvm_runtime.so",
-     "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d"
+     "sha256": "96d5c7d399d38c47c34e3e1b08452a8b55bf85fc8e7e71323a26569d9235d1b1"
     }
    },
    "q_lora": {
@@ -184,7 +184,7 @@
   "megamoe-assets.json": {
    "bridge": {
     "path": "{kernels}/dsv4pro/megamoe/run/r3-megamoe-bridge/libnative-megamoe.so",
-    "sha256": "3ddcfdb6b6cc90aa60eb760cbddac411922bc199e47f32b6039402479dc7d538"
+    "sha256": "7d6075d18ab3a8334cc5ada90b0ddb78fed541d1c8fb7aea61048711ea4239d7"
    },
    "cuda_home": "{kernels}/runtime/cuda/nvidia/cu13",
    "deep_gemm_package": "{kernels}/dsv4pro/vendor/deep_gemm",
@@ -234,7 +234,7 @@
    },
    "flash_bridge": {
     "path": "{kernels}/dsv4pro/packed-attention/run/r2-flash-bridge/libnative-flashmla.so",
-    "sha256": "4b9a3bf20fdaf3c2df8a99d498dc2b0c3b4d539ced6bab553d8f6a9ffccaa647"
+    "sha256": "fae912ac71eca152ce547fbefce9690dba71f08f29970c0e4a5f656060cbf770"
    },
    "flash_legacy_elf": "{kernels}/dsv4pro/vendor/flash_mla/_C_legacy.abi3.so",
    "schema": 1,
@@ -244,7 +244,7 @@
    },
    "writer_bridge": {
     "path": "{kernels}/dsv4pro/packed-attention/run/r2-writer-bridge/libnative-packed-kv.so",
-    "sha256": "10e9cc5276fef49d56dc1256a91b5e1cbd73a2513ec23041caa60929d9bbc7e8"
+    "sha256": "c87d1b9f0a52c84d0520fe26264ea65bab85f347b1703b7ab100f82e682755ae"
    }
   },
   "woa-fp8.json": {
@@ -267,7 +267,7 @@
   "assets": {
    "compressor_projection": {
     "path": "{kernels}/dsv4pro/b32-graph/libnative-pro-compressor-projection-b32.so",
-    "sha256": "fa8e40255822f94b2c2f2c7c81926e1d63dbddc37d2d6b68f76ba38c1f7708f4"
+    "sha256": "578514c71a24066e746d1f0171b4251f242dfd8fc9cf4074b2425761b537473e"
    },
    "compressor_reduce": {
     "path": "{kernels}/dsv4pro/b32-graph/prefill-46cb61f89d29e692/libnative-pro-compress-b32-decode.so",
@@ -309,7 +309,7 @@
    },
    "post_pre_bridge": {
     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/libnative-pro-mhc-post-pre-b32.so",
-    "sha256": "4f6f1e6cc0607000a2f94b2d0b29c2c7c9b1bb9016d0eb6ebb2f04cef53b5b0a"
+    "sha256": "319c99881afa499d3021ef13ab08e701e071cb710e7bec0134fadb06781a8613"
    },
    "post_pre_norm": {
     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/post_pre_norm.so",
@@ -321,7 +321,7 @@
    },
    "score_bridge": {
     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/libnative-pro-b32-moe-score.so",
-    "sha256": "6b2f0086db6218e1386d8c996606932736f0a16813d3ec37957db8ac0507ccb5"
+    "sha256": "50cb13836a2437a7772fa237be338cf237338ae115b45ce627733f326ed11ac1"
    },
    "score_cubin": {
     "path": "{kernels}/dsv4pro/b32-graph/d5c954161d10751ae00240a8a5d4b2474dd32724/native-megamoe-score-b32-local-triton38.cubin",
@@ -345,7 +345,7 @@
    },
    "tvm_runtime": {
     "path": "{kernels}/dsv4pro/vendor/tilelang/lib/libtvm_runtime.so",
-    "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d"
+    "sha256": "96d5c7d399d38c47c34e3e1b08452a8b55bf85fc8e7e71323a26569d9235d1b1"
    }
   },
   "overlap_decode": true,
@@ -469,7 +469,7 @@
        },
        "runtime/libtvm_runtime.so": {
         "bytes": 4869680,
-        "sha256": "9c3fe48cf8f17a26b73857cf570b546d2e4276b15b36360851023b7dba487f0d",
+        "sha256": "96d5c7d399d38c47c34e3e1b08452a8b55bf85fc8e7e71323a26569d9235d1b1",
         "source": "<host>/libtvm_runtime.so"
        }
       },
@@ -548,35 +548,35 @@
        "torch/libnative-pro-torch-ops-o1-7bacb505.so": {
         "bytes": 77496,
         "note": "O-1 build (add_scalar_i32 only), kept for the O-1 probe binary",
-        "sha256": "b5e3445f4002473dacd006bb5d52bc4f4a3da79ca5327cfb3f83ba6b4b584724"
+        "sha256": "e66a7d82f277579903edef57842c3ea1755345a86db4eb1db73ec472fdf72677"
        },
        "torch/libnative-pro-torch-ops-o2-a839e3ee.so": {
         "bytes": 86680,
         "note": "O-2 build copy",
-        "sha256": "05d9ff71c49477271e45c6d058e3c87854c0a89687843484389f7409268128ed"
+        "sha256": "49e1a95a133a3556e3ccde714a5c5c9ec984c9ce8e0bd04a119ac4c73f91babb"
        },
        "torch/libnative-pro-torch-ops-o3a.so": {
         "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
         "bytes": 91672,
         "note": "O-3a: + gather_i32_i64, select_by_remainder_i64",
-        "sha256": "8498db20b04fb6fc656f8d485baaef2c46e2f72a86eac928fb011aaf9c446989"
+        "sha256": "521aa92f075eabff7a2a861b0d864e6eabf50ad9e09c71946f0d4bd7e82d6288"
        },
        "torch/libnative-pro-torch-ops-o4.so": {
         "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
         "bytes": 100376,
         "note": "O-4: + c4_index_metadata",
-        "sha256": "470b66d40a9b97137badda0bada7a6d0e0423f6c766b9b7ec599576540b154a9"
+        "sha256": "ff7820fcb1b82a370d0b9301dc958c49b81da5d36e9ad0924437edbdc9ff8f53"
        },
        "torch/libnative-pro-torch-ops-o5a.so": {
         "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
         "bytes": 133640,
         "note": "O-5a: + store_slot_state, load_slot_rows",
-        "sha256": "78aa97b3c498d95bc00faeac8cbc8137ba8e5073cc566c365ae23b369628d840"
+        "sha256": "25af1f71049cbd57bad8217f6a0ab9c4140f349102cc2fcf089ebf0924ea9dc8"
        },
        "torch/libnative-pro-torch-ops.so": {
         "built_from": "models/dsv4/b200x8/ig-kernels/cuda/pro_r1/pro_torch_ops.cpp",
         "bytes": 86680,
-        "sha256": "05d9ff71c49477271e45c6d058e3c87854c0a89687843484389f7409268128ed"
+        "sha256": "49e1a95a133a3556e3ccde714a5c5c9ec984c9ce8e0bd04a119ac4c73f91babb"
        }
       },
       "note": "R2 D-5: torch's own elementwise kernels for the scalar steps SGLang's spec v2 path runs as torch ops (eagle_utils.py accept_lens = num_correct_drafts + 1); built against venv-sglang torch 2.14.1+cu130 with the compile_flashmla flags (scripts/d4a/build_torch_ops.sh); O-2 adds cast_i32_i64 and masked_column_i32 (verify core metadata positions and SWA write slots)"

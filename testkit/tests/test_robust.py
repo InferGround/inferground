@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tomllib
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -176,6 +177,13 @@ def test_robust_launch_of():
     with pytest.raises(SystemExit):
         robust_launch_of(model, ["robust"], args(["robust.lifecycle"], ["robust.launch=nope"]))
 
+    # a model whose device prefix cache is on by default: the default lease and a switch lease have it on
+    on = _Model({"cache": {"default_on": True, "on": {"config": {"scheduler": {"prefix_cache": True}}}},
+                 "robust": {"launches": {"switch": {"config": {"scheduler": {"prefill_switch": True}}}}}})
+    name, how = robust_launch_of(on, ["robust"], args(["robust.lifecycle"]))
+    assert name == "default" and how["cache_on"] is True and how["config"] == {}
+    assert robust_launch_of(on, ["robust"], args(["robust.lifecycle"], ["robust.launch=switch"]))[1]["cache_on"] is True
+
 
 def test_missing_parts():
     m = _Model({"perf": {"agent_points": {"c256": 256}}, "lifecycle": {"pressure": {"launch": "pressure"}}})
@@ -271,6 +279,24 @@ def test_lifecycle_on_the_fake(tmp_path, fault, expect):
         assert c["verdict"] == "FAIL" and expect in c["reason"], c
 
 
+def test_a_stuck_point_ends_the_lifecycle_at_its_deadline(tmp_path):
+    """/abort_request never answered: the abort point passes its deadline, the case says where it stuck and
+    how many of its own requests were unanswered, no later point runs, and the case ends long before the
+    requests' own read timeout."""
+    out = tmp_path / "lc"
+    t0 = time.monotonic()
+    p = _tk(["run", "--model", "fake", "--hw", "cpu", "--suite", "robust", "--only", "robust.lifecycle", "--launch",
+             "fake", "--quick", "--set", "lifecycle.drain_s=5", "--set", "lifecycle.phase_deadline_s=15",
+             "--fake-fault", "abort_hang", "--out", str(out)], tmp_path)
+    assert time.monotonic() - t0 < 300, p.stdout[-1500:]
+    c = next(c for c in json.loads((out / "result.json").read_text())["cases"] if c["id"] == "robust.lifecycle")
+    st = c["metrics"]["stuck"]
+    assert c["verdict"] == "FAIL" and "stuck in point abort" in c["reason"], c["reason"]
+    assert st["phase"] == "point abort" and st["unanswered_own_requests"] > 0, st
+    assert "resend" not in c["metrics"]["points"] and "decode" in c["metrics"]["points"], c["metrics"]["points"]
+    assert "robust.lifecycle point abort begin" in p.stderr and "STUCK" in p.stderr, p.stderr[-1500:]
+
+
 @pytest.mark.parametrize("need,launch,verdict", [(4, "pressure", "PASS"), (10_000, "pressure", "FAIL"),
                                                  (10_000, "other", "PASS")])
 def test_pressure_judges_its_counters(tmp_path, need, launch, verdict):
@@ -349,3 +375,48 @@ def test_soak_skips_off_the_agent_launch(tmp_path):
          "--launch", "fake", "--quick", "--set", "robust.launch=default", "--out", str(out)], tmp_path)
     c = next(c for c in json.loads((out / "result.json").read_text())["cases"] if c["id"] == "robust.soak")
     assert c["verdict"] == "SKIP" and "agent load's launch" in c["reason"], c
+
+
+def _budget_ctx(opts, launch="agent", quick=False, agent_only=False):
+    from testkit import profiles
+
+    class C:
+        model = _Model({"perf": {"agent_points": {"c256": {"concurrency": 256}, "low": 4}}})
+        hw = profiles.load_hw("b200x8")
+        options, shared = opts, {"robust_launch": launch, "agent_only": agent_only}
+
+        def has(self, req):
+            return bool(self.model.get(req))
+    c = C()
+    c.quick = quick
+    return c
+
+
+@pytest.mark.parametrize("opts, load_s, warm_s", [
+    ({}, 21600, 14400),
+    ({"robust.soak_hours": 6, "perf.agent_timeout_extra_s": 16200}, 21600, 16200),
+    ({"robust.soak_hours": 12}, 43200, 14400),
+    ({"robust.soak_hours": 0.5, "perf.agent_timeout_extra_s": 600}, 1800, 600),
+])
+def test_soak_budget_follows_the_run(opts, load_s, warm_s):
+    """The suite's time budget holds the soak the run asked for: the load harness's own limit always comes
+    before it, and a run without the soak keeps the suite's plain budget."""
+    from testkit import runner
+
+    runner.load_suites(["robust"])
+    ctx = _budget_ctx(opts)
+    assert rb.soak_seconds(ctx) == (load_s, load_s + warm_s)
+    b = runner.suite_budget("robust", ctx, ["robust.soak"])
+    assert b >= rb.soak_seconds(ctx)[1] + 120 + 3600
+    assert runner.suite_budget("robust", ctx, ["robust.lifecycle"]) == 3600
+    assert runner.suite_budget("robust", _budget_ctx(opts, launch="default")) == 3600
+
+
+def test_perf_agent_budget_follows_the_run():
+    from testkit import runner
+
+    runner.load_suites(["perf"])
+    plain = runner.suite_budget("perf", _budget_ctx({}), None)
+    one = {"perf.agent_point": "c256", "perf.agent_timeout_extra_s": 16200}
+    assert runner.suite_budget("perf", _budget_ctx(one, agent_only=True), ["perf.agent"]) == plain + 900 + 16200
+    assert runner.suite_budget("perf", _budget_ctx({}, agent_only=True), ["perf.agent"]) == plain + 2 * (900 + 10800)

@@ -1,0 +1,89 @@
+{
+ "entries": [
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.594528183153037,
+   "metric": "hit_ratio@c1",
+   "n": 77,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --enable-cache-report",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-013254-2108"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  },
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.7377951918425323,
+   "metric": "hit_ratio@c16",
+   "n": 325,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --enable-cache-report",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-013254-2108"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  },
+  {
+   "case": "cache.concurrent_hit",
+   "mean": 0.7629347206715557,
+   "metric": "hit_ratio@c64",
+   "n": 622,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --enable-cache-report",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-013254-2108"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "mimo26f",
+ "schema": 1,
+ "suite": "cache"
+}

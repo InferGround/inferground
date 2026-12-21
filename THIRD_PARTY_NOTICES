@@ -117,7 +117,7 @@ Versions:   v0.5.22 (baa9befa381511cd4d56f83980951e5a45fffc6d),
             933853a3f2632b10e0bf10d7ffd2f6f853f574fa,
             afe90a8bc908002219993794404c7c95dd3ced1d,
             74c6c8eedf696b0b7d897284fd4be5d6aa65e38c, and the sglang 0.5.22
-            release
+            and 1.0.0 releases
 Files:
   - DeepSeek-V4-Pro: models/dsv4/b200x8/ig-kernels/cuda/pro_routing.cu,
     pro_prep.cu, pro_query_norm.cu, pro_index_score.cu, pro_bf16_gather.cu
@@ -125,18 +125,23 @@ Files:
     pro_r1/pro_flashmla_v4_dequant.cu, the hash_topk kernel in
     ig_kernels.cu; models/dsv4/b200x8/ig-engine/src/real/pro_rotary_cache.rs and
     quant_convert.rs (port). The pro_r1/ glue instantiates SGLang kernel
-    headers fetched at build time.
+    headers fetched at build time, and for the exact top-k libraries those of
+    the 1.0.0 release, vendored unmodified in
+    models/dsv4/b200x8/ig-kernels/vendor/sglang/1.0.0/ (see UPSTREAM.md there).
   - GLM-5.3: models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/grouped.cu,
     r4hh-grouped-persistent.cu, glm53_topk.cu, r334e-router-selector.cu,
     models/glm53/b200x8/native/r7_bf16_rope.cu, r7_fused_rope_frame.cu, the
     native/capacity/ wrappers, and Rust ports of the scheduler and cache
-    design in models/glm53/b200x8/glm53-engine/src/.
+    design in models/glm53/b200x8/glm53-engine/src/. The deterministic top-k
+    of the 1.0.0 release, which selects the sparse-attention rows, is vendored
+    unmodified in models/glm53/b200x8/native/vendor/sglang_topk/ (see
+    UPSTREAM.md there).
   - Cross-request cache (crates/inferground-cache, v0.5.22): Rust port of
     rust/sglang-radix-tree (Apache-2.0); cache-aware routing ported from
     sgl-model-gateway/src/policies/cache_aware.rs.
   - Host/device KV transfer kernels (models/dsv4/b200x8/dsv4pro-kvio-cuda,
     models/glm53/b200x8/glm53-kvio-cuda, models/hy4/b200x8/hy4-kvio-cuda,
-    v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
+    models/mimo26f/b200x8/mimo26f-kvio-cuda, v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
     hicache_tma.cuh and the sgl_kernel headers they include, vendored
     unmodified in csrc/vendor/sglang/, and the device half of
     python/sglang/kernels/aot/csrc/kvcacheio/transfer.cu in
@@ -164,7 +169,8 @@ Files:
   - Device sampling (cuda/sampling.cu of models/dsv4/b200x8/dsv4pro-sampling-cuda,
     models/dsv41f/b200x8/dsv41f-sampling-cuda,
     models/glm53/b200x8/glm53-sampling-cuda and
-    models/hy4/b200x8/hy4-sampling-cuda, one copy per model, v0.5.22): the
+    models/hy4/b200x8/hy4-sampling-cuda and
+    models/mimo26f/b200x8/mimo26f-sampling-cuda, one copy per model, v0.5.22): the
     token-bitmask kernel, ported from
     python/sglang/kernels/aot/csrc/grammar/apply_token_bitmask_inplace_cuda.cu;
     the TreeSpeculativeSamplingTargetOnly kernel of
@@ -394,7 +400,9 @@ Files:      models/dsv4/b200x8/ig-kernels/cuda/gqa_kernels.inc, mla_kernels.inc,
             cuda/ig_kernels.cu; the forward-path reference in
             models/dsv4/b200x8/ig-engine/src/real/dsv4.rs;
             models/glm53/b200x8/glm53-kernels/cuda/glm53_lm_head.cu and
-            src/glm53/lm_head.rs; crates/inferground-kv/src/disk.rs (port of
+            src/glm53/lm_head.rs;
+            models/mimo26f/b200x8/mimo26f-kernels/cuda/mimo26f_lm_head.cu and
+            src/mimo26f/lm_head.rs (port); crates/inferground-kv/src/disk.rs (port of
             ds4_kvstore.c)
 Kind:       verbatim, port
 
@@ -421,7 +429,8 @@ Version:    apache-tvm-ffi 0.1.11
 Files:      headers fetched at build time for models/glm53/b200x8/native/; the
             Hy4 line vendors the 0.1.11 headers unmodified in
             models/hy4/b200x8/native/vendor/tvm_ffi/ (section 13d); the KV
-            transfer crates (dsv4pro-, glm53- and hy4-kvio-cuda, section 2)
+            transfer crates (dsv4pro-, glm53-, hy4- and mimo26f-kvio-cuda,
+            section 2)
             vendor the 0.1.11 headers they include, with dlpack/dlpack.h,
             unmodified in csrc/vendor/tvm_ffi/ next to the LICENSE and NOTICE.
             No TVM FFI source file is vendored.
@@ -1006,6 +1015,95 @@ Not distributed, host prerequisites: ffprobe and ffmpeg 6.0 or newer on the
 PATH, which the mxh3 server runs to decode reference videos and audio (as
 SGLang does); the user installs them, and their license (LGPL or GPL,
 depending on how they were built) stays with that installation.
+
+13f. MiMo-V2.6-Flash (mimo26f)
+------------------------------
+Model weights: not part of InferGround and not distributed with it. The
+MiMo-V2.6-Flash weights are licensed by Xiaomi under the MIT License; their
+model card also carries a usage notice, which Xiaomi states does not amend
+that license. Users download the weights from Hugging Face
+(XiaomiMiMo/MiMo-V2.6-Flash-MOPD).
+
+Source tree (models/mimo26f/b200x8/). Third-party code in the mimo26f line's
+own directory; the line is independent of the other models and carries its
+own copies:
+
+  TensorRT-LLM b7d6e624d1d5 (row       Apache-2.0
+    copy and invalid-value helpers:    (LICENSES/TensorRT-LLM.LICENSE);
+    mimo26f-kernels/cuda/              see section 1
+    mimo26f_r4_parallel_copy.cu,
+    mimo26f_r4_group_rows.cu,
+    mimo26f_r4_device_record.cu,
+    mimo26f_r4_invalid.cu; adapted;
+    the release/acquire flag helpers
+    of native/r4_local_moe/
+    phase_split.cu, NVIDIA header
+    kept)
+  SGLang 933853a3 and later pins      Apache-2.0 (LICENSES/sglang.LICENSE,
+    (mimo26f-kernels/cuda/             mimo26f-kernels/cuda/r4_cutlass/
+    mimo26f_topk.cu,                   sglang-LICENSE); see section 2
+    r4_cutlass/grouped.cu,
+    r4hh-grouped-persistent.cu,
+    native/r4_router/
+    r334e-router-selector.cu,
+    native/r7_bf16_rope.cu, the
+    native/capacity/ MLA and KV
+    wrappers, the Rust ports of the
+    scheduler and cache design in
+    mimo26f-engine/src/); the
+    kvcacheio kernels vendored in
+    mimo26f-kvio-cuda and the device
+    sampling of mimo26f-sampling-cuda
+    (section 2)
+  vLLM 921ed7fa (r4_cutlass/dense*.cu, Apache-2.0 (LICENSES/vllm.LICENSE,
+    mimo26f-engine/native/             mimo26f-kernels/cuda/r4_cutlass/
+    r4_layer_graph/dense_original.hpp, vllm-LICENSE); see section 3
+    the block-pool logic in
+    mimo26f-engine/src/ownership.rs)
+  FlashInfer (thin launches of the     Apache-2.0 (LICENSES/flashinfer.LICENSE);
+    unmodified RopeQuantize template:  see section 4
+    native/capacity/fp8_main*.cu; the
+    sampling kernels of
+    mimo26f-sampling-cuda, headers
+    fetched at build time)
+  CUTLASS 57e3cfb4 (the SGLang pin)    BSD-3-Clause (LICENSES/cutlass.LICENSE,
+    and v4.7.1 (the vLLM pin), headers mimo26f-kernels/cuda/r4_cutlass/
+    fetched at build time for          cutlass-sglang-LICENSE,
+    r4_cutlass/                        cutlass-vllm-LICENSE); see section 5
+  sgl-project/DeepGEMM v0.2.2 (the     MIT (LICENSES/sgl-deep-gemm.LICENSE,
+    launch recipe followed by          LICENSES/DeepGEMM.LICENSE); see
+    native/capacity/mqa_paged.cu)      section 6
+  ds4 (the BF16 matrix-vector kernel   MIT; see section 9
+    form of mimo26f_lm_head.cu and
+    src/mimo26f/lm_head.rs; port)
+  Apache TVM FFI 0.1.11 headers and    Apache-2.0 (mimo26f-kvio-cuda/csrc/
+    DLPack (mimo26f-kvio-cuda/csrc/    vendor/tvm_ffi/LICENSE, NOTICE); see
+    vendor/tvm_ffi/, unmodified)       section 11
+
+Release assets: the mimo26f kernel groups (jit, cute, router, sampler,
+deepgemm, deepgemm-runtime, flashinfer-sampling, mtp) are published as assets
+of the InferGround asset release (tag `assets`) and unpacked by the build
+under <binary dir>/inferground-kernels/mimo26f/<group>/, each with the license
+texts listed for it in LICENSES/SOURCES.md and
+models/mimo26f/b200x8/mimo26f-serve/LICENSES/SOURCES.md, and a MANIFEST.json.
+They hold SGLang 0.5.23's JIT modules and Triton kernels (Apache-2.0),
+FlashInfer 0.7.2's fused MoE and sampling modules (Apache-2.0; the fused MoE
+module includes TensorRT-LLM-derived routing code and the trtllm-gen batched
+GEMM export headers, Apache-2.0), the DeepGEMM kernel cache and runtime
+(MIT), and kernels compiled by NVIDIA's CuTe DSL 4.8.0: FlashAttention-4 as
+SGLang 0.5.23 carries it (BSD-3-Clause), SGLang's RMSNorm kernels, FlashInfer
+0.7.2's MXFP8 GEMMs and quack-kernels 0.6.5 building blocks (Apache-2.0),
+with the CCCL headers they compile in (Apache-2.0 WITH LLVM-exception).
+
+Not in the assets, fetched by the build from its publisher instead and never
+redistributed by InferGround (section 13): the trtllm-gen kernel images the
+fused MoE module loads (flashinfer-cubin 0.7.2 wheel, from FlashInfer's
+GitHub release); the runtime wheels (torch 2.14.1 with the NVIDIA CUDA
+runtime wheels it pulls, apache-tvm-ffi 0.1.11, nvidia-nccl-cu13 2.30.7,
+nvidia-nvshmem-cu13 3.4.5, nvidia-cudnn-cu13 v9.24.0.43,
+nvidia-cusparselt-cu13 0.8.1); and the CuTe DSL runtime
+libcute_dsl_runtime.so (nvidia-cutlass-dsl-libs-cu13 4.8.0, NVIDIA Software
+License Agreement).
 
 14. Test fixtures
 -----------------

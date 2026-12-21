@@ -105,6 +105,72 @@ official throughput is 1.9% lower (above). The host-memory and disk tiers above
 extend it and need it on; `serve --print-config` shows all three under
 `cache_tiers`.
 
+With the prefix cache on, three settings default to what long multi-turn
+conversations need: the waiting requests with the least uncached prompt are
+prefilled first (`shortest_prefill_first`), the host tier takes pages when the
+GPU evicts them and the steps run on while they copy
+(`host_cache_write_policy = "write_back_async"`, with the host tier on and the
+disk tier off), and each GPU's KV pool holds
+1,146,880 tokens (about 3.1 GiB of GPU memory more than without the prefix
+cache). On prompts that share nothing they cost 0.9% of output throughput and
+1.8% of the time per output token. Set a key to change one of them; `serve
+--print-config` shows the pool and the prefill order in effect under
+`derived`, and the write policy under `cache_tiers`. Without the prefix cache
+shortest prefill first does not apply, even when `shortest_prefill_first =
+true` is written: the server starts, and `derived` shows it off. The write-back
+policy applies only with the host tier (`--kv-host-cache-size`) on and the disk
+tier (`--kv-disk-cache-dir`) off; the default stays write-through otherwise, so
+that the disk tier holds every cached page across a restart. With a write-back
+policy written and the disk tier on, a page reaches the disk only after the GPU
+evicts it.
+
+For loads of long multi-turn conversations, four more keys hold back the
+prefill of long prompts so that decoding runs between them. They are off by
+default; this turns them on:
+
+```toml
+[scheduler]
+prefix_cache = true
+prefill_decode_interval = 32
+prefill_interval_long_prompt = 16384
+prefill_interval_min_decode = 2
+prefill_interval_fill = 75
+```
+
+`prefill_decode_interval` is the number of decode passes between two prefill
+steps that run long prompts. With `prefill_interval_long_prompt` only prompts
+longer than that many tokens (their cached prefix included) wait for it;
+shorter ones prefill at once. With `prefill_interval_min_decode` it holds
+prefill only while the GPUs decode at least that many requests each on
+average, so a long prompt that arrives while few requests decode is not held
+for them. With `prefill_interval_fill` a prefill step that the waiting prompts
+fill to that percent of the GPUs' prefill rows does not wait. Each of the last
+three needs `prefill_decode_interval`; `serve --print-config` shows all four
+under `scheduler`.
+
+On an agentic multi-turn load (256 concurrent conversations whose prompts grow
+turn by turn up to about a million tokens, with the prefix cache and a
+1,536 GiB host tier on; 8x B200, the first 13 minutes, two runs) they raise
+total throughput from 188,174 tokens/s with the defaults to 246,409-247,737,
+1.79-1.80 times SGLang's on the same load and node instead of 1.37 times (SGLang's
+long-conversation configuration; see GLM-5.3's
+[performance pages](../../models/glm53/b200x8/PERFORMANCE.md)). The time
+between tokens at p90 falls from 109 ms to 34-35 ms (median 32 to 24-25 ms),
+and the time to first token at p90 over all requests from 87 s to 53-57 s.
+The costs, from the same runs:
+
+- prompts with more than 32,768 uncached tokens get their first token later:
+  median 11.4 s to 18.1-22.4 s, p90 28 s to 71-83 s;
+- prompts with at most 2,048 uncached tokens start 0.8-1.4 s later at the
+  median (1.8 s to 2.6-3.2 s);
+- the slowest decode steps are slower: p99 38 ms to 79-88 ms;
+- on a separate test with 16 requests decoding, a new 106,000-token prompt got
+  its first token about 20 s later.
+
+The official method is not affected: with the four keys on, output throughput
+is 0.997 of the default's with its 8,192-token prompts and 0.998 with
+32,768-token prompts.
+
 New prompts are not held back while other GPUs still decode (no
 `[scheduler] prefill_delay`, the default since 2026.12.7): in two A/B rounds on
 8x B200, against the earlier default of 30, it cut the median time to first token

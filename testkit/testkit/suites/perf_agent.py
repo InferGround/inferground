@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import os
 import re
 import shlex
@@ -91,7 +92,7 @@ import threading
 import time
 from pathlib import Path
 
-from testkit.core import GENERIC_GATES, InfraError, Skip, case, check
+from testkit.core import GENERIC_GATES, InfraError, Skip, case, check, nvidia_smi
 from testkit.suites.perf_mix import _opt, _r, one_sided_p, prefix_cache_state, router_worker_urls
 
 METHOD = "agentx-batch-means-2026-12-07"
@@ -103,6 +104,15 @@ REFERENCE_ENGINES = ("sglang", "vllm", "deepinfer")
 METRICS = ("total_tok_per_s", "output_tok_per_s", "ttft_p50_s", "ttft_p90_s", "intvty_p50")
 HIGHER_BETTER = {"total_tok_per_s", "output_tok_per_s", "intvty_p50"}
 FAILED_MAX = 0.10            # AgentX's failed-request threshold
+# Session stickiness (both sides alike): a session's next turn that starts within FOLLOWUP_GAP_S of its
+# previous turn's end should find at least half of that turn's prompt cached. A miss means the turn went to
+# another DP rank (a router whose rank choice the server ignores falls back to round-robin) or its prefix was
+# evicted within seconds; either way the run does not show the configuration's long-dialogue behaviour. With
+# at least FOLLOWUP_MIN_N such turns, a hit share below perf.agent_followup_hit_min makes the point invalid
+# (no baseline, no comparison); a reference recorded with a share below it is not compared against.
+FOLLOWUP_GAP_S = 5.0
+FOLLOWUP_MIN_N = 50
+FOLLOWUP_HIT_MIN = 0.90
 AL_SIDES_GAP = 0.10          # measured ALs of the two sides further apart than this: convention gap
 AL_GOLDEN_GAP = 0.5          # ours further than this from the golden AL: off golden
 
@@ -189,6 +199,25 @@ def wait_harness(proc, log: Path, timeout: float, grace: float = 120.0, every: f
 
 
 SEED = 20261209
+
+
+# The load harness puts its IPC sockets at <TMPDIR>/tmpXXXXXXXX/aiperf/<name>.ipc (a mkdtemp directory,
+# then the endpoint file); the longest endpoint name of the pinned harness is the one below. A Unix
+# socket path over 107 characters fails the harness's start, so its TMPDIR may be at most 53 long.
+HARNESS_SOCKET_PATH_MAX = 107
+HARNESS_SOCKET_SUFFIX = "/tmpXXXXXXXX" + "/aiperf/" + "dataset_manager_proxy_frontend.ipc"
+HARNESS_TMPDIR_MAX = HARNESS_SOCKET_PATH_MAX - len(HARNESS_SOCKET_SUFFIX)
+
+
+def harness_tmpdir(ctx) -> str:
+    """A temporary directory short enough for the harness's sockets: TMPDIR, else the case's artifact
+    directory, else a new directory under /tmp."""
+    import tempfile
+
+    for base in (os.environ.get("TMPDIR"), str(ctx.art_dir)):
+        if base and len(base) <= HARNESS_TMPDIR_MAX:
+            return base
+    return tempfile.mkdtemp(prefix="tk-agent-", dir="/tmp")
 
 
 def harness_argv(ctx, home: Path, conc: int, duration: float, art: Path) -> list[str]:
@@ -390,11 +419,67 @@ def summarise(records: list[dict], batches: int) -> dict:
             "osl_p50": _q([_val(r, "output_sequence_length") or 0 for r in ok], 0.5),
             "cache_hit_usage": round(cached / prompt, 4) if prompt else None,
             "cache_hit_by_session": session_hits(ok),
+            "followup_hit": followup_hits(ok),
             "per_request": per_request(ok),
             "client_lag_s": {"p50": _r(_q(lag, 0.5), 4), "p99": _r(_q(lag, 0.99), 4), "max": _r(lag[-1], 4) if lag else None},
             "batches": series,
             "first_errors": [r.get("error") for r in bad[:3]],
             "failed_traces": failed_traces(bad)}
+
+
+def followup_hits(ok: list[dict], gap_s: float = FOLLOWUP_GAP_S) -> dict:
+    """Session stickiness: of the turns that start within gap_s of the same session's previous turn's end
+    (consecutive turn_index), how many report at least half of that previous prompt cached."""
+    by: dict[str, list[tuple]] = {}
+    for r in ok:
+        md = r["metadata"]
+        p, c = _val(r, "usage_prompt_tokens"), _val(r, "usage_prompt_cache_read_tokens")
+        if p is None or c is None or md.get("turn_index") is None:
+            continue
+        by.setdefault(md.get("conversation_id") or "", []).append(
+            (md["turn_index"], md["request_start_ns"], md["request_end_ns"], p, c))
+    n = hit = 0
+    for turns in by.values():
+        turns.sort()
+        for a, b in zip(turns, turns[1:]):
+            if b[0] != a[0] + 1 or (b[1] - a[2]) / 1e9 > gap_s:
+                continue
+            n += 1
+            hit += b[4] * 2 >= a[3]
+    return {"gap_s": gap_s, "n": n, "hit": hit, "share": round(hit / n, 4) if n else None}
+
+
+def followup_unhealthy(fh: dict | None, hit_min: float) -> str | None:
+    """Why a point's session stickiness makes it invalid, or None (unmeasured or too few turns: not judged)."""
+    if not fh or fh.get("share") is None or fh["n"] < FOLLOWUP_MIN_N or fh["share"] >= hit_min:
+        return None
+    return (f"{fh['hit']} of {fh['n']} follow-up turns (within {fh['gap_s']:g} s of the previous turn) found the "
+            f"previous prompt cached ({fh['share']:.3f} < {hit_min}): turns of one session land on other DP ranks "
+            "or the prefix is evicted at once; no conclusion from this point")
+
+
+def start_check(ctx, n: int, words: int = 3000) -> dict:
+    """The routing path, checked while the pool is empty (both sides alike, before any warm-up): one fresh
+    prompt of `words` words sent `n` times, one after another, to the endpoint the load uses (a router, or
+    the server itself) with one session key; from the second on, each must report at least half of its
+    prompt cached. Unlike followup_hit this cannot be eviction: the pool holds nothing else yet."""
+    rng = random.Random(time.time_ns())
+    vocab = ["river", "stone", "lamp", "orbit", "maple", "cable", "harbor", "violet", "signal", "copper", "meadow",
+             "engine", "ladder", "pocket", "summit", "thread", "window", "garden", "anchor", "pillow"]
+    text = f"[{rng.getrandbits(64):016x}] " + " ".join(rng.choice(vocab) for _ in range(words))
+    body = {"model": ctx.served_name, "messages": [{"role": "user", "content": text + "\nRepeat the first word."}],
+            "max_tokens": 1, "temperature": 0}
+    key = f"start-check-{rng.getrandbits(32):08x}"
+    prompt, cached = [], []
+    for i in range(n):
+        r = ctx.client.post("/v1/chat/completions", body, headers={"X-SMG-Routing-Key": key}, timeout=600)
+        if r.status_code != 200:
+            raise InfraError(f"perf.agent start check: request {i + 1} of {n} returned {r.status_code}")
+        u = r.json().get("usage") or {}
+        prompt.append(int(u.get("prompt_tokens") or 0))
+        cached.append(int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0))
+    ok = prompt[0] > 0 and all(c * 2 >= p for c, p in zip(cached[1:], prompt[1:]))
+    return {"n": n, "prompt_tokens": prompt[0], "cached": cached, "ok": ok}
 
 
 def failed_traces(bad: list[dict], cap: int = 500) -> dict:
@@ -577,7 +662,7 @@ class VramSampler:
 
     def __init__(self, out: Path, enabled: bool, period_ms: int = 200):
         self.out, self.proc, self.fh = out, None, None
-        if enabled and shutil.which("nvidia-smi"):
+        if enabled and nvidia_smi():
             self.fh = open(out, "w")
             self.proc = subprocess.Popen(["nvidia-smi", "--query-gpu=timestamp,index,memory.used",
                                           "--format=csv,noheader,nounits", "-lms", str(period_ms)],
@@ -747,7 +832,23 @@ def _points(ctx) -> dict[str, int]:
     return {k: v["concurrency"] for k, v in _specs(ctx).items()}
 
 
-@case("perf.agent", requires=("perf.agent_points",), order=6)
+def point_seconds(ctx) -> tuple[float, float]:
+    """(measured window, time limit of the harness for one point). Beyond the window: start-up and the
+    AgentX warm-up (10 requests per lane, all prefill; about 110 min for one 8-GPU reference at C256),
+    so 3 h by default."""
+    duration = float(_opt(ctx, "perf.agent_duration_s", 60.0 if ctx.quick else 900.0))
+    return duration, duration + float(_opt(ctx, "perf.agent_timeout_extra_s", 10800))
+
+
+def agent_budget(ctx) -> float:
+    """perf.agent's share of the suite's wall clock: each point's time limit. 0 in a perf run of every case,
+    where it skips."""
+    if not ctx.shared.get("agent_only"):
+        return 0.0
+    return point_seconds(ctx)[1] * (1 if ctx.options.get("perf.agent_point") else len(_specs(ctx)))
+
+
+@case("perf.agent", requires=("perf.agent_points",), order=6, budget=agent_budget)
 def agent(ctx):
     """AgentX trace replay per concurrency point: throughput, TTFT p50 / p90 and interactivity not
     significantly behind any same-machine competitor, prefix cache on on both sides."""
@@ -784,13 +885,24 @@ def agent(ctx):
         raise InfraError(f"prefix cache is {pc} ({pc_how}): perf.agent runs with it on on both sides")
     home = harness_home(ctx)
     corpus = corpus_file(ctx, home)
-    duration = float(_opt(ctx, "perf.agent_duration_s", 60.0 if ctx.quick else 900.0))
+    duration, limit = point_seconds(ctx)
     nb = int(_opt(ctx, "perf.agent_batches", 12))
     lag_max = float(_opt(ctx, "perf.agent_client_lag_p99_max_s", 1.0))
+    fh_min = float(_opt(ctx, "perf.agent_followup_hit_min", FOLLOWUP_HIT_MIN))
     # host tier off (0) unless set; a string, as --set gives it, so the two sides' entries match
     host_bytes = str(_opt(ctx, "perf.agent_host_tier_bytes", 0))
     golden = _opt(ctx, "perf.agent_golden_al", None)
     routing = dp_routing(ctx)
+    n_check = int(_opt(ctx, "perf.agent_start_check", 0))
+    if n_check:
+        if n_check < 3:
+            raise InfraError("perf.agent_start_check: 0 (off) or at least 3 requests")
+        sc = start_check(ctx, n_check)
+        ctx.rec.metric("start_check", sc)
+        if not sc["ok"]:
+            raise InfraError(f"perf.agent start check failed: one prompt sent {n_check} times to the load's endpoint, "
+                             f"cached {sc['cached']} of {sc['prompt_tokens']}: requests of one session do not stay on "
+                             "one DP rank (no load run)")
     ctx.rec.metric("method", METHOD)
     ctx.rec.metric("dp_routing", routing)
     ctx.rec.metric("setup", {"harness": HARNESS, "corpus": CORPUS, "corpus_file": str(corpus),
@@ -801,7 +913,7 @@ def agent(ctx):
     # session's correlation id as the router's routing key (X-SMG-Routing-Key; sglang-router keys its
     # session affinity on it, a server without a router ignores the header)
     env = dict(os.environ, HF_HOME=str(home / "hf-home"), HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1",
-               CUDA_VISIBLE_DEVICES="", TMPDIR=os.environ.get("TMPDIR", str(ctx.art_dir)),
+               CUDA_VISIBLE_DEVICES="", TMPDIR=harness_tmpdir(ctx),
                AIPERF_HTTP_TCP_USER_TIMEOUT="900000", AIPERF_HTTP_X_SMG_ROUTING_KEY_FROM_CORRELATION_ID="true")
     results, tests, missing = {}, {}, {}
     for i, (name, conc) in enumerate(points.items()):
@@ -820,9 +932,7 @@ def agent(ctx):
             proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(ctx.art_dir))
             cpu = CpuSampler(proc.pid).start()
             try:
-                # beyond the window: start-up and the AgentX warm-up (10 requests per lane, all prefill;
-                # about 110 min for one 8-GPU reference at C256), so 3 h by default
-                rc = wait_harness(proc, hlog, duration + float(_opt(ctx, "perf.agent_timeout_extra_s", 10800)))
+                rc = wait_harness(proc, hlog, limit)
             finally:
                 usage = cpu.stop()
                 log.close()
@@ -861,6 +971,9 @@ def agent(ctx):
             raise InfraError(f"point {name} invalid: client dispatch lag p99 {lag99} s > {lag_max} s "
                              f"(the client may be the bottleneck; harness CPU {usage})")
         check(s.get("ok"), f"point {name}: no successful profiling request")
+        why_bad = followup_unhealthy(s.get("followup_hit"), fh_min)
+        if why_bad:
+            raise InfraError(f"point {name} unhealthy: {why_bad}")
         extra = {"method": METHOD, "concurrency": conc, "duration_s": duration, "batch_count": nb,
                  "prefix_cache": pc, "host_tier_bytes": host_bytes, "harness": HARNESS, "corpus": CORPUS,
                  "max_context": _opt(ctx, "perf.agent_max_context", None)}
@@ -870,13 +983,18 @@ def agent(ctx):
             ctx.emit_baseline(f"{name}.{m}", s[m], stderr=sd, n=len(series),
                               extra={**extra, "batches": s["batches"][m], "acceptance_length": al,
                                      "cache_hit_usage": s["cache_hit_usage"], "failed_share": s["failed_share"],
-                                     "cache_hit_by_session": s["cache_hit_by_session"], "dp_routing": routing})
+                                     "cache_hit_by_session": s["cache_hit_by_session"], "dp_routing": routing,
+                                     "followup_hit": s["followup_hit"]})
         if ctx.mode not in ("baseline", "prewarm"):
             ref_host = all_specs[specs[name]["compare_with"]]["reference_host_tier"] or host_bytes
             refs, why = _references(ctx, specs[name]["compare_with"], {**extra, "host_tier_bytes": str(ref_host)})
             if not refs:
                 missing[name] = why
             for eng, ref in refs:
+                why_ref = followup_unhealthy(ref["total_tok_per_s"].get("followup_hit"), fh_min)
+                if why_ref:
+                    missing[name] = f"reference {eng} unhealthy: {why_ref}"
+                    continue
                 t = compare(s["batches"], {m: ref[m]["batches"] for m in METRICS})
                 for m in METRICS:
                     t[m]["ratio"] = _r(s[m] / ref[m]["mean"], 4) if s[m] is not None and ref[m]["mean"] else None
@@ -895,6 +1013,7 @@ def agent(ctx):
                 t["cache_hit_by_session"] = {"ours": s["cache_hit_by_session"],
                                              "reference": ref["total_tok_per_s"].get("cache_hit_by_session")}
                 t["dp_routing"] = {"ours": routing, "reference": ref["total_tok_per_s"].get("dp_routing")}
+                t["followup_hit"] = {"ours": s["followup_hit"], "reference": ref["total_tok_per_s"].get("followup_hit")}
                 t["host_tier_bytes"] = {"ours": host_bytes, "reference": str(ref_host)}
                 t["engine"] = eng
                 tests.setdefault(name, {})[eng] = t

@@ -97,6 +97,10 @@ fn usage() -> String {
      | [native-engram-plan --dir DIR --capacity 16|1024 [--verify-spans]]\n\
      | [native-engram-probe --dir DIR --capacity 16|1024 --abi FILE --rendezvous DIR\n\
      |                      --deep-ep DIR --nccl DIR]\n\
+     | [index-chunk-probe --ratio 1|2 --rows N --caps C[,C...] [--probe-step ROWS] [--seed S]\n\
+     |                    --out NEW_DIR]\n\
+     | [long-dispatch-corpus --seed S [--longs N] [--shorts N] [--max-long TOKENS] --out FILE\n\
+     |                       | --check FILE [--trials T]]\n\
      | [copy-gate --out DIR]\n\
      | [layer0-diff --a DIR --b DIR]\n\
      | [ep-layer0 [--ranks N] [--tokens N] [--hidden N] [--inter N] [--seed N]\n\
@@ -899,6 +903,7 @@ pub fn cli_main() -> ExitCode {
             | Some("compress-prefill-probe")
             | Some("head-output-probe")
             | Some("native-engram-probe")
+            | Some("index-chunk-probe")
     );
     let rank = std::env::var("DS41F_RANK")
         .ok()
@@ -943,6 +948,9 @@ pub fn cli_main() -> ExitCode {
         Some("native-engram-plan") => native_engram_probe::run(&args[1..], false),
         Some("native-engram-probe") => native_engram_probe::run(&args[1..], true),
         Some("model40") => model40::run(&args[1..]),
+        Some("index-chunk-probe") => model40::index_chunk_probe::run(&args[1..]),
+        #[cfg(target_os = "linux")]
+        Some("long-dispatch-corpus") => decode40::long_dispatch_corpus::run(&args[1..]),
         Some("copy-gate") => copygate::run(&args[1..]),
         Some("ep-layer0") => ep_layer0::run(&args[1..]),
         Some("layer0-diff") => layer0::diff(&args[1..]),

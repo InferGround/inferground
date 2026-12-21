@@ -26,6 +26,16 @@ fn phase_char(phase: Phase) -> char {
 /// Eight per-rank schedulers driven by the same script as the Python golden generator;
 /// every iteration line must hash to the Python scheduler's digest.
 #[test]
+fn the_pool_may_exceed_the_context_and_a_request_may_not() {
+    let limits = |resident_tokens| Limits { active_per_rank: 32, chunk_rows: 4096, resident_tokens };
+    let most = u64::from(crate::serving_batch::MAX_RESIDENT_TOKENS);
+    assert!(limits(MODEL_CONTEXT + 196_608).validate().is_ok() && limits(most).validate().is_ok());
+    assert!(limits(most + 128).validate().is_err());
+    assert_eq!(request_limit(9_216), 9_216);
+    assert_eq!(request_limit(MODEL_CONTEXT + 196_608), MODEL_CONTEXT);
+}
+
+#[test]
 fn per_rank_schedulers_reproduce_the_python_scheduler() {
     for s in SCENARIOS {
         let limits = Limits {
@@ -123,7 +133,7 @@ fn limits_refuse_what_the_python_scheduler_refuses() {
         Limits { chunk_rows: 16, ..ok },
         Limits { chunk_rows: crate::serving_batch::MAX_STEP_ROWS + 1, ..ok },
         Limits { resident_tokens: 129, ..ok },
-        Limits { resident_tokens: 1_048_704, ..ok },
+        Limits { resident_tokens: 16 * 1_048_576 + 128, ..ok },
     ] {
         assert!(bad.validate().is_err(), "{bad:?}");
     }
@@ -429,12 +439,170 @@ fn a_starvation_bound_inserts_one_decode_step_after_n_extend_steps() {
 }
 
 #[test]
+fn a_prefill_decode_interval_decodes_that_many_steps_after_every_extend_step() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    assert!(s.set_prefill_decode_interval(Some(0)).is_err());
+    assert!(RankScheduler::new(limits).unwrap().set_prefill_decode_interval(Some(3)).is_err());
+    s.set_prefill_decode_interval(Some(3)).unwrap();
+    let both = Readiness { decode: true, extend: true };
+    let decode = Readiness { decode: true, extend: false };
+    use Phase::{Decode as D, Extend as E};
+    let phases: Vec<_> = (0..8).map(|_| s.decide(both).unwrap()).collect();
+    assert_eq!(phases, vec![E, D, D, D, E, D, D, D]);
+    // Decode-only steps count toward the interval, as in SGLang.
+    assert_eq!(s.decide(both), Some(E));
+    assert_eq!(s.decide(decode), Some(D));
+    assert_eq!(s.decide(decode), Some(D));
+    assert_eq!(s.decide(both), Some(D));
+    assert_eq!(s.decide(both), Some(E));
+    // Nothing to decode: the prompt goes at once.
+    assert_eq!(s.decide(Readiness { decode: false, extend: true }), Some(E));
+    // Unset: strict prefill priority.
+    s.set_prefill_decode_interval(None).unwrap();
+    assert!((0..5).all(|_| s.decide(both) == Some(E)));
+}
+
+#[test]
+fn a_filled_extend_step_does_not_wait_for_the_interval() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    // It needs an interval, and a percentage.
+    assert!(s.set_interval_fill(Some(75)).is_err());
+    s.set_prefill_decode_interval(Some(3)).unwrap();
+    assert!(s.set_interval_fill(Some(0)).is_err());
+    assert!(s.set_interval_fill(Some(101)).is_err());
+    s.set_interval_fill(Some(75)).unwrap();
+    let both = Readiness { decode: true, extend: true };
+    let rows = |waiting_rows| Census { ranks: 2, extend_ranks: 2, partial: false, waiting_rows, ..Census::default() };
+    use Phase::{Decode as D, Extend as E};
+    // 96 of the 128 rows of two ranks: full enough, every step prefills.
+    assert!((0..4).all(|_| s.decide_with(both, rows(96)) == Some(E)));
+    // One row fewer waits for the interval, which counts from the last extend step.
+    let phases: Vec<_> = (0..5).map(|_| s.decide_with(both, rows(95)).unwrap()).collect();
+    assert_eq!(phases, vec![D, D, D, E, D]);
+    // Prompts that arrive meanwhile end the wait.
+    assert_eq!(s.decide_with(both, rows(128)), Some(E));
+    // Unset: every extend step is followed by the interval.
+    s.set_interval_fill(None).unwrap();
+    let phases: Vec<_> = (0..4).map(|_| s.decide_with(both, rows(128)).unwrap()).collect();
+    assert_eq!(phases, vec![D, D, D, E]);
+}
+
+#[test]
+fn the_interval_holds_only_long_prompts_and_only_they_start_it() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    // Either knob needs an interval, and a positive value.
+    assert!(s.set_interval_long_prompt(Some(16384)).is_err());
+    assert!(s.set_interval_min_decode(Some(2)).is_err());
+    s.set_prefill_decode_interval(Some(3)).unwrap();
+    assert!(s.set_interval_long_prompt(Some(0)).is_err());
+    assert!(s.set_interval_min_decode(Some(0)).is_err());
+    s.set_interval_long_prompt(Some(16384)).unwrap();
+    let both = Readiness { decode: true, extend: true };
+    let ranks = Census { ranks: 2, extend_ranks: 2, ..Census::default() };
+    let short = Census { short_extend: true, ..ranks };
+    let long = Census { long_extend: true, ..ranks };
+    let mixed = Census { short_extend: true, long_extend: true, ..ranks };
+    use Phase::{Decode as D, Extend as E};
+    // Short prompts never wait, and do not start the interval.
+    assert!((0..4).all(|_| s.decide_with(both, short) == Some(E)));
+    // A long prompt prefills at once and starts it: three decode steps follow.
+    let phases: Vec<_> = (0..5).map(|_| s.decide_with(both, long).unwrap()).collect();
+    assert_eq!(phases, vec![E, D, D, D, E]);
+    // Meanwhile short prompts prefill, the long ones held out of the step, and the interval
+    // runs on; then the long ones prefill and start it again.
+    let steps: Vec<_> = (0..5).map(|_| (s.decide_with(both, mixed).unwrap(), s.hold_long)).collect();
+    assert_eq!(steps, vec![(E, true), (E, true), (E, true), (E, false), (E, true)]);
+    // Nothing decodes: no reason to wait.
+    assert_eq!(s.decide_with(Readiness { decode: false, extend: true }, long), Some(E));
+    assert!(!s.hold_long);
+    // Without a length every prompt waits, as before.
+    s.set_interval_long_prompt(None).unwrap();
+    let phases: Vec<_> = (0..4).map(|_| s.decide_with(both, short).unwrap()).collect();
+    assert_eq!(phases, vec![D, D, D, E]);
+}
+
+#[test]
+fn the_interval_holds_nothing_below_its_decode_floor() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    s.set_prefill_decode_interval(Some(3)).unwrap();
+    s.set_interval_min_decode(Some(2)).unwrap();
+    let both = Readiness { decode: true, extend: true };
+    // Two ranks: the floor is four decoding requests in all.
+    let few = Census { ranks: 2, extend_ranks: 2, decoding: 3, ..Census::default() };
+    let enough = Census { decoding: 4, ..few };
+    use Phase::{Decode as D, Extend as E};
+    assert!((0..4).all(|_| s.decide_with(both, few) == Some(E)));
+    let phases: Vec<_> = (0..5).map(|_| s.decide_with(both, enough).unwrap()).collect();
+    assert_eq!(phases, vec![D, D, D, E, D]);
+    // Falling below the floor ends the wait at once.
+    assert_eq!(s.decide_with(both, few), Some(E));
+}
+
+#[test]
+fn an_extend_step_that_holds_the_long_prompts_runs_the_short_ones() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 4096 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    s.set_prefill_decode_interval(Some(1)).unwrap();
+    s.set_interval_long_prompt(Some(50)).unwrap();
+    // One request decodes.
+    s.submit(1, vec![7; 10], 8);
+    s.admit();
+    let p = s.plan(Phase::Extend).unwrap();
+    s.complete(&p, &[9]).unwrap();
+    assert_eq!((s.decoding_len(), s.extend_lengths()), (1, (false, false)));
+    // A long prompt (100 tokens, more than 50) and a short one (40) wait.
+    s.submit(2, vec![7; 100], 8);
+    s.submit(3, vec![7; 40], 8);
+    s.admit();
+    assert_eq!(s.extend_lengths(), (true, true));
+    let census = |s: &RankScheduler| {
+        let (short_extend, long_extend) = s.extend_lengths();
+        Census { ranks: 1, extend_ranks: 1, decoding: s.decoding_len().into(), long_extend, short_extend, ..Census::default() }
+    };
+    let keys = |p: &Plan| p.chunks.iter().map(|c| (c.key, c.tokens.len())).collect::<Vec<_>>();
+    // The long prompt's first chunk takes the step and starts the interval.
+    assert_eq!(s.decide_with(s.readiness(), census(&s)), Some(Phase::Extend));
+    let p = s.plan(Phase::Extend).unwrap();
+    assert_eq!(keys(&p), vec![(2, 64)]);
+    s.complete(&p, &[]).unwrap();
+    // Held: the short prompt prefills alone.
+    assert_eq!(s.decide_with(s.readiness(), census(&s)), Some(Phase::Extend));
+    let p = s.plan(Phase::Extend).unwrap();
+    assert_eq!(keys(&p), vec![(3, 40)]);
+    s.complete(&p, &[9]).unwrap();
+    // The interval is over: the rest of the long prompt.
+    assert_eq!(s.extend_lengths(), (false, true));
+    assert_eq!(s.decide_with(s.readiness(), census(&s)), Some(Phase::Extend));
+    let p = s.plan(Phase::Extend).unwrap();
+    assert_eq!(keys(&p), vec![(2, 36)]);
+}
+
+#[test]
+fn the_waiting_rows_of_a_rank_are_its_prompt_rows_up_to_the_chunk_budget() {
+    let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    assert_eq!(s.waiting_rows(), 0);
+    s.submit(1, vec![7; 40], 8);
+    // A queued request is not admitted yet.
+    assert_eq!(s.waiting_rows(), 0);
+    s.admit();
+    assert_eq!(s.waiting_rows(), 40);
+    s.submit(2, vec![7; 100], 8);
+    s.admit();
+    assert_eq!(s.waiting_rows(), 64);
+}
+
+#[test]
 fn prefill_delay_decodes_while_only_some_ranks_have_new_prompts() {
     let limits = Limits { active_per_rank: 4, chunk_rows: 1024, resident_tokens: 65536 };
     let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
     s.set_prefill_delay(Some(3)).unwrap();
     let both = Readiness { decode: true, extend: true };
-    let mixed = Census { ranks: 8, extend_ranks: 1, partial: false };
+    let mixed = Census { ranks: 8, extend_ranks: 1, ..Census::default() };
     // Mixed: decode for passes - 1 steps in a row, then the prefill is released.
     assert_eq!(s.decide_with(both, mixed), Some(Phase::Decode));
     assert_eq!(s.decide_with(both, mixed), Some(Phase::Decode));
@@ -442,7 +610,7 @@ fn prefill_delay_decodes_while_only_some_ranks_have_new_prompts() {
     // A release clears the count: the next mixed boundary delays again.
     assert_eq!(s.decide_with(both, mixed), Some(Phase::Decode));
     // Every rank with a new prompt, or a rank mid-prompt, prefills at once.
-    assert_eq!(s.decide_with(both, Census { ranks: 8, extend_ranks: 8, partial: false }), Some(Phase::Extend));
+    assert_eq!(s.decide_with(both, Census { extend_ranks: 8, ..mixed }), Some(Phase::Extend));
     assert_eq!(s.decide_with(both, mixed), Some(Phase::Decode));
     assert_eq!(s.decide_with(both, Census { partial: true, ..mixed }), Some(Phase::Extend));
     // Nothing to decode: no reason to wait.
@@ -750,4 +918,133 @@ fn a_placement_refusal_keeps_the_rest_of_the_queue_in_order() {
     s.submit(5, prompt_of(5, 1000), 4);
     assert_eq!(s.admit_placed(|_, _| Err::<bool, &str>("boom")), Err("boom"));
     assert_eq!(s.pending_len(), 2);
+}
+
+/// Shortest prefill first: the pending requests are admitted by uncached prompt tokens, ties
+/// in arrival order whatever earlier orderings did, and the lookups run from the queue's tail
+/// to its head.
+#[test]
+fn pending_requests_are_ordered_by_their_uncached_prompt() {
+    let limits = Limits { active_per_rank: 2, chunk_rows: 1024, resident_tokens: 1 << 20 };
+    let mut s = RankScheduler::new(limits).unwrap();
+    for (key, len) in [(1, 5000), (2, 900), (3, 9000), (4, 900), (5, 2000)] {
+        s.submit(key, prompt_of(key, len), 4);
+    }
+    // 3 is the longest prompt with the least left to compute; 1 is hit whole (one token runs).
+    let cached = |key: u64| match key {
+        1 => 5000,
+        3 => 8960,
+        _ => 0,
+    };
+    let mut seen = Vec::new();
+    s.order_pending(1, |key, prompt| {
+        assert_eq!(prompt, prompt_of(key, prompt.len()).as_slice());
+        seen.push(key);
+        Ok::<usize, ()>(cached(key))
+    })
+    .unwrap();
+    assert_eq!(seen, vec![5, 4, 3, 2, 1]);
+    assert_eq!(s.admit(), vec![1, 3]);
+    // The cache lost nothing and gained 5's prefix: it goes first, 2 and 4 keep their order,
+    // also when an ordering in between had swapped them.
+    s.order_pending(1, |key, _| Ok::<usize, ()>(if key == 4 { 128 } else { 0 })).unwrap();
+    s.order_pending(1, |key, _| Ok::<usize, ()>(if key == 5 { 1920 } else { 0 })).unwrap();
+    let mut tried = Vec::new();
+    s.cancel(1);
+    s.cancel(3);
+    s.retire_finished();
+    s.admit_placed(|key, _| {
+        tried.push(key);
+        Ok::<bool, ()>(true)
+    })
+    .unwrap();
+    assert_eq!(tried, vec![5, 2]);
+    // A failed lookup is returned and leaves the queue as it was.
+    assert_eq!(s.order_pending(1, |_, _| Err::<usize, &str>("boom")), Err("boom"));
+    assert_eq!(s.pending_len(), 1);
+}
+
+/// A request is looked up in the first call after it arrived; the others share the lookups of a
+/// pass over the queue out over its calls, by prompt length, the tail of the queue first.
+#[test]
+fn the_lookups_of_the_pending_requests_are_spread_over_calls() {
+    let limits = Limits { active_per_rank: 2, chunk_rows: 1024, resident_tokens: 1 << 20 };
+    let mut s = RankScheduler::new(limits).unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let call = |s: &mut RankScheduler, calls: usize| {
+        s.order_pending(calls, |key, _| {
+            seen.borrow_mut().push(key);
+            Ok::<usize, ()>(0)
+        })
+        .unwrap();
+        seen.take()
+    };
+    for (key, len) in [(1, 1000), (2, 2000), (3, 3000), (4, 6000)] {
+        s.submit(key, prompt_of(key, len), 4);
+    }
+    assert_eq!(call(&mut s, 0), vec![4, 3, 2, 1]);
+    assert_eq!(call(&mut s, 0), Vec::<u64>::new());
+    // Four calls of 3,000 tokens: 4 takes two of them.
+    let pass: Vec<Vec<u64>> = (0..4).map(|_| call(&mut s, 4)).collect();
+    assert_eq!(pass, vec![vec![4], vec![], vec![3], vec![2, 1]]);
+    // The next pass begins; 5 arrives meanwhile and is looked up at once, 3 is gone.
+    assert_eq!(call(&mut s, 4), vec![4]);
+    s.submit(5, prompt_of(5, 500), 4);
+    s.cancel(3);
+    assert_eq!(call(&mut s, 4), vec![5]);
+    assert_eq!(call(&mut s, 4), vec![2, 1]);
+    assert_eq!(s.admit(), vec![5, 1]);
+}
+
+/// Admission for the next extend step, as SGLang's prefill adder: requests are admitted while
+/// the prompts already admitted leave rows in that step, the others stay in the ordered queue.
+#[test]
+fn a_request_is_admitted_when_the_next_extend_step_has_rows_for_it() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 1024, resident_tokens: 1 << 20 };
+    let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+    s.set_admit_to_prefill(true);
+    for key in 1..=4 {
+        s.submit(key, prompt_of(key, 900), 4);
+    }
+    // 1 leaves 124 rows, 2 starts in them; 3 and 4 hold no KV while they wait.
+    assert_eq!(s.admit(), vec![1, 2]);
+    assert_eq!(s.reserved(), 2 * reservation(900, 4));
+    assert!(s.admit().is_empty());
+    let plan = s.plan(Phase::Extend).unwrap();
+    assert_eq!(plan.scheduled, vec![(1, 900, true, false), (2, 124, false, false)]);
+    s.complete(&plan, &[7]).unwrap();
+    // 776 tokens of 2 are left: one more request fills the step.
+    assert_eq!(s.admit(), vec![3]);
+    // A request that arrives with less to compute than 4 goes before it, as 4 was not admitted.
+    s.submit(5, prompt_of(5, 9000), 4);
+    s.order_pending(1, |key, _| Ok::<usize, ()>(if key == 5 { 8960 } else { 0 })).unwrap();
+    let plan = s.plan(Phase::Extend).unwrap();
+    assert_eq!(plan.scheduled, vec![(2, 776, true, false), (3, 248, false, false)]);
+    s.complete(&plan, &[7]).unwrap();
+    // 652 tokens of 3 and the 40 uncached ones of 5 leave rows for 4 as well.
+    assert_eq!(s.admit(), vec![5, 4]);
+}
+
+/// The first request whose reservation does not fit stops admission, so that shorter ones
+/// behind it do not take the room it waits for; by default it is passed over.
+#[test]
+fn a_request_without_room_is_not_overtaken_when_admission_follows_the_prefill() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 1024, resident_tokens: 8192 };
+    for on in [false, true] {
+        let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+        s.set_admit_to_prefill(on);
+        for (key, len) in [(1, 4000), (2, 6000), (3, 900)] {
+            s.submit(key, prompt_of(key, len), 4);
+        }
+        // 1 is hit but for 32 tokens and 2 but for 112; 3 has nothing cached.
+        let cached = |key: u64| [0, 3968, 5888, 0][key as usize];
+        s.order_pending(1, |key, _| Ok::<usize, ()>(cached(key))).unwrap();
+        let admitted = s.admit();
+        assert_eq!(admitted, if on { vec![1] } else { vec![1, 3] });
+        for key in admitted {
+            s.cancel(key);
+        }
+        s.retire_finished();
+        assert_eq!(s.admit(), if on { vec![2, 3] } else { vec![2] });
+    }
 }

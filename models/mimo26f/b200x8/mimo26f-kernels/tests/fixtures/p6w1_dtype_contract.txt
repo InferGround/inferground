@@ -1,0 +1,46 @@
+# P6-W1 S1 -- the G-P6-1.3 dtype contract, per (leg, layer).
+#
+# Reader: tests/p6w1_act_quant.rs::check_contract. Nothing else reads this file.
+#
+# G-P6-1.3 judges FIELD PRESENCE ONLY: every field below must be there, and the
+# number it carries is an observation that a lease lane refreshes. The one
+# exception the spec makes is the K set, which is a contract claim: each K is
+# asserted % 128 == 0 (the weight block is 128x128 and the activation block is
+# 1x128, so the K-axis block boundary is 128 on both sides). `k_source=` names
+# where each K was derived from; an underived K is a claim, not a contract.
+#
+# The cover line is part of the contract (MF7): it must name all
+# four (leg, layer) buckets, including the host leg and layer 78. "The whole model
+# is w8a8" is not expressible here without deleting a field, which is the point.
+#
+# K-set correction (ledger row 196, 2026-10-21): v2 claimed a fourth K, 1536, sourced
+# from "spec-3.2-q_b_proj-in". That was wrong. q_b_proj's K is q_lora_rank = 2048:
+# mtp_head.rs:414 states the derived width is `q_b_proj` [64 * 256, 2048], and
+# mtp_head.rs:525 builds it as fp8(s.q_width(), s.q_lora) with q_lora = 2048, which
+# forward.rs:307 re-asserts at load time (`if qb_in != config.q_lora_rank`). No K axis
+# of 1536 exists in the model: the only 1536 in the tree is the routed-expert NAME
+# count (mtp.rs:44, 256 experts x 3 leaves x 2 tensors), which is not a K. So 1536 is
+# removed rather than re-sourced, and 2048 is sourced from the config field that both
+# q_b_proj and q_a_proj (its output width) read.
+#
+# Not built in S1: the wiring that would make any row `covered`. `covered` below is
+# the *target* state of the w8a8 arm, `pending` marks the layer-78 row that S2/S4
+# must rule on with a lane reading, and the host rows are uncovered because the
+# host leg consumes already-dequantised f32 weights and never quantises
+# activations. S1 ships the declaration, not the coverage.
+
+contract_version=1
+gate=G-P6-1.3
+activation_entry_dtype=f32
+bf16_entry=ab-only
+k_set=6144,2048,512
+k_source=6144:config.hidden_size,2048:config.q_lora_rank=q_b_proj.K(mtp_head.rs:414,525),512:config.kv_lora_rank
+w8a8_cover=device:1-77=covered,device:78=pending,host:1-77=uncovered,host:78=uncovered
+
+# --- One row per (leg, layer) bucket ----------------------------------------------
+# weight_dtype / activation_dtype / block / use_ue8m0 describe the w8a8 arm; the host
+# rows keep the dtypes their leg actually consumes (they are uncovered for w8a8).
+leg=device layer=1-77 weight_dtype=e4m3 activation_dtype=e4m3 activation_entry=f32 use_ue8m0=false block=128x128 act_block=1x128 w8a8_cover=covered
+leg=device layer=78 weight_dtype=e4m3 activation_dtype=e4m3 activation_entry=f32 use_ue8m0=false block=128x128 act_block=1x128 w8a8_cover=pending
+leg=host layer=1-77 weight_dtype=f32 activation_dtype=f32 activation_entry=f32 use_ue8m0=false block=128x128 act_block=1x128 w8a8_cover=uncovered
+leg=host layer=78 weight_dtype=f32 activation_dtype=f32 activation_entry=f32 use_ue8m0=false block=128x128 act_block=1x128 w8a8_cover=uncovered

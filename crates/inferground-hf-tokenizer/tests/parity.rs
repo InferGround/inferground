@@ -173,12 +173,13 @@ fn deepseek_v41_uses_the_hf_release_tokenizer() {
         "chat_deepseek_v41.json",
         "chat_rf297_deepseek_v41.json",
         "chat_official_deepseek_v41.json",
+        "chat_official_deepseek_v41_1214.json",
     ] {
         let sha = fixture(name)["tokenizer_sha256"].as_str().map(str::to_owned);
         assert_eq!(sha.as_deref(), Some(DEEPSEEK_V41_TOKENIZER_SHA256), "{name} was made with another tokenizer.json");
         pinned += 1;
     }
-    assert_eq!(pinned, 4);
+    assert_eq!(pinned, 5);
     let Some(dir) = checkpoint_dir("deepseek_v41", "IG_PARITY_DEEPSEEK_V41_DIR") else { return };
     let bytes = std::fs::read(dir.join("tokenizer.json")).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let json: Value = serde_json::from_slice(&bytes).expect("tokenizer.json is JSON");
@@ -222,6 +223,114 @@ fn chat_matches_the_official_v41_encoder() {
     check_chat_fixture("deepseek_v41", "chat_official_deepseek_v41.json");
 }
 
+/// DeepSeek-V4.1-Flash requests against the -1214 encoder (HF
+/// deepseek-ai/DeepSeek-V4.1-Flash-1214 `encoding/encoding.py` with its
+/// `tokenize_prompt`, `gen_chat_official_v41_1214.py`). The text is the -1017
+/// encoder's; the token ids keep only the template's own control tokens:
+/// special-token spellings a client writes into user text, a system prompt, a
+/// tool result or a tool schema encode as ordinary text, and in assistant
+/// content, reasoning and tool-call arguments only the eight grounding markers
+/// keep their ids.
+#[test]
+fn chat_matches_the_v41_1214_encoder() {
+    check_chat_fixture("deepseek_v41", "chat_official_deepseek_v41_1214.json");
+}
+
+/// V4.1 requests whose client text holds no special-token spelling keep the
+/// ids the whole-text encode gives (the tokenization before `tokenize_prompt`),
+/// bit for bit; the others, and only they, get other ids. On the -1214
+/// fixture "the others" are the cases its generator marks
+/// `plain_encode_differs`; on the earlier fixtures, `special_token_text`.
+#[test]
+fn v41_ordinary_requests_keep_their_token_ids() {
+    check_ordinary_ids(
+        "deepseek_v41",
+        "deepseek-v41",
+        &[
+            "chat_official_deepseek_v41_1214.json",
+            "chat_official_deepseek_v41.json",
+            "chat_deepseek_v41.json",
+            "chat_rf297_deepseek_v41.json",
+        ],
+    );
+}
+
+/// The same for DeepSeek-V4 (Pro), whose tokenization follows SGLang's
+/// token-first deepseek-recipe: the recipe fixture marks its cases
+/// `plain_encode_differs`; on the earlier fixtures the others are
+/// `special_token_text`.
+#[test]
+fn v4_ordinary_requests_keep_their_token_ids() {
+    check_ordinary_ids(
+        "deepseek_v4",
+        "deepseek-v4",
+        &["chat_recipe_deepseek_v4.json", "chat_deepseek_v4.json", "chat_rf297_deepseek_v4.json"],
+    );
+}
+
+fn check_ordinary_ids(family: &str, reasoning: &str, names: &[&str]) {
+    for &name in names {
+        let fx = fixture(name);
+        let Some((dir, tok)) = checkpoint(family, &fx) else { return };
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        let mut formatter = ChatFormatter::new(ChatFormat::from_model_config(&config), &tok, Some(reasoning)).expect("formatter");
+        formatter.set_image_token(fx["image_token"].as_str().map(str::to_owned));
+        let (mut kept, mut changed, mut failures) = (0, 0, Vec::new());
+        for case in fx["cases"].as_array().unwrap() {
+            if case.get("error").is_some() {
+                continue;
+            }
+            let case_name = case["name"].as_str().unwrap();
+            let prompt = formatter.render(&tok, &case["request"], &HashMap::new()).expect("renders");
+            let whole = tok.encode(&prompt.text, true).expect("encodes");
+            let may_change = match case.get("plain_encode_differs") {
+                Some(flag) => flag.as_bool().unwrap(),
+                None => follows_v41_1214_tokens(family, name, case_name),
+            };
+            match (prompt.token_ids == whole, may_change) {
+                (true, false) => kept += 1,
+                (false, true) => changed += 1,
+                (true, true) => failures.push(format!("{case_name}: expected other ids than the whole-text encode")),
+                (false, false) => failures.push(format!("{case_name}: ids changed")),
+            }
+        }
+        report(&format!("{family} ordinary ids {name} ({kept} kept, {changed} changed)"), kept + changed + failures.len(), &failures);
+    }
+}
+
+/// DeepSeek-V4 (Pro) requests with special-token spellings in every field a
+/// client writes, against SGLang 0.5.23's deepseek-recipe (`dsv4`, the encoder
+/// of the Pro reference 297e54fd; `gen_chat_pro_recipe.py`): prompt text and
+/// token ids. Only the template's control tokens keep their ids; the grounding
+/// markers do too in assistant content, reasoning and a continued assistant
+/// message, but not in tool-call arguments.
+#[test]
+fn pro_chat_matches_the_sglang_recipe() {
+    let fx = fixture("chat_recipe_deepseek_v4.json");
+    let Some((dir, tok)) = checkpoint("deepseek_v4", &fx) else { return };
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+    let formatter = ChatFormatter::new(ChatFormat::from_model_config(&config), &tok, Some("deepseek-v4")).expect("formatter");
+    let cases = fx["cases"].as_array().unwrap();
+    let mut failures = Vec::new();
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        match formatter.render(&tok, &case["request"], &HashMap::new()) {
+            Err(error) => failures.push(format!("{name}: {error}")),
+            Ok(prompt) if prompt.text != case["prompt"].as_str().unwrap() => {
+                failures.push(format!("{name}: text\n    got  {:?}\n    want {:?}", prompt.text, case["prompt"]))
+            }
+            Ok(prompt) => {
+                if prompt.token_ids.len() as u64 != case["token_count"].as_u64().unwrap()
+                    || ids_sha256(&prompt.token_ids) != case["token_sha256"].as_str().unwrap()
+                {
+                    failures.push(format!("{name}: token ids differ ({} tokens)", prompt.token_ids.len()));
+                }
+            }
+        }
+    }
+    report("chat deepseek_v4 (chat_recipe_deepseek_v4.json)", cases.len(), &failures);
+}
+
 /// The DeepSeek-V4 json_schema response_format prompt, against the Pro
 /// reference (SGLang 297e54fd, `gen_chat_pro297.py`).
 #[test]
@@ -247,7 +356,87 @@ fn mimo_chat_matches_sglang() {
     check_chat_fixture("mimo", "chat_mimo.json");
 }
 
+/// A function tool may leave `parameters` out (SGLang: `Optional[object] =
+/// None`); it then renders as `"parameters": null` after the fields the
+/// client sent (with `"description": null` before it when that is left out
+/// too), the place `model_dump` gives it (declaration order in 0.5.22; the
+/// client's order, then the rest, where SGLang keeps it). MiMo
+/// and Hy4 record such requests on their references; this covers the
+/// families whose fixtures do not, on every fixture request with tools.
+#[test]
+fn missing_tool_parameters_render_as_null() {
+    for (family, name) in [
+        ("glm", "chat_glm.json"),
+        ("deepseek_v4", "chat_deepseek_v4.json"),
+        ("deepseek_v41", "chat_deepseek_v41.json"),
+        ("deepseek_v41", "chat_official_deepseek_v41.json"),
+        ("hy4", "chat_hy4.json"),
+        ("mimo", "chat_mimo.json"),
+    ] {
+        let fx = fixture(name);
+        let Some((dir, tok)) = checkpoint(family, &fx) else { continue };
+        let config: Value = std::fs::read_to_string(dir.join("config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_else(|| fx["config"].clone());
+        let reasoning = match family {
+            "glm" => "glm45",
+            "deepseek_v4" => "deepseek-v4",
+            "hy4" => "hunyuan",
+            "mimo" => "mimo",
+            _ => "deepseek-v41",
+        };
+        let mut formatter = ChatFormatter::new(ChatFormat::from_model_config(&config), &tok, Some(reasoning)).expect("formatter");
+        formatter.set_image_token(fx["image_token"].as_str().map(str::to_owned));
+        let defaults = HashMap::new();
+        let (mut checked, mut failures) = (0, Vec::new());
+        for case in fx["cases"].as_array().unwrap() {
+            let has_params = case["request"]["tools"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|t| t["function"].get("parameters").is_some()));
+            if !has_params || case.get("error").is_some() {
+                continue;
+            }
+            let (mut missing, mut null) = (case["request"].clone(), case["request"].clone());
+            for (m, n) in missing["tools"].as_array_mut().unwrap().iter_mut().zip(null["tools"].as_array_mut().unwrap()) {
+                m["function"].as_object_mut().unwrap().remove("parameters");
+                // The fields the client left out follow its own, in
+                // declaration order: `description`, then `parameters`.
+                let f = n["function"].as_object_mut().unwrap();
+                f.remove("parameters");
+                f.entry("description").or_insert(Value::Null);
+                f.insert("parameters".into(), Value::Null);
+            }
+            let render = |r: &Value| formatter.render(&tok, r, &defaults).map(|p| (p.text, p.token_ids)).map_err(|e| format!("{e:#}"));
+            let case_name = case["name"].as_str().unwrap();
+            match (render(&missing), render(&null)) {
+                (Ok(a), Ok(b)) if a == b => checked += 1,
+                (a, b) => failures.push(format!("{family}/{case_name}: missing {:?}\n    null {:?}", a.map(|x| x.0), b.map(|x| x.0))),
+            }
+        }
+        assert!(checked > 0 || !failures.is_empty(), "{name}: no request with tools");
+        report(&format!("missing parameters {name}"), checked + failures.len(), &failures);
+    }
+}
+
+/// V4.1 and V4 cases of the fixtures recorded with the whole-text encode that
+/// write special-token spellings into user text: their text still matches,
+/// but their tokens now follow the token-first encode (special-token
+/// spellings in user text encode as ordinary text), which
+/// `chat_official_deepseek_v41_1214.json` and `chat_recipe_deepseek_v4.json`
+/// check on such requests.
+fn follows_v41_1214_tokens(family: &str, fixture_name: &str, case: &str) -> bool {
+    let token_first_fixture = match family {
+        "deepseek_v41" => "chat_official_deepseek_v41_1214.json",
+        "deepseek_v4" => "chat_recipe_deepseek_v4.json",
+        _ => return false,
+    };
+    fixture_name != token_first_fixture
+        && case.rsplit('/').next().is_some_and(|c| c == "special_token_text" || c.starts_with("special_token_text."))
+}
+
 fn check_chat_fixture(family: &str, name: &str) {
+    let fixture_name = name;
     {
         let fx = fixture(name);
         let Some((dir, tok)) = checkpoint(family, &fx) else { return };
@@ -285,6 +474,9 @@ fn check_chat_fixture(family: &str, name: &str) {
                     );
                     if prompt.text != want_text {
                         failures.push(format!("{family}/{name}: text\n    got  {:?}\n    want {want_text:?}", prompt.text));
+                    } else if follows_v41_1214_tokens(family, fixture_name, name) {
+                        // Recorded with the whole text tokenized at once; the
+                        // -1214 fixture holds the same request with its tokens.
                     } else if prompt.token_ids.len() as u64 != case["token_count"].as_u64().unwrap()
                         || ids_sha256(&prompt.token_ids) != case["token_sha256"].as_str().unwrap()
                     {
@@ -426,4 +618,61 @@ fn tool_and_reasoning_parsers_match_sglang() {
         }
         report(&format!("parsers {family}"), total, &failures);
     }
+}
+
+/// Forced tool calls written as a JSON array (MiMo's tool_choice required and
+/// named), against SGLang 0.5.23 (`gen_parsers_json_array.py`): the whole
+/// output through `_process_tool_calls`, and the stream through
+/// `JsonArrayParser` with its `finish`. Needs no checkpoint.
+#[test]
+fn json_array_parser_matches_sglang() {
+    use inferground_hf_tokenizer::parse::tool::{parse_forced_output, JsonArrayDetector, ToolDetector};
+
+    let fx = fixture("parsers_json_array.json");
+    let tools: Vec<Value> = serde_json::from_value(fx["tools"].clone()).unwrap();
+    let mut failures = Vec::new();
+    let cases = fx["cases"].as_array().unwrap();
+    assert!(cases.len() >= 20);
+    for (i, case) in cases.iter().enumerate() {
+        let text = case["text"].as_str().unwrap();
+        let unary = match parse_forced_output(text) {
+            Some(calls) => serde_json::json!({
+                "calls": calls.iter().map(|c| serde_json::json!([c.tool_index, c.name, c.parameters])).collect::<Vec<_>>(),
+                "text": "",
+                "finish": "tool_calls",
+            }),
+            None => serde_json::json!({"calls": null, "text": text, "finish": "stop"}),
+        };
+        for key in ["unary_required", "unary_named"] {
+            if unary != case[key] {
+                failures.push(format!("case#{i} {key} {text:?}\n    got  {unary}\n    want {}", case[key]));
+            }
+        }
+        for (kind, stream) in case["stream"].as_object().unwrap() {
+            let mut d = JsonArrayDetector::new(&tools);
+            let steps: Vec<Value> = stream["chunks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|chunk| {
+                    let (normal, calls) = d.parse_streaming_increment(chunk.as_str().unwrap());
+                    serde_json::json!([normal, calls_json(&calls)])
+                })
+                .collect();
+            let (end_normal, end_calls) = d.finish();
+            let unstreamed = d
+                .unstreamed_arguments()
+                .filter(|(_, rest)| !rest.is_empty())
+                .map_or(Value::Null, |(index, rest)| serde_json::json!([index, rest]));
+            let got = serde_json::json!({"steps": steps, "end": [end_normal, calls_json(&end_calls)], "unstreamed": unstreamed});
+            let want = serde_json::json!({"steps": stream["steps"], "end": stream["end"], "unstreamed": stream["unstreamed"]});
+            if got != want {
+                failures.push(format!("case#{i} {kind} {text:?}\n    got  {got}\n    want {want}"));
+            }
+        }
+    }
+    for failure in &failures {
+        eprintln!("MISMATCH {failure}");
+    }
+    assert!(failures.is_empty(), "{} mismatches", failures.len());
 }

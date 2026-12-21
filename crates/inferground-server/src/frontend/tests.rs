@@ -381,7 +381,7 @@ fn tool_choice_constraints_and_conflicts() {
     };
     assert!(!block_eos_in_reasoning, "off unless the server turns it on");
     assert_eq!(functions.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-    assert_eq!(functions[1].parameters, json!({"type": "object"}), "missing parameters default to an empty object schema");
+    assert_eq!(functions[1].parameters, serde_json::Value::Null, "missing parameters stay null (SGLang's None)");
     assert!(functions.iter().all(|f| f.strict.is_none()) && !any_strict, "strict as written: absent");
     assert!(required && !named && !parallel && enable_thinking);
     let Some(Constraint::Tools(t)) = tool_constraint(&with_grammar, &tools, true, Some("b"), true, false).unwrap() else { panic!() };
@@ -452,6 +452,100 @@ async fn function_strict_must_be_a_boolean() {
         let (status, out) = post_raw(&a, "/v1/chat/completions", body(ok.clone())).await;
         assert_eq!(status, 200, "strict = {ok}: {out}");
     }
+}
+
+/// `function.parameters` is optional, as in the OpenAI API and SGLang: a tool
+/// without it is served (it reads as `"parameters": null`), also forced; a
+/// body that is invalid for another reason keeps its own 400.
+#[tokio::test]
+async fn function_parameters_are_optional() {
+    use super::openai::fill_missing_parameters;
+    let a = app_cfg(1, 4096, &[]);
+    let body = |function: serde_json::Value, extra: serde_json::Value| {
+        let mut b = json!({
+            "model": "mock",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 2,
+            "tools": [{"type": "function", "function": function}],
+        });
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::to_vec(&b).unwrap()
+    };
+    for f in [json!({"name": "f"}), json!({"name": "f", "parameters": null}), json!({"name": "f", "description": "d", "strict": true})] {
+        for extra in [json!({}), json!({"tool_choice": "none"}), json!({"stream": true})] {
+            let (status, out) = post_raw(&a, "/v1/chat/completions", body(f.clone(), extra.clone())).await;
+            assert_eq!(status, 200, "{f} {extra}: {out}");
+        }
+    }
+    // A body is refused with the request type's error for it: the body as
+    // sent when it has no key to fill; when it has, the same body with
+    // `"parameters": null` written out (the message without its line and
+    // column, which depend on where a client would write the key).
+    let parse_error = |b: &[u8]| {
+        let e = serde_json::from_slice::<openai_protocol::chat::ChatCompletionRequest>(b).unwrap_err();
+        (e.to_string(), format!("invalid request body: {e}"))
+    };
+    let without_position = |m: &str| m.split(" at line ").next().unwrap().to_owned();
+    let refused = |out: &serde_json::Value| out["error"]["message"].as_str().unwrap_or_default().to_owned();
+    // No missing key: the error is unchanged, position included.
+    for bad in [
+        body(json!({"name": "f", "parameters": {}, "strict": "yes"}), json!({})),
+        body(json!({"parameters": {}}), json!({})),
+        body(json!({"name": "f", "parameters": null}), json!({"top_p": "high"})),
+        b"{\"model\": 1}".to_vec(),
+        b"{\"messages\": [".to_vec(),
+    ] {
+        let (status, out) = post_raw(&a, "/v1/chat/completions", bad.clone()).await;
+        assert_eq!((status, refused(&out)), (400, parse_error(&bad).1), "{}", String::from_utf8_lossy(&bad));
+    }
+    // A missing key and another problem: the explicit-null body's error,
+    // never the missing key. In the last two the body as sent would fail on
+    // the missing key first.
+    let raw_body = |tools: &str, rest: &str| {
+        format!(r#"{{"model": "mock", "messages": [{{"role": "user", "content": "hi"}}], "tools": [{tools}]{rest}}}"#).into_bytes()
+    };
+    let g_bad = r#"{"type": "function", "function": {"name": "g", "strict": "yes"}}"#;
+    let cases: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (body(json!({"name": "f", "strict": "yes"}), json!({})), body(json!({"name": "f", "parameters": null, "strict": "yes"}), json!({}))),
+        (body(json!({"name": "f"}), json!({"max_tokens": "two"})), body(json!({"name": "f", "parameters": null}), json!({"max_tokens": "two"}))),
+        (body(json!({"name": "f"}), json!({"messages": [{"role": "user"}]})), body(json!({"name": "f", "parameters": null}), json!({"messages": [{"role": "user"}]}))),
+        (body(json!({"description": "d"}), json!({})), body(json!({"description": "d", "parameters": null}), json!({}))),
+        (
+            raw_body(r#"{"type": "function", "function": {"name": "f"}}"#, r#", "top_p": "high""#),
+            raw_body(r#"{"type": "function", "function": {"name": "f", "parameters": null}}"#, r#", "top_p": "high""#),
+        ),
+        (
+            raw_body(&format!(r#"{{"type": "function", "function": {{"name": "f"}}}}, {g_bad}"#), ""),
+            raw_body(&format!(r#"{{"type": "function", "function": {{"name": "f", "parameters": null}}}}, {g_bad}"#), ""),
+        ),
+    ];
+    for (i, (missing, null)) in cases.iter().enumerate() {
+        let want = format!("invalid request body: {}", without_position(&parse_error(null).0));
+        let (status, out) = post_raw(&a, "/v1/chat/completions", missing.clone()).await;
+        assert_eq!((status, refused(&out)), (400, want), "{}", String::from_utf8_lossy(missing));
+        assert!(!refused(&out).contains("parameters"), "{out}");
+        if i >= 4 {
+            assert!(parse_error(missing).0.contains("missing field `parameters`"), "case {i} must fail on the key as sent");
+        }
+    }
+    // The success side of the same rule: with the key missing or null, the
+    // same bodies without the other problem are served.
+    for b in [raw_body(r#"{"type": "function", "function": {"name": "f"}}"#, ""), raw_body(r#"{"type": "function", "function": {"name": "f", "parameters": null}}"#, "")] {
+        let (status, out) = post_raw(&a, "/v1/chat/completions", b).await;
+        assert_eq!(status, 200, "{out}");
+    }
+
+    // The fill touches only function tools without the key, of the request
+    // and of its messages.
+    let mut raw = json!({
+        "tools": [{"type": "function", "function": {"name": "a"}}, {"type": "function", "function": {"name": "b", "parameters": {"type": "object"}}}],
+        "messages": [{"role": "system", "content": "", "tools": [{"type": "function", "function": {"name": "c"}}]}, {"role": "user", "content": "x"}],
+    });
+    assert!(fill_missing_parameters(&mut raw));
+    assert_eq!(raw["tools"][0]["function"], json!({"name": "a", "parameters": null}));
+    assert_eq!(raw["tools"][1]["function"]["parameters"], json!({"type": "object"}));
+    assert_eq!(raw["messages"][0]["tools"][0]["function"], json!({"name": "c", "parameters": null}));
+    assert!(!fill_missing_parameters(&mut raw), "nothing left to fill");
 }
 
 #[tokio::test]

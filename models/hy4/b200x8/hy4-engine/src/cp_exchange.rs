@@ -529,7 +529,8 @@ mod tests {
             next[o] -= 2 * n;
         }
         let value = |prompt: usize, pos: u32, k: u64| -> u8 { ((prompt as u64 * 7919 + u64::from(pos) * 31 + k * 13) % 251) as u8 + 1 };
-        let layouts: Vec<(Vec<Option<&[u32]>>, Vec<Option<u32>>)> = (0..CP_RANKS)
+        type RankLayout<'a> = (Vec<Option<&'a [u32]>>, Vec<Option<u32>>);
+        let layouts: Vec<RankLayout> = (0..CP_RANKS)
             .map(|r| {
                 let b = prompts.iter().enumerate().map(|(i, q)| (usize::from(q.owner) == r).then(|| blocks[i].as_slice())).collect();
                 let g = (0..prompts.len())

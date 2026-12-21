@@ -1,0 +1,13 @@
+# MiMo-V2.6-Flash kernel group flashinfer-sampling as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
+# 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (2 files).
+[[asset]]
+name = "flashinfer-sampling"
+version = "c4da0865e44e"
+license = "Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSES/flashinfer.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/cccl.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+regenerate = "scripts/mimo26f/p5d-kit-fi.sh"
+dest = "mimo26f/flashinfer-sampling"
+kind = "kernel"
+toolchain = {"flashinfer" = "0.7.2", "sglang" = "0.5.23", "cuda" = "13.0"}

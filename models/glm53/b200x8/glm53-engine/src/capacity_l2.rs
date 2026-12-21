@@ -8,12 +8,12 @@
 //! layers and the MTP layer, 576 FP8 bytes per token) and the 22 indexer-key layers
 //! (21 full indexer layers and the MTP layer, 132 bytes per token). A host page holds the
 //! same bytes, so the backend reports one host "layer" per pool: a backup or a load moves
-//! whole pages, every layer at once, and the forward waits for the whole load before the
-//! request's prefill.
+//! whole pages, every layer at once. Steps go on while a load is in flight; the next step
+//! with prompt rows waits for the whole load.
 //!
 //! [`GlmL2Backend`] turns a transfer into `(device page, host page)` pairs and asks its
-//! [`PageCopier`] to copy them: the CUDA copier ([`cuda::CudaCopier`]) issues
-//! `glm53-kvio-cuda::transfer_items` on the controller's side streams; the tests copy
+//! [`PageCopier`] to copy them: the CUDA copier ([`cuda::CudaCopier`]) hands them to the
+//! copy engines on the controller's side streams, from a thread of its own; the tests copy
 //! in memory.
 
 use inferground_cache::hicache::{BackendError, L2Backend, L2Transfer};
@@ -273,7 +273,14 @@ pub(crate) struct MemoryCopier {
     /// While set, the copies recorded meanwhile do not complete (`query` is false for their
     /// events): they stay in flight until it is cleared.
     pub(crate) hold: std::sync::atomic::AtomicBool,
+    /// While on, copies wait in `queue`, in order, until something waits for one of them.
+    lazy: std::sync::atomic::AtomicBool,
+    queue: std::sync::Mutex<Vec<QueuedCopy>>,
 }
+
+/// `(to_host, (device page, host page) pairs)` of a copy waiting in [`MemoryCopier`]'s queue.
+#[cfg(test)]
+type QueuedCopy = (bool, Vec<(u32, u32)>);
 
 #[cfg(test)]
 impl MemoryCopier {
@@ -281,6 +288,35 @@ impl MemoryCopier {
     /// load-back into another page shows where its bytes came from.
     pub(crate) fn seed(page: u32) -> u64 {
         0x6c6d_0000_0000_0000 | u64::from(page)
+    }
+    /// Turn lazy copies on, or land those still queued and turn them off.
+    pub(crate) fn set_lazy(&self, on: bool) {
+        self.land();
+        self.lazy.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub(crate) fn write(&self, page: u32, value: u64) {
+        self.device.lock().unwrap().insert(page, value);
+    }
+    pub(crate) fn read(&self, page: u32) -> u64 {
+        self.device.lock().unwrap().get(&page).copied().unwrap_or_else(|| MemoryCopier::seed(page))
+    }
+    fn land(&self) {
+        for (to_host, pairs) in std::mem::take(&mut *self.queue.lock().unwrap()) {
+            self.run(to_host, &pairs).unwrap();
+        }
+    }
+    fn run(&self, to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
+        let (mut device, mut host) = (self.device.lock().unwrap(), self.host.lock().unwrap());
+        for &(d, h) in pairs {
+            if to_host {
+                let value = device.get(&d).copied().unwrap_or_else(|| MemoryCopier::seed(d));
+                host.insert(h, value);
+            } else {
+                let value = *host.get(&h).ok_or(format!("load of unbacked host page {h}"))?;
+                device.insert(d, value);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -295,28 +331,75 @@ impl PageCopier for MemoryCopier {
     }
     fn record(&self, event: &Self::Event, _stream: Option<&()>) {
         use std::sync::atomic::Ordering::Relaxed;
-        event.store(self.hold.load(Relaxed), Relaxed);
+        event.store(self.hold.load(Relaxed) || !self.queue.lock().unwrap().is_empty(), Relaxed);
     }
-    fn wait_event(&self, _stream: Option<&()>, _event: &Self::Event) {}
+    fn wait_event(&self, stream: Option<&()>, event: &Self::Event) {
+        // The forward stream's later work runs after the copy; the copy streams keep the order
+        // of the queue as it is.
+        if stream.is_none() && event.load(std::sync::atomic::Ordering::Relaxed) {
+            self.land();
+        }
+    }
     fn query(&self, event: &Self::Event) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        !(event.load(Relaxed) && self.hold.load(Relaxed))
+        !(event.load(Relaxed) && (self.hold.load(Relaxed) || !self.queue.lock().unwrap().is_empty()))
     }
-    fn synchronize(&self, _stream: &()) {}
-    fn synchronize_event(&self, _event: &Self::Event) {}
+    fn synchronize(&self, _stream: &()) {
+        self.land();
+    }
+    fn synchronize_event(&self, _event: &Self::Event) {
+        self.land();
+    }
     fn copy_pages(&self, _stream: &(), to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
-        let (mut device, mut host) = (self.device.lock().unwrap(), self.host.lock().unwrap());
-        for &(d, h) in pairs {
-            if to_host {
-                let value = device.get(&d).copied().unwrap_or_else(|| MemoryCopier::seed(d));
-                host.insert(h, value);
-            } else {
-                let value = *host.get(&h).ok_or(format!("load of unbacked host page {h}"))?;
-                device.insert(d, value);
-            }
+        if self.lazy.load(std::sync::atomic::Ordering::Relaxed) {
+            self.queue.lock().unwrap().push((to_host, pairs.to_vec()));
+        } else {
+            self.run(to_host, pairs)?;
         }
         self.log.lock().unwrap().push((to_host, pairs.len()));
         Ok(())
+    }
+}
+
+/// [`MemoryCopier`] behind copy threads, each copy after a short delay: what a page holds
+/// depends on the events being waited for.
+#[cfg(test)]
+pub(crate) struct SlowCopier(pub(crate) std::sync::Arc<MemoryCopier>, pub(crate) std::time::Duration);
+
+#[cfg(test)]
+impl crate::forward_device::capacity_copy_thread::CopyDevice for SlowCopier {
+    type Stream = ();
+    type Event = ();
+    fn attach(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn new_stream(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn new_event(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn record(&self, _event: &(), _stream: Option<&()>) -> Result<(), String> {
+        Ok(())
+    }
+    fn wait_event(&self, _stream: Option<&()>, _event: &()) -> Result<(), String> {
+        Ok(())
+    }
+    fn query(&self, _event: &()) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn synchronize_event(&self, _event: &()) -> Result<(), String> {
+        Ok(())
+    }
+    fn synchronize(&self, _stream: &()) -> Result<(), String> {
+        Ok(())
+    }
+    fn check(&self, _pairs: &[(u32, u32)]) -> Result<(), String> {
+        Ok(())
+    }
+    fn copy_pages(&self, _stream: &(), to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
+        std::thread::sleep(self.1);
+        PageCopier::copy_pages(&*self.0, &(), to_host, pairs)
     }
 }
 
@@ -338,17 +421,21 @@ impl inferground_cache::storage::HostPageIo for MemoryHostIo {
     }
 }
 
-/// The CUDA copier: kvio's whole-item kernel (`transfer_items`, one warp per item) between
-/// the rank's resident KV layers and pinned, mapped host pools, on the controller's side
-/// streams.
+/// The CUDA copier: the copy engines move whole pages between the rank's resident KV layers
+/// and pinned host pools, on the controller's side streams. A copy kernel is no faster over
+/// PCIe and would hold the SMs meanwhile: the MoE kernel needs every SM at once, nearly all of
+/// its shared memory included, so decode steps would stop for as long as the copy runs.
 pub mod cuda {
-    use std::sync::Mutex;
+    use std::sync::Arc;
 
-    use glm53_kernels::{DeviceBuf, Event as XEvent, Stream as XStream};
+    use glm53_kernels::{DeviceBuf, Event as XEvent, HostCopies, Stream as XStream};
     use inferground_cache::PoolName;
-    use glm53_kvio_cuda::{transfer_items, ItemAddr, Items};
 
-    use super::{PageCopier, PAGE};
+    use super::PAGE;
+    use crate::forward_device::capacity_copy_thread::{runs, CopyDevice, ThreadedCopier};
+
+    /// Copies handed to the driver in one call (one far larger call runs at half the rate).
+    const COPIES_A_CALL: usize = 1024;
 
     /// One group of same-sized KV layers (MLA rows or indexer-key rows).
     pub struct LayerGroup {
@@ -367,8 +454,7 @@ pub mod cuda {
         pub forward: usize,
     }
 
-    /// A CUDA stream the copier shares across threads (the cache runs on the worker's step
-    /// thread; CUDA stream handles are thread-safe).
+    /// A CUDA stream used by its copy thread (CUDA stream handles are thread-safe).
     pub struct Stream(XStream);
     // SAFETY: CUDA stream handles may be used from any host thread.
     unsafe impl Sync for Stream {}
@@ -378,109 +464,117 @@ pub mod cuda {
     unsafe impl Sync for Event {}
 
     struct Group {
-        layers: u32,
-        item_bytes: i64,
-        /// Device array of each layer's base address.
-        table: DeviceBuf,
-        /// `[layer][host page][item]`, pinned and mapped.
-        host: DeviceBuf,
-        /// Its host address, for the disk tier's page reads and writes.
+        /// Each layer's device address.
+        bases: Vec<u64>,
+        item_bytes: usize,
+        /// `[layer][host page][item]`, pinned.
+        _host: DeviceBuf,
         host_addr: usize,
     }
 
-    /// Index arrays of copies in flight, reused once their event completes.
-    struct InFlight {
-        done: XEvent,
-        indices: DeviceBuf,
-    }
-
-    pub struct CudaCopier {
+    /// The rank's host pools and the CUDA calls that copy into and out of them.
+    pub struct HostPools {
         groups: Vec<Group>,
+        device: i32,
         device_pages: u32,
         host_pages: u32,
         forward: usize,
-        in_flight: Mutex<Vec<InFlight>>,
-        /// Pinned index arrays of finished copies, kept for reuse (freeing pinned memory
-        /// synchronizes the device).
-        spare: Mutex<Vec<DeviceBuf>>,
     }
 
-    // SAFETY: the device tables and host pools are only read by enqueued kernels and never
-    // resized; the index arrays are behind mutexes.
-    unsafe impl Sync for CudaCopier {}
-    unsafe impl Send for CudaCopier {}
-    unsafe impl Sync for InFlight {}
+    // SAFETY: the pools are never resized, and are only read and written by enqueued copies
+    // and the disk tier, which the controller keeps apart.
+    unsafe impl Sync for HostPools {}
+    unsafe impl Send for HostPools {}
+
+    /// The rank's page copier: [`HostPools`] behind copy threads.
+    pub type CudaCopier = ThreadedCopier<HostPools>;
 
     fn err(context: &str, value: impl std::fmt::Display) -> String {
         format!("GLM-5.3 host tier: {context}: {value}")
     }
 
-    impl CudaCopier {
+    impl HostPools {
         /// Bytes of one host page (every layer of one 128-token block).
         pub fn page_bytes(kv: &DeviceKv) -> u64 {
             kv.groups.iter().map(|g| g.bases.len() as u64 * u64::from(g.row_bytes) * u64::from(PAGE)).sum()
         }
 
-        /// Pin `host_pages` host pages of every layer group (allocated once, here).
+        /// Pin `host_pages` host pages of every layer group (allocated once, here). Each
+        /// group's pool is mapped and filled first, then registered with CUDA, the way
+        /// SGLang allocates its host pool: with every GPU pinning a few hundred GiB at
+        /// once that is several times faster than `cudaHostAlloc`.
         pub fn new(kv: &DeviceKv, host_pages: u32) -> Result<Self, String> {
             if host_pages == 0 {
                 return Err(err("host pages", "none"));
             }
             let mut groups = Vec::new();
             for g in &kv.groups {
-                let item_bytes = i64::from(g.row_bytes) * i64::from(PAGE);
-                if item_bytes % 8 != 0 || g.bases.is_empty() {
+                let item_bytes = g.row_bytes as usize * PAGE as usize;
+                if item_bytes == 0 || g.bases.is_empty() {
                     return Err(err("layer group", format!("{} layers of {} bytes", g.bases.len(), g.row_bytes)));
                 }
-                let bases: Vec<u8> = g.bases.iter().flat_map(|base| base.to_le_bytes()).collect();
-                let mut table = DeviceBuf::alloc(bases.len()).map_err(|e| err("layer table", e))?;
-                table.write(0, &bases).map_err(|e| err("layer table", e))?;
                 let host_bytes = usize::try_from(g.bases.len() as u64 * u64::from(host_pages) * item_bytes as u64)
                     .map_err(|e| err("host bytes", e))?;
-                let host = DeviceBuf::alloc_pinned(host_bytes).map_err(|e| err("pinned host pool", e))?;
+                let host = DeviceBuf::alloc_host_registered(host_bytes).map_err(|e| err("pinned host pool", e))?;
                 let host_addr = host.host_bytes().ok_or_else(|| err("pinned host pool", "no host view"))?.as_ptr() as usize;
-                groups.push(Group { layers: g.bases.len() as u32, item_bytes, table, host, host_addr });
+                groups.push(Group { bases: g.bases.clone(), item_bytes, _host: host, host_addr });
             }
             Ok(Self {
                 groups,
+                device: glm53_kernels::current_device_index(),
                 device_pages: kv.pages,
                 host_pages,
                 forward: kv.forward,
-                in_flight: Mutex::new(Vec::new()),
-                spare: Mutex::new(Vec::new()),
             })
         }
 
-        /// Move the index arrays of finished copies to the spares.
-        fn reap(&self) {
-            let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            let mut spare = self.spare.lock().unwrap_or_else(|e| e.into_inner());
-            let mut i = 0;
-            while i < in_flight.len() {
-                if matches!(in_flight[i].done.query(), Ok(true)) {
-                    spare.push(in_flight.swap_remove(i).indices);
-                } else {
-                    i += 1;
+        /// A copier over these pools.
+        pub fn copier(self: &Arc<Self>) -> CudaCopier {
+            ThreadedCopier::new(Arc::clone(self))
+        }
+
+        fn stream(&self, stream: Option<&Stream>) -> XStream {
+            match stream {
+                Some(stream) => XStream::from_raw(stream.0.as_raw()),
+                None => XStream::from_raw(self.forward as *mut std::ffi::c_void),
+            }
+        }
+
+        /// Address of `layer`'s part of host page `page`.
+        fn host_at(&self, g: &Group, layer: usize, page: usize) -> usize {
+            g.host_addr + (layer * self.host_pages as usize + page) * g.item_bytes
+        }
+
+        /// The copies of checked `pairs`: one per layer and run of pages.
+        fn copies(&self, to_host: bool, pairs: &[(u32, u32)]) -> HostCopies {
+            let runs = runs(pairs);
+            let mut copies = HostCopies::default();
+            for g in &self.groups {
+                for (layer, &base) in g.bases.iter().enumerate() {
+                    for &(device, host, pages) in &runs {
+                        let device = base as usize + device as usize * g.item_bytes;
+                        let host = self.host_at(g, layer, host as usize);
+                        let (dst, src) = if to_host { (host, device) } else { (device, host) };
+                        copies.push(dst, src, pages as usize * g.item_bytes);
+                    }
                 }
             }
+            copies
         }
 
-        /// A pinned array of at least `bytes` (a spare when one is large enough).
-        fn indices(&self, bytes: usize) -> Result<DeviceBuf, String> {
-            let mut spare = self.spare.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(at) = spare.iter().position(|b| b.bytes() >= bytes) {
-                return Ok(spare.swap_remove(at));
-            }
-            DeviceBuf::alloc_pinned(bytes.next_power_of_two().max(64 << 10)).map_err(|e| err("index arrays", e))
+        #[cfg(test)]
+        pub(crate) fn host_address(&self, group: usize, layer: usize, page: u32) -> usize {
+            self.host_at(&self.groups[group], layer, page as usize)
         }
-
-        fn forward(&self) -> XStream {
-            XStream::from_raw(self.forward as *mut std::ffi::c_void)
+        /// `(dst, src, bytes)` of each copy.
+        #[cfg(test)]
+        pub(crate) fn copy_list(&self, to_host: bool, pairs: &[(u32, u32)]) -> Vec<(usize, usize, usize)> {
+            self.copies(to_host, pairs).list()
         }
 
         fn locate(&self, slot: u32, len: usize) -> usize {
             let page = (slot / PAGE) as usize;
-            let expected: usize = self.groups.iter().map(|g| g.layers as usize * g.item_bytes as usize).sum();
+            let expected: usize = self.groups.iter().map(|g| g.bases.len() * g.item_bytes).sum();
             assert!(page < self.host_pages as usize && len == expected, "a host page outside its pool");
             page
         }
@@ -488,24 +582,23 @@ pub mod cuda {
 
     /// The disk tier reads and writes whole host pages: every layer of group 0, then of
     /// group 1, layer after layer.
-    impl inferground_cache::storage::HostPageIo for CudaCopier {
+    impl inferground_cache::storage::HostPageIo for HostPools {
         fn page_bytes(&self, pool: PoolName) -> usize {
             if pool != PoolName::Kv {
                 return 0;
             }
-            self.groups.iter().map(|g| g.layers as usize * g.item_bytes as usize).sum()
+            self.groups.iter().map(|g| g.bases.len() * g.item_bytes).sum()
         }
         fn read_page(&self, _pool: PoolName, slot: u32, dst: &mut [u8]) {
             let page = self.locate(slot, dst.len());
             let mut at = 0;
             for g in &self.groups {
-                let item = g.item_bytes as usize;
-                for layer in 0..g.layers as usize {
-                    let src = g.host_addr + (layer * self.host_pages as usize + page) * item;
+                for layer in 0..g.bases.len() {
+                    let src = self.host_at(g, layer, page);
                     // SAFETY: inside the pinned pool; the controller never moves a page to or
                     // from storage while a device copy uses it.
-                    unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst[at..].as_mut_ptr(), item) };
-                    at += item;
+                    unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst[at..].as_mut_ptr(), g.item_bytes) };
+                    at += g.item_bytes;
                 }
             }
         }
@@ -513,97 +606,61 @@ pub mod cuda {
             let page = self.locate(slot, src.len());
             let mut at = 0;
             for g in &self.groups {
-                let item = g.item_bytes as usize;
-                for layer in 0..g.layers as usize {
-                    let dst = g.host_addr + (layer * self.host_pages as usize + page) * item;
+                for layer in 0..g.bases.len() {
+                    let dst = self.host_at(g, layer, page);
                     // SAFETY: as `read_page`.
-                    unsafe { std::ptr::copy_nonoverlapping(src[at..].as_ptr(), dst as *mut u8, item) };
-                    at += item;
+                    unsafe { std::ptr::copy_nonoverlapping(src[at..].as_ptr(), dst as *mut u8, g.item_bytes) };
+                    at += g.item_bytes;
                 }
             }
         }
     }
 
-    impl PageCopier for CudaCopier {
+    impl CopyDevice for HostPools {
         type Stream = Stream;
         type Event = Event;
 
-        fn new_stream(&self) -> Stream {
-            Stream(XStream::new_nonblocking().expect("GLM-5.3 host tier: a copy stream"))
+        fn attach(&self) -> Result<(), String> {
+            glm53_kernels::set_device(self.device).map_err(|e| err("copy thread", e))
         }
-        fn new_event(&self, _enable_timing: bool) -> Event {
-            Event(XEvent::new_disable_timing().expect("GLM-5.3 host tier: a copy event"))
+        fn new_stream(&self) -> Result<Stream, String> {
+            XStream::new_nonblocking().map(Stream).map_err(|e| err("copy stream", e))
         }
-        /// `None`: the forward stream, which wrote the KV a backup reads and may still read
-        /// pages a load-back reuses.
-        fn record(&self, event: &Event, stream: Option<&Stream>) {
-            let done = match stream {
-                Some(stream) => event.0.record(&stream.0),
-                None => event.0.record(&self.forward()),
-            };
-            done.expect("GLM-5.3 host tier: record a copy event");
+        fn new_event(&self) -> Result<Event, String> {
+            XEvent::new_disable_timing().map(Event).map_err(|e| err("copy event", e))
         }
-        fn wait_event(&self, stream: Option<&Stream>, event: &Event) {
-            let done = match stream {
-                Some(stream) => event.0.wait_on(&stream.0),
-                None => event.0.wait_on(&self.forward()),
-            };
-            done.expect("GLM-5.3 host tier: wait on a copy event");
+        fn record(&self, event: &Event, stream: Option<&Stream>) -> Result<(), String> {
+            event.0.record(&self.stream(stream)).map_err(|e| err("record a copy event", e))
         }
-        fn query(&self, event: &Event) -> bool {
-            event.0.query().unwrap_or(false)
+        fn wait_event(&self, stream: Option<&Stream>, event: &Event) -> Result<(), String> {
+            event.0.wait_on(&self.stream(stream)).map_err(|e| err("wait on a copy event", e))
         }
-        fn synchronize(&self, stream: &Stream) {
-            let done = XEvent::new_disable_timing().and_then(|e| e.record(&stream.0).and_then(|()| e.sync()));
-            done.expect("GLM-5.3 host tier: drain a copy stream");
-            self.reap();
+        fn query(&self, event: &Event) -> Result<bool, String> {
+            event.0.query().map_err(|e| err("query a copy event", e))
         }
-        fn synchronize_event(&self, event: &Event) {
-            event.0.sync().expect("GLM-5.3 host tier: wait for a copy event");
-            self.reap();
+        fn synchronize_event(&self, event: &Event) -> Result<(), String> {
+            event.0.sync().map_err(|e| err("wait for a copy event", e))
         }
-
-        fn copy_pages(&self, stream: &Stream, to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
+        fn synchronize(&self, stream: &Stream) -> Result<(), String> {
+            XEvent::new_disable_timing()
+                .and_then(|e| e.record(&stream.0).and_then(|()| e.sync()))
+                .map_err(|e| err("drain a copy stream", e))
+        }
+        fn check(&self, pairs: &[(u32, u32)]) -> Result<(), String> {
             if pairs.iter().any(|&(d, h)| d >= self.device_pages || h >= self.host_pages) {
                 return Err(err("copy outside the pools", format!("{} pairs", pairs.len())));
             }
-            self.reap();
-            // Index arrays in mapped pinned memory: [device pages | host pages] as i64.
-            let n = pairs.len();
-            let mut bytes = Vec::with_capacity(16 * n);
-            bytes.extend(pairs.iter().flat_map(|&(d, _)| i64::from(d).to_le_bytes()));
-            bytes.extend(pairs.iter().flat_map(|&(_, h)| i64::from(h).to_le_bytes()));
-            let mut indices = self.indices(bytes.len())?;
-            indices.write(0, &bytes).map_err(|e| err("index arrays", e))?;
-            let device_indices = indices.ptr() as u64;
-            let host_indices = device_indices + 8 * n as u64;
-            for g in &self.groups {
-                let device = ItemAddr::Table { k_table: g.table.ptr() as u64, v_table: None };
-                let host = ItemAddr::LayerFirst {
-                    k: g.host.ptr() as u64,
-                    v: None,
-                    layer_dim_bytes: i64::from(self.host_pages) * g.item_bytes,
-                };
-                let (src, dst, src_indices, dst_indices) =
-                    if to_host { (device, host, device_indices, host_indices) } else { (host, device, host_indices, device_indices) };
-                let items = Items {
-                    src,
-                    dst,
-                    src_indices,
-                    dst_indices,
-                    num_items: n as i64,
-                    item_bytes: g.item_bytes,
-                    start_layer: 0,
-                    num_layers: i64::from(g.layers),
-                };
-                // SAFETY: the layer tables, the device layers and the host pools live as long
-                // as the copier; the index arrays stay in `in_flight` until the event recorded
-                // after the copies completes.
-                unsafe { transfer_items(&items, stream.0.as_raw()) }.map_err(|e| err("transfer_items", e))?;
+            Ok(())
+        }
+        fn copy_pages(&self, stream: &Stream, to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
+            let copies = self.copies(to_host, pairs);
+            for start in (0..copies.len()).step_by(COPIES_A_CALL) {
+                let end = (start + COPIES_A_CALL).min(copies.len());
+                // SAFETY: the device layers and the pinned pools live as long as the copier, and
+                // the stream is drained before they go; the controller gives a transfer distinct
+                // pages and keeps them until its event completes.
+                unsafe { copies.enqueue(start..end, to_host, &stream.0) }.map_err(|e| err("page copies", e))?;
             }
-            let done = XEvent::new_disable_timing().map_err(|e| err("copy event", e))?;
-            done.record(&stream.0).map_err(|e| err("copy event", e))?;
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).push(InFlight { done, indices });
             Ok(())
         }
     }
@@ -660,5 +717,49 @@ mod tests {
         let backend = GlmL2Backend::new(NoCopier, false);
         assert_eq!(backend.host_layer_num(PoolName::Kv), 0);
         assert!(backend.backup_from_device_all_layer(&(), &transfer(&[1], &[0])).is_err());
+    }
+
+    /// The batched copies move exactly the bytes of each page's layers, whatever runs the
+    /// pages form.
+    #[test]
+    fn the_batched_copies_are_the_pages_layer_by_layer() {
+        use super::cuda::{DeviceKv, HostPools, LayerGroup};
+        if !glm53_kernels::is_stub_build() {
+            return; // pins memory
+        }
+        let kv = DeviceKv {
+            groups: vec![
+                LayerGroup { bases: vec![1 << 40, 5 << 40, 3 << 40], row_bytes: 576 },
+                LayerGroup { bases: vec![7 << 40, 9 << 40], row_bytes: 132 },
+            ],
+            pages: 64,
+            forward: 0,
+        };
+        let pools = HostPools::new(&kv, 32).unwrap();
+        assert_eq!(HostPools::page_bytes(&kv), 128 * (3 * 576 + 2 * 132));
+        let pairs = [(9, 4), (7, 2), (8, 3), (20, 5), (1, 31), (63, 0)];
+        for to_host in [true, false] {
+            let mut want: Vec<(u64, usize, usize)> = Vec::new();
+            for (g, group) in kv.groups.iter().enumerate() {
+                let item = group.row_bytes as usize * 128;
+                for (layer, base) in group.bases.iter().enumerate() {
+                    for &(d, h) in &pairs {
+                        want.push((base + u64::from(d) * item as u64, pools.host_address(g, layer, h), item));
+                    }
+                }
+            }
+            let mut got: Vec<(u64, usize, usize)> = Vec::new();
+            let copies = pools.copy_list(to_host, &pairs);
+            assert_eq!(copies.len(), (3 + 2) * 4, "four runs");
+            for (dst, src, bytes) in copies {
+                let (device, host) = if to_host { (src, dst) } else { (dst, src) };
+                let item = if kv.groups[0].bases.iter().any(|b| (*b..*b + (1 << 40)).contains(&(device as u64))) { 576 * 128 } else { 132 * 128 };
+                assert_eq!(bytes % item, 0);
+                got.extend((0..bytes / item).map(|i| ((device + i * item) as u64, host + i * item, item)));
+            }
+            want.sort_unstable();
+            got.sort_unstable();
+            assert_eq!(got, want);
+        }
     }
 }

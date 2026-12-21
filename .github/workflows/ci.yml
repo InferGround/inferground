@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [devicefree, root, mock, glm53, dsv4pro, dsv41f, hy4, mxh3]
+        leg: [devicefree, root, mock, glm53, dsv4pro, dsv41f, hy4, mxh3, mimo26f]
     steps:
       - uses: actions/checkout@v4
       - name: Free disk

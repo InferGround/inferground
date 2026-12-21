@@ -216,7 +216,7 @@ RELEASE_ALIASES = {
     "DS41F_R10_NATIVE_QA_NORM_STRIDED_DIR": "DS41F_R10_NATIVE_QA_NORM_WIDTH8_DIR",
 }
 
-# Content of the two release assets (<ENV>/kernel.cubin each): tilelang-cubins (49) and
+# Content of the two release assets (<ENV>/kernel.cubin each): tilelang-cubins (61) and
 # deepgemm-cubins (5). Harvested directories not listed here are not shipped.
 RELEASE_TILELANG = [
     "DS41F_R10_NATIVE_ATTN_NORM_DIR", "DS41F_R10_NATIVE_DECODE_COMPRESS_R2_DIR",
@@ -254,6 +254,8 @@ RELEASE_TILELANG = [
     "DS41F_P3_NATIVE_PREFILL_BLOCKS_1M_DIR",
     # Structured output: the token bitmask (read only when a request carries a grammar).
     "DS41F_R11_NATIVE_GRAMMAR_BITMASK_DIR",
+    # DSpark rejection sampling: verify launches with a sampled request (`dspark_reject_sampling`).
+    "DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR",
 ]
 # The base set's vocabulary heads HEAD_SMALL (1-16 rows) and HEAD_WIDE (17-32 rows) are loaded by the
 # adopted configuration on every run (narrow decode steps, e.g. one request per rank = 6 verify

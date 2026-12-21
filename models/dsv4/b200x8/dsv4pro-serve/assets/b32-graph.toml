@@ -2,7 +2,7 @@
 #   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/b32-graph ...
 [[asset]]
 name = "b32-graph"
-version = "77d08bb4420a21be"
+version = "4d8858e90791bbb8"
 license = "Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["**/*"]
 licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sglang.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/tilelang.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/triton.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]

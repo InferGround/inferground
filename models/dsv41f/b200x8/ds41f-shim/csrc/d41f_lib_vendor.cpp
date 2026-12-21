@@ -2310,14 +2310,18 @@ extern "C" int32_t d41f_r10_native_index_q(
     return d41f_r10_native_index_q_strided(folder, projected, rope, positions, packed, scales, rows, 4096, stream);
 }
 
-// Launch the pinned DeepInfer TileLang K cache specialization.
+// Launch the pinned DeepInfer TileLang K cache specialization. A page holds its rows' 64 B of
+// FP4 values, then their 4 B scales; `page_stride` is the bytes from one page to the next (the
+// kernel's runtime block stride, the same for both planes): DeepInfer's interleaved 114048, or
+// the compact page_rows * 68.
 extern "C" int32_t d41f_r10_native_index_k(
     const char *folder, const void *projected, const void *norm, const void *rope,
     const void *positions, const void *slots, void *pages, int32_t page_rows,
-    int32_t rows, int32_t blocks, void *stream) {
+    int32_t page_stride, int32_t rows, int32_t blocks, void *stream) {
     if (!folder || !projected || !norm || !rope || !positions || !slots || !pages)
         return D41F_ERR_INVALID;
-    if ((page_rows != 64 && page_rows != 128) || rows <= 0 || blocks <= 0)
+    if ((page_rows != 64 && page_rows != 128) || rows <= 0 || blocks <= 0
+        || page_stride < page_rows * 68 || page_stride % 16 != 0)
         return D41F_ERR_SHAPE;
     try {
         int device = -1;
@@ -2328,7 +2332,7 @@ extern "C" int32_t d41f_r10_native_index_k(
         auto *cache = static_cast<uint8_t *>(pages);
         const auto *cos = static_cast<const float *>(rope);
         kernel->launch(launch, cache, cache + page_rows * 64, cos, positions, cos + 32, slots, norm,
-                       projected, 64, rows, blocks, 128, 4, 114048, 128);
+                       projected, 64, rows, blocks, 128, 4, page_stride, 128);
         return D41F_OK;
     } catch (const std::exception &error) {
         set_error(std::string("native index K: ") + error.what());
@@ -2576,22 +2580,24 @@ torch::Tensor compact_candidate_lengths(
     return lens;
 }
 
-NativePrefillCandidates build_prefill_candidates(
-    const torch::Tensor &logits, const torch::Tensor &start, const torch::Tensor &end,
-    int kv_rows, const char *block_folder, const char *lens_folder, int device,
-    cudaStream_t stream, const torch::Tensor &lengths) {
-    const int n = logits.size(0);
-    // Packed prefill: logits and candidate blocks are local to each query's span (at most
-    // prefill_candidate_limit rows); kv_rows is the whole packed gather, which only bounds the
-    // absolute blocks DeepGEMM schedules, so a packed dispatch may exceed one request's limit.
-    const bool packed = !lengths.is_same(end);
-    const int kv_limit = packed ? (1 << 24) : static_cast<int>(logits.size(1));
-    // Any row count. DeepInfer's candidate kernels (candidate_blocks.py) constrain
-    // only the row strides; the prepare/reduce launches pad rows to 4 and pair them in tasks.
-    if (n <= 0 || kv_rows <= 0 || kv_rows > kv_limit)
+// Packed prefill: logits and candidate blocks are local to each query's span (at most
+// prefill_candidate_limit rows); kv_rows is the whole packed gather, which only bounds the
+// absolute blocks DeepGEMM schedules, so a packed dispatch may exceed one request's limit.
+// Any row count: DeepInfer's candidate kernels (candidate_blocks.py) constrain only the row
+// strides; the prepare/reduce launches pad rows to 4 and pair them in tasks.
+void check_prefill_candidate_rows(int64_t rows, int64_t logits_width, int kv_rows, bool packed) {
+    const int64_t kv_limit = packed ? (1 << 24) : logits_width;
+    if (rows <= 0 || kv_rows <= 0 || kv_rows > kv_limit)
         throw std::invalid_argument("native prefill candidate geometry");
-    const auto blocks = at::empty({n, prefill_candidate_blocks}, end.options());
-    select_candidate_blocks(logits, lengths, blocks, block_folder, device, stream);
+}
+
+// The part of the candidate state that reads every row at once: the compact lengths, the
+// absolute blocks and DeepGEMM's sparse schedule, from blocks [rows, 2048] already selected
+// (whole, or chunk by chunk by prefill_index_select).
+NativePrefillCandidates finish_prefill_candidates(
+    const torch::Tensor &blocks, const torch::Tensor &start, const torch::Tensor &end,
+    int kv_rows, const char *lens_folder, int device, cudaStream_t stream,
+    const torch::Tensor &lengths) {
     const auto lens = compact_candidate_lengths(blocks, lengths, lens_folder, device, stream);
     // DeepGEMM schedules absolute blocks and the restore kernel consumes local blocks.
     const auto absolute_blocks = lengths.is_same(end) ? blocks
@@ -2599,6 +2605,28 @@ NativePrefillCandidates build_prefill_candidates(
     const auto schedule = deep_gemm::attention::get_sparse_mqa_logits_metadata(
         start, end, kv_rows, absolute_blocks, deep_gemm::kPackedFP4, prefill_candidate_block_size, true);
     return {blocks, lens, start, schedule, kv_rows};
+}
+
+NativePrefillCandidates build_prefill_candidates(
+    const torch::Tensor &logits, const torch::Tensor &start, const torch::Tensor &end,
+    int kv_rows, const char *block_folder, const char *lens_folder, int device,
+    cudaStream_t stream, const torch::Tensor &lengths) {
+    const int n = logits.size(0);
+    check_prefill_candidate_rows(n, logits.size(1), kv_rows, !lengths.is_same(end));
+    const auto blocks = at::empty({n, prefill_candidate_blocks}, end.options());
+    select_candidate_blocks(logits, lengths, blocks, block_folder, device, stream);
+    return finish_prefill_candidates(blocks, start, end, kv_rows, lens_folder, device, stream, lengths);
+}
+
+// FNV-1a over a tensor's bytes, read back on the current stream.
+uint64_t tensor_fingerprint(const torch::Tensor &tensor) {
+    const auto host = tensor.contiguous().cpu();
+    const auto *bytes = static_cast<const uint8_t *>(host.data_ptr());
+    const size_t count = static_cast<size_t>(host.numel()) * host.element_size();
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t i = 0; i < count; ++i)
+        hash = (hash ^ bytes[i]) * 1099511628211ull;
+    return hash;
 }
 }  // namespace
 
@@ -2627,10 +2655,24 @@ extern "C" int32_t d41f_r10_prefill_candidates(
 
 // DeepGEMM returns compressed logits local to each query's valid span.
 // The packed prefill path offsets the selected columns into its gathered cache.
+// chunk_rows > 0 and below the row count: the logits plane runs in query-row chunks of that
+// many rows (the last one takes the rest), as DeepInfer's indexer does (index_attn.py
+// _topk_prefill): each chunk's DeepGEMM logits, candidate blocks and DeepSelect top-k are
+// written to that chunk's rows of the full outputs, and the candidate state's compact lengths
+// and sparse schedule are then built over all rows at once. Every row's logits, blocks and
+// top-k depend on that row alone; DeepSelect picks its launch configuration by the rows of a
+// call (at most the SM count: one wave), so the caller keeps every chunk on the same side of
+// that bound as the whole call. chunk_rows is a multiple of 8, so each chunk starts at a
+// 32-byte aligned metadata row and the candidate reduce keeps its row pairs. A plane chunk is
+// freed (to the caching allocator) before the next one is allocated.
 static int32_t prefill_index_select(
     const d41f_indexer_args *args, int32_t max_context_len, const char *block_folder,
-    const char *lens_folder, void **candidate_state, void *stream, bool packed_requests) {
+    const char *lens_folder, void **candidate_state, void *stream, bool packed_requests,
+    int32_t chunk_rows) {
     if ((candidate_state && (!block_folder || !lens_folder)) || (packed_requests && args && args->scores))
+        return D41F_ERR_INVALID;
+    // The diagnostic score plane is one whole plane: it is never chunked.
+    if (chunk_rows < 0 || chunk_rows % 8 != 0 || (chunk_rows > 0 && args && args->scores))
         return D41F_ERR_INVALID;
     d41f_indexer_geometry geometry{};
     const auto result = d41f_int_indexer_validate(args, 0, &geometry);
@@ -2654,6 +2696,39 @@ static int32_t prefill_index_select(
         const auto start = candidate_state && !packed_requests ? at::zeros_like(end)
             : wrap(args->cu_seq_len_k_start, at::kInt);
         const auto lengths = packed_requests ? end - start : end;
+        const int64_t rows = end.size(0);
+        if (chunk_rows > 0 && rows > chunk_rows) {
+            const auto &q_fp = std::get<0>(query);
+            const auto &q_sf = *std::get<1>(query);
+            const auto weights = wrap(args->weights, at::kBFloat16);
+            const auto topk = wrap(args->topk_indices, at::kInt);
+            torch::Tensor blocks;
+            if (candidate_state) {
+                check_prefill_candidate_rows(rows, max_context_len, geometry.s_kv, packed_requests);
+                blocks = at::empty({rows, prefill_candidate_blocks}, end.options());
+            }
+            for (int64_t first = 0; first < rows; first += chunk_rows) {
+                const int64_t count = std::min<int64_t>(chunk_rows, rows - first);
+                const auto chunk_start = start.narrow(0, first, count);
+                const auto chunk_lengths = lengths.narrow(0, first, count);
+                const auto chunk_logits = deep_gemm::attention::fp8_fp4_mqa_logits(
+                    std::make_tuple(q_fp.narrow(0, first, count),
+                                    std::optional<torch::Tensor>(q_sf.narrow(0, first, count))),
+                    kv, weights.narrow(0, first, count), chunk_start, end.narrow(0, first, count),
+                    max_context_len);
+                if (candidate_state) {
+                    select_candidate_blocks(chunk_logits, chunk_lengths, blocks.narrow(0, first, count),
+                                            block_folder, device, cuda_stream);
+                }
+                native_index_topk(chunk_logits, chunk_lengths, topk.narrow(0, first, count), cuda_stream,
+                                  packed_requests ? chunk_start : torch::Tensor{});
+            }
+            if (candidate_state) {
+                *candidate_state = new NativePrefillCandidates(finish_prefill_candidates(
+                    blocks, start, end, geometry.s_kv, lens_folder, device, cuda_stream, lengths));
+            }
+            return D41F_OK;
+        }
         const auto logits = deep_gemm::attention::fp8_fp4_mqa_logits(
             query, kv, wrap(args->weights, at::kBFloat16), start, end, max_context_len);
         std::optional<NativePrefillCandidates> candidates;
@@ -2680,19 +2755,44 @@ static int32_t prefill_index_select(
 }
 
 extern "C" int32_t d41f_r10_prefill_index_select(
-    const d41f_indexer_args *args, int32_t max_context_len, const char *block_folder,
+    const d41f_indexer_args *args, int32_t max_context_len, int32_t chunk_rows, const char *block_folder,
     const char *lens_folder, void **candidate_state, void *stream) {
-    return prefill_index_select(args, max_context_len, block_folder, lens_folder, candidate_state, stream, false);
+    return prefill_index_select(args, max_context_len, block_folder, lens_folder, candidate_state, stream, false,
+                                chunk_rows);
 }
 
 extern "C" int32_t d41f_r10_packed_prefill_index_select(
-    const d41f_indexer_args *args, int32_t max_context_len, const char *block_folder,
+    const d41f_indexer_args *args, int32_t max_context_len, int32_t chunk_rows, const char *block_folder,
     const char *lens_folder, void **candidate_state, void *stream) {
-    return prefill_index_select(args, max_context_len, block_folder, lens_folder, candidate_state, stream, true);
+    return prefill_index_select(args, max_context_len, block_folder, lens_folder, candidate_state, stream, true,
+                                chunk_rows);
 }
 
 extern "C" void d41f_r10_prefill_candidates_drop(void *state) {
     delete static_cast<NativePrefillCandidates *>(state);
+}
+
+// Diagnostics: FNV-1a fingerprints and element counts of a candidate state's blocks,
+// compact lengths and sparse schedule (out[0..6]: blocks, count, lens, count, schedule, count),
+// read back on `stream`. The chunked selection must reproduce the whole one's state exactly.
+extern "C" int32_t d41f_r10_prefill_candidates_fingerprint(const void *candidate_state, uint64_t *out,
+                                                           void *stream) {
+    if (!candidate_state || !out)
+        return D41F_ERR_INVALID;
+    try {
+        const auto &state = *static_cast<const NativePrefillCandidates *>(candidate_state);
+        const auto device = c10::cuda::current_device();
+        c10::cuda::CUDAStreamGuard guard(c10::cuda::getStreamFromExternal(static_cast<cudaStream_t>(stream), device));
+        const torch::Tensor parts[] = {state.blocks, state.lens, state.schedule};
+        for (int i = 0; i < 3; ++i) {
+            out[2 * i] = tensor_fingerprint(parts[i]);
+            out[2 * i + 1] = static_cast<uint64_t>(parts[i].numel());
+        }
+        return D41F_OK;
+    } catch (const std::exception &error) {
+        set_error(std::string("native prefill candidate fingerprint: ") + error.what());
+        return D41F_ERR_BACKEND;
+    }
 }
 
 extern "C" int32_t d41f_r10_prefill_sparse_select(

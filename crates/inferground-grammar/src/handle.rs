@@ -280,6 +280,7 @@ impl GrammarHandle {
             num_tokens -= 1;
         }
         state.matcher.rollback(num_tokens)?;
+        drop_cached_mask(&mut state.matcher);
         check(&state.matcher)
     }
 
@@ -319,6 +320,7 @@ impl GrammarHandle {
         })();
         if consumed > 0 {
             state.matcher.rollback(consumed)?;
+            drop_cached_mask(&mut state.matcher);
         }
         result
     }
@@ -367,6 +369,16 @@ fn check(matcher: &Matcher) -> Result<()> {
         Some(error) => Err(anyhow!(error)),
         None => Ok(()),
     }
+}
+
+/// After a rollback: drop the mask llguidance cached for its last computed row. llguidance
+/// 1.9.1 keys that cache by lexer state and Earley row index and keeps it across a rollback,
+/// so a later row that reuses the index with the same lexer state in another context (inside
+/// an object key rather than a string value, say) would get the old row's mask. Upstream
+/// clears it on rollback since v1.10.0 (llguidance #390, "Invalidate the token mask cache
+/// after rollback"); this is the same clearing, done from here.
+fn drop_cached_mask(matcher: &mut Matcher) {
+    matcher.invalidate_bias_cache();
 }
 
 fn fill_from(state: &mut State, eos_tokens: &[TokenId], out: &mut [u32]) -> Result<()> {
@@ -513,5 +525,50 @@ mod tests {
         let mut row = vec![0u32; m.vocab_words()];
         m.fill_mask(&mut row);
         assert_eq!(row, [1 << 2]);
+    }
+
+    /// Tokens: 0 `{`, 1 `"`, 2 `k`, 3 `v`, 4 `":`, 5 `[`, 6 `",`, 7 eos.
+    fn json_env() -> TokEnv {
+        let vocab: Vec<Vec<u8>> =
+            ["{", "\"", "k", "v", "\":", "[", "\",", "\u{0}eos"].iter().map(|t| t.as_bytes().to_vec()).collect();
+        VocabTokenEnv::from_vocab(vocab, 7).unwrap()
+    }
+
+    /// A rollback drops llguidance's cached mask. llguidance 1.9.1 caches the last mask by
+    /// lexer state and Earley row and kept it across a rollback (cleared on rollback upstream
+    /// since v1.10.0, llguidance #390): drafts that end inside a string in an array leave that
+    /// row's mask behind, and a string at the same depth in an object key, with the same lexer
+    /// state and row index, then got the array's mask, which allows `",`. Draft-chain masks
+    /// consumed that token and the matcher stopped with a parse error, so the request's next
+    /// (legal) token was rejected.
+    #[test]
+    fn a_rollback_drops_the_cached_mask() {
+        let compiler = GrammarCompiler::from_tok_env(json_env(), vec![7]).unwrap();
+        let (open, quote, k, v, key_end, array, string_end) = (0, 1, 2, 3, 4, 5, 6);
+        let allows = |h: &GrammarHandle, t: u32| {
+            let mut row = vec![0u32; h.words()];
+            h.fill_mask(0, &mut row).unwrap();
+            row[t as usize / 32] >> (t % 32) & 1 == 1
+        };
+
+        // Draft-chain masks (consume, then roll back).
+        let h = compiler.compile(&GrammarSpec::JsonObject).unwrap();
+        h.accept_tokens(&[open, quote, k]).unwrap();
+        let mut rows = vec![0u32; 5 * h.words()];
+        assert_eq!(h.fill_draft_masks(0, &[key_end, array, quote, v], &mut rows).unwrap(), 4);
+        h.accept_tokens(&[key_end, open, quote]).unwrap();
+        let mut rows = vec![0u32; 3 * h.words()];
+        assert_eq!(h.fill_draft_masks(0, &[v, string_end], &mut rows).unwrap(), 1, "a key cannot end with `\",`");
+        assert_eq!(h.error(), None);
+        h.accept_tokens(&[v, key_end]).unwrap();
+
+        // An explicit rollback.
+        let h = compiler.compile(&GrammarSpec::JsonObject).unwrap();
+        h.accept_tokens(&[open, quote, k, key_end, array, quote, v]).unwrap();
+        assert!(allows(&h, string_end), "`\",` ends a string in an array");
+        h.rollback(4).unwrap();
+        h.accept_tokens(&[key_end, open, quote, v]).unwrap();
+        assert!(!allows(&h, string_end), "`\",` cannot end a key");
+        h.accept_tokens(&[key_end]).unwrap();
     }
 }

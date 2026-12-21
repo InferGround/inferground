@@ -45,6 +45,11 @@
 //!   result that is not a decision, sampling that would overflow) also has
 //!   "failed":[[key,"reason"],..]: those requests have no items in it, end with that error and
 //!   are retired like cancelled ones; the rank and every other request go on.
+//!   A step also has "loaded":tokens when its prompt rows first waited for the tokens this rank
+//!   loaded back from the host tier, "awaits_write_back":1 when they first waited for write-back
+//!   copies, and "write_back_ns":N when the host waited for such copies instead.
+//!   A step also has "boundary_us":[..] when the work on this rank's requests and prefix cache
+//!   before it took at least 0.1 ms: one entry per [`Boundary`] stage, in order.
 //!   A "d" step that ran in the extend collective mode (wide verify: more verify rows on some rank
 //!   than a decode-mode step takes) also has "wide":1.
 //!   {"event":"flushed","tokens":N}   the cache dropped N tokens (0 without a cache), or
@@ -53,7 +58,8 @@
 //!   {"event":"tiers",...}            once the cache is built, then whenever its counters
 //!     change: host and disk (the tiers this rank runs with), host_hit_tokens,
 //!     host_backup_tokens, disk_prefetched_tokens, disk_prefetch_unfulfilled_tokens,
-//!     disk_backup_pages, host_load_slot_full (cumulative)
+//!     disk_backup_pages, host_load_slot_full, host_write_back_waits, host_write_back_wait_ns,
+//!     host_write_back_dropped_tokens (cumulative)
 //!   {"event":"stopped"}
 //!
 //! Ledger identities stay rank-local without changing the ledger: this rank admits only
@@ -64,7 +70,7 @@ use super::cache::FlushOutcome;
 use crate::forward_device::capacity_sampler::{SamplingExtras, StepExtras, StepSampling, TokenLogprob, MAX_TOP_LOGPROBS};
 use crate::serve_scheduler::{Cancelled, Census, Delivery, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops};
 use crate::serve_sync::{
-    StepSync, StepWord, DECODE_READY, EXTEND_READY, PARTIAL_EXTEND, RANKS, STOP, WIDE_DECODE,
+    StepSync, StepWord, DECODE_READY, EXTEND_READY, LONG_EXTEND, PARTIAL_EXTEND, RANKS, SHORT_EXTEND, STOP, WIDE_DECODE,
 };
 use crate::serving_batch::{CollectiveMode, RequestPhase};
 use crate::Result;
@@ -82,6 +88,18 @@ const ACTIVE: u32 = 1 << 4;
 const MAX_LINE: u64 = 16 << 20;
 const VOCAB: u32 = 154_880;
 
+/// Shortest prefill first: the pending requests' prefixes are looked up again within this many
+/// steps, a share of them every [`ORDER_PENDING_STRIDE`] steps. The ranks step together, so
+/// each rank does its share at the same steps: they cost the time of one rank's.
+///
+/// A lookup reads the whole prompt while every GPU is idle, and all it changes for a request
+/// already looked up is how recently its prefix was used. 512 steps are about 20 s of decoding,
+/// and a full device cache takes 100 s or more to turn over; a prefix evicted meanwhile is still
+/// on the host tier. (SGLang refreshes its queue in one of 32 scheduling passes, and in none
+/// while its batch is full.)
+const ORDER_PENDING_EVERY: u64 = 512;
+const ORDER_PENDING_STRIDE: u64 = 32;
+
 #[derive(Clone, Debug)]
 pub(super) struct ServiceConfig {
     pub sync: PathBuf,
@@ -96,6 +114,17 @@ pub(super) struct ServiceConfig {
     /// With the prefill-first policy, a decode step after this many extend steps while
     /// decode work waits (the decode margin); `None` keeps strict prefill priority.
     pub decode_after: Option<u32>,
+    /// With the prefill-first policy, decode steps after every extend step while decode work
+    /// waits (SGLang's prefill-decode interval); `None` keeps strict prefill priority.
+    pub prefill_decode_interval: Option<u32>,
+    /// With the interval: an extend step filled to at least this percent does not wait for it;
+    /// `None` applies the interval to every extend step.
+    pub prefill_interval_fill: Option<u32>,
+    /// With the interval: only prompts longer than this many tokens wait for it; `None`: all.
+    pub prefill_interval_long_prompt: Option<usize>,
+    /// With the interval: it holds prefill only while the ranks decode at least this many
+    /// requests per rank on average; `None`: while any rank decodes.
+    pub prefill_interval_min_decode: Option<u32>,
     /// Step policy: the Python-compatible one by default.
     pub policy: crate::serve_scheduler::Policy,
     /// With the prefill-first policy, SGLang's prefill delay in passes; `None`
@@ -111,11 +140,18 @@ pub(super) struct ServiceConfig {
     /// With more than three MTP drafts configured (adaptive): every step verifies three drafts
     /// or the configured count, by the draft acceptance the machine's requests have had.
     pub adaptive_drafts: bool,
+    /// Admit the pending requests with the least uncached prompt first, each when the next
+    /// extend step has rows for it (needs `prefix_cache`).
+    pub shortest_prefill_first: bool,
     /// The rank's device-tier cross-request prefix cache.
     /// Off: no cache call is made and every path is the measured one.
     pub prefix_cache: bool,
     /// This rank's host tier in bytes (0: none). Only with `prefix_cache`.
     pub host_cache_bytes: u64,
+    /// When cached pages are copied to the host tier.
+    pub host_cache_write_policy: inferground_cache::hicache::WritePolicy,
+    /// Write-back: steps do not wait for the copies (see `HostTier::write_back_async`).
+    pub host_write_back_async: bool,
     /// The disk tier: the directory every rank shares and the size limit of its files.
     pub disk_cache: Option<(std::path::PathBuf, u64)>,
     /// Where `host_cache_bytes` came from: source, free host memory, reserve.
@@ -486,6 +522,44 @@ impl Ledger {
     }
 }
 
+/// The stages of a step boundary that work on this rank's requests and prefix cache. The GPUs of
+/// every rank are idle meanwhile, so the step event says how long each took.
+#[derive(Clone, Copy)]
+enum Boundary {
+    /// Frames from the front end.
+    Intake,
+    /// Finished requests: their pages into the cache, then out of the ledgers.
+    Finish,
+    Retire,
+    /// Lookups that order the pending requests.
+    Order,
+    /// Admission: the lookup, evictions for free pages, into the ledgers, load-backs.
+    Match,
+    Room,
+    Attach,
+    Load,
+}
+
+/// Time spent in each [`Boundary`] stage since the last step event.
+#[derive(Default)]
+struct BoundaryClock([Duration; Boundary::Load as usize + 1]);
+impl BoundaryClock {
+    fn time<T>(&mut self, stage: Boundary, work: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
+        let out = work();
+        self.add(stage, start);
+        out
+    }
+    fn add(&mut self, stage: Boundary, start: std::time::Instant) {
+        self.0[stage as usize] += start.elapsed();
+    }
+    /// The stages in microseconds when they add up to 0.1 ms or more; starts over.
+    fn take(&mut self) -> Option<Vec<u64>> {
+        let spent = std::mem::take(&mut self.0);
+        (spent.iter().sum::<Duration>() >= Duration::from_micros(100)).then(|| spent.iter().map(|d| d.as_micros() as u64).collect())
+    }
+}
+
 fn flags(ready: Readiness, stopping: bool, active: bool) -> u32 {
     let mut f = 0;
     if ready.decode {
@@ -544,7 +618,9 @@ fn tiers_event(c: &super::cache::TierCounters, host: bool, disk: bool) -> Value 
         "host_hit_tokens": c.host_hit_tokens, "host_backup_tokens": c.host_backup_tokens,
         "disk_prefetched_tokens": c.disk_prefetched_tokens,
         "disk_prefetch_unfulfilled_tokens": c.disk_prefetch_unfulfilled_tokens,
-        "disk_backup_pages": c.disk_backup_pages, "host_load_slot_full": c.host_load_slot_full})
+        "disk_backup_pages": c.disk_backup_pages, "host_load_slot_full": c.host_load_slot_full,
+        "host_write_back_waits": c.host_write_back_waits, "host_write_back_wait_ns": c.host_write_back_wait_ns,
+        "host_write_back_dropped_tokens": c.host_write_back_dropped_tokens})
 }
 
 /// How long the ranks wait for each other after their startup work (`run`).
@@ -571,13 +647,13 @@ const FLUSH_WAIT: Duration = Duration::from_secs(20);
 /// a quarter); after that the tier is left off and the server starts without it. Logs the
 /// rank's `HOST_TIER` line (the same format on every model).
 fn host_tier(service: &ServiceConfig, runtime: &Runtime, rank: u8) -> Result<Option<super::cache::HostTier>> {
-    use crate::forward_device::capacity_l2::{cuda::CudaCopier, AnyCopier};
+    use crate::forward_device::capacity_l2::{cuda::HostPools, AnyCopier};
     use inferground_cache::host_size::{host_tier_log_line, pin_attempts, HostTierPlan};
     if service.host_cache_bytes == 0 {
         return Ok(None);
     }
     let kv = runtime.device_kv();
-    let page_bytes = CudaCopier::page_bytes(&kv);
+    let page_bytes = HostPools::page_bytes(&kv);
     let mut plan = HostTierPlan {
         total: service.host_cache_bytes * crate::serve_front::RANKS as u64,
         per_rank: service.host_cache_bytes,
@@ -587,21 +663,28 @@ fn host_tier(service: &ServiceConfig, runtime: &Runtime, rank: u8) -> Result<Opt
     let (source, reserve) = (service.host_cache_origin.0.as_str(), service.host_cache_origin.2);
     let started = Instant::now();
     let (pinned, failure) =
-        pin_first(&pin_attempts(service.host_cache_bytes, page_bytes), page_bytes, rank, |pages| CudaCopier::new(&kv, pages));
+        pin_first(&pin_attempts(service.host_cache_bytes, page_bytes), page_bytes, rank, |pages| HostPools::new(&kv, pages));
     plan.off_reason = failure;
     let pin_ms = started.elapsed().as_millis() as u64;
     let pinned_bytes = pinned.as_ref().map_or(0, |(_, pages)| u64::from(*pages) * page_bytes);
     eprintln!("{}", host_tier_log_line(u32::from(rank), &plan, source, reserve, pinned_bytes, pin_ms));
-    let Some((copier, pages)) = pinned else { return Ok(None) };
-    let copier = Arc::new(copier);
+    let Some((pools, pages)) = pinned else { return Ok(None) };
+    let pools = Arc::new(pools);
     let disk = service.disk_cache.as_ref().map(|(dir, bytes)| super::cache::DiskTier {
         dir: dir.clone(),
         bytes: *bytes,
-        host_io: Arc::clone(&copier) as Arc<dyn inferground_cache::storage::HostPageIo>,
+        host_io: Arc::clone(&pools) as Arc<dyn inferground_cache::storage::HostPageIo>,
         kv_format: kv_format(&kv),
         files: None,
     });
-    Ok(Some(super::cache::HostTier { copier: AnyCopier::new(copier), pages, page_bytes, disk }))
+    Ok(Some(super::cache::HostTier {
+        copier: AnyCopier::new(Arc::new(pools.copier())),
+        pages,
+        page_bytes,
+        write_policy: service.host_cache_write_policy,
+        write_back_async: service.host_write_back_async,
+        disk,
+    }))
 }
 
 /// Pin the first of `sizes` (bytes, largest first) that `pin` (pages) manages: the copier
@@ -655,9 +738,14 @@ fn run(
     let drafts = drafts(&options);
     let mut scheduler = RankScheduler::new_with(limits, drafts, service.policy).map_err(error)?;
     scheduler.set_decode_after(service.decode_after).map_err(error)?;
+    scheduler.set_prefill_decode_interval(service.prefill_decode_interval).map_err(error)?;
+    scheduler.set_interval_fill(service.prefill_interval_fill).map_err(error)?;
+    scheduler.set_interval_long_prompt(service.prefill_interval_long_prompt).map_err(error)?;
+    scheduler.set_interval_min_decode(service.prefill_interval_min_decode).map_err(error)?;
     scheduler.set_prefill_delay(service.prefill_delay).map_err(error)?;
     scheduler.set_mixed(service.mixed_steps).map_err(error)?;
     scheduler.set_aligned_prefill(service.aligned_prefill).map_err(error)?;
+    scheduler.set_admit_to_prefill(service.shortest_prefill_first);
     scheduler.set_lookup_drafts(service.lookup_drafts).map_err(error)?;
     scheduler.set_adaptive_drafts(service.adaptive_drafts).map_err(error)?;
     scheduler.set_unverified_drafts(super::super::capacity::extra_drafts());
@@ -686,6 +774,10 @@ fn run(
     // step timeout.
     sync.exchange_within(StepWord::default(), STARTUP_SYNC_TIMEOUT).map_err(error)?;
     let mut reported = super::cache::TierCounters::default();
+    // Host hits at the last step that waited for its load-backs, and the write-back wait at the
+    // last step event.
+    let mut stepped = (0u64, 0u64);
+    let mut clock = BoundaryClock::default();
     let mut known: BTreeSet<u64> = BTreeSet::new();
     let mut reservations: HashMap<u64, u32> = HashMap::new();
     // Prefix-cache namespaces of the salted requests, from submission to retirement.
@@ -695,6 +787,9 @@ fn run(
     // Requests that failed alone (`Output::failed`): their pages never reach the prefix
     // cache, whatever their rows hold.
     let mut failed_alone: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // Shortest prefill first: step boundaries since the pending requests were last ordered.
+    // Shortest prefill first: the epoch of the last share of the pending requests' lookups.
+    let mut ordered_at = None;
     let neutral = Arc::new(SamplingExtras::default());
     // Negative control of the constrained-decoding gate: masks are received but not applied.
     let skip_grammar = std::env::var_os("GLM53_DEBUG_GRAMMAR_SKIP_MASK").is_some_and(|v| v == "1");
@@ -709,6 +804,7 @@ fn run(
     loop {
         let loop_start = monotonic_ns();
         let mut retired = Vec::new();
+        let intake = std::time::Instant::now();
         loop {
             let next = if held {
                 inbound.recv().map_err(|_| TryRecvError::Disconnected)
@@ -754,7 +850,7 @@ fn run(
                 }
                 Ok(Ok(Inbound::Submit { key, prompt, count, stops, sampling, extras, grammar, cache_salt })) => {
                     let reserve = scheduler.reservation_for(prompt.len(), count);
-                    if stopping || !known.insert(key) || reserve > limits.resident_tokens {
+                    if stopping || !known.insert(key) || reserve > crate::serve_scheduler::request_limit(limits.resident_tokens) {
                         return Err(error("submit refused: stopping, duplicate key or not resident"));
                     }
                     reservations.insert(key, reserve as u32);
@@ -800,15 +896,17 @@ fn run(
                 Err(TryRecvError::Disconnected) => return Err(error("service reader ended")),
             }
         }
+        clock.add(Boundary::Intake, intake);
         if let Some(cache) = cache.as_mut() {
             // Hand each finished request's pages to the cache before it retires.
             for (key, tokens, prompt_len) in scheduler.retire_finished_with_tokens() {
                 if failed_alone.remove(&key) {
                     cache.release(key, requests)?;
                 } else {
-                    cache.finish(key, salts.get(&key).map(String::as_str), &tokens, prompt_len, requests, ledger.id(key)?)?;
+                    let (salt, id) = (salts.get(&key).map(String::as_str), ledger.id(key)?);
+                    clock.time(Boundary::Finish, || cache.finish(key, salt, &tokens, prompt_len, requests, id))?;
                 }
-                ledger.retire(runtime, requests, key)?;
+                clock.time(Boundary::Retire, || ledger.retire(runtime, requests, key))?;
                 known.remove(&key);
                 reservations.remove(&key);
                 salts.remove(&key);
@@ -836,6 +934,17 @@ fn run(
         if !retired.is_empty() {
             emit(writer, &json!({"event":"retired","keys":retired}))?;
         }
+        // Order the pending requests: one that arrived at once, the others again every so often,
+        // so that the prefixes they wait for stay recent and are not evicted under them.
+        if let Some(cache) = cache.as_mut().filter(|_| service.shortest_prefill_first && !stopping && scheduler.pending_len() > 0) {
+            let epoch = scheduler.epoch();
+            let share = epoch % ORDER_PENDING_STRIDE == 0 && ordered_at != Some(epoch);
+            let calls = if share { (ORDER_PENDING_EVERY / ORDER_PENDING_STRIDE) as usize } else { 0 };
+            clock.time(Boundary::Order, || scheduler.order_pending(calls, |key, prompt| cache.peek(salts.get(&key).map(String::as_str), prompt)))?;
+            if share {
+                ordered_at = Some(epoch);
+            }
+        }
         let mut hits: Vec<(u64, u32)> = Vec::new();
         let admitted = if stopping {
             Vec::new()
@@ -846,22 +955,25 @@ fn run(
                     ledger.admit(requests, key, reserved)?;
                     return Ok(true);
                 };
-                let hit = cache.admit(key, salts.get(&key).map(String::as_str), prompt, requests)?;
+                let hit = clock.time(Boundary::Match, || cache.admit(key, salts.get(&key).map(String::as_str), prompt, requests))?;
                 // The scheduler's reservations cover every active request whole, so cached
                 // pages are the only shortfall: unlocked ones are evicted here, and locked
                 // ones (a host write-through in flight) keep the request queued until a
                 // later step boundary, after the copy lands.
-                if !cache.make_room(reserved, hit.blocks.len(), requests)? {
+                if !clock.time(Boundary::Room, || cache.make_room(reserved, hit.blocks.len(), requests))? {
                     cache.release(key, requests)?;
                     return Ok(false);
                 }
-                ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
+                clock.time(Boundary::Attach, || ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks))?;
                 if hit.cached() > 0 {
                     hits.push((key, hit.cached()));
                 }
                 Ok(true)
             })?
         };
+        if let Some(cache) = cache.as_mut() {
+            clock.time(Boundary::Load, || cache.start_loads())?;
+        }
         let mut cached = Vec::new();
         for (key, prefix) in hits {
             scheduler.set_cached_prefix(key, prefix as usize).map_err(error)?;
@@ -875,17 +987,20 @@ fn run(
             emit(writer, &event)?;
         }
         let ready = scheduler.readiness();
+        let (short, long) = scheduler.extend_lengths();
         let word = StepWord {
             epoch: scheduler.epoch(),
             flags: flags(ready, stopping, scheduler.active_len() > 0 || scheduler.pending_len() > 0)
                 | if scheduler.partial() { PARTIAL_EXTEND } else { 0 }
-                | if scheduler.wide_decode() { WIDE_DECODE } else { 0 },
-            // Adaptive depth: this rank's part of the depth decision.
+                | if scheduler.wide_decode() { WIDE_DECODE } else { 0 }
+                | if long { LONG_EXTEND } else { 0 }
+                | if short { SHORT_EXTEND } else { 0 },
+            decoding: scheduler.decoding_len(),
+            // Adaptive depth: this rank's part of the depth decision; then its waiting prompt rows.
             reserved: {
                 let sums = scheduler.depth_sums();
-                [sums[0], sums[1], sums[2], 0]
+                [sums[0], sums[1], sums[2], scheduler.waiting_rows()]
             },
-            ..StepWord::default()
         };
         let words = sync.exchange(word).map_err(error)?;
         let sync_done = monotonic_ns();
@@ -902,6 +1017,10 @@ fn run(
             ranks: words.len(),
             extend_ranks: words.iter().filter(|w| w.flags & EXTEND_READY != 0).count(),
             partial: words.iter().any(|w| w.flags & PARTIAL_EXTEND != 0),
+            waiting_rows: words.iter().map(|w| u64::from(w.reserved[3])).sum(),
+            decoding: words.iter().map(|w| u64::from(w.decoding)).sum(),
+            long_extend: words.iter().any(|w| w.flags & LONG_EXTEND != 0),
+            short_extend: words.iter().any(|w| w.flags & SHORT_EXTEND != 0),
         };
         let Some(phase) = scheduler.decide_with(all, census) else {
             std::thread::sleep(Duration::from_micros(200));
@@ -979,6 +1098,17 @@ fn run(
         let step_sampling = step;
         if !step_sampling.is_empty() {
             runtime.set_step_sampling(step_sampling);
+        }
+        // Only prompt rows read pages a load-back may still be filling, or write pages a
+        // write-back may still be copying: this step waits for the copies on the GPU, the decode
+        // steps before it did not.
+        let prompt_rows = plan.chunks.iter().any(|c| c.phase == Phase::Extend);
+        let awaited = match cache.as_mut() {
+            Some(cache) if prompt_rows => cache.await_copies()?,
+            _ => Default::default(),
+        };
+        if let Some(cache) = cache.as_ref().filter(|_| prompt_rows) {
+            cache.check_prompt_step()?;
         }
         let forward_start = monotonic_ns();
         let output = if options.mtp {
@@ -1088,6 +1218,22 @@ fn run(
         if !failed.is_empty() {
             event["failed"] = json!(failed);
         }
+        if let Some(c) = cache.as_ref().map(|c| c.counters()) {
+            if awaited.write_backs {
+                event["awaits_write_back"] = json!(1);
+            }
+            if awaited.loads {
+                event["loaded"] = json!(c.host_hit_tokens - stepped.0);
+                stepped.0 = c.host_hit_tokens;
+            }
+            if c.host_write_back_wait_ns > stepped.1 {
+                event["write_back_ns"] = json!(c.host_write_back_wait_ns - stepped.1);
+                stepped.1 = c.host_write_back_wait_ns;
+            }
+        }
+        if let Some(spent) = clock.take() {
+            event["boundary_us"] = json!(spent);
+        }
         if wide {
             event["wide"] = json!(1);
         }
@@ -1112,6 +1258,19 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_boundary_clock_reports_each_stage_once_and_only_when_it_took_time() {
+        let mut clock = BoundaryClock::default();
+        assert_eq!(clock.take(), None);
+        let started = std::time::Instant::now() - Duration::from_millis(3);
+        clock.add(Boundary::Finish, started);
+        assert_eq!(clock.time(Boundary::Load, || 7), 7);
+        let spent = clock.take().unwrap();
+        assert_eq!(spent.len(), Boundary::Load as usize + 1);
+        assert!(spent[Boundary::Finish as usize] >= 3000 && spent[Boundary::Retire as usize] == 0);
+        assert_eq!(clock.take(), None);
+    }
 
     /// A pin that fails is retried smaller; after the last size the rank runs without the
     /// host tier (and says why).

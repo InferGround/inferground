@@ -73,7 +73,7 @@ pub enum Constraint {
 pub struct ToolFunction {
     /// `function.name`.
     pub name: String,
-    /// The `parameters` schema (an empty object schema when absent).
+    /// The `parameters` schema (`null` when absent, SGLang's `None`).
     pub parameters: serde_json::Value,
     /// `function.strict` as written (`None` when absent). GLM constrains the
     /// parameters of `Some(true)` tools only; the DSML tag of every tool but
@@ -357,6 +357,8 @@ impl<B: ModelBackend> App<B> {
 /// The backend's running limit is each rank's capacity: a prefix match does
 /// not push a rank past it while another rank has room (upstream's router
 /// knows no capacity, so a repeated prompt there piles onto one worker).
+/// `router_capacity_divert = false` turns that off (the capacity is still
+/// set; the router ignores it).
 pub(crate) fn dp_router(
     caps: &inferground_backend::Capabilities,
     cfg: inferground_cache::router::CacheAwareConfig,

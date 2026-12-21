@@ -4,9 +4,9 @@
 #
 # Classes (K: kernels shipped next to the binary; R: artifacts `prepare` builds into
 # --cache-dir; W: weight transforms, none in layout 1):
-# - The 67 pinned device kernels ship as three release assets made by
+# - The 68 pinned device kernels ship as three release assets made by
 #   scripts/oss/release-assets.py pack (LICENSES/ and MANIFEST.json inside):
-#   tilelang-cubins (60 TileLang exports of DeepInfer 774ce244, built without
+#   tilelang-cubins (61 TileLang exports of DeepInfer 774ce244, built without
 #   line info or host paths; 3 each only for the 32K, 128K and 1M context
 #   tiers, 1 only for structured output),
 #   deepgemm-cubins (5 DeepGEMM 1fc9c669 template
@@ -284,9 +284,9 @@ env = "INFERGROUND_LIBWEBP_SRC"
 # InferGround release asset, see MANIFEST.json inside
 name = "tilelang-cubins"
 kind = "kernel"
-version = "774ce244"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-tilelang-cubins-774ce244.tar.gz"
-sha256 = "8bbb6c783cfa9e80d4ae43e78ea320bbd0c09743909512231bd0749aeeef0b71"
+version = "774ce244-r1"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv41f-tilelang-cubins-774ce244-r1.tar.gz"
+sha256 = "70f7889b3b99b423310ab8c3e7c26e70b1fc7eb389c45deff7d0d8386d5b692a"
 dest = "dsv41f-cubins/tilelang"
 unpack = "tar"
 strip_components = 1

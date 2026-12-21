@@ -218,3 +218,9 @@ long_block_wait = 4
 # (--print-config shows the value in effect under "derived"). false turns it off, and "auto" pages
 # back to the fewest.
 long_prefix_cache = true
+# Exact top-k for long requests: the sparse attention of a request in the long region selects its
+# 1024 C4 entries with SGLang 1.0.0's kernels in their exact mode (SGLang's default), so the selected
+# scores are the true top 1024. false keeps SGLang 297e54f's kernels, which take an arbitrary part
+# of the entries when too many scores fall close to the 1024th. Only with a long region. On by
+# default: no step takes measurably longer, and it holds 2 MiB more device memory a GPU.
+long_exact_topk = true

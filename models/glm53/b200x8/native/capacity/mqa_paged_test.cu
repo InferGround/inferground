@@ -1,7 +1,8 @@
 // G2 single-GPU gate for the paged decode scorer. For random FP8 page64 caches with
 // shuffled physical pages, the paged scores of every row must equal, bit for bit inside
 // [0, len), the ordinary scorer's scores over the gathered keys, and the exact selector
-// must pick byte-identical raw and physical indices from both. Two known-error controls
+// must pick byte-identical raw and physical indices from both; also when the rows of one
+// request share a pass over its keys (scan rows). Two known-error controls
 // must be detected: a doubled key scale must change one score, and a key lifted to the
 // top must change the selection.
 #include "dsa_exact.h"
@@ -34,16 +35,17 @@ struct Device{void* p=nullptr;uint64_t n=0;
     template<class T>std::vector<T> get(uint64_t count)const{std::vector<T> v(count);check(cudaMemcpy(v.data(),p,count*sizeof(T),cudaMemcpyDeviceToHost),"download");return v;}
 };
 
-struct Case{std::string name;std::vector<uint32_t> lengths;bool ties=false;};
+// Every `scan` consecutive rows are one request: they read its pages, the last row the longest.
+struct Case{std::string name;std::vector<uint32_t> lengths;bool ties=false;uint32_t scan=1;};
 struct Outcome{bool scores_equal,selection_equal,status_zero,guard_intact,chunked_equal;uint32_t mismatched_rows;};
 
 struct Fixture{
     Case c;uint32_t rows,max_len,page_stride,pages,total;
-    std::vector<int32_t> table,cu,starts,ends,lengths,zero,owners;
+    std::vector<int32_t> table,request_table,cu,starts,ends,lengths,zero,owners;
     std::vector<uint8_t> cache,query;std::vector<float> weights;
     explicit Fixture(const Case& input):c(input){
         rows=uint32_t(c.lengths.size());max_len=0;total=0;uint32_t need=0;
-        for(auto l:c.lengths){max_len=std::max(max_len,l);need+=(l+page-1)/page;}
+        for(uint32_t r=0;r<rows;++r){max_len=std::max(max_len,c.lengths[r]);if((r+1)%c.scan==0)need+=(c.lengths[r]+page-1)/page;}
         page_stride=(max_len+page-1)/page+1;pages=need+3;
         std::vector<int32_t> order(pages);for(uint32_t i=0;i<pages;++i)order[i]=int32_t(i);
         for(uint32_t i=pages-1;i>0;--i)std::swap(order[i],order[next()%(i+1)]);
@@ -51,7 +53,8 @@ struct Fixture{
         cu.push_back(0);
         for(uint32_t r=0;r<rows;++r){
             const uint32_t l=c.lengths[r];
-            for(uint32_t p=0;p<(l+page-1)/page;++p)table[size_t(r)*page_stride+p]=order[used++];
+            for(uint32_t p=0;p<(l+page-1)/page;++p)table[size_t(r)*page_stride+p]=order[used+p];
+            if((r+1)%c.scan==0){used+=(l+page-1)/page;request_table.insert(request_table.end(),table.begin()+size_t(r)*page_stride,table.begin()+size_t(r+1)*page_stride);}
             starts.push_back(int32_t(total));ends.push_back(int32_t(total+l));lengths.push_back(int32_t(l));
             zero.push_back(0);owners.push_back(int32_t(r));total+=l;cu.push_back(int32_t(total));
         }
@@ -75,9 +78,9 @@ struct Run{std::vector<float> gather_scores,paged_scores;std::vector<int32_t> ga
 Run execute(const Fixture& f,cudaStream_t stream,bool chunked){
     Run out{};
     const uint32_t rows=f.rows;
-    Device cache(f.cache.size()),table(f.table.size()*4),cu(f.cu.size()*4),starts(rows*4),ends(rows*4),lengths(rows*4),zero(rows*4),owners(rows*4);
+    Device cache(f.cache.size()),table(f.table.size()*4),request_table(f.request_table.size()*4),cu(f.cu.size()*4),starts(rows*4),ends(rows*4),lengths(rows*4),zero(rows*4),owners(rows*4);
     Device query(f.query.size()),weights(f.weights.size()*4),keys(uint64_t(f.total)*128),scales(uint64_t(f.total)*4);
-    cache.put(f.cache);table.put(f.table);cu.put(f.cu);starts.put(f.starts);ends.put(f.ends);lengths.put(f.lengths);
+    cache.put(f.cache);table.put(f.table);request_table.put(f.request_table);cu.put(f.cu);starts.put(f.starts);ends.put(f.ends);lengths.put(f.lengths);
     zero.put(f.zero);owners.put(f.owners);query.put(f.query);weights.put(f.weights);
     const uint64_t gather_bytes=glm53_capacity_mqa_logits_bytes(rows,f.total);
     out.gather_stride=glm53_capacity_mqa_logits_stride(f.total);
@@ -93,7 +96,7 @@ Run execute(const Fixture& f,cudaStream_t stream,bool chunked){
     call(glm53_capacity_dsa_gather(&gather),"gather",glm53_capacity_gather_last_error);
     const Glm53MqaScore score{stream,rows,f.total,gather_bytes,query.at(),keys.at(),scales.at(),weights.at(),starts.at(),ends.at(),gather_schedule.at(),gather_logits.at()};
     call(glm53_capacity_mqa_score(&score),"ordinary score",glm53_capacity_mqa_last_error);
-    const Glm53MqaPaged paged{stream,rows,f.max_len,f.page_stride,f.pages,paged_bytes,query.at(),weights.at(),lengths.at(),table.at(),cache.at(),paged_schedule.at(),
+    const Glm53MqaPaged paged{stream,rows,f.max_len,f.page_stride,f.pages,f.c.scan,0,paged_bytes,query.at(),weights.at(),lengths.at(),request_table.at(),cache.at(),paged_schedule.at(),
         Glm53DsaBuffer{paged_logits.p,paged_bytes}};
     call(glm53_capacity_mqa_paged(&paged),"paged score",glm53_capacity_mqa_paged_last_error);
     const Glm53DsaSelect select_a{stream,rows,f.total,out.gather_stride,rows,f.page_stride,f.pages*page,gather_logits.at(),lengths.at(),starts.at(),zero.at(),owners.at(),table.at(),
@@ -106,7 +109,7 @@ Run execute(const Fixture& f,cudaStream_t stream,bool chunked){
         const uint32_t half=rows/2;
         for(uint32_t part=0;part<2;++part){
             const uint32_t first=part?half:0,count=part?rows-half:half;
-            const Glm53MqaPaged piece{stream,count,f.max_len,f.page_stride,f.pages,uint64_t(count)*out.paged_stride*4,query.at(uint64_t(first)*32*128),weights.at(uint64_t(first)*32*4),
+            const Glm53MqaPaged piece{stream,count,f.max_len,f.page_stride,f.pages,1,0,uint64_t(count)*out.paged_stride*4,query.at(uint64_t(first)*32*128),weights.at(uint64_t(first)*32*4),
                 lengths.at(uint64_t(first)*4),table.at(uint64_t(first)*f.page_stride*4),cache.at(),chunk_schedule.at(),chunk_logits.at(uint64_t(first)*out.paged_stride*4)};
             call(glm53_capacity_mqa_paged(&piece),"chunked paged score",glm53_capacity_mqa_paged_last_error);
         }
@@ -159,6 +162,16 @@ int main(){
     }
     cases.push_back(Case{"ties-5",{2048,2049,9000,64,257},true});
     cases.push_back(Case{"decode-32x9k",std::vector<uint32_t>(32,9000)});
+    for(uint32_t scan=2;scan<=GLM53_MQA_PAGED_SCAN_ROWS;++scan){
+        Case c{"scan-"+std::to_string(scan),{},false,scan};
+        // The gathered reference takes at most 32 rows.
+        for(uint32_t l:{65553u,9000u,2046u,1u,254u,62u,8191u})for(uint32_t j=0;j<scan&&c.lengths.size()+scan-j<=32;++j)c.lengths.push_back(l+j);
+        cases.push_back(c);
+    }
+    {
+        Case c{"scan-4-ties",{},true,4};for(uint32_t l:{2048u,9000u,257u})for(uint32_t j=0;j<4;++j)c.lengths.push_back(l+j);
+        cases.push_back(c);
+    }
     bool pass=true;std::string rows_json;
     for(const auto& c:cases){
         const Fixture f(c);const bool chunked=f.rows>=4;
@@ -170,7 +183,9 @@ int main(){
         rows_json+=row;
     }
     // Known-error controls on one 9000-token row: the comparison must not be vacuous.
-    Fixture base(Case{"control",{9000}});const Run reference=execute(base,stream,false);
+    // Its head weights are positive, so that its scores are, whatever the cases before drew.
+    Fixture base(Case{"control",{9000}});for(auto& w:base.weights)w=std::fabs(w);
+    const Run reference=execute(base,stream,false);
     uint32_t positive=UINT32_MAX,unselected=UINT32_MAX;
     std::vector<bool> chosen(9000,false);for(uint32_t k=0;k<topk;++k){const int32_t i=reference.paged_raw[k];if(i>=0&&i<9000)chosen[size_t(i)]=true;}
     for(uint32_t col=0;col<9000;++col){

@@ -54,6 +54,9 @@ pub enum Sink {
 /// The handler of [`Sink::Keyed`] events.
 pub type KeyedHandler = Arc<dyn Fn(u64, Event) + Send + Sync>;
 
+/// Rows by DP owner, `(owner, rows)`, each owner once.
+type ByOwner = Vec<(usize, Vec<Value>)>;
+
 pub struct Submission {
     pub request: Value,
     pub sink: Sink,
@@ -420,6 +423,12 @@ pub struct Batcher {
     /// Form B: the owner whose tree holds each live request's prefix match, until the request
     /// retires there or a match release reaches it (`release_unstarted_matches`).
     prefix_matched: HashMap<(u64, u64), usize>,
+    /// Shortest prefill first: per owner, the waiting requests its last lookup named, whose
+    /// prompts it has ([`lookup_queries`]).
+    looked_up: [HashSet<(u64, u64)>; OWNERS],
+    /// Form B: the committed tokens of finishes published before their slots retire, for
+    /// that retirement ([`retirements`]).
+    finished_held: HashMap<(u64, u64), Value>,
     last_step: Value,
     pub stats: Map<String, Value>,
     counters: HashMap<&'static str, u64>,
@@ -606,6 +615,38 @@ fn flag_for_match(mut requests: Vec<Value>, submitted: &[Submission]) -> Vec<Val
         }
     }
     requests
+}
+
+/// Shortest prefill first: each owner's lookup of its `waiting` requests, in order. A request's
+/// prompt and namespace go with its first lookup only (`sent`, by owner: what the owner's last
+/// lookup named, which is what the owner keeps); a long queue's prompts are millions of tokens.
+fn lookup_queries(waiting: &[Value], live: &BTreeMap<(u64, u64), Submission>, sent: &mut [HashSet<(u64, u64)>; OWNERS])
+    -> R<Vec<(usize, Vec<Value>)>> {
+    // Per owner: its queries and the requests they name.
+    type Lookups = (usize, Vec<Value>, HashSet<(u64, u64)>);
+    let mut owners: Vec<Lookups> = Vec::new();
+    for entry in waiting {
+        let owner = entry["owner"].as_u64().map(|owner| owner as usize).filter(|&owner| owner < OWNERS)
+            .ok_or("prefix lookup owner absent")?;
+        let key = identity(&entry["request"])?;
+        let item = live.get(&key).ok_or("the planner asked to look up a request that is not live")?;
+        let mut query = json!({"owner": owner, "request": entry["request"]});
+        if !sent[owner].contains(&key) {
+            query["prompt"] = json!(&*item.ids);
+            query["cache_salt"] = item.request.get("cache_salt").cloned().unwrap_or(Value::Null);
+        }
+        match owners.iter_mut().find(|(o, ..)| *o == owner) {
+            Some((_, queries, named)) => {
+                queries.push(query);
+                named.insert(key);
+            }
+            None => owners.push((owner, vec![query], HashSet::from([key]))),
+        }
+    }
+    Ok(owners.into_iter().map(|(owner, queries, named)| {
+        sent[owner] = named;
+        (owner, queries)
+    }).collect())
 }
 
 fn prefix_match_broadcast() -> bool {
@@ -826,7 +867,7 @@ impl Batcher {
             idle_delay: ig_engine::pro_host::settings::var("R2_PRO_IDLE_DELAY_MS").and_then(|ms| ms.parse().ok()).map(Duration::from_millis), laps: Vec::new(), deferred_commit: None, continue_granted: None, pending_retire: None, continuation_blocked: false, long_room_short: Vec::new(), publisher, held: Vec::new(), deferred_arrivals: Vec::new(),
             graph_max_replays: limits[0], cfg, source, observe,
             graph_receipt: None, graph_episode_replays: 0, graph_episode_positions: 0, capture_step: Some(capture_step),
-            graph_start: None, live: BTreeMap::new(), prefix_matched: HashMap::new(), last_step: Value::Null, stats,
+            graph_start: None, live: BTreeMap::new(), prefix_matched: HashMap::new(), looked_up: Default::default(), finished_held: HashMap::new(), last_step: Value::Null, stats,
             counters: HashMap::new(),
         })
     }
@@ -1233,26 +1274,10 @@ impl Batcher {
     /// Retire the slots `events` end, after committed `step`; `committed` is that step's plan
     /// when the caller has it (a live verify episode takes only retirements of its spans).
     fn retire(&mut self, events: &[Value], step: &Value, committed: Option<&Value>) -> R<()> {
-        let mut slots: Vec<(usize, Vec<Value>)> = Vec::new();
-        let mut finished_tokens = 0u64;
-        for row in events {
-            let slot = &row["slot"];
-            if !slot.is_null() && !row["finish"].is_null() {
-                let owner = slot["owner"].as_u64().ok_or("retire slot owner absent")? as usize;
-                // Its owner's retirement releases or finishes the match.
-                self.prefix_matched.remove(&identity(&row["request"])?);
-                let mut item = json!({"request": row["request"], "slot": slot});
-                if prefix_cache() && row["finish"] != "cancelled" {
-                    if let Some(finished) = self.finished_tokens(events, &row["request"])? {
-                        finished_tokens += finished["tokens"].as_array().map_or(0, |tokens| tokens.len() as u64);
-                        item["finished"] = finished;
-                    }
-                }
-                match slots.iter_mut().find(|(o, _)| *o == owner) {
-                    Some((_, owned)) => owned.push(item),
-                    None => slots.push((owner, vec![item])),
-                }
-            }
+        let (slots, finished_tokens) = retirements(events, &self.live, &mut self.finished_held, prefix_cache())?;
+        for item in slots.iter().flat_map(|(_, owned)| owned) {
+            // Its owner's retirement releases or finishes the match.
+            self.prefix_matched.remove(&identity(&item["request"])?);
         }
         if slots.is_empty() {
             return Ok(());
@@ -1437,12 +1462,20 @@ impl Batcher {
     /// Form B: the planner retires a cancelled request without a slot when no step of it ran
     /// (still waiting, or admitted before its first prefill chunk), so no retirement reaches
     /// its owner; the owner releases the match it holds for it (tree lock, branch-point pin)
-    /// here instead. Cancellations come only with `plan`, between steps.
+    /// here instead. Cancellations come with `plan`, between steps; a request the long region
+    /// requeued comes with `plan` or with a step's completion, where a graph episode may run:
+    /// the owners release outside it, so it ends first, as for a retirement of no span of the
+    /// step. Once this returns, the owners can match the request again.
     fn release_unstarted_matches(&mut self, events: &[Value]) -> R<()> {
         let owners = unstarted_releases(events, &mut self.prefix_matched)?;
         if owners.is_empty() {
             return Ok(());
         }
+        if self.continue_granted.is_some() {
+            // The planner retracts nothing at a completion whose continuation runs.
+            return Err("Native match release while a verify continuation runs".into());
+        }
+        self.finish_graph()?;
         // As `exchange_prefix_matches`: the pending publications and a deferred commit go first.
         self.end_laps(false);
         self.release_held(true)?;
@@ -1566,6 +1599,48 @@ impl Batcher {
         Ok(replies)
     }
 
+    /// Shortest prefill first: before the pass the planner stopped picks its admissions, have
+    /// the owners look up `waiting` (their whole waiting queues) in their trees and give the
+    /// planner the hits; its queues are then in order of uncached work, as SGLang sorts its
+    /// waiting queue each pass, and those prefixes are the last to be evicted. Returns the
+    /// requests the pass admits now, to match ([`Self::match_wave`]).
+    fn look_up_wave(&mut self, waiting: &[Value]) -> R<Vec<Value>> {
+        let started = monotonic_ns();
+        if self.continue_granted.is_some() {
+            return Err("the planner asked for prefix lookups inside a verify continuation".into());
+        }
+        if self.graph_receipt.is_some() {
+            self.finish_graph()?;
+            self.bump("prefix_wave_episode_finishes", 1);
+        }
+        let fields: Vec<(usize, Map<String, Value>)> = lookup_queries(waiting, &self.live, &mut self.looked_up)?.into_iter()
+            .map(|(owner, owned)| (owner, object(vec![("wire_schema", json!(WIRE)), ("requests", json!(owned))])))
+            .collect();
+        // As `exchange_prefix_matches`: the pending publications and a deferred commit go first.
+        self.end_laps(false);
+        self.release_held(true)?;
+        self.flush_commit()?;
+        let replies = self.workers.exchange("look_up_prefixes", "prefixes_looked_up", &fields, EXCHANGE_TIMEOUT)?;
+        let mut prefixes: Vec<Value> = Vec::with_capacity(waiting.len());
+        for ((owner, _), reply) in fields.iter().zip(&replies) {
+            if reply["owner"].as_u64() != Some(*owner as u64) {
+                return Err("Native worker answered another owner's prefix lookup".into());
+            }
+            for hit in reply["hits"].as_array().ok_or("prefix lookup hits absent")? {
+                prefixes.push(json!({"owner": owner, "request": hit["request"], "cached": hit["cached_tokens"]}));
+            }
+        }
+        if prefixes.len() != waiting.len() {
+            return Err("Native workers looked up other requests".into());
+        }
+        let result = self.planner.exchange("set_waiting_prefixes", object(vec![("prefixes", json!(prefixes))]))?;
+        let pending = result["match"].as_array().cloned().ok_or("planner match list absent")?;
+        self.bump("prefix_lookup_waves", 1);
+        self.bump("prefix_lookup_requests", waiting.len() as u64);
+        self.bump("prefix_lookup_ns", (monotonic_ns() - started) as u64);
+        Ok(pending)
+    }
+
     /// Prefix cache: the pass the planner stopped (`plan` answered with `match`) admits these
     /// requests, still unmatched. End the running graph episode (the pass prefills, so it
     /// ends anyway), have each owner match and lock its requests' prefixes, give the planner
@@ -1624,23 +1699,6 @@ impl Batcher {
         self.bump("prefix_prompt_tokens", matched_tokens);
         self.bump("prefix_match_ns", (monotonic_ns() - started) as u64);
         Ok(())
-    }
-
-    /// Form B: a finished request's committed tokens for its owner's tree:
-    /// the prompt and every output token but the last (sampled, never fed),
-    /// with the outputs of `events` that are not published yet.
-    fn finished_tokens(&self, events: &[Value], request: &Value) -> R<Option<Value>> {
-        let key = identity(request)?;
-        let Some(item) = self.live.get(&key) else { return Ok(None) };
-        let mut outputs = item.tokens.clone();
-        outputs.extend(events.iter().filter(|row| row["request"] == *request).filter_map(|row| row["token"].as_i64()));
-        outputs.pop();
-        let tokens: Vec<i64> = item.ids.iter().copied().chain(outputs).collect();
-        if tokens.iter().any(|&token| u32::try_from(token).is_err()) {
-            return Ok(None);
-        }
-        Ok(Some(json!({"tokens": tokens, "prompt_len": item.ids.len(),
-                       "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null)})))
     }
 
     fn publish(&mut self, events: &[Value]) -> R<()> {
@@ -2197,6 +2255,7 @@ impl Batcher {
             self.last_step = step.clone();
             let events = result["events"].as_array().cloned().unwrap_or_default();
             finished.extend(events.iter().filter(|row| !row["slot"].is_null() && !row["finish"].is_null()).cloned());
+            hold_finished(&events, &self.live, &mut self.finished_held, prefix_cache())?;
             self.publish(&events)?;
             self.trace("committed", &plan);
             discard(Value::Array(events));
@@ -2322,6 +2381,7 @@ impl Batcher {
         self.lap("t_bookkeeping_ns");
         let started = monotonic_ns();
         self.retire(&events, step, Some(plan))?;
+        self.release_unstarted_matches(&events)?;
         self.publish(&events)?;
         self.bump("retire_publish_ns", (monotonic_ns() - started) as u64);
         if graph {
@@ -2561,16 +2621,36 @@ impl Batcher {
                 return Err("Native planner submitted list differs".into());
             }
             self.admit_submitted(&ids, &rejected, submitted)?;
+            // What left the planner before this pass (cancellations, retractions for the long
+            // region) leaves the owners before the pass's matches, as SGLang frees a request when
+            // it retracts it: the pass may admit, and so match, a request it just retracted.
+            let retired = result["retired"].as_array().cloned().unwrap_or_default();
+            if continuation && !retired.is_empty() {
+                return Err("the planner left a verify continuation the workers already run".into());
+            }
+            if !retired.is_empty() || long_short {
+                self.finish_graph()?;
+            }
+            let last = self.last_step.clone();
+            self.retire(&retired, &last, None)?;
+            self.release_unstarted_matches(&retired)?;
+            self.publish(&retired)?;
             // The pass admits requests still waiting for their match: match them, then plan it.
-            if let Some(pending) = result["match"].as_array().filter(|pending| !pending.is_empty()).cloned() {
-                self.match_wave(&pending)?;
+            // Shortest prefill first: the owners look up the waiting requests first, and the
+            // order by uncached work picks the admissions.
+            if let Some(mut pending) = result["match"].as_array().filter(|pending| !pending.is_empty()).cloned() {
+                if let Some(waiting) = result["look_up"].as_array().filter(|waiting| !waiting.is_empty()).cloned() {
+                    pending = self.look_up_wave(&waiting)?;
+                }
+                if !pending.is_empty() {
+                    self.match_wave(&pending)?;
+                }
                 let resumed = self.planner.exchange("plan_resume", Map::new())?;
                 for key in ["plan", "waiting", "admission"] {
                     result[key] = resumed[key].clone();
                 }
                 self.lap("t_prefix_wave_ns");
             }
-            let retired = result["retired"].as_array().cloned().unwrap_or_default();
             // The planner's own count (cumulative): cancellations of admitted requests whose
             // first prefill chunk never ran.
             if let Some(count) = result["unstarted_cancellations"].as_u64() {
@@ -2586,16 +2666,12 @@ impl Batcher {
                 self.attach_masks(&mut plan, continuation)?;
             }
             self.idle_delayed = plan.is_null() && !self.live.is_empty();
-            if continuation && (!retired.is_empty() || plan.is_null() || !self.b32_plan(&plan)) {
+            if continuation && (plan.is_null() || !self.b32_plan(&plan)) {
                 return Err("the planner left a verify continuation the workers already run".into());
             }
-            if self.graph_receipt.is_some() && (!retired.is_empty() || !self.b32_plan(&plan) || long_short) {
+            if self.graph_receipt.is_some() && !self.b32_plan(&plan) {
                 self.finish_graph()?;
             }
-            let last = self.last_step.clone();
-            self.retire(&retired, &last, None)?;
-            self.release_unstarted_matches(&retired)?;
-            self.publish(&retired)?;
             self.lap("t_plan_checks_ns");
             if plan.is_null() {
                 self.flush_commit()?;
@@ -2612,6 +2688,7 @@ impl Batcher {
         if !self.live.is_empty() || self.graph_receipt.is_some() {
             return Err("a probe pass starts only after the previous one drained".into());
         }
+        self.finished_held.clear();
         self.source = source;
         self.cfg.overlap_decode = overlap_decode;
         self.observe.pass = Some(pass);
@@ -2621,6 +2698,7 @@ impl Batcher {
     /// Failure path of `run`: every live request gets an error event.
     pub fn fail_all(&mut self, message: &str) {
         let mut failed: Vec<Submission> = std::mem::take(&mut self.live).into_values().collect();
+        self.finished_held.clear();
         if let Source::Live(shared) = &self.source {
             *shared.failure.lock().unwrap() = Some(message.to_string());
             while let Ok(Some(item)) = shared.get_nowait() {
@@ -2644,9 +2722,201 @@ impl Batcher {
     }
 }
 
+/// Form B: a finished request's committed tokens for its owner's tree: the
+/// prompt and every output token but the last (sampled, never fed), with the
+/// outputs of `events` that are not published yet. None once the request has
+/// left `live`.
+fn finished_tokens(live: &BTreeMap<(u64, u64), Submission>, events: &[Value], request: &Value) -> R<Option<Value>> {
+    let key = identity(request)?;
+    let Some(item) = live.get(&key) else { return Ok(None) };
+    let mut outputs = item.tokens.clone();
+    outputs.extend(events.iter().filter(|row| row["request"] == *request).filter_map(|row| row["token"].as_i64()));
+    outputs.pop();
+    let tokens: Vec<i64> = item.ids.iter().copied().chain(outputs).collect();
+    if tokens.iter().any(|&token| u32::try_from(token).is_err()) {
+        return Ok(None);
+    }
+    Ok(Some(json!({"tokens": tokens, "prompt_len": item.ids.len(),
+                   "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null)})))
+}
+
+/// The slot retirements `events` carry, by owner, and the count of finished
+/// tokens they hand the trees (form B, `cache`): every finish with a slot, a
+/// non-cancelled one with its committed tokens. The tokens come from `held` when
+/// the finish was published before (the request has left `live`), else from
+/// `live`. A finish without a slot (inside a continued step: its slot retires
+/// with the continuation's completion, a later step) keeps its tokens in `held`
+/// for that retirement. So every finish reaches its owner's tree, as SGLang's
+/// finish insert, which reads the request's own tokens. A cancellation carries
+/// none and drops what was held.
+fn retirements(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Value>, cache: bool)
+    -> R<(ByOwner, u64)> {
+    let mut slots: ByOwner = Vec::new();
+    let mut finished_count = 0u64;
+    for row in events {
+        if row["finish"].is_null() {
+            continue;
+        }
+        let key = identity(&row["request"])?;
+        let cancelled = row["finish"] == "cancelled";
+        let slot = &row["slot"];
+        if slot.is_null() {
+            if cache && !cancelled {
+                if let Some(finished) = finished_tokens(live, events, &row["request"])? {
+                    held.insert(key, finished);
+                }
+            }
+            continue;
+        }
+        let owner = slot["owner"].as_u64().ok_or("retire slot owner absent")? as usize;
+        let mut item = json!({"request": row["request"], "slot": slot});
+        let kept = held.remove(&key);
+        if cache && !cancelled {
+            let finished = match kept {
+                Some(finished) => Some(finished),
+                None => finished_tokens(live, events, &row["request"])?,
+            };
+            if let Some(finished) = finished {
+                finished_count += finished["tokens"].as_array().map_or(0, |tokens| tokens.len() as u64);
+                item["finished"] = finished;
+            }
+        }
+        match slots.iter_mut().find(|(o, _)| *o == owner) {
+            Some((_, owned)) => owned.push(item),
+            None => slots.push((owner, vec![item])),
+        }
+    }
+    Ok((slots, finished_count))
+}
+
+/// A prefill chain publishes each step's events before its finishes retire
+/// (when the chain ends): keep their committed tokens for that retirement.
+fn hold_finished(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Value>, cache: bool) -> R<()> {
+    if !cache {
+        return Ok(());
+    }
+    for row in events {
+        if row["slot"].is_null() || row["finish"].is_null() || row["finish"] == "cancelled" {
+            continue;
+        }
+        if let Some(finished) = finished_tokens(live, events, &row["request"])? {
+            held.insert(identity(&row["request"])?, finished);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "pro_serve_batcher_release_tests.rs"]
+mod release_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finish_fixture() -> (Value, BTreeMap<(u64, u64), Submission>) {
+        let request = json!({"epoch": 1, "ordinal": 7});
+        let mut live = BTreeMap::new();
+        live.insert((1, 7), Submission {
+            request: json!({"owner": 2}), sink: Sink::Discard, cancelled: Arc::new(AtomicBool::new(false)),
+            rid: String::new(), key: String::new(), ids: Arc::new(vec![1, 2, 3]), tokens: vec![10],
+        });
+        (request, live)
+    }
+
+    /// A request that finishes inside a continued step: its finish (no slot) is published and the
+    /// request leaves `live` in that step, and its slot retires only with the continuation's
+    /// completion, a later step. That retirement still hands the owner's tree the committed tokens
+    /// (prompt, then every output but the last), as an ordinary finish does; before, it carried none
+    /// and the owner only released the pages.
+    #[test]
+    fn a_finish_inside_a_continued_step_reaches_the_tree_when_its_slot_retires() {
+        let (request, mut live) = finish_fixture();
+        let mut held = HashMap::new();
+        let finish = vec![json!({"request": request, "slot": null, "token": 11, "finish": "stop", "release": false})];
+        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
+        assert!(slots.is_empty() && count == 0, "nothing retires in the finishing step");
+        live.remove(&(1, 7));
+        let slot = json!({"owner": 2, "index": 5, "generation": 1});
+        let release = vec![json!({"request": request, "slot": slot, "token": null, "finish": "stop", "release": true})];
+        let (slots, count) = retirements(&release, &live, &mut held, true).unwrap();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].0, 2);
+        let item = &slots[0].1[0];
+        assert_eq!(item["finished"]["tokens"], json!([1, 2, 3, 10]), "{item}");
+        assert_eq!(item["finished"]["prompt_len"], 3);
+        assert_eq!(count, 4);
+        assert!(held.is_empty());
+    }
+
+    /// A prefill chain publishes each step's events before its finishes retire (when the chain
+    /// ends): holding the finishes before the publication keeps their tokens for that retirement.
+    #[test]
+    fn a_finish_inside_a_prefill_chain_reaches_the_tree_at_the_chains_end() {
+        let (request, mut live) = finish_fixture();
+        let mut held = HashMap::new();
+        let slot = json!({"owner": 2, "index": 5, "generation": 1});
+        let finish = vec![json!({"request": request, "slot": slot, "token": 11, "finish": "length", "release": false})];
+        hold_finished(&finish, &live, &mut held, true).unwrap();
+        live.remove(&(1, 7));
+        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
+        assert_eq!(slots[0].1[0]["finished"]["tokens"], json!([1, 2, 3, 10]));
+        assert_eq!(count, 4);
+        assert!(held.is_empty());
+    }
+
+    /// An ordinary finish (retired in its own step, the request still live) is unchanged; a
+    /// cancellation carries no tokens and drops anything held; with the cache off nothing is
+    /// held or carried.
+    #[test]
+    fn ordinary_finishes_cancellations_and_the_cache_off_are_unchanged() {
+        let (request, live) = finish_fixture();
+        let slot = json!({"owner": 2, "index": 5, "generation": 1});
+        let mut held = HashMap::new();
+        let finish = vec![json!({"request": request, "slot": slot, "token": 11, "finish": "stop", "release": false})];
+        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
+        assert_eq!(slots[0].1[0]["finished"]["tokens"], json!([1, 2, 3, 10]));
+        assert_eq!(count, 4);
+        assert!(held.is_empty());
+        held.insert((1, 7), json!({"tokens": [9]}));
+        let cancel = vec![json!({"request": request, "slot": slot, "token": null, "finish": "cancelled", "release": true})];
+        let (slots, count) = retirements(&cancel, &live, &mut held, true).unwrap();
+        assert!(slots[0].1[0].get("finished").is_none());
+        assert_eq!(count, 0);
+        assert!(held.is_empty(), "a cancellation drops what was held");
+        let unslotted = vec![json!({"request": request, "slot": null, "token": 11, "finish": "stop", "release": false})];
+        let (slots, _) = retirements(&unslotted, &live, &mut held, false).unwrap();
+        hold_finished(&finish, &live, &mut held, false).unwrap();
+        assert!(slots.is_empty() && held.is_empty());
+        let (slots, count) = retirements(&finish, &live, &mut held, false).unwrap();
+        assert!(slots[0].1[0].get("finished").is_none() && count == 0);
+    }
+
+    /// A lookup sends each waiting request's prompt once, with the first lookup that names it;
+    /// one that left the queue and comes back (retracted) is sent again.
+    #[test]
+    fn a_lookup_sends_each_waiting_prompt_once() {
+        let item = |ids: Vec<i64>| Submission {
+            request: json!({"owner": 2, "cache_salt": "tenant"}), sink: Sink::Discard, cancelled: Arc::new(AtomicBool::new(false)),
+            rid: String::new(), key: String::new(), ids: Arc::new(ids), tokens: Vec::new(),
+        };
+        let live = BTreeMap::from([((1, 7), item(vec![1, 2])), ((1, 8), item(vec![3])), ((1, 9), item(vec![4]))]);
+        let entry = |owner: usize, ordinal: u64| json!({"owner": owner, "request": {"epoch": 1, "ordinal": ordinal}});
+        let with_prompt = |queries: &[(usize, Vec<Value>)]| -> Vec<(usize, Vec<(u64, bool)>)> {
+            queries.iter().map(|(owner, owned)| (*owner, owned.iter()
+                .map(|query| (query["request"]["ordinal"].as_u64().unwrap(), query.get("prompt").is_some())).collect())).collect()
+        };
+        let mut sent: [HashSet<(u64, u64)>; OWNERS] = Default::default();
+        let first = lookup_queries(&[entry(2, 8), entry(2, 7), entry(5, 9)], &live, &mut sent).unwrap();
+        assert_eq!(with_prompt(&first), [(2, vec![(8, true), (7, true)]), (5, vec![(9, true)])]);
+        assert_eq!((first[0].1[1]["prompt"].clone(), first[0].1[1]["cache_salt"].clone()), (json!([1, 2]), json!("tenant")));
+        // Request 8 left owner 2's queue; owner 5 is not asked and keeps what it has.
+        let second = lookup_queries(&[entry(2, 7)], &live, &mut sent).unwrap();
+        assert_eq!(with_prompt(&second), [(2, vec![(7, false)])]);
+        let third = lookup_queries(&[entry(2, 8), entry(2, 7), entry(5, 9)], &live, &mut sent).unwrap();
+        assert_eq!(with_prompt(&third), [(2, vec![(8, true), (7, false)]), (5, vec![(9, false)])]);
+        assert!(lookup_queries(&[entry(2, 10)], &live, &mut sent).is_err(), "not live");
+    }
 
     /// Inside a live verify episode a retirement rides it only when it names a span of the
     /// committed step (the workers' cohort): a finish there does, with or without a continuation

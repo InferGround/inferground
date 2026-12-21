@@ -104,6 +104,7 @@ repeats = 1
 longbench_max_chars = 500000      # 178 of 180 "short" items; longest ~102k tokens with this tokenizer, fits the 131072 reference context
 
 [correctness]
+stop_token_counted = true   # the token that ends a reply is in completion_tokens and the logprobs; false with --set for an older build
 # correctness.cache_equiv.generated runs (reported only: no bitwise cache gate on this model)
 cache_generated = true
 # Gate scheme (decided 2026-11-18): whole-output identity is gated on the raw
@@ -136,6 +137,9 @@ chat_divergence_null = "cross_reference"
 raw_output_len = 1024
 max_tokens = 256
 concurrency = 64
+# The cache equivalence cases run unpinned here, while the SGLang reference was recorded with prompt j
+# pinned to DP rank j % 8 (correctness.cache_routed_dp=8): on the 2026.12.14 release candidate mae_self
+# was 0 unpinned, so the result does not depend on the rank and the comparison with the reference holds.
 # Appended to `serve` to start with speculative decoding off.
 spec_off_args = ["--disable-speculative-decoding"]
 # correctness.sampling.min_p_multi is gated: the MTP verify step applies min_p since the verify-row
@@ -257,3 +261,17 @@ gaps = [
 not_applicable = [
   { name = "requeue / retraction / preemption", note = "no such path: each request is reserved whole at admission" },
 ]
+
+# robust.thresholds: prompts on both sides of each length where the engine switches path (draft read from the
+# lifecycle notes above; the model line confirms and adds the batch thresholds and the served context limit).
+
+[[robust.thresholds]]
+name = "prefill_chunk"
+kind = "tokens"
+at = 4096
+where = "4,096-row prefill chunk"
+
+# robust.pairs: request features combined by a pairwise cover, on the release launch and on the agent launch
+# (prefix cache on); the model line adds a launch switch (at most four launches in all).
+[robust.pairs]
+launches = ["default", "agent"]

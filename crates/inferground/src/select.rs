@@ -10,13 +10,13 @@ use inferground_backend::HwId;
 
 #[cfg(ig_model_error = "none")]
 compile_error!(
-    "inferground: select exactly one model feature: model-glm53, model-dsv4pro, model-dsv41f or model-hy4 \
+    "inferground: select exactly one model feature: model-glm53, model-dsv4pro, model-dsv41f, model-hy4 or model-mimo26f \
      (model-mock for CPU protocol tests), e.g. --features \"model-glm53,hw-b200x8\""
 );
 #[cfg(ig_model_error = "many")]
 compile_error!(
     "inferground: more than one model feature enabled; choose exactly one of model-glm53, \
-     model-dsv4pro, model-dsv41f, model-hy4, model-mock"
+     model-dsv4pro, model-dsv41f, model-hy4, model-mimo26f, model-mock"
 );
 #[cfg(ig_hw_error = "none")]
 compile_error!("inferground: select exactly one hardware feature: hw-b200x8");
@@ -40,8 +40,11 @@ pub type Selected = dsv41f_serve::Backend;
 #[cfg(ig_model = "hy4")]
 pub type Selected = hy4_serve::Backend;
 
+#[cfg(ig_model = "mimo26f")]
+pub type Selected = mimo26f_serve::Backend;
+
 // Fallback so that a selection error reports only the compile_error above.
-#[cfg(not(any(ig_model = "mock", ig_model = "glm53", ig_model = "dsv4pro", ig_model = "dsv41f", ig_model = "hy4")))]
+#[cfg(not(any(ig_model = "mock", ig_model = "glm53", ig_model = "dsv4pro", ig_model = "dsv41f", ig_model = "hy4", ig_model = "mimo26f")))]
 pub type Selected = inferground_backend::mock::MockBackend;
 
 // --- test data (model specific, so it lives in this file) ------------------
@@ -59,7 +62,11 @@ pub const PROFILE_FIXTURE: Option<&str> =
 #[cfg(test)]
 pub const PROFILE_FIXTURE: Option<&str> =
     Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/hy4/b200x8/hy4-serve/tests/fixtures/profile-min"));
-#[cfg(not(any(ig_model = "mock", ig_model = "dsv41f", ig_model = "hy4")))]
+#[cfg(ig_model = "mimo26f")]
+#[cfg(test)]
+pub const PROFILE_FIXTURE: Option<&str> =
+    Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/mimo26f/b200x8/mimo26f-serve/tests/fixtures/profile-min"));
+#[cfg(not(any(ig_model = "mock", ig_model = "dsv41f", ig_model = "hy4", ig_model = "mimo26f")))]
 #[cfg(test)]
 pub const PROFILE_FIXTURE: Option<&str> = None;
 

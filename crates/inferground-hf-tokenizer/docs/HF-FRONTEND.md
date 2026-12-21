@@ -33,6 +33,7 @@ fixtures described below.
 | `gbnf` | GBNF -> Lark | llguidance 1.9.1 `gbnf_to_lark.py` (MIT) |
 | `glm_tool_grammar` | Whole-turn constraint for GLM requests with tools: SGLang's GBNF byte for byte, and a native llguidance version | SGLang 0.5.22 `generate_glm_grammar` |
 | `dsml_tool_grammar` | DSML tool-call constraint for `required` / named `tool_choice` | equivalent of SGLang's built-in DeepSeek structural tags |
+| `json_tool_schema` | JSON-array constraint of forced tool calls (MiMo), and xgrammar's schema readings made explicit for llguidance | SGLang 0.5.23 `get_json_schema_constraint` |
 
 Every ported file names its upstream path and commit in its header.
 
@@ -153,20 +154,84 @@ not used here.
 
 ### Token-first encoding: which semantics apply
 
-Upstream SGLang's recipe path encodes token-first: template control tokens
-are written by id and user content is encoded as plain text, bypassing the
-added vocabulary. SGLang 0.5.22 calls `tokenizer.encode` on the whole prompt
-text. Three upstream V4.1 fixtures differ for this reason:
+V4.1 tokenizes as the encoder of HF `deepseek-ai/DeepSeek-V4.1-Flash-1214`
+does (`tokenize_prompt`, which that release adds; its prompt text is the
+-1017 encoder's, byte for byte). The rendered `Prompt` keeps the byte ranges
+of the control tokens the template writes: BOS, `<|System|>`, `<|User|>`,
+`<|Assistant|>`, `<|latest_reminder|>`, the task tokens, `<think>` /
+`</think>`, EOS, the DSML token and the image token of a real image block.
+Those are encoded by id; the text between them is encoded with
+`HfTokenizer::encode_plain` (no added vocabulary). So a special-token spelling
+a client writes stays text: in user text, a system prompt, a tool result, a
+tool schema, a tool name, or anywhere else outside assistant output. In
+assistant content, reasoning, tool-call arguments and the continuation prefix
+the eight grounding markers (`<|ref|>`, `<|/ref|>`, `<|box|>`, `<|/box|>`,
+`<|point|>`, `<|/point|>`, `<|polygon|>`, `<|/polygon|>`) are control tokens
+as well, as the model writes them there; every other spelling stays text.
 
-| Case | Request | Upstream (token-first) | 0.5.22 |
-|---|---|---|---|
-| `special_token_text` | user content spells special tokens such as `<\|User\|>` and `</think>` | encoded as characters, 31 tokens | recognized as special tokens, 11 tokens |
-| `continuation_bos` | the continuation prefix starts with the BOS spelling | kept as text, 18 tokens | prefix encoded alone with the leading BOS id removed, 7 tokens |
-| `image_placeholder_text` | user text contains the image placeholder | encoded as text, 12 tokens | `encoding_dsv41` rejects the request |
+A request with no special-token spelling in what the client sends gets
+exactly the ids of the earlier whole-text encode (parity test
+`v41_ordinary_requests_keep_their_token_ids` on the four V4.1 chat fixtures,
+and the golden unit test on DeepSeek's five cases). Requests that do spell
+one get other ids:
 
-This crate follows 0.5.22. As in SGLang, a user can therefore spell special
-tokens in their content to forge roles. To prevent that, a `ChatFormatter`
-switch would encode user content with `HfTokenizer::encode_plain`.
+| Input | Now (-1214 encoder) | Before (whole-text encode, SGLang 0.5.22) |
+|---|---|---|
+| `special_token_text`: user content spells `<\|User\|>`, `</think>` | encoded as characters | recognized as control tokens, so a client could forge turns |
+| A tool result, system prompt or tool description that spells EOS, `<\|Assistant\|>` or the DSML token | encoded as characters | control tokens |
+| `continuation_bos`: the continuation prefix starts with the BOS spelling | kept as text | prefix encoded alone with the leading BOS id removed |
+| Grounding markers in user text | encoded as characters | control tokens |
+| Grounding markers in assistant content, reasoning or tool-call arguments | control tokens | control tokens (unchanged) |
+
+The image placeholder in text is still rejected, as both encoders do.
+
+DSV4 (Pro) tokenizes the same way, following its reference's encoder:
+SGLang 297e54fd and 0.5.23 encode the `dsv4` spec with deepseek-recipe 0.2.0,
+which is token first. The one difference from V4.1: in tool-call arguments
+the grounding markers stay text (recipe treats only assistant content,
+reasoning and a continued assistant message as assistant output). The Pro
+tokenizer has no `<|System|>` or image token, and V4 renders neither, so their
+spellings are text wherever a client writes them. The table above applies to
+DSV4 too, except the row on tool-call arguments. Ordinary requests keep their
+ids bit for bit (`v4_ordinary_requests_keep_their_token_ids` on the 0.5.22,
+297e54fd and recipe fixtures).
+
+Before, DSV4 tokenized the whole text as SGLang 0.5.22 does; vLLM 0.32
+(`tokenizers/deepseek_v4.py`) still does, so special-token spellings in user
+text and tool results become control tokens there.
+
+Request-level parity with recipe: `tests/parity/gen_chat_pro_recipe.py`
+writes special-token spellings into each client field (user text, a system
+prompt, a tool result, a tool description, assistant content, reasoning,
+tool-call arguments, a continued assistant message), thinking off and on, and
+the parity test `pro_chat_matches_the_sglang_recipe` matches all 180 in text
+and tokens. Three things in recipe's text differ from the Pro checkpoint's own
+encoder, which the V4 renderer follows: recipe writes a reasoning-effort
+preamble in thinking mode, writes a tool schema as name, description,
+parameters where the encoder sorts the keys and adds `"strict": false`, and in
+thinking mode closes the reasoning block before a continued assistant
+message. The generator puts the encoder's text in the first two places and
+re-encodes those runs as recipe encodes ordinary text (after checking that
+this reproduces recipe's own ids for its text), and leaves out continued
+messages in thinking mode. `tests/v4_literal_text.rs` checks the rule with a
+stand-in tokenizer, without a checkpoint.
+
+Competitors on V4.1 (12-15): SGLang 0.5.23 (deepseek-recipe 0.2.0) encodes
+client text token-first in the same way, except that it leaves grounding
+markers in tool-call arguments as text; vLLM 0.32 (`tokenizers/deepseek_v41.py`)
+encodes the whole rendered text, so special-token spellings in user text, tool
+results and system prompts become control tokens there.
+
+Request-level parity with the -1214 encoder:
+`tests/parity/gen_chat_official_v41_1214.py` records 546 requests (those of
+the -1017 fixture, the requests of the -1214 `test_encoding.py` tokenization
+tests, and special-token spellings written into every client field) and the
+parity test `chat_matches_the_v41_1214_encoder` matches all of them in text,
+tokens and image order. `tests/parity/gen_encoder_official_v41_1214.py`
+records the `encode_messages` calls of the -1214 `test_encoding.py` itself;
+the unit test `chat::deepseek::official_1214_tests` matches all 35 of the
+calls the serving path can make. `tests/v41_literal_text.rs` checks the rule
+with a stand-in tokenizer, without a checkpoint.
 
 ### Hy4: SGLang 74c6c8e
 
@@ -217,23 +282,30 @@ the `mimo` reasoning parser selects 0.5.23's request handling for it:
 The `mimo` tool parser ports `MiMoDetector`: values are `html.unescape`d
 (`py_html`, CPython's tables) and typed by the parameter's schema `type`,
 never whitespace-stripped; streaming emits a call once its `</tool_call>`
-arrives. SGLang has no structural tag for it and constrains tool_choice
-required and named with a JSON-array schema instead (see Known deviations).
+arrives. SGLang has no structural tag for it: tool_choice required and named
+force a JSON array of calls instead, parsed apart from the `mimo` parser, and
+InferGround does the same (see tool_choice constraints below).
 Image, video and audio parts are refused for now.
 
 Parity, when `IG_PARITY_MIMO_DIR` names the checkpoint: 40/40 chat requests
-(`gen_chat_mimo.py`), 212/212 parser cases (`gen_parsers_mimo.py`) and
-1000/1000 tokenizer round trips. `gen_chat_mimo_vllm.py` records vLLM 0.32 on
+(`gen_chat_mimo.py`), 212/212 parser cases (`gen_parsers_mimo.py`),
+1000/1000 tokenizer round trips, and 11 forced-call walks (325 steps) against
+xgrammar's masks (`gen_tool_constraints_mimo.py`). Without a checkpoint: the
+13 forced-call schemas, and the JSON-array parser on 24 outputs (whole, and
+streamed in three chunkings) plus 440 partial-JSON prefixes
+(`gen_parsers_json_array.py`). `gen_chat_mimo_vllm.py` records vLLM 0.32 on
 the same requests as a secondary reference; it is not a test target.
 
 ## Known deviations
 
-- MiMo, tool_choice required or named: SGLang 0.5.23's `MiMoDetector` has
-  no structural tag, so SGLang constrains the output to a JSON array of calls
-  (`get_json_schema_constraint`) and parses that array instead of the MiMo
-  format. InferGround offers no constraint for MiMo: the model answers in its
-  own format and the `mimo` parser reads it, for auto, required and named
-  alike.
+- MiMo, tool_choice required or named: the JSON-array schema runs on
+  llguidance, not xgrammar. Where the schema forces the next text (a fixed
+  key, a one-value enum) llguidance allows only the longest token that spells
+  it, xgrammar also its shorter prefixes (the text is the same); an `integer`
+  may be `-0`, which xgrammar refuses; strings refuse the `\/` escape and a
+  lone low surrogate escape, which xgrammar allows. SGLang also refuses (as an
+  invalid grammar) schemas with keywords xgrammar would ignore, such as
+  `uniqueItems` or `not`; llguidance enforces or refuses them itself.
 - V4.1-Flash follows the checkpoint's own encoder (HF
   `deepseek-ai/DeepSeek-V4.1-Flash-1017`, `encoding/encoding.py`) where it
   differs from SGLang 0.5.22 and 297e54fd, which render as an earlier
@@ -243,12 +315,23 @@ the same requests as a secondary reference; it is not a test target.
     turn's earlier assistant messages (before their tool calls) stays in the
     prompt; SGLang drops it and leaves `</think>`. With `tools`, all of them
     keep it.
+  - Tokens follow the -1214 encoder's `tokenize_prompt` (see Token-first
+    encoding): special-token spellings in client text stay text, where
+    SGLang 0.5.22 recognizes them as control tokens. Requests without such a
+    spelling tokenize as before.
   - Images are collected after tool results are sorted into call order, so
     the image list follows the placeholders in the prompt. SGLang collects
     them in message order first; with parallel tool results that arrive out
     of call order and carry images, its image list is in a different order
     from the placeholders.
   The 0.5.22 and 297e54fd chat fixtures contain neither case and still match.
+- DSV4 tokens follow deepseek-recipe's token-first encode (see Token-first
+  encoding): special-token spellings in client text stay text, where SGLang
+  0.5.22 recognizes them as control tokens. Requests without such a spelling
+  tokenize as before. A request that sets `task` and continues the final
+  assistant message is the exception: SGLang 0.5.23 appends that message
+  after the task tokens with a whole-text encode, and InferGround encodes it
+  as any continued assistant message.
 - DeepSeek (DSV4 / V4.1) follows its reference, SGLang 297e54fd, instead of
   0.5.22 in three places. A `response_format` of type `json_schema` writes its
   schema into the leading system message, through the encoder's own
@@ -411,10 +494,29 @@ the tag (xgrammar's builtin tag reads it so), and only an explicit
 - `strict` must be a boolean; anything else is a 400. A missing or `null`
   `strict` is false on GLM, true on DSML. "Some tool is strict" (which
   constrains tool_choice `auto`) needs an explicit `strict: true` on both.
+- `function.parameters` is optional, as in the OpenAI API and SGLang
+  (`Function.parameters: Optional[object] = None`): a tool without it reads
+  as `"parameters": null`. The prompt renders it as `null` (pydantic's
+  `model_dump`), not as an empty schema. The constraints read it as SGLang
+  does: no parameter constraint on GLM (`parameters or {}`), the strict tags
+  (xgrammar's `_get_function_parameters`) and Hy4; on MiMo's JSON array the
+  empty object schema.
 - 297e54fd rejects (400) a request that mixes strict and non-strict tools
   and a strict tool whose `required` does not list every property
   (deepseek-recipe's DeepSeek API rules); InferGround accepts both.
 - `SGLANG_TOOL_STRICT_LEVEL` (treat every tool as strict) has no equivalent.
+
+MiMo (SGLang 0.5.23) has no model-native constraint: tool_choice required
+and named force a JSON array of `{"name", "parameters"}` objects
+(`get_json_schema_constraint`), behind the reasoning gate; tool_choice auto
+is unconstrained, `strict` or not. A named tool's array items say no `type`
+and carry no `$defs`; for required, every tool's `$defs` are merged at the
+root, and a name two tools define differently is a 400. Empty or `null`
+parameters become `{"type": "object", "properties": {}}`. The forced output
+is parsed apart from the `mimo` parser: streamed, as SGLang's
+`JsonArrayParser` (names first, then argument deltas; unknown names are
+dropped); whole, as one JSON value (an object counts as one call; names are
+not checked; text that does not decode stays content, without calls).
 
 Where SGLang 0.5.22 adds constraints, in detail:
 
@@ -438,6 +540,7 @@ Both only run on xgrammar in SGLang. This crate's versions:
 | GLM whole turn | `glm_tool_grammar::glm47_assistant_lark` | xgrammar's masks for SGLang's own GBNF |
 | DSV4 / V4.1 DSML | `dsml_tool_grammar::dsml_tool_lark` | xgrammar's masks for SGLang's own structural tags |
 | With a strict tool (GLM, DSV4, V4.1) | `tool_tags::tool_tag_lark` | xgrammar's masks for SGLang's own structural tags with the strict schemas |
+| MiMo forced calls | `json_tool_schema::tool_call_array_schema`, compiled as a `json_schema` after `llguidance_schema` | SGLang 0.5.23's schema, and xgrammar's masks for it |
 | Reasoning gate | `gate::ReasoningGate` | unit tests |
 
 `inferground-grammar/tests/parity/gen_tool_constraints.py` writes the reference

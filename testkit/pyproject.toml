@@ -23,7 +23,7 @@ dependencies = [
 fetch = ["datasets==5.0.1", "pandas==3.0.5", "pyarrow==25.0.1"]
 # Only needed to generate an official C256 corpus locally (testkit.bench.official_corpus).
 corpus = ["transformers==5.19.0", "huggingface_hub==1.33.0"]
-dev = ["pytest==8.4.2"]
+dev = ["pytest==9.2.0"]
 
 [project.scripts]
 testkit = "testkit.cli:main"

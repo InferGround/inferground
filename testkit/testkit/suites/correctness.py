@@ -76,6 +76,23 @@ def _greedy_run(ctx, rows, name, salt=None, concurrency=None):
     return texts(res)
 
 
+SELF_RUNS_DEFAULT = 3
+
+
+def _self_run_count(ctx) -> int:
+    """--set correctness.self_runs=K (default 3, at least 2): greedy runs of the fixed prompt set behind
+    correctness.self_consistency. Runs a and b feed every comparison as before; the extra runs only widen
+    the reported agreement into a range (one pair can swing by many points between runs)."""
+    raw = ctx.options.get("correctness.self_runs", ctx.model.get("correctness.self_runs", SELF_RUNS_DEFAULT))
+    try:
+        k = int(raw)
+    except (TypeError, ValueError):
+        raise InfraError(f"correctness.self_runs {raw!r}: a whole number >= 2") from None
+    if k < 2:
+        raise InfraError(f"correctness.self_runs {raw!r}: a whole number >= 2")
+    return k
+
+
 def _self_runs(ctx):
     """Two greedy runs over the fixed prompt set (fresh cache_salt each); memoised for the suite."""
     if "self_runs" not in ctx.shared:
@@ -86,6 +103,25 @@ def _self_runs(ctx):
         ctx.shared["self_runs"] = (rows, a, b)
         ctx.shared["self_conditions"] = cond
     return ctx.shared["self_runs"]
+
+
+def _self_extra_runs(ctx, rows) -> list[list]:
+    """Runs c, d, ... of correctness.self_consistency (correctness.self_runs - 2 of them), at run a's
+    concurrency; report only."""
+    cond = ctx.shared.get("self_conditions")
+    return [_greedy_run(ctx, rows, f"self.{chr(ord('c') + i)}", salt=uuid.uuid4().hex, concurrency=cond and cond["a"])
+            for i in range(_self_run_count(ctx) - 2)]
+
+
+def agreement_range(runs: list[list]) -> dict:
+    """Pairwise whole-output agreement over every pair of runs: min / median / max and each pair."""
+    pairs = {}
+    for i in range(len(runs)):
+        for j in range(i + 1, len(runs)):
+            pairs[f"{chr(ord('a') + i)}{chr(ord('a') + j)}"] = round(agreement(runs[i], runs[j])[0], 4)
+    vals = sorted(pairs.values())
+    return {"runs": len(runs), "min": vals[0], "median": vals[len(vals) // 2] if len(vals) % 2 else
+            round((vals[len(vals) // 2 - 1] + vals[len(vals) // 2]) / 2, 4), "max": vals[-1], "pairs": pairs}
 
 
 def _equiv_threshold(ctx, self_agree: float, n: int) -> tuple[float, str]:
@@ -114,7 +150,8 @@ def _pct(vals: list) -> dict:
 
 @case("correctness.self_consistency", order=0)
 def self_consistency(ctx):
-    """Chat path: two greedy runs of the fixed prompt set (report only unless bitwise deterministic).
+    """Chat path: greedy runs of the fixed prompt set (report only unless bitwise deterministic); agreement
+    of runs a and b, and its range over correctness.self_runs runs (default 3).
 
     Gate scheme: with a chat template a thinking model reasons
     for the whole budget, where near-tied tokens make whole-output identity meaningless across
@@ -123,6 +160,11 @@ def self_consistency(ctx):
     rows, a, b = _self_runs(ctx)
     agree, n, diff = agreement(a, b)
     ctx.rec.metric("agreement", round(agree, 4))
+    # One pair is one draw: the range over all pairs of correctness.self_runs runs is what compares across builds
+    rng = agreement_range([a, b] + _self_extra_runs(ctx, rows))
+    ctx.rec.metric("agreement_range", rng)
+    ctx.rec.note(f"agreement {rng['min']:.3f}-{rng['max']:.3f} over {rng['runs']} runs (median {rng['median']:.3f}); "
+                 "compare builds by the range, not by one pair")
     ctx.rec.metric("n", n)
     ctx.rec.metric("lower_bound", round(wilson_lower(agree, n), 4))
     ctx.rec.metric("differs_first", diff[:10])
@@ -715,21 +757,24 @@ def sampling_reference(ctx):
         n = ctx.n(2000, 400)
         mine = {p: dict(_first_token_hist(ctx, p, n, name=f"sampling.ref.{j}", **UNTRUNCATED))
                 for j, p in enumerate(SAMPLING_PROMPTS[: ctx.n(4, 2)])}
-    ps, kls, pair, over = [], [], [], []
+    ps, kls, pair, over, rows = [], [], [], [], []
     for prompt, h in mine.items():
         if prompt not in ref:
             continue
         p, kl = two_sample(Counter(ref[prompt]), Counter(h))
         ps.append(p)
         kls.append(kl)
+        rows.append({"prompt": prompt, "p": float(f"{p:.3g}"), "kl": float(f"{kl:.3g}")})
         if other is not None and prompt in other:
             kp = two_sample(Counter(ref[prompt]), Counter(other[prompt]))[1]
             pair.append(kp)
             over.append(kl - kp)
+            rows[-1]["kl_reference_pair"] = float(f"{kp:.3g}")
     check(ps, "no common sampling prompts with the reference")
     ctx.rec.baseline_ref = main
     p_bonf = min(1.0, min(ps) * len(ps))
     ctx.rec.metric("pvalues", [round(p, 5) for p in ps])
+    ctx.rec.metric("by_prompt", rows)
     ctx.rec.metric("p_bonferroni", round(p_bonf, 6))
     ctx.rec.metric("kl", [round(k, 5) for k in kls])
     ctx.rec.metric("reference_n", [sum(ref[p].values()) for p in mine if p in ref])
@@ -928,6 +973,114 @@ def spec_off(ctx) -> tuple[list[str], list[str]]:
             # Nothing to remove: the restart would run with speculation on and compare it with itself.
             raise InfraError(f"spec_off drop {drop} matches no option of the launch command")
     return add, drop
+
+
+def _stop_reply(ctx, path: str, body: dict, stream: bool) -> dict:
+    """One greedy reply as the stop-token check reads it: finish reason, usage count, the token string of
+    every logprob entry, and the text."""
+    chat = path.endswith("/chat/completions")
+    if stream:
+        s = ctx.client.stream(path, {**body, "stream": True, "stream_options": {"include_usage": True}})
+        check(s.status == 200 and s.done, f"stream: HTTP {s.status}, error {s.error}")
+        chunks = s.data_json()
+        choices = [c["choices"][0] for c in chunks if c.get("choices")]
+        usage = next((c["usage"] for c in reversed(chunks) if c.get("usage")), None)
+    else:
+        d = ctx.client.post_json(path, body)
+        choices, usage = [d["choices"][0]], d.get("usage")
+    entries, text, finish = [], "", None
+    for ch in choices:
+        lp = ch.get("logprobs") or {}
+        entries += [e["token"] for e in (lp.get("content") or [])] if chat else list(lp.get("tokens") or [])
+        text += ((ch.get("delta") or ch.get("message") or {}).get("content") if chat else ch.get("text")) or ""
+        finish = ch.get("finish_reason") or finish
+    return {"finish": finish, "n": (usage or {}).get("completion_tokens"), "entries": entries, "text": text}
+
+
+def _stop_id_probe(ctx, prompt: str) -> tuple[int, str] | None:
+    """(id, token string) of a token the model generates greedily after `prompt`, a few tokens in and not
+    before: a stop_token_ids entry that ends the reply there. None when the reply has none to offer."""
+    d = ctx.client.completion(prompt, max_tokens=24, temperature=0, ignore_eos=True, logprobs=1)
+    ch = d["choices"][0]
+    ids, _ = _reply_ids(ctx, ch, ch.get("text") or "", int(d["usage"]["completion_tokens"]))
+    pieces = list((ch.get("logprobs") or {}).get("tokens") or [])
+    if not ids or len(ids) != len(pieces):
+        return None
+    for i in range(2, len(ids)):
+        if ids[i] not in ids[:i] and pieces[i] not in pieces[:i] and pieces[i].strip() and "\ufffd" not in pieces[i]:
+            return ids[i], pieces[i]
+    return None
+
+
+def _stop_row(kind: str, r: dict, piece: str | None) -> dict:
+    """What one reply that ended on a stop token says: whether the token is counted (its logprob entry is
+    there), and what is wrong with the reply. `piece` is the stop token's string (None: an end of sequence)."""
+    last = r["entries"][-1] if r["entries"] else None
+    # (A stop_token_ids reply may meet the end of sequence first, so the text decides there too.)
+    shown = bool(last) and r["text"].endswith(last)
+    joined = "".join(r["entries"])
+    leaked = piece is not None and r["text"] == (joined if last == piece else joined + piece)
+    counted = last is not None and (last == piece or not (shown or leaked))
+    problems = []
+    if r["n"] != len(r["entries"]):
+        problems.append(f"{len(r['entries'])} logprob entries, completion_tokens {r['n']}")
+    if leaked:
+        problems.append(f"the stop token {piece!r} is in the text")
+    return {"kind": kind, "completion_tokens": r["n"], "logprob_entries": len(r["entries"]), "last_entry": last,
+            "counted": counted, "problems": problems}
+
+
+@case("correctness.stop_token", order=8)
+def stop_token(ctx):
+    """A reply that ends on the end of sequence or a stop_token_ids token counts that token, as SGLang and vLLM
+    do: completion_tokens = logprob entries, the last entry is the stop token's, and the text does not
+    show it. Streamed and not.
+
+    correctness.stop_token_counted = true (profile: the release promises it): a build that leaves the token out
+    everywhere fails. Without it, or with --set correctness.stop_token_counted=false for a build older than
+    the promise, such a build is SKIP (not applicable); one that counts it only in places fails either way."""
+    chat_kw = dict(no_think(ctx))
+    tmpl = {**(chat_kw.get("chat_template_kwargs") or {}), **(ctx.model.get("api.chat_template_kwargs") or {})}
+    if tmpl:
+        chat_kw["chat_template_kwargs"] = tmpl
+    eos = ctx.client.chat_body([{"role": "user", "content": "Reply with just: ok"}], temperature=0, logprobs=True,
+                               top_logprobs=1, max_tokens=max(512, int(ctx.model.get("api.content_max_tokens", 0) or 0)),
+                               **chat_kw)
+    todo = [("eos", "/v1/chat/completions", eos, None)]
+    for prompt in SAMPLING_PROMPTS[: ctx.n(4, 2)]:
+        probe = _stop_id_probe(ctx, prompt)
+        if probe:
+            todo.append(("stop_token_ids", "/v1/completions", ctx.client.completion_body(
+                prompt, max_tokens=64, temperature=0, logprobs=1, stop_token_ids=[probe[0]]), probe[1]))
+    rows, other = [], []
+    for kind, path, body, piece in todo:
+        for stream in (False, True):
+            r = _stop_reply(ctx, path, body, stream)
+            name = kind + (".stream" if stream else "")
+            # A reply to the stop_token_ids request may end on the end of sequence first, and one that drifts
+            # from the probe's may not meet the token at all: only a reply ended by a stop says anything.
+            (rows if r["finish"] == "stop" else other).append(_stop_row(name, r, piece))
+    ctx.rec.metric("replies", rows)
+    ctx.rec.metric("not_ended_by_stop", len(other))
+    if ctx.mode in ("baseline", "prewarm"):
+        return
+    seen = {r["kind"].split(".")[0] for r in rows}
+    if seen != {"eos", "stop_token_ids"}:
+        raise InfraError(f"replies ended by a stop token: {sorted(seen)}; both an end of sequence and a "
+                         "stop_token_ids end are needed")
+    bad = [f"{r['kind']}: {'; '.join(r['problems'])}" for r in rows if r["problems"]]
+    check(not bad, "; ".join(bad[:4]))
+    counted = [r["counted"] for r in rows]
+    if not any(counted):
+        want = ctx.model.get("correctness.stop_token_counted")
+        if "correctness.stop_token_counted" in ctx.options:
+            over = ctx.options["correctness.stop_token_counted"]
+            ctx.rec.note(f"correctness.stop_token_counted overridden: {over} (profile {want}); not release evidence")
+            want = str(over).lower() in ("1", "true")
+        check(not want, "the stop token is in neither completion_tokens nor the logprobs")
+        raise Skip("not applicable: this build leaves the stop token out of completion_tokens and the logprobs")
+    left = [r["kind"] for r in rows if not r["counted"]]
+    check(not left, f"the stop token is counted in some replies and not in {left}")
 
 
 @case("correctness.spec_decode_equiv", managed_only=True, order=50, requires=("model.spec_decode",))
@@ -1238,6 +1391,17 @@ def _flat_prompts(n: int, seed: int = 20261121) -> list[str]:
     return [" ".join(f"{rng.choice(words)}{rng.randrange(1000)}" for _ in range(420 + 13 * j)) for j in range(n)]
 
 
+LOGPROBS_PIN_KEY = "correctness.cache_logprobs_routed_dp"
+
+
+def _logprobs_pin(ctx) -> tuple[int, str]:
+    """DP pinning of correctness.cache_equiv.device_logprobs alone: correctness.cache_logprobs_routed_dp
+    (for a model whose readings depend on the rank, so the case runs on the ranks the reference was
+    recorded on), else correctness.cache_routed_dp as for the other cache cases."""
+    dp = _dp_pin(ctx, LOGPROBS_PIN_KEY)
+    return (dp, LOGPROBS_PIN_KEY) if dp else (_dp_pin(ctx), "correctness.cache_routed_dp")
+
+
 @case("correctness.cache_equiv.device_logprobs", order=13, requires=("cache_tiers:device",))
 def cache_equiv_device_logprobs(ctx):
     """Prefix-cache hit vs miss at the first token's top-k logprobs, one request at a time (no
@@ -1266,7 +1430,9 @@ def cache_equiv_device_logprobs(ctx):
     page) are gated and recorded as the baseline; word-soup prompts with flat distributions are
     reported apart, not gated."""
     k = min(5, int(ctx.model.get("features.max_top_logprobs", 20)))
-    dp = _dp_pin(ctx)
+    dp, pin_key = _logprobs_pin(ctx)
+    if dp:
+        ctx.rec.metric("routed_dp", {"ranks": dp, "key": pin_key})
     sets = {"corpus": _cache_prompts(ctx)[: ctx.n(32, 8)], "flat": _flat_prompts(ctx.n(8, 2))}
     isolation = "cache_salt"
     rows = []
@@ -1488,6 +1654,11 @@ def batch_invariance(ctx):
                 seen[0] += 1
                 if seen[0] >= 4:
                     started[i].set()
+                    # decoding: stop reading until the target is done. The rest of this filler's
+                    # stream (at most 256 tokens) waits in the socket buffers while the server keeps
+                    # decoding it; parsing every event of every filler in this one process is what
+                    # held the client at its CPU limit (the guard's HOST_BOUND)
+                    stop.wait()
                 if stop.is_set():
                     raise _Cancel()
             body = ctx.client.completion_body(rows[(j * 37 + i) % len(rows)]["prompt"], max_tokens=256,
@@ -1502,11 +1673,12 @@ def batch_invariance(ctx):
 
         with cf.ThreadPoolExecutor(max_workers=len(started)) as ex:
             futs = [ex.submit(filler, i) for i in range(len(started))]
-            for e in started:
-                check(e.wait(300), "batch_invariance: a filler did not start decoding within 300 s")
             try:
+                for e in started:
+                    check(e.wait(300), "batch_invariance: a filler did not start decoding within 300 s")
                 b.append(target(p, j))
             finally:
+                # every exit releases the fillers that wait in on_event
                 stop.set()
                 for f in futs:
                     f.result()
@@ -1589,12 +1761,18 @@ def _reply_ids(ctx, choice: dict, reply: str, n_gen: int) -> tuple[list[int] | N
     ids = choice.get("token_ids")
     if isinstance(ids, list) and ids and all(isinstance(t, int) for t in ids):
         return list(ids), "response"
+    pieces = list((choice.get("logprobs") or {}).get("tokens") or [])
+    if choice.get("finish_reason") == "stop" and pieces and len(pieces) == n_gen and (
+            not pieces[-1] or ("".join(pieces) != reply and not reply.endswith(pieces[-1]))):
+        # the token that ended the reply is counted and has a logprob entry, but is not in the text
+        pieces, n_gen = pieces[:-1], n_gen - 1
+    if n_gen <= 0:   # nothing to repeat: a follow-up would only show a hit on the prompt
+        return None, "empty: the reply has no token before its end"
     ids = ctx.client.tokenize(reply)
     if len(ids) == n_gen and ctx.client.detokenize(ids) == reply:
         return ids, "tokenize"
     why = (f"tokenize: {len(ids)} ids for {n_gen} generated tokens" if len(ids) != n_gen
            else "tokenize: the ids do not detokenize to the reply")
-    pieces = list((choice.get("logprobs") or {}).get("tokens") or [])
     if len(pieces) != n_gen or not all(isinstance(t, str) for t in pieces):
         return None, f"{why}; logprobs: {len(pieces)} tokens for {n_gen} generated"
     cut = [k for k, t in enumerate(pieces) if "\ufffd" in t]

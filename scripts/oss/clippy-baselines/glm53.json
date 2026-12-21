@@ -1,0 +1,827 @@
+{
+ "format": 2,
+ "warnings": [
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_grouped_moe.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "6534f510a795b6fe"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_grouped_moe.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "c0912c4c2b51aafa"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_phase.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "c9c1ae0d7e47ca77"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serve_launch.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "5a8f050b769e3594"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serve_launch.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "7ca0ac00ff601003"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/bin/ig_capacity_rope.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/tests/r4_bounded_tiles_device.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/tests/e3_batch_device.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "764a770881252f49"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/tests/e3_batch_device.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "cfa664ac188310e4"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_bank_device_tests.rs",
+   "lint": "clippy::duplicate_mod",
+   "text_sha256_16": "e3b0c44298fc1c14"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "bc45bd067d9cbf75"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_worker.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "b82393dde8af7239"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "581ce9f34c8669e9"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r2_history.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "15095e6982f525af"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "a59466d68e92776d"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_phase.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "8a89da27d8072d33"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_slots.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "15095e6982f525af"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_worker.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "8a89da27d8072d33"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/ep8_moe.rs",
+   "lint": "clippy::large_enum_variant",
+   "text_sha256_16": "70b840e457745653"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_worker.rs",
+   "lint": "clippy::large_enum_variant",
+   "text_sha256_16": "370038d6756e502b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_kv.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "2bdb669414ab467f"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/debug_moe_layer_events.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "15398fd260d6c346"
+  },
+  {
+   "count": 2,
+   "file": "models/glm53/b200x8/glm53-engine/src/r3_workspace.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4b9468b9ed70e601"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_dense_batch.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "1821dcad1d7443e7"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "83051634b18e19e6"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "fd1b775d35b58136"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_ops.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "82caa2d441e0f68e"
+  },
+  {
+   "count": 2,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_scope.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "7e424faf094a0dc0"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_scope.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b98135154a9b1fac"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_grouped_moe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "5e260aedafb9e964"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_grouped_moe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "7bc4e4ddd5236e57"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_layer_graph_kv_observation.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "8c76af709526809b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_control.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "24ff0655ae52b6c3"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_control.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "8de8ceea059f6149"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_phase.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b06ab4fd8d009b0e"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_s5_measurement.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "77e745ce3dd7455c"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_resident_bank.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "91b50139d2276889"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_row_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ca4634f602566668"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_dense.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "aa50a67880c0caf3"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_dense.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "bbccfa606c7afdc7"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_mla/projection.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "5ce191aa013beb29"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "1cc7c87043629db1"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe_mega.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "69ec7a51a123e475"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe_mega.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "d7ff78008bed060a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_mla.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "dc614f09a9093659"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/indexer.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "29472dfcde4ea7d2"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/megamoe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "94057fe40c1478bc"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/megamoe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b74ffca96c96287a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/r4_device_record.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "61a3071bf97644a7"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/r4_group_rows.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "29472dfcde4ea7d2"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/r4_segment_graph.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "213a7b1036c45172"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r2_history.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "bfcfec82fd8faf8a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/bin/r1_dp8/decode_observation.rs",
+   "lint": "clippy::manual_slice_size_calculation",
+   "text_sha256_16": "570e27651522dd12"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/kv_dev.rs",
+   "lint": "clippy::missing_safety_doc",
+   "text_sha256_16": "e4a17f8f66a5c188"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "02d77b6a5eac547a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "030748ed0f03c3e2"
+  },
+  {
+   "count": 3,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "1ab3c607c143cc37"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "25a052c2df0eb5ca"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "300ea34057e96ce1"
+  },
+  {
+   "count": 3,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "9bf40b0e7b430bf8"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d0d2ad79b3f7a6fb"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d5450621910d5462"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "e1f1817da2d5e508"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_payload.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "027fd3a531313230"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_payload.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "2310410537326c0e"
+  },
+  {
+   "count": 2,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_payload.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "ecdc137b53eab6be"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_mla/attention_qualification.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "9ec5e0de10063e0b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_mla/qualification.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "9ec5e0de10063e0b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_mla/qualification.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "b5f9eaa63b57f146"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-sampling-cuda/src/lib.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "a631fc3e436eac1a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/lib.rs",
+   "lint": "clippy::non_minimal_cfg",
+   "text_sha256_16": "4c285d50b0bcc1e0"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_control.rs",
+   "lint": "clippy::possible_missing_else",
+   "text_sha256_16": "111250340c17e3e4"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_control.rs",
+   "lint": "clippy::possible_missing_else",
+   "text_sha256_16": "62f9ad32f99b7b16"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe_mega.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "a36cdb12e4685d6b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_mode.rs",
+   "lint": "clippy::suspicious_assignment_formatting",
+   "text_sha256_16": "813693fa54500e89"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/dp8_moe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "152a76c863e1cd3a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/dp8_moe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "56c32b933ecce4a4"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/dp8_moe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "60eca3d30c812270"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/ep8_moe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "07369627213d9387"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_dense3.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "24428700c713c069"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_dense_batch_qualification.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "a05d933072b7f5b9"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "55d6c888175ebe68"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_local_worker.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "a09edb14f861c277"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_mla.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "afad1bf34f0687c5"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_mla.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "f0e6bf5e84456ee9"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/tests/r4_bounded_tiles_device.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "10c005aaeca2b254"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/tests/r4_bounded_tiles_device.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "ceffbc06b8b5aaec"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/tests/r4_group_rows_device.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "290d147ca8989967"
+  },
+  {
+   "count": 2,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_forward.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "3a040ac15fc7c499"
+  },
+  {
+   "count": 2,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "2f91b07ac15668c8"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe_mega.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "b3ba423b66ee9826"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serve_front.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "451a49831259c7b9"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "56b4527815c4e717"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "07ed28b095454387"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "0d1eacf5eb0022c2"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "1673493ca391c3e0"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "2444f2c0de966f35"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "35150cbed8561cdd"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "472d46ab0ce6f393"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "7b879cdd5acd2e6e"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "b5a6f688381b9db2"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "b733e671806e6222"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "c86f3a6437448db5"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "cbe98efd10c86306"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "d1462c4c0e0f2784"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "db886efcdba2c3c7"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "e1f619bda8bb633b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "eb556d0fe6c22eb8"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "f0ab764e01de4343"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-serve/tests/kernel_assets.rs",
+   "lint": "clippy::unnecessary_get_then_check",
+   "text_sha256_16": "38cef92affe70047"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/forward_device.rs",
+   "lint": "clippy::unnecessary_unwrap",
+   "text_sha256_16": "fcae45ed73497bae"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host_observation.rs",
+   "lint": "clippy::useless_conversion",
+   "text_sha256_16": "28a0f5f21c5c13e9"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host_observation.rs",
+   "lint": "clippy::useless_conversion",
+   "text_sha256_16": "7b4fc20ffeacac59"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host_observation.rs",
+   "lint": "clippy::useless_conversion",
+   "text_sha256_16": "8c1d0fd0dbccadc3"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_attention_rope_frame_device_tests.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "e5bbf1515d3c6ed6"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_history_qualification.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "7036bbd4600c935e"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_row_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "24397ce5a060fafd"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/grouped_gemm.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "39dc6977b655636d"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_cache.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c1d9bf5fb17b14ad"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_cache.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "e8d3363134990260"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_l2.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "413a34bdf4f706ad"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_l2.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "7acad7ed22f635d2"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r3_workspace.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "f8f822078bfb7311"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_protocol.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "2419b6fcd78eda4c"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_layer_graph_layout.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "f56ba4dd9b5c64a4"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r5_native_moe_mega.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "0de5795779fa931e"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/serving_dsa/qualification.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c2c0fa660022baec"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/indexer.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "1b56f7b3b561e2b6"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/indexer.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5aab9c84b54a2230"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/glm53/indexer.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5bd7f4d3daa92577"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/capacity_cache.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "5feb9e3e1efc8de0"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/r4_segment_graph.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "58137ac460a53b5d"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "unused_unsafe",
+   "text_sha256_16": "7d4e038b00e3a61c"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "unused_unsafe",
+   "text_sha256_16": "b379271326b4c443"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "unused_unsafe",
+   "text_sha256_16": "ce1dcb043882c61a"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-engine/src/r4_device_expert.rs",
+   "lint": "unused_unsafe",
+   "text_sha256_16": "fc1b38f3b752f36b"
+  },
+  {
+   "count": 1,
+   "file": "models/glm53/b200x8/glm53-kernels/src/host.rs",
+   "lint": "useless_ptr_null_checks",
+   "text_sha256_16": "880a73e9e787570a"
+  }
+ ]
+}

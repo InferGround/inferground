@@ -551,6 +551,76 @@ pub struct TierCounters {
     pub disk_backup_pages: u64,
     /// Admissions that found every load-back slot busy (a host hit there was a device miss).
     pub host_load_slot_full: u64,
+    /// Admissions whose host hit was not loaded back: every load-back slot busy, or no device
+    /// room after the backups in flight landed.
+    pub load_back_no_slot: u64,
+    pub load_back_no_room: u64,
+    /// Host-hit tokens of those admissions (the host tier held them; the request recomputed them).
+    pub load_back_skipped_tokens: u64,
+    /// Load-backs short of device room that waited for backups in flight to land, the time
+    /// they waited (ns), the longest wait (ns) and the waits of 100 ms or more.
+    pub load_back_backup_waits: u64,
+    pub load_back_backup_wait_ns: u64,
+    pub load_back_backup_wait_max_ns: u64,
+    pub load_back_backup_slow_waits: u64,
+    /// The rank's host tier: the bytes the launch planned, the bytes pinned (less when a size
+    /// failed and a smaller one was pinned, 0 when the tier is off) and the pinning's time.
+    pub host_planned_bytes: u64,
+    pub host_pinned_bytes: u64,
+    pub host_pin_ms: u64,
+}
+
+/// A rank's `tiers` event (capacity_service.rs's protocol) as its counters.
+pub(crate) fn tier_counters_of(v: &Value) -> Result<TierCounters, String> {
+    let n = |k: &str| v[k].as_u64().ok_or_else(|| format!("tiers event without {k}"));
+    Ok(TierCounters {
+        host: v["host"].as_bool() == Some(true),
+        disk: v["disk"].as_bool() == Some(true),
+        host_hit_tokens: n("host_hit_tokens")?,
+        host_backup_tokens: n("host_backup_tokens")?,
+        disk_prefetched_tokens: n("disk_prefetched_tokens")?,
+        disk_prefetch_unfulfilled_tokens: n("disk_prefetch_unfulfilled_tokens")?,
+        disk_backup_pages: n("disk_backup_pages")?,
+        host_load_slot_full: n("host_load_slot_full")?,
+        load_back_no_slot: n("load_back_no_slot")?,
+        load_back_no_room: n("load_back_no_room")?,
+        load_back_skipped_tokens: n("load_back_skipped_tokens")?,
+        load_back_backup_waits: n("load_back_backup_waits")?,
+        load_back_backup_wait_ns: n("load_back_backup_wait_ns")?,
+        load_back_backup_wait_max_ns: n("load_back_backup_wait_max_ns")?,
+        load_back_backup_slow_waits: n("load_back_backup_slow_waits")?,
+        host_planned_bytes: n("host_planned_bytes")?,
+        host_pinned_bytes: n("host_pinned_bytes")?,
+        host_pin_ms: n("host_pin_ms")?,
+    })
+}
+
+/// The start-up line of the host tier, once every rank sent its first `tiers` event: what the
+/// ranks pinned together, per rank, the longest pin, and the ranks that pinned less than
+/// planned (a size that failed to pin is retried smaller, then the rank runs without the tier).
+pub(crate) fn host_tier_summary(tiers: &[TierCounters]) -> String {
+    const GIB: f64 = (1u64 << 30) as f64;
+    let gib = |b: u64| format!("{:.1} GiB", b as f64 / GIB);
+    let planned = tiers.iter().map(|t| t.host_planned_bytes).max().unwrap_or(0);
+    if planned == 0 {
+        return "HY4_HOST_TIER off: no host tier size".to_string();
+    }
+    let pinned: u64 = tiers.iter().map(|t| t.host_pinned_bytes).sum();
+    let longest = tiers.iter().map(|t| t.host_pin_ms).max().unwrap_or(0);
+    let short: Vec<String> = tiers
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.host_pinned_bytes < t.host_planned_bytes)
+        .map(|(rank, t)| format!("rank {rank} {} of {}", gib(t.host_pinned_bytes), gib(t.host_planned_bytes)))
+        .collect();
+    let below = if short.is_empty() { "none".to_string() } else { short.join(", ") };
+    format!(
+        "HY4_HOST_TIER pinned {} of host memory over {} ranks ({} planned per rank), longest pin {:.1} s; below the plan: {below}",
+        gib(pinned),
+        tiers.len(),
+        gib(planned),
+        longest as f64 / 1000.0
+    )
 }
 
 #[derive(Default)]
@@ -566,10 +636,16 @@ struct State {
     reserved: [u64; RANKS],
     pending: usize,
     stopped: [bool; RANKS],
+    /// Per rank: its output reader has ended (stopped event, end of output or a failure).
+    readers_done: [bool; RANKS],
+    /// The lines of the last `stop` about ranks that did not stop by themselves.
+    stop_report: Vec<String>,
     /// Per rank: the answer to the last `flush` frame (tokens dropped, or busy).
     flushed: [Option<Result<u64, String>>; RANKS],
     /// Per rank: the cache tiers' counters from its last `tiers` event.
     tiers: [TierCounters; RANKS],
+    /// Per rank: its first `tiers` event arrived (the host tier line is logged once all did).
+    tiers_seen: [bool; RANKS],
     /// Submissions withheld by `hold_submissions`, in registration order.
     held: Vec<(usize, Value)>,
     released: bool,
@@ -732,7 +808,12 @@ impl Front {
         crate::serve_scheduler::reservation(prompt, count.saturating_add(extra))
     }
 
-    fn read_worker(&self, rank: usize, mut output: BufReader<std::process::ChildStdout>, ready: Sender<(usize, Result<Value, String>)>) {
+    fn read_worker(&self, rank: usize, output: BufReader<std::process::ChildStdout>, ready: Sender<(usize, Result<Value, String>)>) {
+        self.read_worker_lines(rank, output, ready);
+        self.state.lock().unwrap().readers_done[rank] = true;
+    }
+
+    fn read_worker_lines(&self, rank: usize, mut output: BufReader<std::process::ChildStdout>, ready: Sender<(usize, Result<Value, String>)>) {
         let mut trace = std::fs::File::create(self.spec.control.join(format!("actor-{rank}.jsonl"))).ok();
         let mut first = true;
         loop {
@@ -772,8 +853,15 @@ impl Front {
                     }
                 }
                 Err(e) => {
-                    let stopped = self.state.lock().unwrap().stopped[rank];
-                    if !stopped {
+                    // A rank that ends during shutdown is not a group failure: `stop` has already
+                    // cancelled every request, and it reports the ranks that did not stop by
+                    // themselves (vLLM's worker monitor likewise ignores deaths once its executor
+                    // is shutting down, vllm/v1/executor/multiproc_executor.py).
+                    let quiet = {
+                        let s = self.state.lock().unwrap();
+                        s.stopped[rank] || s.stopping
+                    };
+                    if !quiet {
                         self.fail(format!("rank {rank}: {e}"));
                     }
                     return;
@@ -1017,17 +1105,13 @@ impl Front {
             }
             Some("stopped") => s.stopped[rank] = true,
             Some("tiers") => {
-                let n = |k: &str| v[k].as_u64().ok_or_else(|| format!("tiers event without {k}"));
-                s.tiers[rank] = TierCounters {
-                    host: v["host"].as_bool() == Some(true),
-                    disk: v["disk"].as_bool() == Some(true),
-                    host_hit_tokens: n("host_hit_tokens")?,
-                    host_backup_tokens: n("host_backup_tokens")?,
-                    disk_prefetched_tokens: n("disk_prefetched_tokens")?,
-                    disk_prefetch_unfulfilled_tokens: n("disk_prefetch_unfulfilled_tokens")?,
-                    disk_backup_pages: n("disk_backup_pages")?,
-                    host_load_slot_full: n("host_load_slot_full")?,
-                };
+                s.tiers[rank] = tier_counters_of(v)?;
+                if !s.tiers_seen[rank] {
+                    s.tiers_seen[rank] = true;
+                    if s.tiers_seen.iter().all(|&seen| seen) {
+                        eprintln!("{}", host_tier_summary(&s.tiers));
+                    }
+                }
             }
             Some("flushed") => {
                 s.flushed[rank] = Some(if v["busy"].as_bool() == Some(true) {
@@ -1157,6 +1241,7 @@ impl Front {
         let deadline = Instant::now() + wait;
         let mut children = self.children.lock().unwrap();
         let mut exits = vec![None; RANKS];
+        let mut killed = [false; RANKS];
         for (rank, child) in children.iter_mut().enumerate() {
             loop {
                 match child.try_wait() {
@@ -1167,11 +1252,27 @@ impl Front {
                     Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
                     _ => {
                         let _ = child.kill();
+                        killed[rank] = true;
                         exits[rank] = child.wait().ok().and_then(|s| s.code());
                         break;
                     }
                 }
             }
+        }
+        drop(children);
+        // Every worker is gone, so each reader is at the end of its output: let them read the
+        // last lines (a `stopped` event) before telling which ranks did not stop by themselves.
+        let readers = Instant::now() + READERS_AFTER_STOP;
+        while !self.state.lock().unwrap().readers_done.iter().all(|&d| d) && Instant::now() < readers {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let mut s = self.state.lock().unwrap();
+            let report = stop_report(&s.stopped, &killed, &exits, wait);
+            for line in &report {
+                eprintln!("{line}");
+            }
+            s.stop_report = report;
         }
         let _ = std::fs::remove_file(&self.spec.sync);
         if self.spec.pooled_prefill {
@@ -1620,6 +1721,26 @@ fn line_preview(line: &[u8]) -> String {
     let text = String::from_utf8_lossy(line);
     let text = text.trim_end_matches(['\n', '\r']);
     format!("{:?}", text.chars().take(512).collect::<String>())
+}
+
+/// How long `stop` waits, after every worker is gone, for the output readers to finish.
+const READERS_AFTER_STOP: Duration = Duration::from_secs(2);
+
+/// The `stop` lines about ranks that sent no `stopped` event: killed after `wait`, or ended by
+/// themselves with an exit code or a signal (vLLM's executor shutdown likewise logs the
+/// workers it has to terminate after its grace period). Empty when every rank stopped.
+fn stop_report(stopped: &[bool; RANKS], killed: &[bool; RANKS], exits: &[Option<i32>], wait: Duration) -> Vec<String> {
+    (0..RANKS)
+        .filter(|&rank| !stopped[rank])
+        .map(|rank| {
+            let how = match (killed[rank], exits.get(rank).copied().flatten()) {
+                (true, _) => format!("still running {} ms after the stop request; killed", wait.as_millis()),
+                (false, Some(code)) => format!("exited with code {code}"),
+                (false, None) => "ended by a signal".to_string(),
+            };
+            format!("HY4_CAPACITY_FRONT_STOP rank {rank}: no stopped event; {how}")
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2485,6 +2606,124 @@ done"#;
             assert!(!region.exists() && !dir.join("sync").exists());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Shutdown is not a group failure: a rank that ignores the stop (killed at the deadline) or
+    /// exits without its `stopped` event closes its output after `stop` began, and the front end
+    /// stays without a failure. `stop` names those two ranks and how they ended; the ranks that
+    /// sent `stopped` are not named. Before 2026-12-17 the killed rank's end of output was
+    /// declared the group failure (`HY4_CAPACITY_FRONT_FAILURE rank 0: worker closed its output`
+    /// after every long-conversation run with a host tier).
+    #[test]
+    fn ranks_ending_during_shutdown_are_reported_not_failed() {
+        let dir = std::env::temp_dir().join(format!("hy4-front-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ready = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK""#;
+        let ignores_stop = format!("{ready}; cat > /dev/null");
+        let exits_quietly = format!(r#"{ready}; while read -r line; do case "$line" in *stop*) exit 3;; esac; done"#);
+        let stops = format!(
+            r#"{ready}; while read -r line; do case "$line" in *stop*) printf '{{"event":"stopped","rank":%s}}\n' "$RANK"; exit 0;; esac; done"#
+        );
+        let workers = (0..RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    match rank {
+                        0 => ignores_stop.clone(),
+                        1 => exits_quietly.clone(),
+                        _ => stops.clone(),
+                    },
+                ],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("CUDA_VISIBLE_DEVICES".into(), String::new()),
+                    ("RANK".into(), rank.to_string()),
+                ],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 1 << 20,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: 0,
+            nccl_library: None,
+            eos_token_ids: None,
+            pooled_prefill: false,
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        assert!(front.healthy(), "{:?}", front.failure());
+        let exits = front.stop(Duration::from_millis(500));
+        // A late reader would still declare the failure here: give the threads time to.
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(front.failure(), None);
+        assert_eq!((exits[1], &exits[2..]), (Some(3), &[Some(0); RANKS - 2][..]));
+        let s = front.state.lock().unwrap();
+        assert!(s.readers_done.iter().all(|&d| d));
+        assert_eq!(
+            s.stop_report,
+            vec![
+                "HY4_CAPACITY_FRONT_STOP rank 0: no stopped event; still running 500 ms after the stop request; killed".to_string(),
+                "HY4_CAPACITY_FRONT_STOP rank 1: no stopped event; exited with code 3".to_string(),
+            ]
+        );
+        drop(s);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The host tier's start-up line: what the ranks pinned together and per rank, the longest
+    /// pin, and each rank below its plan (a failed pin retried at half or a quarter, or off).
+    #[test]
+    fn the_host_tier_line_names_what_was_pinned_and_the_ranks_below_the_plan() {
+        const GIB: u64 = 1 << 30;
+        let rank = |pinned: u64, ms: u64| TierCounters {
+            host: pinned > 0,
+            host_planned_bytes: 192 * GIB,
+            host_pinned_bytes: pinned * GIB,
+            host_pin_ms: ms,
+            ..Default::default()
+        };
+        let mut tiers = [rank(192, 110_000); RANKS];
+        tiers[3].host_pin_ms = 118_800;
+        assert_eq!(
+            host_tier_summary(&tiers),
+            "HY4_HOST_TIER pinned 1536.0 GiB of host memory over 8 ranks (192.0 GiB planned per rank), longest pin 118.8 s; below the plan: none"
+        );
+        // Rank 2's 192 GiB failed and its half pinned; rank 6 failed at every size and runs without.
+        tiers[2] = rank(96, 60_000);
+        tiers[6] = rank(0, 2_000);
+        assert_eq!(
+            host_tier_summary(&tiers),
+            "HY4_HOST_TIER pinned 1248.0 GiB of host memory over 8 ranks (192.0 GiB planned per rank), longest pin 118.8 s; below the plan: rank 2 96.0 GiB of 192.0 GiB, rank 6 0.0 GiB of 192.0 GiB"
+        );
+        assert_eq!(host_tier_summary(&[TierCounters::default(); RANKS]), "HY4_HOST_TIER off: no host tier size");
+    }
+
+    #[test]
+    fn the_stop_report_names_each_rank_without_its_stopped_event() {
+        let mut stopped = [true; RANKS];
+        let mut killed = [false; RANKS];
+        let mut exits = vec![Some(0); RANKS];
+        assert!(stop_report(&stopped, &killed, &exits, Duration::from_secs(30)).is_empty());
+        (stopped[0], killed[0], exits[0]) = (false, true, None);
+        (stopped[4], exits[4]) = (false, Some(1));
+        (stopped[6], exits[6]) = (false, None);
+        assert_eq!(
+            stop_report(&stopped, &killed, &exits, Duration::from_secs(30)),
+            vec![
+                "HY4_CAPACITY_FRONT_STOP rank 0: no stopped event; still running 30000 ms after the stop request; killed",
+                "HY4_CAPACITY_FRONT_STOP rank 4: no stopped event; exited with code 1",
+                "HY4_CAPACITY_FRONT_STOP rank 6: no stopped event; ended by a signal",
+            ]
+        );
     }
 
     #[test]

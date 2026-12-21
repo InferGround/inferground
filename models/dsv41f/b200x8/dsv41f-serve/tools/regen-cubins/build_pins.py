@@ -52,6 +52,7 @@ JIT = None          # --jit-cache (TileLang 0.1.15 JIT cache root)
 KERNELS = None
 BINARIES = None
 TILELANG_SRC = None  # --tilelang-src (TileLang root the JIT cache was produced with)
+KEY_ROOT = None     # --tilelang-key-root (that root's path in the binary-cache key, if the tree moved)
 DG_CACHES = []      # --deepgemm-cache (searched in order)
 RUST = os.path.normpath(os.path.join(HERE, "..", "..", "..", "ds41f-cli", "src"))  # --rust-src
 PREVIOUS_PINS = None  # --previous-pins (internal)
@@ -71,6 +72,10 @@ def add_common_args(ap):
     ap.add_argument("--tilelang-src", default=ev("TILELANG_SRC"),
                     help="TileLang 0.1.15 source root used by that run (holds 3rdparty/cutlass and src/); "
                          "must be the same absolute path, it is part of TileLang's binary-cache key ($TILELANG_SRC)")
+    ap.add_argument("--tilelang-key-root", default=None,
+                    help="the absolute TileLang root the JIT run used, when that tree now lives at --tilelang-src: "
+                         "binary-cache keys are recomputed with this path, nvcc compiles from --tilelang-src "
+                         "(default: --tilelang-src)")
     ap.add_argument("--deepgemm-cache", action="append", default=None,
                     help="DeepGEMM JIT cache directory holding sm100_bf16_gemm.<key>/ (repeatable, searched in "
                          "order; default $DEEPGEMM_CACHE, else <jit-cache>/../../deep_gemm/cache)")
@@ -100,7 +105,7 @@ def add_common_args(ap):
 
 
 def configure(a):
-    global OUT, TMP, JIT, KERNELS, BINARIES, TILELANG_SRC, DG_CACHES, RUST, PREVIOUS_PINS, NVCC, ENV
+    global OUT, TMP, JIT, KERNELS, BINARIES, TILELANG_SRC, KEY_ROOT, DG_CACHES, RUST, PREVIOUS_PINS, NVCC, ENV
     global LINEINFO, RELATIVE_INCLUDES, RELATIVIZE_ASSERTS
     missing = [n for n in ("jit_cache", "tilelang_src", "out") if not getattr(a, n)]
     if missing:
@@ -111,6 +116,7 @@ def configure(a):
     KERNELS = os.path.join(JIT, "linux-x86_64", "kernels")
     BINARIES = os.path.join(JIT, "cuda-binaries")
     TILELANG_SRC = a.tilelang_src.rstrip("/")
+    KEY_ROOT = (a.tilelang_key_root or TILELANG_SRC).rstrip("/")
     caches = a.deepgemm_cache or ([os.environ["DEEPGEMM_CACHE"]] if os.environ.get("DEEPGEMM_CACHE") else
                                   [os.path.normpath(os.path.join(JIT, "..", "..", "deep_gemm", "cache"))])
     DG_CACHES = [os.path.abspath(c) for c in caches]
@@ -123,6 +129,17 @@ def configure(a):
     os.makedirs(TMP, exist_ok=True)
     ENV = rc.tool_env(NVCC, TMP)
     cubin_inspect.CUOBJDUMP = rc.cuobjdump_for(NVCC)
+
+
+def binary_map(relative=False):
+    """cuda_binary_key.build_map with the keys computed from --tilelang-key-root; the absolute
+    options handed to the recompile name --tilelang-src, where the headers are now."""
+    result = cuda_binary_key.build_map(JIT, KEY_ROOT, relative=relative)
+    if not relative and KEY_ROOT != TILELANG_SRC:
+        for entry in result.values():
+            for b in entry["binaries"]:
+                b["options"] = [o.replace(KEY_ROOT, TILELANG_SRC) for o in b["options"]]
+    return result
 
 
 def previous_path(path):
@@ -384,7 +401,7 @@ SPECS = [
          checks=["& 63)", "int* kv_sf"],
          old_pin=dict(sha256="3fdb50b0280c5c85a5896772f434dc7b7710836f1541c15894c543a46e283eb5",
                       path=f"{EX}/dsv41f-r10-batch-prefill-load-index-k-64-3fdb50b0280c5c85a589/kernel.cubin"),
-         rust_launch="grid [segments, 1, 1], threads 256; 64-row index-K pages, page stride 114048",
+         rust_launch="grid [segments, 1, 1], threads 256; 64-row index-K pages, page stride from the host",
          excluded="aa440aa7 is the 128-row variant"),
     dict(env="DS41F_R10_NATIVE_PREFILL_LOAD_INDEX_K_128_DIR", kind="tilelang", rust="prefill_batch_kernels.rs",
          jit_key="aa440aa7dc3bd702",
@@ -394,13 +411,13 @@ SPECS = [
          checks=["& 127)", "int* kv_sf"],
          old_pin=dict(sha256="08ad47865731f1e56baea479cb257271a383cd4596f87f7a742326e35f4165c2",
                       path=f"{EX}/dsv41f-r10-batch-prefill-load-index-k-128-08ad47865731f1e56bae/kernel.cubin"),
-         rust_launch="grid [segments, 1, 1], threads 256; 128-row index-K pages, page stride 114048",
+         rust_launch="grid [segments, 1, 1], threads 256; 128-row index-K pages, page stride from the host",
          excluded="42c56013 is the 64-row variant"),
     dict(env="DS41F_R10_NATIVE_INDEX_K_DIR", kind="tilelang", rust="model40.rs + ds41f-shim d41f_lib_vendor.cpp",
          jit_key="93c6d3ab54ec5919",
          symbols={"_fused_norm_rope_hadamard_cast_store_kvcache_kernel": [
              "cache", "cache+page*64", "cos", "positions", "cos+32", "slots", "norm", "projected", "64", "rows",
-             "blocks", "128", "4", "114048", "128"]},
+             "blocks", "128", "4", "page_stride", "128"]},
          single_kernel=True,
          checks=["fp4_e2_t* cache_quant", "(num_blocks * 64)", "(slot >> 6)"],
          old_pin=dict(sha256="52548fb32d50a95d65f9d394a4f397f319c6745dbe4a40c489198678af8c2729",
@@ -412,7 +429,7 @@ SPECS = [
          jit_key="94c5cef7a535b012",
          symbols={"_fused_norm_rope_hadamard_cast_store_kvcache_kernel": [
              "cache", "cache+page*64", "cos", "positions", "cos+32", "slots", "norm", "projected", "64", "rows",
-             "blocks", "128", "4", "114048", "128"]},
+             "blocks", "128", "4", "page_stride", "128"]},
          single_kernel=True,
          checks=["fp4_e2_t* cache_quant", "(num_blocks * 128)", "(slot >> 7)"],
          old_pin=dict(sha256="a55fb7ec5ff7b9004e59d3a137f0ae4db034e8cbc0e8f6c12072dafd5c8bba6e",
@@ -877,6 +894,7 @@ def build_settings():
                                   env=ENV).stdout.strip().splitlines()[-1]
     return dict(nvcc=nvcc_version, lineinfo=LINEINFO, relative_includes=RELATIVE_INCLUDES,
                 relativize_assert_paths=RELATIVIZE_ASSERTS, tilelang_jit_cache=JIT, tilelang_src=TILELANG_SRC,
+                tilelang_key_root=KEY_ROOT,
                 deepgemm_caches=DG_CACHES)
 
 
@@ -985,8 +1003,8 @@ def main():
         pinned = json.load(open(a.pinned_json))
         expected = {k: v[0] for k, v in pinned["expected"].items()}
         missing = set(pinned["missing"])
-    binmap = cuda_binary_key.build_map(JIT, TILELANG_SRC)
-    json.dump(cuda_binary_key.build_map(JIT, TILELANG_SRC, relative=True),
+    binmap = binary_map()
+    json.dump(binary_map(relative=True),
               open(os.path.join(OUT, "jit-cache-kernel-to-cubin.json"), "w"), indent=1)
     # Pins are looked up in every Rust source, not only the file a spec names: the engine moves
     # pin tables between files (e.g. the 16K context-tier pins into layer0.rs CONTEXT_TIERS).

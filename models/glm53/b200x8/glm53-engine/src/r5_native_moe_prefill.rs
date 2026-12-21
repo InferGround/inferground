@@ -101,6 +101,10 @@ pub(super) struct Prefill {
     routes: DeviceBuf,
 }
 
+/// Workspace slot 14 held the activation in BF16 until it was fused with its quantization. The
+/// libraries with the interleaved entries, which came after that, check only that the pointer is set.
+const UNUSED_SLOT_BYTES: usize = 256;
+
 pub(super) struct Config {
     directory: PathBuf,
     manifest: Value,
@@ -239,7 +243,7 @@ impl Config {
                 alloc(geometry.grouped * 4)?,
                 alloc(LOCAL_EXPERTS * 4)?,
                 alloc(geometry.received * TOP_K * 8)?,
-                alloc(geometry.grouped * INTERMEDIATE * 2)?,
+                alloc(if interleaved.is_some() { UNUSED_SLOT_BYTES } else { geometry.grouped * INTERMEDIATE * 2 })?,
             ],
             input,
             ids,

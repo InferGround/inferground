@@ -103,6 +103,9 @@ pub struct Resolved {
     pub served_model_name: String,
     pub api_key: Option<String>,
     pub max_model_len: u32,
+    /// The longest length this configuration's scheduler table allows
+    /// (`ModelBackend::max_model_len_limit`): the bound `max_model_len` was checked against.
+    pub max_model_len_limit: u32,
     pub max_queued_requests: u32,
     /// The host-memory KV tier size for the whole server (0: off); how it was
     /// chosen is in `host_tier`.
@@ -301,7 +304,9 @@ impl FileConfig {
     }
 
     /// Overlay `[scheduler]` on the compiled-in defaults. Only keys present in
-    /// the defaults may be overridden, with a value of the same JSON type.
+    /// the defaults may be overridden, with a value of the same JSON type. A key
+    /// whose default is `null` (an optional setting, off by default) takes any
+    /// value here: its type is the backend's to check in `validate_config`.
     pub fn scheduler(&self, defaults: &ConfigTable) -> Result<ConfigTable> {
         let mut out = defaults.clone();
         for (k, v) in &self.scheduler {
@@ -311,7 +316,8 @@ impl FileConfig {
                 bail!("[scheduler] `{k}` is not an overridable setting of this build (valid: {keys:?})");
             };
             let new = serde_json::to_value(v)?;
-            let same_type = std::mem::discriminant(old) == std::mem::discriminant(&new)
+            let same_type = old.is_null()
+                || std::mem::discriminant(old) == std::mem::discriminant(&new)
                 || (old.is_number() && new.is_number());
             if !same_type {
                 bail!("[scheduler] `{k}`: expected a value like {old}, got {new}");
@@ -438,30 +444,26 @@ pub fn host_tier(
 }
 
 /// Resolve the serve configuration once the profile is known (a model
-/// without a host-memory reserve: see [`resolve_with`]).
+/// without a host-memory reserve and with the profile's length limit: see
+/// [`resolve_with`]). The binary calls `resolve_with`; the tests use this form.
+#[cfg(test)]
 pub fn resolve(args: &ServeArgs, file: &FileConfig, profile: &ModelProfile) -> Result<Resolved> {
-    resolve_with(args, file, profile, None, &host_size::read_host_memory)
+    resolve_with(args, file, profile, &|_| profile.max_model_len, None, &host_size::read_host_memory)
 }
 
-/// [`resolve`] with the model's host-memory reserve
+/// [`resolve`] with the model's length limit for a merged scheduler table
+/// (`ModelBackend::max_model_len_limit`), its host-memory reserve
 /// (`ModelBackend::host_memory_reserve`) and the reader of the host's free
 /// memory, for the automatic host tier size.
 pub fn resolve_with(
     args: &ServeArgs,
     file: &FileConfig,
     profile: &ModelProfile,
+    limit_of: &dyn Fn(&ConfigTable) -> u32,
     host_reserve: Option<u64>,
     read_memory: &dyn Fn() -> std::io::Result<HostMemory>,
 ) -> Result<Resolved> {
     let c = &args.common;
-    let max_model_len = match args.max_model_len.or(file.int("max-model-len")?.map(|v| v as u32)) {
-        Some(v) if v > profile.max_model_len => {
-            bail!("--max-model-len {v} exceeds what this model supports ({})", profile.max_model_len)
-        }
-        Some(0) => bail!("--max-model-len must be positive"),
-        Some(v) => v,
-        None => profile.max_model_len,
-    };
     let disk_dir = args.kv_disk_cache_dir.clone().or(file.str("kv-disk-cache-dir")?.map(PathBuf::from));
     let disk_bytes = args.kv_disk_cache_size.or(file.size("kv-disk-cache-size")?).unwrap_or(0);
     if disk_dir.is_some() != (disk_bytes > 0) {
@@ -512,6 +514,16 @@ pub fn resolve_with(
         }
         _ => Src::Default,
     };
+    // The bound and the default length follow the table the backend gets.
+    let max_model_len_limit = limit_of(&sched);
+    let max_model_len = match args.max_model_len.or(file.int("max-model-len")?.map(|v| v as u32)) {
+        Some(v) if v > max_model_len_limit => {
+            bail!("--max-model-len {v} exceeds what this model supports ({max_model_len_limit})")
+        }
+        Some(0) => bail!("--max-model-len must be positive"),
+        Some(v) => v,
+        None => max_model_len_limit,
+    };
     Ok(Resolved {
         cache_dir: c
             .cache_dir
@@ -531,6 +543,7 @@ pub fn resolve_with(
             .unwrap_or_else(|| profile.served_name.clone()),
         api_key: args.api_key.clone().or(file.str("api-key")?).filter(|k| !k.is_empty()),
         max_model_len,
+        max_model_len_limit,
         max_queued_requests: args
             .max_queued_requests
             .or(file.int("max-queued-requests")?.map(|v| v as u32))
@@ -653,7 +666,7 @@ mod layer_tests {
     }
 
     fn host(args: &ServeArgs, file: &FileConfig, reserve: Option<u64>, gib: u64) -> Resolved {
-        resolve_with(args, file, &profile(), reserve, &memory(gib)).unwrap()
+        resolve_with(args, file, &profile(), &|_| profile().max_model_len, reserve, &memory(gib)).unwrap()
     }
 
     fn sized(v: HostSize) -> ServeArgs {
@@ -696,7 +709,7 @@ mod layer_tests {
         // A model whose profile has no host tier ignores a built-in size.
         let mut p = profile();
         p.default_kv_host_cache_bytes = 0;
-        let r = resolve_with(&ServeArgs::default(), &built_in, &p, Some(GIB), &memory(2048)).unwrap();
+        let r = resolve_with(&ServeArgs::default(), &built_in, &p, &|_| p.max_model_len, Some(GIB), &memory(2048)).unwrap();
         assert_eq!((r.kv_host_cache_bytes, r.host_tier.source), (0, HostTierSource::OffByDefault));
         assert_eq!(r.host_tier.off_reason.as_deref(), Some("this model has no host-memory KV tier"));
     }
@@ -722,11 +735,11 @@ mod layer_tests {
         assert!(r.host_tier.off_reason.as_deref().unwrap().contains("below"), "{:?}", r.host_tier);
         // The host's memory cannot be read: off, never an error.
         let failing = || Err(std::io::Error::other("no /proc"));
-        let r = resolve_with(&auto, &none, &profile(), Some(GIB), &failing).unwrap();
+        let r = resolve_with(&auto, &none, &profile(), &|_| profile().max_model_len, Some(GIB), &failing).unwrap();
         assert_eq!((r.kv_host_cache_bytes, r.host_tier.source), (0, HostTierSource::Auto));
         assert!(r.host_tier.off_reason.unwrap().contains("no /proc"));
         // A model without a reserve cannot size it: an error naming the fix.
-        let e = resolve_with(&auto, &none, &profile(), None, &memory(2048)).unwrap_err().to_string();
+        let e = resolve_with(&auto, &none, &profile(), &|_| profile().max_model_len, None, &memory(2048)).unwrap_err().to_string();
         assert!(e.contains("give a size"), "{e}");
     }
 
@@ -790,6 +803,31 @@ mod layer_tests {
         assert!(err.to_string().contains("exceeds what this model supports (1000)"), "{err}");
     }
 
+    /// A model whose longest length depends on a scheduler key (`chunk_rows` here): the bound,
+    /// the default length and the reported limit follow the merged table; a model that does not
+    /// say keeps the profile's limit.
+    #[test]
+    fn the_length_limit_follows_the_scheduler_table() {
+        let limit = |sched: &ConfigTable| if sched["chunk_rows"] == 2048 { 600 } else { profile().max_model_len };
+        let resolve_l = |args: &ServeArgs, file: &FileConfig| {
+            resolve_with(args, file, &profile(), &limit, None, &host_size::read_host_memory)
+        };
+        let r = resolve_l(&ServeArgs::default(), &FileConfig::default()).unwrap();
+        assert_eq!((r.max_model_len, r.max_model_len_limit), (1000, 1000), "the profile's table: the profile's limit");
+        let small = user("[scheduler]\nchunk_rows = 2048\n");
+        let r = resolve_l(&ServeArgs::default(), &small).unwrap();
+        assert_eq!((r.max_model_len, r.max_model_len_limit), (600, 600), "no length given: the table's limit");
+        let cli = ServeArgs { max_model_len: Some(500), ..ServeArgs::default() };
+        assert_eq!(resolve_l(&cli, &small).unwrap().max_model_len, 500);
+        let over = ServeArgs { max_model_len: Some(601), ..ServeArgs::default() };
+        let err = resolve_l(&over, &small).unwrap_err();
+        assert!(err.to_string().contains("exceeds what this model supports (600)"), "{err}");
+        assert!(resolve_l(&over, &FileConfig::default()).is_ok(), "601 is within the profile's table's limit");
+        // Without a limit of its own a model keeps the profile's.
+        let r = resolve(&ServeArgs::default(), &small, &profile()).unwrap();
+        assert_eq!((r.max_model_len, r.max_model_len_limit), (1000, 1000));
+    }
+
     #[test]
     fn builtin_rejects_deployment_keys_and_unknown_scheduler_keys() {
         assert!(FileConfig::builtin("port = 1").is_err(), "deployment choices are not model x hardware defaults");
@@ -798,6 +836,21 @@ mod layer_tests {
         assert!(resolve(&ServeArgs::default(), &bad, &profile()).is_err());
         let wrong_type = FileConfig::default().over(FileConfig::builtin("[scheduler]\nchunk_rows = \"x\"\n").unwrap());
         assert!(resolve(&ServeArgs::default(), &wrong_type, &profile()).is_err());
+    }
+
+    #[test]
+    fn a_null_default_takes_a_value_and_other_defaults_keep_their_type() {
+        let mut p = profile();
+        p.sched_defaults.insert("optional_passes".into(), serde_json::Value::Null);
+        let sched = |text: &str| resolve(&ServeArgs::default(), &user(text), &p).map(|r| r.sched);
+        // Unset, it stays null; set, the value passes through for the backend to check.
+        assert_eq!(sched("").unwrap()["optional_passes"], serde_json::Value::Null);
+        assert_eq!(sched("[scheduler]\noptional_passes = 30\n").unwrap()["optional_passes"], 30);
+        assert_eq!(sched("[scheduler]\noptional_passes = \"x\"\n").unwrap()["optional_passes"], "x");
+        // A non-null default still refuses another type.
+        let typed = p.sched_defaults.iter().find(|(_, v)| v.is_number()).map(|(k, _)| k.clone()).expect("a numeric default");
+        assert!(sched(&format!("[scheduler]\n{typed} = \"x\"\n")).is_err());
+        assert!(sched(&format!("[scheduler]\n{typed} = true\n")).is_err());
     }
 
     #[test]
@@ -898,6 +951,7 @@ mod layer_tests {
             "router_eviction_interval_secs = 0",
             "router_balance_abs_threshold = 64.5",
             "router_max_tree_size = 0",
+            "router_capacity_divert = 1",
         ] {
             let cfg = user(&format!("[scheduler]\n{bad}\n"));
             assert!(resolved(&cfg).is_err(), "{bad}");
@@ -1136,6 +1190,21 @@ mod selected_profile_tests {
         if let Some(bad) = INVALID_SCHED_OVERRIDE {
             let r = resolve(&ServeArgs::default(), &layered(bad), &profile).expect("types match, so resolve accepts it");
             assert!(Selected::validate_config(&r.sched).is_err(), "backend validation must refuse {bad:?}");
+        }
+
+        // A key whose default is null takes any type in the resolver, so the backend must
+        // check it: an array or a table, which no scalar setting takes, must be refused. The
+        // backend's own tests cover the scalar types of each such key.
+        let null_keys: Vec<&String> = profile.sched_defaults.iter().filter(|(_, v)| v.is_null()).map(|(k, _)| k).collect();
+        for k in null_keys {
+            for wrong in ["[1]", "{ a = 1 }"] {
+                let text = format!("[scheduler]\n{k} = {wrong}\n");
+                let refused = match resolve(&ServeArgs::default(), &layered(&text), &profile) {
+                    Err(_) => true,
+                    Ok(r) => Selected::validate_config(&r.sched).is_err(),
+                };
+                assert!(refused, "[scheduler] {k} = {wrong} must be refused");
+            }
         }
     }
 }

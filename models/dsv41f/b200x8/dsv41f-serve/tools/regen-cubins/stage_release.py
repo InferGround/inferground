@@ -2,7 +2,7 @@
 """Stage the harvested DSV41F cubins in the release-asset layout (CPU only, copies files only).
 
 Reads the build_pins.py (base set) and build_pins_r11.py (DSpark set) output directories and writes
-  <stage>/tilelang/<ENV>/kernel.cubin   (60 entries, regen_common.RELEASE_TILELANG)
+  <stage>/tilelang/<ENV>/kernel.cubin   (61 entries, regen_common.RELEASE_TILELANG)
   <stage>/deepgemm/<ENV>/kernel.cubin   (5 entries, regen_common.RELEASE_DEEPGEMM)
   <stage>/pins.tsv                      (env, sha256, bytes, pinned_in_rust, host_path_strings)
 Release aliases (regen_common.RELEASE_ALIASES) are copies of their source directory's cubin.

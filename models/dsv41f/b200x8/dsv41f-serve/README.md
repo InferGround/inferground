@@ -23,12 +23,19 @@ values. Any key can be overridden in the `[scheduler]` table of `--config`:
 | `producer_slot_reserve` | `true` | A tail dispatch keeps enough free slots for the waiting prompts ahead of it that still need producer rows, so long prompts are not starved by short ones; `false` turns it off. |
 | `kv_arena_map_prompt` | `true` | On a tier above 16K (where the KV cache is mapped through the KV arena), the packed prefill maps a prompt's KV pages on its first chunk instead of chunk by chunk, so a rank's first long request makes a few driver access calls instead of one per chunk (its extra time over later requests halved at 1M; no change at 32K); `false` turns it off. |
 | `long_kv_requests` | `1` | Above the 32K tier (two geometries: work within 32768 tokens keeps the 32K tier's geometry, a longer request takes the long one): full-length requests of the served tier the KV cache holds per GPU beside the short slots; shorter long requests share that room. At least 1. |
-| `long_prefill_interval` | `1` | Above the 32K tier: under load, decode steps per 2,048 rows of a long prompt's prefill (DeepSeek-V4-Pro's unit; `1` is Pro's pace of 4 decode passes per 8,192-row block): one step after each 2,048-row chunk on the 1M tier, eight after each 16,384-row chunk on 128K. While a long prompt is in prefill, the group votes for prefill at that pace instead of every 70 / 100 decode steps. `0`: no wait. |
+| `long_prefill_interval` | `0` | Above the 32K tier: under load, decode steps per 2,048 rows of a long prompt's prefill (DeepSeek-V4-Pro's unit; `1` is Pro's pace of 4 decode passes per 8,192-row block): one step after each 2,048-row chunk on the 1M tier, eight after each 16,384-row chunk on 128K. While a long prompt is in prefill, the group votes for prefill at that pace instead of every 70 / 100 decode steps. `0`, the default: no wait, a long prompt's chunks take the ordinary prefill votes. Under a long-conversation load at 256 concurrent, the total throughput at `1`, `8` and `16` was 0.89, 0.78 and 0.50 of SGLang's, and 1.01 at `0`; prompts under 8K tokens wait longer for their first token instead. |
+| `long_dispatch_rows` | `16384` | Above the 32K tier: rows of one prefill dispatch of long prompts. `0` keeps the tier's index plane bound (2048 rows on the 1M tier, 16384 on 128K); otherwise a multiple of 1024 in 2048..=16384, the packed index selection then runs in equal query-row chunks that fit the plane. `long_prefill_interval` keeps its unit (decode steps per 2,048 rows). With `long_pack`, `long_tails_packed` and the compact index-K pages (all on by default): under a long-conversation load at 256 concurrent (multi-turn agent traffic, prefix cache on), 1.05 of SGLang's total throughput on the same replay; with all four off, 0.26. |
+| `long_pack` | `true` | Above the 32K tier: a long prefill dispatch takes the waiting long prompts in arrival order, within `long_dispatch_rows` and `DS41F_LONG_PREFILL_MAX_SUM_K` prompt tokens (2,097,152; the first prompt always fits), instead of one long prompt per dispatch. Short prompts never join a long dispatch. |
+| `long_tails_packed` | `true` | Above the 32K tier: one tail dispatch takes every ready long tail (several are ready together with `long_pack` or prefix-cache hits), within 8,192 rows, instead of one at a time. |
+| `upgrade_headroom` | `false` | With lazy long reservations: a new long request is admitted when the free KV chunks cover it and every request waiting for its upgrade, instead of one spare chunk. |
+| `short_prefill_first` | `false` | Above the 32K tier: a GPU with prompts of 32K tokens or less ready prefills them before the next chunk of its long prompts. Off, a long prompt that has waited its pace (always, at `long_prefill_interval` 0) goes first and the short prompts wait for every one of its chunks. |
 | `prefill_gemm_dynamic_m` | `true` | The packed prefill's GEMMs whose size is the round's row count use DeepGEMM's run-time-size kernel, so a new row count needs no JIT compile while serving; `false` turns it off. |
 | `verify_buckets`, `draft_buckets`, `draft_graph` | `true` | Bucketed verify/draft CUDA graphs. |
+| `dspark_reject_sampling` | `true` | Speculative decoding of sampled requests (temperature above 0): their DSpark drafts are sampled at the request's temperature, top-p and top-k and verified by DeepInfer's rejection sampling, which accepts more drafts per step than matching greedy drafts (under a long-conversation load at 256 concurrent, 3.27 tokens per verify step instead of 2.86, and 1.12 instead of 1.05 of SGLang's total throughput). The sampled output follows the same distribution but differs token for token from `false`. Greedy requests, requests with `min_p`, and every step without a sampled request keep greedy drafts verified by matching, exactly as with `false`. Needs the reject-sampling kernel directory `DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR` (in the `tilelang-cubins` release asset); about 66 MB more GPU memory per GPU for the draft logprobs. Off when speculative decoding is off. `false`: greedy drafts for every request. |
 | `deterministic` | `false` | Numerics, see below. |
 | `engram_gpu_storage` | `false` | Engram tables in host memory (the default on every tier); `true` keeps them in GPU memory on the 16K and 32K tiers (24.6 GB per GPU), see below. |
 | `prefix_cache_mb` | `0` | Prefix cache per GPU, MiB (off by default for now); see below. |
+| `cache_branch_snapshot` | `true` | With the prefix cache: a prompt that shares another prompt's prefix and then diverges is also captured where they diverge (the branch point), besides its own end, so the next prompt with that prefix hits it; see Prefix cache. `false`: only its own end. |
 | `persistent_jit` | `true` | Keep serve's own JIT compiles in `<--cache-dir>/dsv41f/serve-jit` across restarts (about 100 MB at most); `false`: the launch's session directory, removed at shutdown. |
 | `vision` | `true` | Image input, on by default. `true`: every worker puts the MoE gates' image biases (`bias_vl`, a few KB) on the device at start and loads the vision tower on its first image request (`DS41F_P4_IMAGES=1`; about 0.35 GiB more on that GPU, measured; that first image takes about 1.4-1.6 s), `/get_server_info` reports `capabilities.vision`, and chat requests may carry images (data URLs; PNG, JPEG and WebP). Requests with images use the prefix cache for their text before the first image. `false`: text only; image parts are refused with 400, the engine loads nothing for images, and `max-model-len` 32768 or less with the prefix cache off gets the 46080 MiB pool instead of 40960. |
 
@@ -79,7 +86,9 @@ Off by default for now: with it on, the official benchmark does not yet stay
 within 2% of the throughput without it. With `prefix_cache_mb` set (1024 is a
 good start), each GPU keeps the prefixes of recent prompts in a device pool of
 `prefix_cache_mb` MiB, reserved at start-up: KV pages of 128 tokens
-(548,352 B each) and, per cached prefix, a snapshot of the producer layers'
+(113,920 B each with the compact index-K pages, the default; 548,352 B with
+DeepInfer's interleaved ones, `DS41F_INDEX_K_COMPACT=0`) and, per cached
+prefix, a snapshot of the producer layers'
 sliding-window rings (1,415,040 B), one snapshot slot per 16 pages. A request
 whose prompt starts with a cached prefix copies those pages instead of
 prefilling them and reports them in `usage.prompt_tokens_details.cached_tokens`.
@@ -88,7 +97,11 @@ prompt's final 144 tokens (the YOCO tail, which always runs), so prompts of
 272 tokens or fewer never hit. Prefixes are matched per `cache_salt`. Each
 GPU caches the prefixes of the requests it served, and with the cache on the
 router sends a request to the GPU that holds its prefix by default
-(`router_cache_threshold = 0.5`, see Request routing). The least recently used prefixes are evicted when the pool is full. `--kv-host-cache-size` and the disk cache options do not apply
+(`router_cache_threshold = 0.5`, see Request routing). A prompt that shares
+another conversation's prefix (a system prompt and tools) and then diverges is
+captured at that branch point as well as at its own end
+(`cache_branch_snapshot`), so a new conversation with the same prefix hits the
+shared part. The least recently used prefixes are evicted when the pool is full. `--kv-host-cache-size` and the disk cache options do not apply
 to this model yet.
 
 ### Request routing
@@ -111,7 +124,10 @@ others', and least-loaded routing cut the time to first token at p90 from
 2.19 s to 1.22 s at the same throughput. Whatever the prefix cache setting,
 `router_balance_abs_threshold = 32` and `router_balance_rel_threshold = 1.1`
 send a request to the least-loaded GPU once the GPUs' loads differ by that
-much. Image requests work with any threshold: an earlier build could stop the
+much. Below that, a request with a prefix match goes to the GPU holding it even
+when that GPU is at its running limit (`router_capacity_divert = false`, the
+default, as upstream's cache-aware router): moved elsewhere, it would miss its
+whole prefix. Image requests work with any threshold: an earlier build could stop the
 server when prefix affinity (a value below 1.0) let the GPUs that do not hold
 a shared prefix queue their image requests and encode them all in one step;
 this is fixed, and the cache-on, 0.5, mixed text-and-image case passes. With
@@ -140,8 +156,8 @@ tokens of prompt plus output, the longest the checkpoint supports. On the 128K
 and 1M tiers the engine runs two geometries. Work whose context stays within
 32,768 tokens runs on the 32K tier's geometry. While a longer request is
 decoding, the GPU it runs on takes every decode step with the long geometry,
-without CUDA graphs, and under load a long prompt's prefill waits one decode
-step per 2,048 rows (`long_prefill_interval`). Per GPU, the KV cache holds
+without CUDA graphs, and a long prompt's prefill chunks take the ordinary
+prefill votes (`long_prefill_interval = 0`; a positive value paces them). Per GPU, the KV cache holds
 every slot at 32,768 tokens plus one request at the tier's full length, or
 shorter long requests of about the same total; `long_kv_requests` raises that.
 The Engram tables are in host memory on every tier by default (the engine

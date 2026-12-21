@@ -4,7 +4,7 @@ use super::decode_native_kv::{args, Handle, Module};
 use super::prefill_batch_metadata::{LoadPlan, PrefillBatchMetadata};
 use super::{dtype, i32_bytes, Buffer, SwaCache, KV_HEAD_DIM};
 use crate::layer0::{self, PackedCache, ORIGINAL_CA_BLOCK_STRIDE, PACKED_KV_BYTES_PER_TOKEN};
-use crate::model40::NATIVE_INDEX_K_PAGE_STRIDE;
+use crate::model40::native_index_k_page_stride;
 use core::ffi::CStr;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -855,10 +855,11 @@ impl NativePrefillKernels {
         check_stream(meta.stream)?;
         let load = meta.compressed(ratio)?;
         let page = ratio_page(ratio)?;
+        let stride = native_index_k_page_stride(page);
         let blocks = pages.shape.first().copied().unwrap_or_default();
         if blocks == 0
             || blocks < load.shape.min_blocks
-            || !exact_buffer(pages, dtype::U8, &[blocks, NATIVE_INDEX_K_PAGE_STRIDE])
+            || !exact_buffer(pages, dtype::U8, &[blocks, stride])
         {
             return Err("Invalid native prefill index-K page layout".into());
         }
@@ -874,9 +875,10 @@ impl NativePrefillKernels {
         let mut segments = load.segments.tensor.data;
         let mut count = load.shape.segments;
         let mut sf_stride = 1_i32;
-        let mut sf_block_stride = (NATIVE_INDEX_K_PAGE_STRIDE / 4) as i32;
+        // Both planes step one page per `stride` bytes (the scale plane in 4-byte units).
+        let mut sf_block_stride = (stride / 4) as i32;
         let mut value_stride = INDEX_ROW_BYTES as i32;
-        let mut value_block_stride = NATIVE_INDEX_K_PAGE_STRIDE as i32;
+        let mut value_block_stride = stride as i32;
         self.load_index_k.kernel(page).launch(
             [count as u32, 1, 1],
             256,

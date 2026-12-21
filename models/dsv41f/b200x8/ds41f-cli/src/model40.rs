@@ -39,6 +39,8 @@
 
 #[path = "mhc_boundary.rs"]
 pub(crate) mod mhc_boundary;
+#[path = "index_chunk_probe.rs"]
+pub(crate) mod index_chunk_probe;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -3454,14 +3456,17 @@ extern "C" {
     fn d41f_indexer(args: *const IndexerArgs, stream: *mut core::ffi::c_void) -> i32;
     fn d41f_indexer_ref(args: *const IndexerArgs, stream: *mut core::ffi::c_void) -> i32;
     fn d41f_r10_prefill_index_select(
-        args: *const IndexerArgs, max_context_len: i32, blocks: *const core::ffi::c_char,
+        args: *const IndexerArgs, max_context_len: i32, chunk_rows: i32, blocks: *const core::ffi::c_char,
         lens: *const core::ffi::c_char, state: *mut *mut core::ffi::c_void,
         stream: *mut core::ffi::c_void,
     ) -> i32;
     fn d41f_r10_packed_prefill_index_select(
-        args: *const IndexerArgs, max_context_len: i32, blocks: *const core::ffi::c_char,
+        args: *const IndexerArgs, max_context_len: i32, chunk_rows: i32, blocks: *const core::ffi::c_char,
         lens: *const core::ffi::c_char, state: *mut *mut core::ffi::c_void,
         stream: *mut core::ffi::c_void,
+    ) -> i32;
+    fn d41f_r10_prefill_candidates_fingerprint(
+        state: *const core::ffi::c_void, out: *mut u64, stream: *mut core::ffi::c_void,
     ) -> i32;
     fn d41f_r10_prefill_candidates(
         blocks: *const core::ffi::c_char, lens: *const core::ffi::c_char,
@@ -4050,7 +4055,7 @@ fn indexer_select_device(
         unsafe {
             match native_prefill_limit {
                 Some(limit) => d41f_r10_prefill_index_select(
-                    &args, limit as i32, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(),
+                    &args, limit as i32, 0, std::ptr::null(), std::ptr::null(), std::ptr::null_mut(),
                     ds41f_shim::stream::entry_or_refuse("d41f_r10_prefill_index_select")),
                 None => d41f_indexer(&args, ds41f_shim::stream::entry_or_refuse("d41f_indexer")),
             }
@@ -4681,7 +4686,47 @@ fn pack_prefill_index_keys(
     )
 }
 
-pub(crate) const NATIVE_INDEX_K_PAGE_STRIDE: usize = 114048;
+/// Bytes one index-K row takes in its page: 64 B of packed FP4 K (128 values) in the page's
+/// value plane and a 4 B UE8M0 scale in its scale plane. A page of `page_rows` rows holds the
+/// `page_rows * 64` value bytes, then the `page_rows * 4` scale bytes.
+pub(crate) const NATIVE_INDEX_K_ROW_BYTES: usize = 68;
+
+/// The interleaved layout's index-K page stride: DeepInfer's CA page (`114048` B), of which a
+/// page writes only its `page_rows * 68` bytes at the start.
+pub(crate) const NATIVE_INDEX_K_INTERLEAVED_PAGE_STRIDE: usize = 114_048;
+
+/// `DS41F_INDEX_K_COMPACT`: the index-K page layout of the KV slots, the device prefix cache and
+/// its host tier (the serving frontend sizes the cache tiers by the same variable).
+/// - `1`, unset (the default): compact pages of the bytes a page writes (`page_rows * 68`:
+///   4,352 B for a ratio-2 source, 8,704 B for ratio 1);
+/// - `0`: the interleaved stride ([`NATIVE_INDEX_K_INTERLEAVED_PAGE_STRIDE`]), DeepInfer's.
+///
+/// The bytes of a row, and where a row sits inside its page, are the same in both: every kernel
+/// that reads or writes the pages (the TileLang K store and prefill loader, DeepGEMM's paged
+/// logits, the decode publish) takes the page stride at run time. Read once per process.
+pub(crate) fn native_index_k_compact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| index_k_compact_from(std::env::var("DS41F_INDEX_K_COMPACT").ok().as_deref()))
+}
+
+/// The pure half of [`native_index_k_compact`].
+fn index_k_compact_from(value: Option<&str>) -> bool {
+    match value {
+        None | Some("") | Some("1") => true,
+        Some("0") => false,
+        Some(other) => panic!("DS41F_INDEX_K_COMPACT must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// The index-K page stride of a page of `page_rows` rows in a given layout.
+pub(crate) const fn index_k_page_stride_of(page_rows: usize, compact: bool) -> usize {
+    if compact { page_rows * NATIVE_INDEX_K_ROW_BYTES } else { NATIVE_INDEX_K_INTERLEAVED_PAGE_STRIDE }
+}
+
+/// The index-K page stride of a page of `page_rows` rows in this process' layout.
+pub(crate) fn native_index_k_page_stride(page_rows: usize) -> usize {
+    index_k_page_stride_of(page_rows, native_index_k_compact())
+}
 
 pub(crate) fn native_decode_index_k_enabled() -> bool {
     std::env::var("DS41F_R10_NATIVE_DECODE_INDEX_K").as_deref() == Ok("1")
@@ -4735,6 +4780,7 @@ extern "C" {
         slots: *const core::ffi::c_void,
         pages: *mut core::ffi::c_void,
         page_rows: i32,
+        page_stride: i32,
         rows: i32,
         blocks: i32,
         stream: *mut core::ffi::c_void,
@@ -4855,7 +4901,7 @@ fn native_prefill_select_direct(
     // the candidate state only after all launches succeed.
     let code = unsafe {
         d41f_r10_prefill_index_select(
-            &args, (crate::layer0::prefill_geometry().limit() / ratio) as i32, blocks, lens, output_state,
+            &args, (crate::layer0::prefill_geometry().limit() / ratio) as i32, 0, blocks, lens, output_state,
             ds41f_shim::stream::entry_or_refuse("d41f_r10_prefill_index_select"))
     };
     if code != ds41f_sys::abi::status::OK {
@@ -4868,6 +4914,97 @@ fn native_prefill_select_direct(
     static LOG: std::sync::Once = std::sync::Once::new();
     LOG.call_once(|| eprintln!("DS41F-NATIVE-PREFILL-INDEX-SELECT rows={n}"));
     Ok((output, candidates))
+}
+
+/// DeepSelect's one-wave bound: a top-k call of at most this many rows (the B200's SM count)
+/// runs DeepSelect's single-wave configuration, a larger one the multi-wave configuration
+/// (`native_index_topk` in the shim). The two may break ties between equal logits differently,
+/// so a chunked selection keeps every chunk on the same side of this bound as the whole call.
+pub(crate) const INDEX_SELECT_ONE_WAVE_ROWS: usize = 148;
+
+/// Bytes of one query row of the indexer's logits plane for a dispatch of context `limit` at
+/// compression `ratio`: DeepGEMM's `fp8_fp4_mqa_logits` writes bf16 rows whose stride is the
+/// width (`limit / ratio`) aligned to its 384-column KV split and then to 1024 bytes.
+pub(crate) const fn index_plane_row_bytes(limit: usize, ratio: usize) -> usize {
+    let split = (limit / ratio).div_ceil(384) * 384;
+    split.div_ceil(512) * 512 * 2
+}
+
+/// The largest logits plane a packed dispatch holds by default: the 1M tier's 2048 rows at its
+/// ratio-2 width (2.15 GB), the plane `layer0::index_plane_rows` admits at 1M.
+pub(crate) const INDEX_PLANE_BYTES: usize = 2048 * index_plane_row_bytes(1 << 20, 2);
+
+/// `DS41F_INDEX_PLANE_MB` (diagnostics): the logits plane bound in MiB, which then applies to
+/// every dispatch, so smaller values chunk dispatches that run in one call by default. Unset or 0:
+/// the default bound, under which every dispatch that fits the tier's packed budget runs whole.
+fn index_plane_override() -> Option<usize> {
+    static MB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *MB.get_or_init(|| {
+        std::env::var("DS41F_INDEX_PLANE_MB").ok().and_then(|text| {
+            let mb = text.parse::<usize>()
+                .unwrap_or_else(|_| panic!("DS41F_INDEX_PLANE_MB is not a non-negative integer: {text}"));
+            (mb != 0).then_some(mb << 20)
+        })
+    })
+}
+
+/// Query rows per call of the packed index selection of `n` rows at context `limit` and
+/// compression `ratio`; 0 for one call. Without `DS41F_INDEX_PLANE_MB`, a dispatch of at most
+/// `layer0::index_plane_rows(limit)` rows (every packed dispatch the default budgets make) runs
+/// in one call, and a larger one in chunks whose planes fit [`INDEX_PLANE_BYTES`].
+pub(crate) fn index_chunk_rows(n: usize, limit: usize, ratio: usize) -> usize {
+    let row_bytes = index_plane_row_bytes(limit, ratio);
+    match index_plane_override() {
+        Some(plane) => index_chunk_rows_in(n, row_bytes, plane, 0),
+        None => index_chunk_rows_in(n, row_bytes, INDEX_PLANE_BYTES, layer0::index_plane_rows(limit)),
+    }
+}
+
+/// The chunk rows of [`index_chunk_rows`] for a plane bound of `plane_bytes`, rows of
+/// `row_bytes` and `whole_rows` rows that always run in one call. 0 (one call) when `n` is at most
+/// the one-wave bound, at most `whole_rows`, or its plane fits. Otherwise a multiple of 8 below
+/// `n`: the shim runs chunks of that many rows and one last chunk of the rest, and every chunk,
+/// the last included, has more than [`INDEX_SELECT_ONE_WAVE_ROWS`] rows, so each top-k call runs
+/// the whole call's configuration. The fewest chunks whose rows fit the bound (at least 152 rows),
+/// split as evenly as the multiple of 8 allows; when no such split keeps the last chunk above
+/// the one-wave bound (small bounds only), the smallest larger chunk that does, else one call.
+pub(crate) fn index_chunk_rows_in(n: usize, row_bytes: usize, plane_bytes: usize, whole_rows: usize) -> usize {
+    const BOUND: usize = INDEX_SELECT_ONE_WAVE_ROWS;
+    let keeps_bound = |rows: usize| rows > BOUND && n - (n.div_ceil(rows) - 1) * rows > BOUND;
+    if n <= BOUND || n <= whole_rows || n.saturating_mul(row_bytes) <= plane_bytes {
+        return 0;
+    }
+    let cap = (plane_bytes / row_bytes.max(1) / 8 * 8).max(BOUND.next_multiple_of(8));
+    if n <= cap {
+        return 0;
+    }
+    let mut chunks = n.div_ceil(cap);
+    loop {
+        // The smallest multiple of 8 that splits `n` into at most `chunks` chunks, then larger
+        // ones while the count stays: the first that keeps the last chunk above the bound.
+        let mut rows = n.div_ceil(chunks).next_multiple_of(8);
+        if rows <= BOUND {
+            break;
+        }
+        while rows <= cap && n.div_ceil(rows) == chunks {
+            if keeps_bound(rows) {
+                return rows;
+            }
+            rows += 8;
+        }
+        chunks += 1;
+    }
+    (cap + 8..n).step_by(8).find(|&rows| keeps_bound(rows)).unwrap_or(0)
+}
+
+/// Logs the first chunked selection of each width, once.
+fn log_index_chunk(n: usize, width: usize, chunk: usize) {
+    static SEEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|poison| poison.into_inner());
+    if !seen.contains(&width) {
+        seen.push(width);
+        eprintln!("DS41F-INDEX-CHUNK rows={n} width={width} chunk_rows={chunk}");
+    }
 }
 
 pub(crate) fn native_packed_prefill_select(
@@ -4890,11 +5027,16 @@ pub(crate) fn native_packed_prefill_select(
     } else {
         (std::ptr::null(), std::ptr::null(), std::ptr::null_mut())
     };
+    let limit = crate::layer0::prefill_geometry().limit();
+    let chunk = index_chunk_rows(n, limit, ratio);
+    if chunk != 0 {
+        log_index_chunk(n, limit / ratio, chunk);
+    }
     let stream = ds41f_shim::stream::entry("d41f_r10_packed_prefill_index_select")?;
     // SAFETY: the packed metadata and data buffers remain live on this stream.
     let code = unsafe {
         d41f_r10_packed_prefill_index_select(
-            &args, (crate::layer0::prefill_geometry().limit() / ratio) as i32, blocks, lens, output_state, stream)
+            &args, (limit / ratio) as i32, chunk as i32, blocks, lens, output_state, stream)
     };
     if code != ds41f_sys::abi::status::OK {
         return Err(format!("native packed prefill index select: {code}: {}", engram_last_error()));
@@ -5094,18 +5236,20 @@ pub(crate) fn native_store_index_k(
     let folder = native_index_transform_folder(cell, directory_env, cubin_sha)?;
     let rows = positions.shape.first().copied().unwrap_or(0);
     let blocks = pages.shape.first().copied().unwrap_or(0);
+    let stride = native_index_k_page_stride(page);
     if !cudamem::device_mode() || rows == 0 || blocks == 0
         || projected.shape != [rows, 128] || projected.dtype != dtype::BF16 || !projected.is_contiguous()
         || norm.shape != [128] || norm.dtype != dtype::BF16 || !norm.is_contiguous()
         || rope.shape.len() != 2 || rope.shape[1] != 64 || rope.dtype != dtype::F32 || !rope.is_contiguous()
         || positions.shape != [rows] || positions.dtype != dtype::I32 || !positions.is_contiguous()
         || slots.shape != [rows] || slots.dtype != dtype::I32 || !slots.is_contiguous()
-        || pages.shape != [blocks, NATIVE_INDEX_K_PAGE_STRIDE] || pages.dtype != dtype::U8 || !pages.is_contiguous()
+        || pages.shape != [blocks, stride] || pages.dtype != dtype::U8 || !pages.is_contiguous()
     {
         return Err("Native index K requires the DeepInfer paged layout".into());
     }
     let rows = i32::try_from(rows).map_err(|error| error.to_string())?;
     let blocks = i32::try_from(blocks).map_err(|error| error.to_string())?;
+    let stride = i32::try_from(stride).map_err(|error| error.to_string())?;
     let stream = ds41f_shim::stream::entry_or_refuse("d41f_r10_native_index_k");
     // SAFETY: the caller owns the verified module and live buffers on this stream.
     let code = unsafe {
@@ -5113,7 +5257,7 @@ pub(crate) fn native_store_index_k(
             folder.as_ptr(), projected.address() as *const c_void, norm.address() as *const c_void,
             rope.address() as *const c_void, positions.address() as *const c_void,
             slots.address() as *const c_void, pages.address() as *mut c_void,
-            page as i32, rows, blocks, stream,
+            page as i32, stride, rows, blocks, stream,
         )
     };
     if code != ds41f_sys::abi::status::OK {
@@ -5140,13 +5284,14 @@ fn native_prefill_index_k(
     }
     let blocks = rows.div_ceil(page);
     let slot_bytes: Vec<u8> = (0..rows as i32).flat_map(i32::to_le_bytes).collect();
-    let shape = [blocks, NATIVE_INDEX_K_PAGE_STRIDE];
+    let stride = native_index_k_page_stride(page);
+    let shape = [blocks, stride];
     let (slots, pages) = crate::allocpool::outside_slots(|| {
         let slots = Buffer::from_bytes(&[rows], dtype::I32, slot_bytes);
         let pages = match retained_pages {
             Some(buffer) => {
-                let offset = first / page * NATIVE_INDEX_K_PAGE_STRIDE;
-                Buffer::reinterpreted_at(buffer, offset, &shape, &[NATIVE_INDEX_K_PAGE_STRIDE as i64, 1])
+                let offset = first / page * stride;
+                Buffer::reinterpreted_at(buffer, offset, &shape, &[stride as i64, 1])
             }
             None => Buffer::zeros(&shape, dtype::U8),
         };
@@ -5165,13 +5310,13 @@ fn native_prefill_index_k(
             cudamem::d2d_2d_async(
                 dense.address() as *mut c_void, width,
                 (pages.address() + plane_offset) as *const c_void,
-                NATIVE_INDEX_K_PAGE_STRIDE, width, full_pages, stream,
+                stride, width, full_pages, stream,
             )?;
         }
         if tail > 0 {
             cudamem::d2d_async(
                 (dense.address() + full_pages * width) as *mut c_void,
-                (pages.address() + full_pages * NATIVE_INDEX_K_PAGE_STRIDE + plane_offset) as *const c_void,
+                (pages.address() + full_pages * stride + plane_offset) as *const c_void,
                 tail * row_bytes, stream,
             )?;
         }
@@ -5494,7 +5639,7 @@ fn indexer_step(
                 shares.native_index_pages.entry(source).or_insert_with(|| {
                     let blocks = (capacity / ratio).div_ceil(page_rows);
                     crate::allocpool::outside_slots(|| {
-                        Buffer::zeros(&[blocks, NATIVE_INDEX_K_PAGE_STRIDE], dtype::U8)
+                        Buffer::zeros(&[blocks, native_index_k_page_stride(page_rows)], dtype::U8)
                     })
                 });
             }
@@ -12812,6 +12957,121 @@ pub fn run(args: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use super::{index_chunk_rows_in, index_plane_row_bytes, INDEX_PLANE_BYTES, INDEX_SELECT_ONE_WAVE_ROWS};
+
+    /// The chunks the shim runs for `n` rows at `chunk` rows per chunk (0: one call).
+    fn index_chunks(n: usize, chunk: usize) -> Vec<usize> {
+        if chunk == 0 {
+            return vec![n];
+        }
+        (0..n).step_by(chunk).map(|first| chunk.min(n - first)).collect()
+    }
+
+    #[test]
+    fn index_plane_row_bytes_follow_the_deepgemm_logits_stride() {
+        for (limit, ratio2, ratio1) in [
+            (16384, 17_408, 33_792),
+            (32768, 33_792, 66_560),
+            (131072, 132_096, 263_168),
+            (1 << 20, 1_049_600, 2_098_176),
+        ] {
+            assert_eq!(index_plane_row_bytes(limit, 2), ratio2, "{limit}");
+            assert_eq!(index_plane_row_bytes(limit, 1), ratio1, "{limit}");
+        }
+        assert_eq!(INDEX_PLANE_BYTES, 2_149_580_800);
+    }
+
+    /// The default bound leaves every dispatch the packed budgets make today in one call:
+    /// producer dispatches up to the tier's budget at ratio 2, tail dispatches up to 8192 rows
+    /// (or the budget) at both ratios, on every tier.
+    #[test]
+    fn the_default_index_plane_bound_keeps_every_budgeted_dispatch_whole() {
+        for limit in [16384, 32768, 131072, 1 << 20] {
+            let budget = crate::layer0::index_plane_rows(limit).min(65536);
+            for ratio in [1, 2] {
+                let row_bytes = index_plane_row_bytes(limit, ratio);
+                for n in (1..=budget).step_by(7).chain([budget]) {
+                    assert_eq!(index_chunk_rows_in(n, row_bytes, INDEX_PLANE_BYTES, budget), 0, "{limit} {ratio} {n}");
+                }
+            }
+        }
+        assert_eq!(crate::layer0::index_plane_rows(1 << 20), 2048);
+        assert_eq!(crate::layer0::index_plane_rows(131072), 16384);
+    }
+
+    /// Every split keeps every chunk, the last included, above the one-wave bound, in multiples
+    /// of 8 below the row count; within the plane bound whenever the bound is at least 504 rows;
+    /// and evenly: the last chunk is short of the others by less than 8 rows per chunk.
+    #[test]
+    fn index_chunks_stay_above_the_one_wave_bound_and_within_the_plane() {
+        let row_bytes = index_plane_row_bytes(1 << 20, 2);
+        for cap_rows in [152usize, 200, 256, 304, 504, 1000, 1024, 2048, 4096] {
+            let plane = cap_rows * row_bytes;
+            let mut over = 0;
+            for n in 1..=70_000usize {
+                let chunk = index_chunk_rows_in(n, row_bytes, plane, 0);
+                let chunks = index_chunks(n, chunk);
+                assert_eq!(chunks.iter().sum::<usize>(), n);
+                if n <= cap_rows.max(152) || n <= INDEX_SELECT_ONE_WAVE_ROWS {
+                    assert_eq!(chunk, 0, "{cap_rows} {n}");
+                    continue;
+                }
+                if chunk == 0 {
+                    over += 1;
+                    continue;
+                }
+                assert!(chunk.is_multiple_of(8) && chunk < n, "{cap_rows} {n} {chunk}");
+                assert!(chunks.iter().all(|&rows| rows > INDEX_SELECT_ONE_WAVE_ROWS), "{cap_rows} {n} {chunks:?}");
+                if chunk > cap_rows {
+                    over += 1;
+                } else {
+                    assert!(chunk - chunks[chunks.len() - 1] < 8 * chunks.len(), "{cap_rows} {n} {chunks:?}");
+                }
+            }
+            if cap_rows >= 504 {
+                assert_eq!(over, 0, "{cap_rows}");
+            }
+        }
+    }
+
+    #[test]
+    fn index_chunks_at_the_1m_tier_bound() {
+        let ratio2 = index_plane_row_bytes(1 << 20, 2);
+        let ratio1 = index_plane_row_bytes(1 << 20, 1);
+        let whole = crate::layer0::index_plane_rows(1 << 20);
+        assert_eq!(index_chunk_rows_in(2048, ratio2, INDEX_PLANE_BYTES, whole), 0);
+        assert_eq!(index_chunk_rows_in(16384, ratio2, INDEX_PLANE_BYTES, whole), 2048);
+        assert_eq!(index_chunk_rows_in(4096, ratio2, INDEX_PLANE_BYTES, whole), 2048);
+        assert_eq!(index_chunk_rows_in(3000, ratio2, INDEX_PLANE_BYTES, whole), 1504);
+        assert_eq!(index_chunk_rows_in(8192, ratio1, INDEX_PLANE_BYTES, whole), 1024);
+        assert_eq!(index_chunks(2049 + 148, index_chunk_rows_in(2049 + 148, ratio2, INDEX_PLANE_BYTES, whole)),
+                   vec![1104, 1093]);
+        // A ratio-1 plane at the whole-row bound runs whole: today's dispatch, unchanged.
+        assert_eq!(index_chunk_rows_in(2048, ratio1, INDEX_PLANE_BYTES, whole), 0);
+    }
+
+    /// Index-K page strides: the interleaved layout keeps DeepInfer's 114,048 B CA page for both
+    /// page sizes; the compact one is the bytes a page writes, 64 B of values and 4 B of scale per
+    /// row (4,352 B for 64 rows, 8,704 B for 128), a multiple of 128 B as the paged logits' TMA
+    /// loads require. The switch reads 0 or 1 only.
+    #[test]
+    fn index_k_page_strides_of_both_layouts() {
+        use super::{index_k_compact_from, index_k_page_stride_of};
+        assert_eq!([index_k_page_stride_of(64, false), index_k_page_stride_of(128, false)], [114_048, 114_048]);
+        assert_eq!([index_k_page_stride_of(64, true), index_k_page_stride_of(128, true)], [4_352, 8_704]);
+        for rows in [64, 128] {
+            let compact = index_k_page_stride_of(rows, true);
+            assert_eq!(compact % 128, 0);
+            assert!(compact <= index_k_page_stride_of(rows, false), "a compact page fits the interleaved one");
+            assert_eq!(compact, rows * 64 + rows * 4, "the value plane, then the scale plane");
+        }
+        assert!(index_k_compact_from(None));
+        assert!(index_k_compact_from(Some("")));
+        assert!(!index_k_compact_from(Some("0")));
+        assert!(index_k_compact_from(Some("1")));
+        assert!(std::panic::catch_unwind(|| index_k_compact_from(Some("yes"))).is_err());
+    }
+
     /// The compress-RoPE cache is indexed by token position, and a ratio-2 source's positions run
     /// to (total_c-1)*ratio - twice its row count. Sizing it by the row count leaves it half long,
     /// and the device entry reads past the allocation without a bounds check. This asserts the size

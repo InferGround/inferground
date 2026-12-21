@@ -107,6 +107,11 @@ pub enum Command {
     /// Prefix cache: plan the pass the last `Plan` stopped with `match`, once
     /// `SetCachedPrefixes` gave every request in it its match.
     PlanResume,
+    /// Shortest prefill first: what the owners' trees hold of the waiting requests a `Plan`
+    /// returned under `look_up`; answers the requests to match (`match`), in the new order.
+    SetWaitingPrefixes {
+        prefixes: Vec<CachedPrefix>,
+    },
     /// Prefix cache: the owners' matches for the requests a `Plan` returned under `match`.
     SetCachedPrefixes {
         prefixes: Vec<CachedPrefix>,
@@ -190,6 +195,11 @@ fn events_with_logprobs(events: Vec<RequestEvent>, completions: &[RankCompletion
 
 fn schedule<T>(result: Result<T, ig_engine::pro_schedule::ScheduleError>) -> Result<T, String> {
     result.map_err(|error| error.to_string())
+}
+
+/// Requests with their owners, as the batcher reads `match` and `look_up`.
+fn owner_requests(requests: Vec<(usize, RequestId)>) -> Value {
+    requests.into_iter().map(|(owner, request)| json!({"owner": owner, "request": request})).collect()
 }
 
 pub struct SlotPlanner {
@@ -353,6 +363,11 @@ impl SlotPlanner {
         if ig_engine::pro_host::settings::on("R2_PRO_LATE_BINDING") {
             scheduler.enable_late_binding();
         }
+        // `[scheduler] shortest_prefill_first` (default off; with the prefix cache, which turns
+        // late binding off): SGLang's shortest-prefill-first order.
+        if ig_engine::pro_host::settings::on("IG_PRO_SHORTEST_PREFILL_FIRST") {
+            schedule(scheduler.enable_shortest_prefill_first())?;
+        }
         // Long geometry: requests past the short context reserve pages of the workers' long
         // region (IG_PRO_LONG_POOL_PAGES; unset or 0 keeps the short context only).
         let long_pages = ig_engine::pro_geometry::long_pool_pages()?;
@@ -466,12 +481,17 @@ impl SlotPlanner {
                         PassOutcome::Planned(decision, plan) => (decision, plan),
                         // Prefix cache: the pass admits requests still waiting for their
                         // match; the batcher matches them, then sends `plan_resume`.
+                        // Shortest prefill first: `look_up` names the waiting requests to
+                        // look up and report (`set_waiting_prefixes`) before that.
                         PassOutcome::MatchFirst(pending) => {
-                            let pending: Vec<Value> = pending.into_iter()
-                                .map(|(owner, request)| json!({"owner": owner, "request": request})).collect();
-                            return Ok(Some(json!({"type": "plan", "submitted": submitted, "rejected": rejected,
-                                "retired": retired, "plan": null, "match": pending,
-                                "waiting": scheduler.waiting_counts(), "admission": "MatchFirst"})));
+                            let look_up = scheduler.waiting_to_look_up(&pending);
+                            let mut reply = json!({"type": "plan", "submitted": submitted, "rejected": rejected,
+                                "retired": retired, "plan": null, "match": owner_requests(pending),
+                                "waiting": scheduler.waiting_counts(), "admission": "MatchFirst"});
+                            if !look_up.is_empty() {
+                                reply["look_up"] = owner_requests(look_up);
+                            }
+                            return Ok(Some(reply));
                         }
                     }
                 };
@@ -498,6 +518,13 @@ impl SlotPlanner {
                 json!({"type": "plan_resume", "submitted": [], "rejected": [], "retired": [],
                     "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(),
                     "admission": format!("{:?}", decision.reason)})
+            }
+            Command::SetWaitingPrefixes { prefixes } => {
+                let hits: Vec<(usize, RequestId, usize)> =
+                    prefixes.into_iter().map(|prefix| (prefix.owner, prefix.request, prefix.cached)).collect();
+                schedule(scheduler.set_waiting_prefixes(&hits))?;
+                json!({"type": "set_waiting_prefixes",
+                    "match": owner_requests(schedule(self.delayer.admissions_after_lookup(scheduler))?)})
             }
             Command::SetCachedPrefixes { prefixes } => {
                 let mut used = Vec::with_capacity(prefixes.len());
@@ -622,6 +649,41 @@ mod prefix_cache_tests {
             .find(|span| span["request"] == id).expect("the pass admits the matched request").clone();
         assert_eq!(span["positions"]["start"].as_u64(), Some(768), "the hit starts at its cached prefix");
         assert!(planner.handle(command(json!({"op": "plan_resume"}))).is_err(), "nothing left to resume");
+    }
+
+    /// Shortest prefill first: the stopped pass also names the waiting requests to look up;
+    /// `set_waiting_prefixes` orders them by uncached work and answers the one to match, whose
+    /// prefill `plan_resume` plans.
+    #[test]
+    fn shortest_prefill_first_looks_the_queue_up_before_it_matches() {
+        let mut planner = SlotPlanner::new(1, 9472, FULL_PREFILL_ROWS, true, true).unwrap();
+        planner.scheduler.enable_shortest_prefill_first().unwrap();
+        let request = |len: i32| json!({"owner": 0, "input_ids": (0..len).collect::<Vec<i32>>(), "max_tokens": 4, "eos": null,
+                                        "match_prefix": true});
+        let mut first = planner.handle(command(json!({"op": "plan", "cancel": [], "requests": [request(3000), request(700)]})))
+            .unwrap().unwrap();
+        let ids = first["submitted"].clone();
+        for _ in 0..64 {
+            if first["match"].is_array() {
+                break;
+            }
+            first = planner.handle(command(json!({"op": "plan", "requests": [], "cancel": []}))).unwrap().unwrap();
+        }
+        assert_eq!(first["look_up"], json!([{"owner": 0, "request": ids[0]}, {"owner": 0, "request": ids[1]}]),
+                   "the shorter prompt is at the front until the lookup, and comes last");
+        let ordered = planner.handle(command(json!({"op": "set_waiting_prefixes", "prefixes": [
+            {"owner": 0, "request": ids[0], "cached": 2816}, {"owner": 0, "request": ids[1], "cached": 0}]}))).unwrap().unwrap();
+        assert_eq!(ordered["type"], "set_waiting_prefixes");
+        assert_eq!(ordered["match"][0], json!({"owner": 0, "request": ids[0]}), "the least uncached work is admitted first");
+        let prefixes: Vec<Value> = ordered["match"].as_array().unwrap().iter()
+            .map(|entry| json!({"owner": 0, "request": entry["request"], "cached": if entry["request"] == ids[0] { 2816 } else { 0 }}))
+            .collect();
+        planner.handle(command(json!({"op": "set_cached_prefixes", "prefixes": prefixes}))).unwrap();
+        let resumed = planner.handle(command(json!({"op": "plan_resume"}))).unwrap().unwrap();
+        let span = resumed["plan"]["ranks"][0]["sequences"].as_array().unwrap().iter()
+            .find(|span| span["request"] == ids[0]).expect("the pass admits it").clone();
+        assert_eq!(span["positions"]["start"].as_u64(), Some(2816));
+        assert!(planner.handle(command(json!({"op": "set_waiting_prefixes", "prefixes": []}))).is_err(), "no pass waits");
     }
 
     /// Form B as the serving batcher drives it, on the official planner shape

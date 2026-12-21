@@ -2883,6 +2883,21 @@ impl<K: ChildKeyType> UnifiedTreeCore<K> {
         self.iteratively_delete_tombstone_leaf_(parent, tracker, device_frees, host_frees);
     }
 
+    /// Re-admit the parent of a node whose demote was deferred to the running
+    /// Full device walk, once that parent became a D-leaf; the walk's cursor
+    /// re-admits only the last returned leaf's parent.
+    pub fn readmit_parent_device_leaf(&mut self, node_id: NodeId) -> Result<(), NodeAccessError> {
+        let node_id = self.arena.resolve(node_id)?;
+        let Some(parent) = self.arena.node(node_id).try_parent() else {
+            return Ok(());
+        };
+        if self.component_state(FULL).is_evict_device_ongoing && self.evictable_device_leaves.contains(parent) {
+            let key = self.eviction_strategy.get_priority(self.arena.node(parent));
+            self.full_evict_device_heap.push(Reverse((key, parent)));
+        }
+        Ok(())
+    }
+
     /// Release a node's device KV once its host copy exists; the node stays in the
     /// tree, now host-only.
     pub fn demote(&mut self, node_id: NodeId) -> Result<EvictionStepResult, TreeCoreRuntimeError> {

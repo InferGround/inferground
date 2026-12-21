@@ -79,6 +79,7 @@ gsm8k_chat = true
 # Vision models add MMMU to the accuracy suite.
 
 [correctness]
+stop_token_counted = true   # the token that ends a reply is in completion_tokens and the logprobs; false with --set for an older build
 # Variant c of batch_invariance (two requests in one forward on one rank) needs DP pinning, which the
 # shared front end does not honour and is not changed for testing: the model line's
 # own script covers it through the engine's /generate with an internal digest check (recorded here
@@ -146,9 +147,11 @@ tier_hit_metrics = { host = "hy4_prefix_host_hit_tokens_total", storage = "hy4_p
 page_tokens = 128
 dp_ranks = 8                      # DP8: batch_invariance's unpinned fillers form one group per rank
 
-# The prefix cache is off by default (so are the host and disk tiers): every run but a perf-only or
-# stability one launches the server with this merged into its --config (perf.official and the soak
-# measure the default launch; --set stability.cache=on runs stability on it too).
+# The device prefix cache is on by default (the host and disk tiers are off): the default launch is the release
+# configuration with the cache on, which robust.lifecycle's default lease relies on (its resend point runs there).
+# Every run but a perf-only or stability one still merges this into its --config (a no-op for the device cache);
+# perf.official flushes the cache after its warm-up, as bench_serving does.
+default_on = true
 [cache.on]
 config = { scheduler = { prefix_cache = true } }
 
@@ -160,7 +163,10 @@ config = { scheduler = { prefix_cache = true } }
 # runs as AgentX deploys SGLang from C48 up (one 8-GPU server, DP attention 8 + EP8, HiCache ratio 2,
 # sglang-router dp-aware cache_aware in front); ours the agent launch with no host tier.
 agent_points = { interactive = 8, throughput = 32, c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" } }   # DRAFT
-agent_max_context = 900086   # long_context.required_max: 12 of the 393 corpus sessions peak above it and are dropped (both sides)
+# long_context.required_max. The harness drops a session whose peak context (aiperf's own
+# _trace_peak_context_length) is above it, on both sides: 12 of the 393 corpus sessions at 900,086
+# (27 at 805,366, the served context with Mega MoE on).
+agent_max_context = 900086
 agent_chat_template_kwargs = { reasoning_effort = "high" }
 agent_known_gaps = { "all@sglang" = "DRAFT: first round report-only (2026-12-07)" }
 official_corpus = "official-c256-sharegpt-hy4"     # Hy4 tokenizer (rev d063b585); data/MANIFEST
@@ -211,9 +217,8 @@ check = { "scheduler.prefix_cache" = false }
 [long_context]
 # api.long_context: single requests from 16K to 1M - 32, cut at the served context
 run = true
-# The served context the first release promises (/v1/models max_model_len; the KV pool holds one such
-# request per GPU; pooled prefill on, its default; with it or speculative decoding off the engine serves
-# 917110); the last length sent is 900086 - 32.
+# The served context the release promises (900,086 with Mega MoE and iHC off, the default; 805,366 with
+# both on; the KV pool holds one such request per GPU); the last length sent is 900086 - 32.
 required_max = 900086
 
 # Release robustness gates (2026-12-10; draft read from the engine's code, the model line confirms).
@@ -270,3 +275,23 @@ gaps = [
 not_applicable = [
   { name = "requeue / preemption", note = "no such path" },
 ]
+
+# robust.thresholds: prompts on both sides of each length where the engine switches path (draft read from the
+# lifecycle notes above; the model line confirms and adds the batch thresholds and the served context limit).
+
+[[robust.thresholds]]
+name = "prefill_chunk"
+kind = "tokens"
+at = 4096
+where = "4,096-row prefill chunk"
+
+[[robust.thresholds]]
+name = "pooled_prefill"
+kind = "tokens"
+at = 16384
+where = "above 16,384 tokens a prompt prefills on its own rank in 2,240-row chunks"
+
+# robust.pairs: request features combined by a pairwise cover, on the release launch and on the agent launch
+# (prefix cache on); the model line adds a launch switch (at most four launches in all).
+[robust.pairs]
+launches = ["default", "agent"]

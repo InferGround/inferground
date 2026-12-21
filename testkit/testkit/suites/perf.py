@@ -18,7 +18,7 @@ from __future__ import annotations
 import statistics
 
 from testkit.bench import loadgen
-from testkit.core import InfraError, Skip, case, check
+from testkit.core import InfraError, Skip, case, check, nvidia_smi
 from testkit.suites.common import chat_item, no_think
 
 
@@ -91,12 +91,11 @@ def _summary(res, n_expect_out=None) -> dict:
     ok = [r for r in recs if r["ok"]]
     out_tok = sum(r["n_out"] or 0 for r in ok)
     ttft = [r["ttft"] for r in ok if r["ttft"] is not None]
-    itl = [x for r in ok for x in r["itl"]]
     tpot = [(r["latency"] - r["ttft"]) / (r["n_out"] - 1) for r in ok
             if r["ttft"] is not None and r["n_out"] and r["n_out"] > 1]
     s = {"requests": len(recs), "ok": len(ok), "elapsed_s": round(res["elapsed_s"], 3),
          "output_tokens": out_tok, "output_tok_per_s": round(out_tok / res["elapsed_s"], 1) if res["elapsed_s"] else None,
-         "ttft_s": loadgen.percentiles(ttft), "tpot_s": loadgen.percentiles(tpot), "itl_s": loadgen.percentiles(itl)}
+         "ttft_s": loadgen.percentiles(ttft), "tpot_s": loadgen.percentiles(tpot), **loadgen.stream_stats(ok)}
     if n_expect_out is not None:
         s["short_outputs"] = sum(1 for r in ok if (r["n_out"] or 0) != n_expect_out)
     return s
@@ -105,11 +104,10 @@ def _summary(res, n_expect_out=None) -> dict:
 def hw_snapshot() -> dict:
     """GPU SM clock / power / temperature per GPU and the mean host CPU MHz, for telling clock or
     thermal effects from run-to-run noise (report only; None where a source is unavailable)."""
-    import shutil
     import subprocess
 
     out: dict = {"gpus": None, "host_cpu_mhz": None}
-    if shutil.which("nvidia-smi"):
+    if nvidia_smi():
         try:
             q = subprocess.run(["nvidia-smi", "--query-gpu=clocks.sm,clocks.max.sm,power.draw,temperature.gpu",
                                 "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20).stdout
@@ -229,19 +227,19 @@ def _latency(ctx, conc: int, n: int):
 
 @case("perf.latency.c1", order=1)
 def latency_c1(ctx):
-    """C1 TTFT / TPOT / ITL percentiles (report only)."""
+    """C1 TTFT / TPOT / ITL (per event and per decode step) percentiles (report only)."""
     _latency(ctx, 1, ctx.n(32, 4))
 
 
 @case("perf.latency.c16", order=2)
 def latency_c16(ctx):
-    """C16 TTFT / TPOT / ITL percentiles (report only)."""
+    """C16 TTFT / TPOT / ITL (per event and per decode step) percentiles (report only)."""
     _latency(ctx, 16, ctx.n(256, 16))
 
 
 @case("perf.latency.c64", order=3)
 def latency_c64(ctx):
-    """C64 TTFT / TPOT / ITL percentiles (report only)."""
+    """C64 TTFT / TPOT / ITL (per event and per decode step) percentiles (report only)."""
     _latency(ctx, 64, ctx.n(512, 32))
 
 

@@ -1,0 +1,5363 @@
+{
+ "format": 2,
+ "warnings": [
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "6fedb8cbd68860a6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_draft.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "bb8396c2f20600bd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/expert_replace.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "3eaec2ceb04341b7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/expert_replace.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "fcd3a9abe7edd0d8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "a08735972541c0ff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_mhc.rs",
+   "lint": "clippy::assign_op_pattern",
+   "text_sha256_16": "e4dbfe57c681f629"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_mhc.rs",
+   "lint": "clippy::assign_op_pattern",
+   "text_sha256_16": "ef35ae42bce5b206"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/attncheck.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1f5c72a5a420f203"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/attncheck.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/closed_loop_batch_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f0e6dedacec7609a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3f3f8df90e666c05"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b98a0dfa066be803"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "23d083fa873be6c1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "a4ca8f4d3f9d7a50"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "a9f6a76dd6638b8f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "ca890ccb46af7e71"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "0bc6226c54d5e65e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4b9bf4c88d3381d8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_metadata.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "bd74a8b03b7e9e9b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_sampler.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1b1c37878a6a664b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_sampler.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "6620f565d5ee583e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_draft.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "c2060ff6b3fba7af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_draft.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "cce3c2180645dc4e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_feature.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_token_map.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "36c748539242c431"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/walk.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/walk.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b308ef4c657ee37b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/walk.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/expert_replace.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "593b91299b0574c3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/expert_replace.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9d4d46148662ebfa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_export.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "284c006f176c29d4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_inputs.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7dbe5b30681d70e4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_inputs.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f6f7a40d5abe0791"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_mhc.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f6055ad3f6082729"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/gemmcheck.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1f8f2d8f4833c804"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/gemmcheck.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/gemmcheck.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b09ce72dea2394b2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/generation_sequence_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2c8bda0041679e2c"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/graphprobe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/head_output_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3b1ece1592e97a9c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/head_output_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/head_output_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8ae74b5ce8e0adbc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2705deecc5623650"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/kv_rsqrt_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2039ca7f3ab16d78"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/kv_rsqrt_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3c357157f62f6993"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/kv_rsqrt_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "062c8aa83ae1a1e9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "13cd3958525f20fd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "18db1382e34ffb46"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "27eebbe032a0f86e"
+  },
+  {
+   "count": 9,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "58b1285f08ac8527"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5fe47d1a8758ec77"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "612a50094b20de92"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "6e51936e8e998818"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7dbe5b30681d70e4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8078600d136441af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "934cb958809cca2b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "999675cb35fc4712"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9d7010c32355e2f2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e000fc105cc5022c"
+  },
+  {
+   "count": 14,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "fbebcb541a523b42"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/logits.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7dbe5b30681d70e4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/mhc_actual_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1d331b7f5f4149b5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/mhc_actual_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/mhc_actual_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "c18dccf0af399e8b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/mhc_layout_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "86f0b82171d17229"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "06bfd88b71e544df"
+  },
+  {
+   "count": 6,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3ea5befe4ab9e616"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "49199a81a8c8086c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4a47fd42ec268982"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "55bbb26892e9ad9f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9b3f9b7a4f8fd3b9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b406fca2fb898e37"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "cc8c06a80751f057"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d122a5f4b9cd513a"
+  },
+  {
+   "count": 7,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4d6ff7cdeec350c2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "01afe7d8e4071dbc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "0856fc3de324df97"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9363659636630c6e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b3549c3b1c3d64d3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "db8312e742703f53"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2b2054688b8d8261"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "41788afc4f2fc2d5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b32f33e64d46ef69"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e000fc105cc5022c"
+  },
+  {
+   "count": 5,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "fa4ec48154b96e49"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "fd53c654f81fbf09"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2adbdba0d95d2a0b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5320ef407d1d7c65"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "865988f9c6c53c25"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9e26e98290100135"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "a5a9fa8ddcee5b69"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b7a5ee3055cf66aa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "db7716bfc6293d09"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_base_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_base_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e9876fa748f59867"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_yarn_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8790b6f38af8a7a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_yarn_probe.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e9876fa748f59867"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/swa_index_native.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "27627e9f6f3f0d0c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/tapio.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "34423d6903e9b464"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/tapio.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4f69c9a00aaa0be5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/tapio.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "a1d5350c6f966a9a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "024e23d53cca8907"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "07edef0e8459cf33"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1a052551c1497b4a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4d9311dd20848c9f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "bb380e14d136df12"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d2bd30cda81ab994"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "dd109af4098c96d0"
+  },
+  {
+   "count": 5,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/tests/qb_permute_bytes.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-model/src/vision_host.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1b3a1d851080a0de"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/fp4.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/slice.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "038bca9312a88d47"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::clone_on_copy",
+   "text_sha256_16": "d75dc8e6f6620817"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "clippy::clone_on_copy",
+   "text_sha256_16": "5e9dc39d8a597ec6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::collapsible_if",
+   "text_sha256_16": "92fcb8c1f19acfd1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/stream.rs",
+   "lint": "clippy::derivable_impls",
+   "text_sha256_16": "e400b960c238a306"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "0326130fc11a4719"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "46299a1912958bbc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "6aec6e1e9622e0d2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "e74e8aa557bf2729"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "2cf54d214a6ec83e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "3c2ca0083882aef9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "5cef1e1a2500f7bb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "715d19962133a8c4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "7925bb172118594a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "7dc1ff59b53b2918"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "92bf44d89b061144"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "99a6661b0a97ecf5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "9d0b86a8d81ffa27"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "a1ac44354b724cb4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "a92622fba8785011"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "be0b71bcc0a532ea"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "d7dcfeb7196adb99"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "ee7844d514284e63"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "f6ba07f4c7650e01"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "3fb0c1cf2cf79330"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "938c67b7c9377f4d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "fdb59ae264923e5f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "99d33eb37be20bdc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "d8ca032b5f7aca95"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::drop_non_drop",
+   "text_sha256_16": "8deb08826972c2e7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::drop_non_drop",
+   "text_sha256_16": "4c46111fad04620e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::drop_non_drop",
+   "text_sha256_16": "ec412d13aed4e85e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::empty_line_after_doc_comments",
+   "text_sha256_16": "81d13650f772f0d9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::enum_variant_names",
+   "text_sha256_16": "93a3a6ec6e28a221"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::enum_variant_names",
+   "text_sha256_16": "d2a943080180cf10"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "dc41b38b444c8f3a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "44e48f17bb00b05e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "6ec03210cb9f169f"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "dc41b38b444c8f3a"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/stream.rs",
+   "lint": "clippy::err_expect",
+   "text_sha256_16": "dc41b38b444c8f3a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "4cfdef5cbc6b773e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-model/src/vision_host.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "7de35445badc526b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "72506205a4e7c71c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "846e2a4afb7cd1af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "8c04d67ccb18e518"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "9ef605b8674918dd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "ce202a35ca765828"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "83afef0ef3284d39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "dd85290e97524749"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::explicit_auto_deref",
+   "text_sha256_16": "0379882a99189f1b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::explicit_auto_deref",
+   "text_sha256_16": "d04d18f9cc0dbae5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::explicit_auto_deref",
+   "text_sha256_16": "da7723e7644f37da"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::explicit_counter_loop",
+   "text_sha256_16": "fa4ec48154b96e49"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/allocpool.rs",
+   "lint": "clippy::extend_with_drain",
+   "text_sha256_16": "71f94b1455b723b4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/steptime.rs",
+   "lint": "clippy::field_reassign_with_default",
+   "text_sha256_16": "2f0de70c961da1f4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::flat_map_identity",
+   "text_sha256_16": "87e861e5cced7fd9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/attncheck.rs",
+   "lint": "clippy::format_in_format_args",
+   "text_sha256_16": "5adef0801f5ce09f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::identity_op",
+   "text_sha256_16": "27a90bfe84b893ad"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::identity_op",
+   "text_sha256_16": "643b3de3933b4c4e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::identity_op",
+   "text_sha256_16": "98095f306b9a9df3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::identity_op",
+   "text_sha256_16": "bf3c124627155e46"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::if_same_then_else",
+   "text_sha256_16": "7e40e29b155ad812"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "10e2d3cf0326c4f2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "2995985403663215"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "eaf1dfebeed2b1b2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_draft.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "65593db1691ceceb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/gemmcheck.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "15095e6982f525af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/slice.rs",
+   "lint": "clippy::items_after_test_module",
+   "text_sha256_16": "15095e6982f525af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::let_and_return",
+   "text_sha256_16": "4c94485e0c21ae6c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::let_unit_value",
+   "text_sha256_16": "5d78bf758af6c2e8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::let_unit_value",
+   "text_sha256_16": "1534da59c7e0738f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::let_unit_value",
+   "text_sha256_16": "83f2c773eb4ef289"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::manual_checked_ops",
+   "text_sha256_16": "4854c4627ea5dac1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "1b9e2e1bea8e3f16"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "19299230ec77c546"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "1c6f8170c76c521e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "3e6a2e479fb82e3a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "bce774d0fc37ff52"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "f6e6b43a0d2c6e60"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "49b2cb08119ecc2c"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "6b2023c4aa1a6f07"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "a08c49807aec3693"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/graphprobe.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "7a5d3fa5fba67c6c"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "a08c49807aec3693"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "a08c49807aec3693"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "85c3254a9120087f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::manual_dangling_ptr",
+   "text_sha256_16": "0855879916ca6e18"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "fa048da24da0caa6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/tests/qb_permute_bytes.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "162a5fcc80ec05bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/permute.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "162a5fcc80ec05bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "5d9b563af14da137"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "f5e4a9df0bc7358a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/attncheck.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "6a9b9bf527ed8d07"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/bench.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "74751e6102265ebe"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "98c7ec6d2416cd8d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0a4bae4db6853898"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "448c207b3e0adaf9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "44d7d6fcfa77ec6b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "48e1066dd7154fab"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "5738fe5bad7d3782"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_kv.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3f0c9d27a21e6619"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_kv.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4c968447014f1db2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_sampler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "aa7380cfea1922a6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_sampler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b1d7e793a4b49da8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_sampler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b4e0f2dac051c32f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "168c1eac4759d048"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "2707948336116db8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3d124cb4d7f0231a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "58833817e8787c15"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "756e05f9d9f63dd6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "7d42c5847de470cc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "c76036b0e8f03433"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "eac49528ab71116b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_feature.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "582e1548ea8dd3c8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "88ecf8d1e6981bc8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b24ff9060a21e385"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "d94be26aff78a361"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/expert_replace.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a0271ce1d4284410"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/g1024_persistent_cache_observer.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "cff3c6739294b64b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "04ea834286fc000d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "224f3c47ea8a5e27"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "290984aae6d5f66c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3c9ae907d3ef5906"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4cb1b2d5d1e83843"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4df576fe509d07d8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "59c6b05ccf9ed115"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "9976eb1ccee02674"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ad03c4696d2f31ef"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b54a97c1c79ea353"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "cd3fea977a245366"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "cdd3c47017a0416c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "d8ce412ebb4a7e5c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "f6124d1056865919"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "fb7d7b0167565492"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "085e8157bf940ae8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0e35808458fe9346"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0f0fd37b5bfbd531"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "362a28cdb4774dfe"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "9540d93195f92262"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a87b8b72e55288ae"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "bbe5c564caf07bf4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "eaa292c9fb34470b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "f75da56a9346c915"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "5e1f3fe3ee604b4c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b99959ec420defd5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "bb0123a82574405a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "bd35ed69a1f1d815"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram_hash.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "30e2ff17060a8f65"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_mhc_expand.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "32dc771ad5a2fd5e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_token_embedding.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "25f2d6920251d6ca"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "6647aeac3da67877"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a474531f963834d1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b3a36937df10cd2d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_kernels.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "41dd3c104bb9f19e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_kernels.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "c15f474b014cfae8"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_kernels.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "fd5516423a68661f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_metadata.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4d0baa24d902c211"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3c1edc28d507007e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a26318fe37f11fed"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ad89f603d80b7f39"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_base_probe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "dcc13bfeeaab8666"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/rope_yarn_probe.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "de222261a939a643"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/seed_rope_native.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "24e00998ffac4712"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "87203304920c5e6f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0a6c488be746bc42"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "623f0d37f40549ed"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "e74a1513fdec8917"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4a4659121ad05b4c"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "5c569f1743a288c1"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "e785e77aeb8ef3e7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "322c962d95c2ae5f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "f4476f4372133f6a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "526c5baa3f2fed6d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "972e6a3a8277ff7a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0f642e320aef6e14"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "239f73ab74e741aa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_engram.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "31c7214f103511a9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer_mxfp4.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "18d3e3b12587eeae"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3a4e987d7660cd47"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "620278095135913f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "65284f6f8f63bcd9"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "97ba38c6da2f1c75"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b7aac1c2a51771a2"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ea69704794b76e5c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "f99ea6ac358e0a6d"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "0c360ff6442bf3c2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3960a9c5a8badec1"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3f00bfd20665885e"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "4df576fe509d07d8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "66063ac44d10923e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "9ccf7ceb2eef3172"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "b7aac1c2a51771a2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "c500c42d802e6f2d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "c8846a890eb60ce1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "e7ef259d7f638bde"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ea1b3e7c01f17e6e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_map",
+   "text_sha256_16": "c06c0993d3a806aa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_map",
+   "text_sha256_16": "13510fdc01444177"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::manual_memcpy",
+   "text_sha256_16": "ec3ab3c319e97eb8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_ok_err",
+   "text_sha256_16": "b2ef473bda09a983"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "5765e8db68fa2069"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "2f9b39686c4549c7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "3e3f67325310e511"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/tests/plan.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "20ab17b7f800b606"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/plan.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "20ab17b7f800b606"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/safetensors.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "20ab17b7f800b606"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::manual_rotate",
+   "text_sha256_16": "05f32f41e2789331"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/plan.rs",
+   "lint": "clippy::match_like_matches_macro",
+   "text_sha256_16": "4495803e342ce5f1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/lib.rs",
+   "lint": "clippy::match_single_binding",
+   "text_sha256_16": "92662934a9956963"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::mem_replace_with_default",
+   "text_sha256_16": "0e451a48477ccce9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "034c623fd617fa77"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "2462777cd42c253f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "284f2728ee22b9eb"
+  },
+  {
+   "count": 6,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "2f1efb07cf278327"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "35acb61a704fb239"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "3d1ea00814e79671"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "40d4500d8bb93cb1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "504bac2a5800af33"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "654b7cc5104939cf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "691a5612b9807ea7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "7f281b29a052ba78"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "821a70b4b42ea905"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "83d6a8752053adfc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "a688910f6f3c17d5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "ac0a791a3d1bcd79"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "c37d53f5a1db4c83"
+  },
+  {
+   "count": 6,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "c8e0724d47260d88"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d16cc0562faceefc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "dfe8a92a6f117ac3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "e5e3088dbf8912da"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "eddff474b816dcb1"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "f6db3897f4d9db09"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "61aafb9f78a5daf2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/walk.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "613adbaef9b528f7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "627f32f1cdf25fdc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "80ad6dff21299158"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "91d1d5046e20c0f6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "14852c5cb2012389"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "31c0fe585e5898cc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "ba7d10b51c5f32cb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d9b380d54feed419"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "410a0383f64f177d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-model/src/config.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "b04cc1a70bd420f2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "514bdc83103776b3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "e0a79d1eafc03b93"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "f86bf0db9192e872"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "ffdf0f8cbfb16b21"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "28900a36ce77631c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "5cb56440d5d4f21b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "22efe671000c9bc8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "7a05f4bbd77261f1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "7ed3c59008557395"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "aff84e5880827661"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "e42d14396f0bc96a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit/l24.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "f72de5d700d89884"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "de2e5812fb3c7cd9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/closed_loop_batch_probe.rs",
+   "lint": "clippy::needless_late_init",
+   "text_sha256_16": "0159ec677395df1f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "978a4c0a23167aee"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "d29e474a71f1b0e4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/einsum_probe.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "74be0378fba86932"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "074b10c74d0ef284"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "2122dcaca61252c1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "386ab8013580f2ad"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "437ef0e335caaa62"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "7f64ea4b59b5bec9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "a5933db0b9e667b1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "006a2b50b92a5053"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/walk.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "32a498a7113b492a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "78b9f53540d19bce"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "cfab4408803da8bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "e0b43c6264c3fc35"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/logits.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "c37d4a66b4217d92"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/mhc_layout_probe.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "f344c741f4f725bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "0b57e95a03921b54"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "afe5e5301771fbec"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "fe4eeb8ef22e27d8"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "3e281ffc6c3100f0"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "5735b6e79a73dcf9"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "83d0a5ab2f931622"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "dbde93c4344fd1c4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_metadata.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "4b72077f60a0096f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "514d5590c3dd2443"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "83d0a5ab2f931622"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "afe5e5301771fbec"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "e50fff640df0520e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/ep.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "93cb6aaf1fd78509"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "19286f6de73a11c3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "f78d2cf0f698ec24"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "a96f4ca1ef52b6c3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "0878282e8d7e5977"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "14cb5275f8ef365f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "1c6cde1a8efa3ba6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "2d8f3c68efd3ca13"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "93706ae1d7f28126"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "cdf3068bfed05bc9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_mhc.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "0fe930c924b5e6d3"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_mhc.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "b24f47d4b92a30ba"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/layout.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "e50fff640df0520e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "ec3ab3c319e97eb8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::needless_return",
+   "text_sha256_16": "ce67442bd18f9823"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::needless_return",
+   "text_sha256_16": "443355c3866ce88a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::needless_return",
+   "text_sha256_16": "757656e9debef641"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/attncheck.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "048cb388e2a7294d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "369b37dd73dd7aff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "9d87a0bc410a3990"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "bf2b9819f010900c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/fp4.rs",
+   "lint": "clippy::neg_cmp_op_on_partial_ord",
+   "text_sha256_16": "5e067b2fe4c99fab"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_ops.rs",
+   "lint": "clippy::op_ref",
+   "text_sha256_16": "9e34cfdf21e3d64e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copygate.rs",
+   "lint": "clippy::ptr_arg",
+   "text_sha256_16": "a179253c254b30d6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::ptr_arg",
+   "text_sha256_16": "83c1258ef245dd1e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::ptr_arg",
+   "text_sha256_16": "c2970ba8f33cc417"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/ep.rs",
+   "lint": "clippy::ptr_arg",
+   "text_sha256_16": "4befc1b31b5d460a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/audit.rs",
+   "lint": "clippy::question_mark",
+   "text_sha256_16": "6cca41decaf539b7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/audit.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "500261952e018438"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "90f14602ba09c9b1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "95ef2e4ff6c6f1e8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "c9353de639011709"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "1033934f804bbb89"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::redundant_locals",
+   "text_sha256_16": "2fe46e0b471b4c74"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "clippy::redundant_locals",
+   "text_sha256_16": "dd97a020fc43a9d9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::redundant_static_lifetimes",
+   "text_sha256_16": "3154586f00fcb4fc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "clippy::repeat_vec_with_capacity",
+   "text_sha256_16": "4986f594eeec73c2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "clippy::repeat_vec_with_capacity",
+   "text_sha256_16": "b8124c37d9f5b15f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::same_item_push",
+   "text_sha256_16": "9043436921d692ca"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::single_match",
+   "text_sha256_16": "cc6fe28dc3da6904"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "7857bae2092139c4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "9e66a29396ad18c0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "adf18afa1917fd83"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "ce5f47849ec82226"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "ea09a23419b03a95"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/top2.rs",
+   "lint": "clippy::suspicious_assignment_formatting",
+   "text_sha256_16": "9fa081c5d33bfe20"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/closed_loop_batch_probe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "f0e6bf5e84456ee9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decbuf.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "cf9791ec5e0f4c2f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "0c18b828017dcb49"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "12ab723df5165133"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "5adaae67816ab7dc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "6da8c0a52eae040c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "b38bcc52deaaf74f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "2d83fe244679a9df"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "3c10d8333465eb9c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "40fc603d104425eb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "933c245da6808a5a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "af8d6c6ba1aec62b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "cae059aca3a1d787"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "ecc773e867f2bfa1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_graph.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "f4f42d6ebb000636"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_native_kv.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "5612def74f47ac4e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/g1024_persistent_cache_observer.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "16ca8791ce8902dd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "0fb7115be7f88c14"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "f0e6bf5e84456ee9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "01cd75c78cc55174"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "1d05cc2e6bc1a5f8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "1fa56b5af2f6b1f6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "1fb71839f2afa36b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "20f29d4024c94871"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "234993c3d7ad9b91"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "29060324a2876d95"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "2ae7aa2bc5ec85c0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "36f07fe2785c4edf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "47bcc882e34b7cf9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "490b00a26ffe6547"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "4d15bc3a488b6263"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "55d2de1d02cf2a6b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "c157a9fdd5e8cd27"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "c4ed21c6bf18f1f4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "db66eda36df38886"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "e3388b6b95784849"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "e63fc0a3cc7bbdc1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "eb54b7f323a8e083"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "ecff2664dc56395e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/native_engram.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "3a2336f09f025283"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "b39df0380b9302e2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_kernels.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "1f52814036be0d58"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "3add7b3df164f4a0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "6921d64adc19e490"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "6acebbb4092c3f07"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "a0e6e0eca7366341"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "a368a1ad6ecf8c4d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "e698dfe43f340351"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "84c9af718af8d52f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_mhc.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "69ecedf89ebdd2b1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_sampling.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "b7c423888bbaddb3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_engram.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "57c07aa0388bb62a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "f15d9ce8434f450e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/allocpool.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "3856ace1e2ac3d96"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/audit.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "17e15460786a783a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/closed_loop_batch_probe.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "368dac48fa7cb678"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "bbb18f33b2f8eb27"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "ce45cf4cdb8cefbe"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "47917d693af34fc9"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_metadata.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "e628a2585db26d90"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "1e8d18f53356a05e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "3b9a36c3397d8b43"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/lookup_draft.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "edd190d596c5d3f8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/serve_rank.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "57c5fb4f8afc9cdb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/serve_rank.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "7018aeaa3e90d962"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "ce51a54214e81fe5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_sampling.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "411e5939432dfe24"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_vision.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "01802bb761a5fa71"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "a4d5072bf07e1b83"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "59d115ead90942f6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer_mxfp4.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "59d115ead90942f6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer_mxfp4.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "5c2d7e6fe9e98cbe"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "367ebda351909cbc"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "e01c46acd2189eeb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "f7244d0e21f9d933"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "fc8a675cc65aa7a0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/dspark_draft.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "498a8864644ba1a6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/graphprobe.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "e01c46acd2189eeb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "8a569869ece45a69"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "01687737415db404"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "15f2a8d90c4dc866"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "6924142510d3352a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "85ef5bc4e8e7e82c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/tapio.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "1885c27103f55a73"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "8d492a8d8e3c9fef"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "b4af9661daac7039"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-model/src/vision_geom.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "1b3df3c5844e7e62"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "40eda171f1369dba"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "e5ba5796e44b438d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "23047b3b9734cbbc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_kvcache.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "a204a6e74a55b1ae"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "clippy::unnecessary_get_then_check",
+   "text_sha256_16": "9a1705d729611809"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/closed_loop_batch_probe.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "10391f0e5aa53e46"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "181c3645f9bf9f83"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "7b3d1d32c54abdaa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "2b184ee0ed726007"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "060d6f3caeb48b98"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "a0df446e5b0aa093"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "b9221971934e3ab9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_fused2.rs",
+   "lint": "clippy::unnecessary_map_or",
+   "text_sha256_16": "e83876a11e4cc22b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/einsum_probe.rs",
+   "lint": "clippy::unnecessary_min_or_max",
+   "text_sha256_16": "769cc42cf1e0f383"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::unnecessary_min_or_max",
+   "text_sha256_16": "e997e5fc9701a25b"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "4002e3e4423e9499"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "44fc5a8eba27d4cc"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "71320f9e2e168ff9"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "80b84260b2de9f86"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "21bd924052d4a4a4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "13ad7d03492138c7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "14f3aaf6b4a00cb6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "4d74363d464c1354"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "6497c8636e090396"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "868da6ee6f926ef2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "d0233f9bc9a6891f"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "dec27564f25811d5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "e28883baf295895b"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "e7557ea9f4047092"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/ep.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "68d42aff28ab6f53"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/ep.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "b1c3c5b9743d8239"
+  },
+  {
+   "count": 6,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "0cebfcf5f42e0e89"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "1eff00229b27b93e"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "25df7a3b47b06b51"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "820f02cd7cc6dbf1"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "a57a93de0ae5ffd5"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_kv.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "de946464c65e12dc"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "58492da6e01c9d42"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "8e984e8728e8e1a5"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "9e28c23edc42042b"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "fce5fa41d02747c4"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "10248301bdb3d962"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4c_sampling.rs",
+   "lint": "clippy::unnecessary_mut_passed",
+   "text_sha256_16": "ba61d43d9296afa2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "clippy::unnecessary_sort_by",
+   "text_sha256_16": "44f490ba9ac251bc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/steptime.rs",
+   "lint": "clippy::unnecessary_sort_by",
+   "text_sha256_16": "9fb05b57dc2c4163"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/compress_prefill_probe.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "0ffc357d3912a54d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "11ac71567a9666ba"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "1973370e8b01fdc7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "39cf2fb49842804c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "5033333f8f0c8a21"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "5e1f2d460728345b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "61469186b3d28299"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "7be8f394bf9015ad"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "80df1e9df1adde52"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "65276692cd51e726"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "84989cdef45b2627"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "ce4691e67f6e29a7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "d51e1acd7854bdd2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "df65e8afbc728839"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "519f8e631d46f63a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "86709327a4efedd6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "clippy::unnecessary_to_owned",
+   "text_sha256_16": "a79c08477aa51daf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::unnecessary_unwrap",
+   "text_sha256_16": "3662dd530488475e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "clippy::unused_format_specs",
+   "text_sha256_16": "80a6794e06be088c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "44dd7803604a9f11"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "7061aec0b5eb1e27"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "814ff6d6fa13563a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "0ff35ac9a4f0d575"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "3582ae1b7b0c5bd2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "941ea20c12790e09"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "9621db062d109128"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "9c7b0c5f801da9f5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "a44be389cce7dc33"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "b0ba3f0c897b5f47"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "d399c8386ecce3ab"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "efdee343ce0faf59"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "47cf71bf92219505"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "5bf59b181e217c47"
+  },
+  {
+   "count": 5,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "5ef07c9eed89eee3"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "84c28101d4a3276b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "b2393589109abac6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "db01a785104195a3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "befee4e4ad82519b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "9c6a1b51d31cb831"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/engram_shard.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "8e3b3ab93c57c554"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/engram_shard.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "fadd61e67bc8cc59"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "384b019ba73ab353"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "53bfcb087db90ba9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "62b31db5dd52687f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "67f032ad09ee8864"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "cbb61061ea3f088d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "dbc2972efa411dd0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-weights/src/moe_layout.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "ecaee3a69bcf4850"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_attention_audit.rs",
+   "lint": "clippy::vec_box",
+   "text_sha256_16": "44efe29d39230ffc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer.rs",
+   "lint": "clippy::vec_init_then_push",
+   "text_sha256_16": "78d8cb84b466c918"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "1809de418d71132b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "478ae13c4ad7eb81"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "d2dd5f6e338b83fc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "f200800e37b5c4a2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "35120b900bf0aaaf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "66b5c2f7cd6c1aea"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9b4f0f176b4d0b5d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "b3f028303607584c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "bf4ec7f0b006486f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "edf22c3646bfe3f9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "38f6525c586673ff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c037350dbee9f9b8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_batch_metadata.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "b8f0291cb27bd612"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "09f9734eae0773d7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "da242406b136d630"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "0aeb13d850724cf9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "33497def2b150f0f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "52933e80d5ed0616"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "8b63ad0e25a2a488"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_token_map.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "d54271c919e849a9"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5c1d09154af5b078"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c27ac13de762797e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "161e0318560cf419"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "1a776e359b4ab8a6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "2ee386d3c8bca653"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "317e8535c9910cad"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "39d3041e7d9829bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "52679d37d27eb519"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c0edf8db98d767ea"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c2d7b9eade995f0d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "c9343b2e56b024c5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "deca2c23a6e711bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "e2c3e3b865480704"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ep_layer0/layer1.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "eb93d36997829429"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/graphprobe.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "b7ea6cb90a79d335"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/logits.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "1766ae20916a8d2f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "28ca9c879f283990"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "55540d77a662998b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "aec0088255e4097f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "ff6a89fc5bde6a11"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "f70918786bf64aa5"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "1a8bed12f693fbc8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/prefill_batch_forward.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "8ac29e1033740215"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/proctime.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "3d3aa40f02719d59"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "4bda5641a242688c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5ed05c3c3abc28ea"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "91963b531a6d0506"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/resident_graph.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "caba6c8ac7c8fb9e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/steptime.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "388addffca3ca105"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/tapio.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "740ac9bff1b4dc38"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "05ea44ff1023e39e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5e373dc7956c5931"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "8ae3e0743f6a5370"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "94623af77e29d938"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9a0ec14998870e4d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9a921dc2d6cc44ab"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/vision.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "ade1c1eb01945a2b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/lib.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "4d96c74aaaf7454e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/test_util.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "25f826279be3930f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/test_util.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "a785e946eaa248d0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/test_util.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "af0575a2f50eb074"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "2346cf5ba2b84b13"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "30f52b4fdb2f4057"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "4c3630a7469b89e3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "5154338e35ef52bc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "648e7c206e1b0311"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "6630f04a01c4011b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "7b5d76a1eea57601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "8335c45daa934fcf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9becf2cbec24ace7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9d912af09362576a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "b485349e2228ea9c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "babcbbf81f06ba2e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "ce6453101848025b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "daab801af897414a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "10efb4c3e9d9e106"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "148c35f425b0fb08"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "2d74c9d9e6149e31"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "2eba2368b2f25b18"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "38bcb23552431fc7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "39cadfb69fc20fae"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "3c636c0c11b4d82a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "3fddef08781d3eff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "52a8a186bd87c750"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "7b5d76a1eea57601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "91d85dce4a47af6b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "9f30527d8d79ec62"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "a1289258bce1fdfa"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "ce6453101848025b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "d1dc789542c40747"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "d3721b12c5a60209"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "df517e4677ad1b6b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "dffbb706ffb46906"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "e20bdf09259cdbc6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "ee979fbc30cd878e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "f9327d05f865ec14"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer_mxfp4.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "dab24de18aff466a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "0f878b118ad8a871"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "13cd723deb078bcf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "1dd9af0179e1c9a2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "2059d5f3a1736348"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "cc2b7d6ad51df31f"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "d0417347579568b4"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "dropping_copy_types",
+   "text_sha256_16": "df7123bbac8aaede"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "duplicate_macro_attributes",
+   "text_sha256_16": "fa446a9ff7394384"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unreachable_patterns",
+   "text_sha256_16": "756affb8e62cebe1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "0776150ea66acda9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "82b48298dd6ea0f8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "dbfe3c0b8d5aed24"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "e21ee87d02aeb43d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "e7901815b1746080"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "b0270e698eaec857"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "b408326580816901"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_assignments",
+   "text_sha256_16": "bdb110ca82e6d54b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_doc_comments",
+   "text_sha256_16": "0e585cc05739b460"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_doc_comments",
+   "text_sha256_16": "30bc52d93d8c275b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_doc_comments",
+   "text_sha256_16": "2777c65fe4028361"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_doc_comments",
+   "text_sha256_16": "2ad5997b6f775218"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "61f643b8e4dcb072"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "08610dc798ff31fb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/first_decode_inputs.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "0ba4534376877e6f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/kv_rsqrt_probe.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "a34e15958fba0d8b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "369abfd3522ade6c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "9a77c0976c8b2302"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/permute.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "f68eb0e9e7334601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_yoco.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "f68eb0e9e7334601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "f68eb0e9e7334601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_attn.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "5c2adaa0306906d3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_ops.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "f68eb0e9e7334601"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "5c2adaa0306906d3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w6_indexer_mxfp4.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "5c2adaa0306906d3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copygate.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "d0ba457d7866031c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "5956b28e9c3b69a2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/copystage.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "e71580905b6250ba"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "181c3645f9bf9f83"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "a1796b2565b0fe26"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode_scheduler.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "64b9f4eb97af660f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/einsum_probe.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c1f0c37a2d1ffdf2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4d223277c0984f70"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/engram_resident.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c7612cab5f263f51"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "03a70f73162a7f32"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "0ff3a1a2c0291ebc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "12ac19b7a143c149"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "12fe19ca9325e062"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4108920c6689c021"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4a96b4ccfb52ec3f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "7d3c4c92c593dbd7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "97b554f3d8dec622"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "a501e96af4b44423"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "be41f1578ffd40ec"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "be71e1f722fc9d9a"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c0a05ed2fe457076"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "010a7437d4c4ecbd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "0e5f3a854d89233f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "1d163e59a4c811e5"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4710d6582f3ac536"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "6744785dd0fe3778"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "8069c0e222205ead"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "9b513c59e3ed13ce"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "9bbf0fde69d794ae"
+  },
+  {
+   "count": 4,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "b72a7ca268f9515d"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c64091ce08be1420"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "e19b00984c1786dd"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "e6aef4346cf73862"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "f3ffca7e0129b3fd"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "fad88cb72f1f8823"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "0157c00c11549b6e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "26bc660e36bcbfc2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "2d04b657829548fe"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "5cb546c03f4cab94"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "7d2b3b340aa69d62"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "7f96ff32d06805a9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "aeadca43103c4b94"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "b19d5dd7a088e5ff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "bed190faf3aa0912"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c933fade77b7194c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "ceefd07608ed77bf"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/moe_oracle.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "de11f68f2576c643"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "04b9505009f59723"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "0e6704cabd37c979"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "1143126787dad421"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "12bd2f3edb698efd"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "12c1abecf73b77d9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "142c425dcbf8c5a1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "166e5095d816ab7e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "1753e169df9d4907"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "187fbb1796c688e3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "24a00d1ecb5afec8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "27bc2fbc60812d73"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "2aaecf394f5d73af"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "2e30204b68823068"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "2fa7b210ada8c456"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "32e5823b76980e94"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "47cf71bf92219505"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "487c0951ffb43688"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "48da56e1232cd0eb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4973aedc9e3418e3"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "4f5ea3843fabd4d1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "59b73cbe44a8c714"
+  },
+  {
+   "count": 5,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "5ef07c9eed89eee3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "5f9b582ad8262c49"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "63c78cb7158f7853"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "7222db658f9638ff"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "72cafce3608e23a0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "82152c3074b7be4b"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "827cb3a78ca866a8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "82dbdfc7e63caf66"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "90e9151f9e8dc7b0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "99952cc794870b06"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "a166b927f2257ea1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "acc689f8f54461b8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "b2393589109abac6"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "b4b5de5c565fa8e6"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "b7f12138752c787f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "c1724b3f4827fa73"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "cb5fa213157412a1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "d1562a917623bfca"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "d1a491ed165ce1a0"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "d6c463904571699b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "d82ddab3cdc0a06c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "db01a785104195a3"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "e04188626928180a"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "ece5bf072beef789"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "eff31722824d3358"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "f351d52416943582"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "f5338596fcaf4bf3"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "fc3edbd3be670cc8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "fe500af9a18b112b"
+  },
+  {
+   "count": 2,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/top2.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "97421d33bca48d7e"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4b_quant.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "95adf938ce7d2df9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "1d06bf0ef7c88507"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "1d7f427e7e529ba7"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5_kvnorm.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "a94879e40e6e165d"
+  },
+  {
+   "count": 3,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w5v_ops.rs",
+   "lint": "unused_mut",
+   "text_sha256_16": "dcab973096db08fc"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "158ce10470d20b89"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/cudamem.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "34d747ccb591fde9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "c3474b75584f0bb2"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/decode40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "c3eb582ba13e7e11"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/historical_c8_probe.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "117e465e33065ceb"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "88d4c28e991b080c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "9b46a1b93116349b"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "6c3c6de4c95ab352"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "737c162bcec56e23"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "990d92209d129413"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/model40.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "bd7aaff93bcec670"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "2c28c7ce25fa5fe8"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "3f18377c7a6a91be"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "493fb41529ab1ef9"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-cli/src/ref_layer0.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "be22329238e3461c"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "1f93e0acef3a6e7f"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "a166b927f2257ea1"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/d41f_lib.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "f144b35ad193bdab"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/stream.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "9bb6fca70ba9a747"
+  },
+  {
+   "count": 1,
+   "file": "models/dsv41f/b200x8/ds41f-shim/src/w4a_sched.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "80c946ef14dc28a4"
+  }
+ ]
+}

@@ -25,3 +25,11 @@ reason = "generator of the tokenizer parity fixtures: its test inputs include Ja
 [[exempt]]
 path = "README.zh-CN.md"
 reason = "the Simplified Chinese edition of the README, linked from README.md"
+
+[[exempt]]
+path = "docs/zh-CN/*.md"
+reason = "Simplified Chinese editions of pages linked from README.zh-CN.md (the benchmark notes)"
+
+[[exempt]]
+path = "testkit/README.zh-CN.md"
+reason = "the Simplified Chinese edition of the test kit's README, linked from testkit/README.md"

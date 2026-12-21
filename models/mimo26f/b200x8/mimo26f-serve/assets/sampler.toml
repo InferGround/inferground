@@ -1,0 +1,13 @@
+# MiMo-V2.6-Flash kernel group sampler as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
+# 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (2 files).
+[[asset]]
+name = "sampler"
+version = "3251ce8eedc0"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE"]
+regenerate = "scripts/mimo26f/p4-kit.sh"
+dest = "mimo26f/sampler"
+kind = "kernel"
+toolchain = {"torch" = "2.14.1"}

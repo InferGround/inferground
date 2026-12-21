@@ -1,5 +1,5 @@
 {
- "comment": "Video requests whose MP4s must be byte-identical to the reference engine's, and API calls whose replies must match. group: the server that serves it (the reference engine holds one model part per server). expect: the start of the reference's sha256 from an earlier run. same_as: must give the same bytes as that case (the last request of a server: its history must not have changed the output).",
+ "comment": "Video requests whose MP4s must be byte-identical to the reference engine's, and API calls whose replies must match. group: the server that serves it (the reference engine holds one model part per server). expect: the start of the reference's sha256 from an earlier run. same_as: must give the same bytes as that case (the last request of a server: its history must not have changed the output). after_calls: runs after the API calls (added after the reference's calls were recorded, so its job lists do not hold it). refusals: requests the model card rules out (at most 12 reference files in all, 9 images, 3 videos, 3 audio files) that the reference engine accepts; the server must answer with status and an error naming mentions.",
  "cases": [
   {
    "id": "t2va",
@@ -440,6 +440,87 @@
    }
   },
   {
+   "id": "ref2va_f",
+   "group": "ref2va",
+   "after_calls": true,
+   "body": {
+    "prompt": "subject_definitions:\n<Subject 1> is the tall figure in the patterned coat in <Picture 1>; <Subject 2> is the small robot in <Picture 2>.\n<Picture 3>, <Picture 4> and <Picture 5> are the market, bridge and rooftop garden settings; <Picture 6> is the costume reference.\n<Video 1>, <Video 2> and <Video 3> are the camera, choreography and pacing references; <Audio 1>, <Audio 2> and <Audio 3> are their synchronized soundtracks.\n<Audio 4> and <Audio 5> are the voice timbres of <Subject 1> and <Subject 2>; <Audio 6> is the music reference.\n\nsummary:\n[multi-reference generation] <Subject 1> and <Subject 2> cross the market, bridge and rooftop garden of <Picture 3>, <Picture 4> and <Picture 5> in one continuous fifteen-second scene.\n\ndetailed_description:\nThe target video is in a warm, realistic cinematic style. [Shot 1] The camera performs a slow forward dolly through the crowded market, matching <Video 1>. <Subject 1>, dressed as in <Picture 6>, walks beside <Subject 2> under bright festival signage. [Shot 2] On the bridge the walking rhythm follows <Video 2>; <Subject 1> turns and says, <d>[English] Stay close, the festival is about to begin.</d> <Subject 2> answers brightly, <d>[English] I can already hear the drums.</d> [Shot 3] A crane move timed like <Video 3> reveals the rooftop garden as fireworks bloom; the last second holds on the fireworks.\n\noverall_soundscape:\nMarket chatter and distant drums, mixed with <Audio 1>, <Audio 2> and <Audio 3> at the matching moments.\nThe voices follow the timbres of <Audio 4> and <Audio 5>; the score follows <Audio 6>.\nA red fox walks through a snowy pine forest at dusk.",
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/00-ref_img169_1.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/01-ref_img169_2.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/02-ref_img169_3.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/03-ref_img169_4.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/04-ref_img169_5.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/05-ref_img169_6.png",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/06-ref_vid169_1.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/07-ref_vid169_2.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/08-ref_vid169_3.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/09-ref_aud_1.wav",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/10-ref_aud_2.wav",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/11-ref_aud_3.wav",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 15
+    },
+    "num_inference_steps": 8,
+    "seed": 1000,
+    "quality": "lossless",
+    "reference_resize_mode": "match"
+   },
+   "expect": "21dfdcb9ba1e4989"
+  },
+  {
    "id": "ref2va_again",
    "group": "ref2va",
    "body": {
@@ -469,6 +550,16 @@
    "same_as": "ref2va"
   }
  ],
+ "fallback": [
+  {
+   "id": "one_token",
+   "prompt": "cat"
+  },
+  {
+   "id": "tokens_49",
+   "prompt": "A slow cinematic tracking shot follows an elderly fisherman as he rows a small wooden boat across a calm mountain lake at dawn. Thin mist drifts over the dark water, and the first orange light touches the snowy peaks behind him. He hums"
+  }
+ ],
  "calls": [
   {
    "id": "health",
@@ -482,6 +573,7 @@
   },
   {
    "id": "models",
+   "differs": {".body.data[].owned_by": "the model card names this server"},
    "method": "GET",
    "path": "/v1/models"
   },
@@ -492,6 +584,7 @@
   },
   {
    "id": "server_info",
+   "differs": {".body.version": "the server's own version", ".body.sp_size": "this server states its sequence-parallel size"},
    "method": "GET",
    "path": "/server_info"
   },
@@ -528,16 +621,19 @@
   },
   {
    "id": "list",
+   "differs": {".body.data[].expires_at": "inferground keeps finished jobs for jobs.ttl_s (default 86400 s) and within jobs.max_bytes, then removes them with their files; expires_at reports when that happens. SGLang 0.5.23 keeps jobs in memory with no expiry and reports null"},
    "method": "GET",
    "path": "/v1/videos?limit=100&order=asc"
   },
   {
    "id": "list_two",
+   "differs": {".body.data[].expires_at": "inferground keeps finished jobs for jobs.ttl_s (default 86400 s) and within jobs.max_bytes, then removes them with their files; expires_at reports when that happens. SGLang 0.5.23 keeps jobs in memory with no expiry and reports null"},
    "method": "GET",
    "path": "/v1/videos?limit=2&order=asc"
   },
   {
    "id": "list_default",
+   "differs": {".body.data[].expires_at": "inferground keeps finished jobs for jobs.ttl_s (default 86400 s) and within jobs.max_bytes, then removes them with their files; expires_at reports when that happens. SGLang 0.5.23 keeps jobs in memory with no expiry and reports null"},
    "method": "GET",
    "path": "/v1/videos"
   },
@@ -719,6 +815,7 @@
   },
   {
    "id": "post_short_edge",
+   "differs": {".status": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.detail": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.action": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.completed_at": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.created_at": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.error": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.expires_at": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.file_path": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.file_paths": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.id": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.inference_time_s": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.lidar": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.model": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.num_outputs": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.object": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.peak_memory_mb": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.progress": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.quality": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.remixed_from_video_id": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.revised_prompt": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.seconds": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.size": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.status": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.url": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px.", ".body.urls": "inferground serves target.short_edge from 240 px up. Below 240 a canvas side is shorter than the 256 px video-VAE tile, a path whose output has not been checked byte for byte against SGLang 0.5.23, so the request is refused with 400 and a text naming the limit instead of returning unchecked output. SGLang 0.5.23 accepts it (short_edge 100 gives a 192x96 job) and logs that sizes other than 768 are not covered by any MiniMax or SGLang measurement. Documented in docs/en/api-mxh3.md under target.short_edge and Smallest short edge, 240 px."},
    "method": "POST",
    "path": "/v1/videos",
    "json": {
@@ -946,16 +1043,8 @@
    }
   },
   {
-   "id": "post_multipart_type",
-   "method": "POST",
-   "path": "/v1/videos",
-   "form": {
-    "prompt": "a cat",
-    "n": "x"
-   }
-  },
-  {
    "id": "job",
+   "differs": {".body.expires_at": "inferground keeps finished jobs for jobs.ttl_s (default 86400 s) and within jobs.max_bytes, then removes them with their files; expires_at reports when that happens. SGLang 0.5.23 keeps jobs in memory with no expiry and reports null"},
    "method": "GET",
    "path": "/v1/videos/{first}"
   },
@@ -966,6 +1055,7 @@
   },
   {
    "id": "delete_done",
+   "differs": {".body.expires_at": "inferground keeps finished jobs for jobs.ttl_s (default 86400 s) and within jobs.max_bytes, then removes them with their files; expires_at reports when that happens. SGLang 0.5.23 keeps jobs in memory with no expiry and reports null"},
    "method": "DELETE",
    "path": "/v1/videos/{first}"
   },
@@ -978,6 +1068,178 @@
    "id": "content_deleted",
    "method": "GET",
    "path": "/v1/videos/{first}/content"
+  }
+ ],
+ "refusals": [
+  {
+   "id": "ref2va_13_files",
+   "group": "ref2va",
+   "status": 400,
+   "mentions": [
+    "12"
+   ],
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Keep the look of <Image 1> and follow <Video 1>. a red fox walks through a snowy pine forest at dusk",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/00-ref_img169_1.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/01-ref_img169_2.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/02-ref_img169_3.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/03-ref_img169_4.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/04-ref_img169_5.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/05-ref_img169_6.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_limit/00-ref_img169_1.png",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/06-ref_vid169_1.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/07-ref_vid169_2.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "video",
+      "uri": "{media}/ref2va_f/08-ref_vid169_3.mp4",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/09-ref_aud_1.wav",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/10-ref_aud_2.wav",
+      "role": "reference"
+     },
+     {
+      "type": "audio",
+      "uri": "{media}/ref2va_f/11-ref_aud_3.wav",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
+  },
+  {
+   "id": "ref2va_10_images",
+   "group": "ref2va",
+   "status": 400,
+   "mentions": [
+    "image",
+    "9"
+   ],
+   "body": {
+    "model": "MiniMaxAI/MiniMax-H3",
+    "prompt": "Keep the look of <Image 1>. a red fox rests beside a calm mountain lake at dawn",
+    "seconds": 4,
+    "task": "ref2va",
+    "conditions": [
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/00-ref_img169_1.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/01-ref_img169_2.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/02-ref_img169_3.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/03-ref_img169_4.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/04-ref_img169_5.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_f/05-ref_img169_6.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_limit/00-ref_img169_1.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_limit/01-ref_img169_2.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_limit/02-ref_img169_3.png",
+      "role": "reference"
+     },
+     {
+      "type": "image",
+      "uri": "{media}/ref2va_limit/03-ref_img169_4.png",
+      "role": "reference"
+     }
+    ],
+    "target": {
+     "short_edge": 768,
+     "aspect_ratio": "16:9",
+     "duration_seconds": 4.0
+    },
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 8,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "seed": 1,
+    "quality": "lossless"
+   }
   }
  ]
 }

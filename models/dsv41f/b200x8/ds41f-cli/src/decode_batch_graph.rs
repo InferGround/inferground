@@ -99,6 +99,8 @@ pub(super) struct BatchGraph {
     capture_memsets: Option<Value>,
     direct_moe_input_layers: usize,
     profile: Option<ReplayProfile>,
+    /// The last profiled replay's segments, until the step log takes them (`take_last_replay`).
+    last_replay: Option<ReplayDurations>,
     #[cfg(feature = "cuda-mem")]
     event_profile: Option<ReplayEventProfile>,
     engram_cpu_prefetch: bool,
@@ -232,6 +234,7 @@ impl BatchGraph {
             direct_moe_input_layers: 0,
             profile: (std::env::var("DS41F_R10_BATCH_GRAPH_PROFILE").as_deref() == Ok("1"))
                 .then(ReplayProfile::default),
+            last_replay: None,
             #[cfg(feature = "cuda-mem")]
             event_profile: None,
             engram_cpu_prefetch,
@@ -266,6 +269,11 @@ impl BatchGraph {
 
     pub(super) fn profiling(&self) -> bool {
         self.profile.is_some() && self.replay.is_some()
+    }
+
+    /// The last profiled replay's host segments (`DS41F_R10_BATCH_GRAPH_PROFILE=1`), once.
+    pub(super) fn take_last_replay(&mut self) -> Option<ReplayDurations> {
+        self.last_replay.take()
     }
 
     #[cfg(feature = "cuda-mem")]
@@ -742,6 +750,7 @@ impl BatchGraph {
             native.finish()?;
         }
         if profile_this_replay {
+            self.last_replay = Some(elapsed);
             self.profile.as_mut().unwrap().add(elapsed);
         }
         if let Some(expected) = expected {

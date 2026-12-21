@@ -605,7 +605,8 @@ pub unsafe fn min_p_renorm_probs(stream: Stream, probs: Probs, min_p: *const f32
 /// Host reference of [`min_p_renorm_probs`] for one row (the device kernel sums in another
 /// order, so results agree to rounding).
 pub fn min_p_renorm_reference(row: &mut [f32], min_p: f32) {
-    if !(min_p > 0.0) {
+    // Zero, negative and NaN leave the row as it is.
+    if min_p.is_nan() || min_p <= 0.0 {
         return;
     }
     let pivot = min_p * row.iter().copied().fold(0.0f32, f32::max);

@@ -101,12 +101,17 @@ pub(crate) const fn role_family(layer: u16, role: Role) -> Option<crate::weights
 /// Whether `role` of `layer` is a BF16 bank: the revert table serves its checkpoint tensors at BF16
 /// (`weights::reverted`), every other packed role is an FP8 pack.
 pub(crate) const fn role_is_bf16(layer: u16, role: Role) -> bool {
+    role_is_bf16_in(crate::weights::BF16_REVERT, layer, role)
+}
+
+/// [`role_is_bf16`] under another revert `table`.
+pub(crate) const fn role_is_bf16_in(table: &[crate::weights::Bf16Revert], layer: u16, role: Role) -> bool {
     // The draft model's keys (DFly2, 78 and up) are FP8 packs, whatever the revert table says.
     if layer as u32 >= crate::hy4_contract::LAYERS {
         return false;
     }
     match (bank_shape(layer, role), role_family(layer, role)) {
-        (Some(_), Some(family)) => crate::weights::reverted(layer, family),
+        (Some(_), Some(family)) => crate::weights::reverted_in(table, layer, family),
         _ => false,
     }
 }
@@ -125,6 +130,11 @@ const fn hy4_bank_bytes() -> usize {
 
 /// The bank with the revert table's BF16 banks (`bf16`) or with every role an FP8 pack.
 const fn bank_bytes_with(bf16: bool) -> usize {
+    bank_bytes_in(crate::weights::BF16_REVERT, bf16)
+}
+
+/// [`bank_bytes_with`] under another revert `table`.
+const fn bank_bytes_in(table: &[crate::weights::Bf16Revert], bf16: bool) -> usize {
     use crate::hy4_contract as c;
     let mut total = 0;
     let mut layer = 0u16;
@@ -133,7 +143,8 @@ const fn bank_bytes_with(bf16: bool) -> usize {
         while r < PACKED_ROLES.len() {
             let role = PACKED_ROLES[r];
             if let Some((n, k)) = bank_shape(layer, role) {
-                total += if bf16 && role_is_bf16(layer, role) { bf16_bank_bytes(n, k) } else { packed_bytes(n, k) };
+                total +=
+                    if bf16 && role_is_bf16_in(table, layer, role) { bf16_bank_bytes(n, k) } else { packed_bytes(n, k) };
             }
             r += 1;
         }
@@ -144,7 +155,30 @@ const fn bank_bytes_with(bf16: bool) -> usize {
 
 /// What the revert table's BF16 banks hold beyond the FP8 packs of the same roles, per rank.
 pub(crate) const fn bf16_bank_extra_bytes() -> usize {
-    bank_bytes_with(true) - bank_bytes_with(false)
+    bf16_bank_extra_bytes_in(crate::weights::BF16_REVERT)
+}
+
+/// [`bf16_bank_extra_bytes`] under another revert `table`.
+pub(crate) const fn bf16_bank_extra_bytes_in(table: &[crate::weights::Bf16Revert]) -> usize {
+    bank_bytes_in(table, true) - bank_bytes_in(table, false)
+}
+
+/// How many (layer, role) banks a revert `table` holds at BF16 (the shipped table: the shared
+/// experts' GateUp and Down on layers 1 to 77, 154 banks).
+pub(crate) const fn bf16_bank_count_in(table: &[crate::weights::Bf16Revert]) -> usize {
+    let mut count = 0;
+    let mut layer = 0u16;
+    while (layer as u32) < crate::hy4_contract::LAYERS {
+        let mut r = 0;
+        while r < PACKED_ROLES.len() {
+            if role_is_bf16_in(table, layer, PACKED_ROLES[r]) {
+                count += 1;
+            }
+            r += 1;
+        }
+        layer += 1;
+    }
+    count
 }
 
 /// The device bytes of every BF16 bank (their weights; the SwiGLU input buffer not included).

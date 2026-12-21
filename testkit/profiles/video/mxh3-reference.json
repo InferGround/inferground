@@ -1,0 +1,2300 @@
+{
+ "engine": "SGLang 0.5.23",
+ "sha256": {
+  "t2va": [
+   "db7268f9fd4a368155d1a203d22fb31a0fa5d7d9ddb9f04244e1a46fc219c2c5"
+  ],
+  "t2va_portrait": [
+   "d2144530848db6b000152257ec09ec9951bee947a83be47c1c55439da6acb2a6"
+  ],
+  "t2va_square_4s": [
+   "b24837c063c68451ea8397cd4b0a9378dc0c6a7d09ce34ddc51ad7af446d6d08"
+  ],
+  "t2va_two": [
+   "8b0f66737af0c7fb861ebe5fc3e1f91de89fb8145230397b87ca0022d518da50",
+   "35f8b8061fe1c207e138dcb3a4393303f419f95f6f4b7b68b8752beeba2a7ee9"
+  ],
+  "fl2va_first": [
+   "9ee14e49a1649df4dd9436d1f82b3c2936339dcbd35c4f144f3c68f98390b800"
+  ],
+  "fl2va_last": [
+   "1ed4a02ba5d028581ae434bea59688ba57be80df9cefe28c3e262af1adfc3447"
+  ],
+  "fl2va_first_last": [
+   "18a183bdbf803981e23d611dc6661a18e01d089455137cb2661a352fccab7661"
+  ],
+  "fl2va_auto": [
+   "f6e23ed406ac6eb228e4e3f6ed751894fd5c4ebbbe743f63ef9638abdfd42aae"
+  ],
+  "fl2va_two": [
+   "782085a3ce81eaffc5bb55b7f48d8c7645ba5bf46d4a801bf12197a0c04af18c",
+   "1b389f6525595c611391edff88fca238b85462c25a859ca5714c39acd2198be2"
+  ],
+  "t2va_again": [
+   "db7268f9fd4a368155d1a203d22fb31a0fa5d7d9ddb9f04244e1a46fc219c2c5"
+  ],
+  "ref2va": [
+   "a04e6353927a46c8c09d09883ffc22e58ceb27379f8fbd7575821ac7886931e2"
+  ],
+  "ref2va_portrait": [
+   "743e4a506a683e2a64cab29010c08964f02e6051123a71288a72f2f14ccfb119"
+  ],
+  "ref2va_video": [
+   "a0ca16b77f9513a16849a1b69476a56c396bb1e10fea25bb9ce14cb21a0c736f"
+  ],
+  "ref2va_image": [
+   "dde6b306ef9eeea584d6c50989dc753092d89e4623a03be095e55c4118a4da2c"
+  ],
+  "ref2va_image_video": [
+   "ab6a4a4067b4ac0b68c472b30f49af49b163f1b1044c911200b4615d521db4f5"
+  ],
+  "ref2va_two": [
+   "71068fad0600efc55c94c1b3e741f5e02ee02293020d4baecf5bcd62ccb4ac87",
+   "4004934aee909640ace38eb4774a944ddf4b709eb2944ae9692a51dada45bfeb"
+  ],
+  "ref2va_f": [
+   "21dfdcb9ba1e49899d3a58228ad0a7e16e202116fd5364e5bbeff1b6e188d6ff"
+  ],
+  "ref2va_again": [
+   "a04e6353927a46c8c09d09883ffc22e58ceb27379f8fbd7575821ac7886931e2"
+  ]
+ },
+ "seconds": {
+  "t2va": 28.32,
+  "t2va_portrait": 30.32,
+  "t2va_square_4s": 13.66,
+  "t2va_two": 41.95,
+  "fl2va_first": 24.85,
+  "fl2va_last": 23.82,
+  "fl2va_first_last": 29.88,
+  "fl2va_auto": 34.94,
+  "fl2va_two": 60.18,
+  "t2va_again": 29.27,
+  "ref2va": 26.4,
+  "ref2va_portrait": 21.31,
+  "ref2va_video": 21.31,
+  "ref2va_image": 31.97,
+  "ref2va_image_video": 35.99,
+  "ref2va_two": 35.97,
+  "ref2va_f": 83.14,
+  "ref2va_again": 23.32
+ },
+ "calls": {
+  "fl2va": [
+   {
+    "id": "health",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "status": "ok"
+     }
+    }
+   },
+   {
+    "id": "liveness",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "status": "ok"
+     }
+    }
+   },
+   {
+    "id": "models",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "object": "list",
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "model",
+        "created": "<masked>",
+        "owned_by": "sglang",
+        "root": "<masked>",
+        "parent": null,
+        "max_model_len": null,
+        "num_gpus": 8,
+        "task_type": "TI2V",
+        "supported_task_types": [
+         "TI2V"
+        ],
+        "dit_precision": "bf16",
+        "vae_precision": "fp32",
+        "pipeline_name": "MiniMaxH3Pipeline",
+        "pipeline_class": "MiniMaxH3Pipeline"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "model_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "error": {
+       "message": "The model 'no-such-model' does not exist",
+       "type": "invalid_request_error",
+       "param": "model",
+       "code": "model_not_found"
+      }
+     }
+    }
+   },
+   {
+    "id": "server_info",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "model_path": "<masked>",
+      "served_model_name": "<masked>",
+      "tp_size": 1,
+      "dp_size": 1,
+      "version": "0.5.23"
+     }
+    }
+   },
+   {
+    "id": "model_info",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "model_path": "<masked>",
+      "is_generation": true,
+      "model_type": "diffusion",
+      "architectures": [
+       "MiniMaxH3Pipeline"
+      ],
+      "has_image_understanding": true,
+      "has_audio_understanding": false,
+      "task_type": "TI2V",
+      "supported_task_types": [
+       "TI2V"
+      ],
+      "output_types": [
+       "VIDEO"
+      ],
+      "is_image_gen": false
+     }
+    }
+   },
+   {
+    "id": "no_route",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Not Found"
+     }
+    }
+   },
+   {
+    "id": "put_videos",
+    "reply": {
+     "status": 405,
+     "type": "application/json",
+     "body": {
+      "detail": "Method Not Allowed"
+     }
+    }
+   },
+   {
+    "id": "get_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "delete_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "content_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "list",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "list_two",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": true
+     }
+    }
+   },
+   {
+    "id": "list_default",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "5.166667",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "list_limit_0",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "greater_than_equal",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be greater than or equal to 1",
+        "input": "0",
+        "ctx": {
+         "ge": 1
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_limit_101",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "less_than_equal",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be less than or equal to 100",
+        "input": "101",
+        "ctx": {
+         "le": 100
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_limit_text",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "int_parsing",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "abc"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_order",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "literal_error",
+        "loc": [
+         "query",
+         "order"
+        ],
+        "msg": "Input should be 'asc' or 'desc'",
+        "input": "up",
+        "ctx": {
+         "expected": "'asc' or 'desc'"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_after_unknown",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [],
+      "object": "list",
+      "first_id": null,
+      "last_id": null,
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "post_not_json",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: 1 validation error for VideoGenerationsRequest\nprompt\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+     }
+    }
+   },
+   {
+    "id": "post_array",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: cannot convert dictionary update sequence element #0 to a sequence"
+     }
+    }
+   },
+   {
+    "id": "post_no_prompt",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: 1 validation error for VideoGenerationsRequest\nprompt\n  Field required [type=missing, input_value={'model': 'MiniMaxAI/Mini..., 'quality': 'lossless'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+     }
+    }
+   },
+   {
+    "id": "post_no_task",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "task is required for MiniMax H3; supported tasks: fl2va, ref2va, t2va"
+     }
+    }
+   },
+   {
+    "id": "post_task",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "unsupported MiniMax H3 task 'i2v'; supported tasks: fl2va, ref2va, t2va"
+     }
+    }
+   },
+   {
+    "id": "post_short",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.duration_seconds must be in [4, 15], got 3"
+     }
+    }
+   },
+   {
+    "id": "post_long",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.duration_seconds must be in [4, 15], got 16"
+     }
+    }
+   },
+   {
+    "id": "post_aspect",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.aspect_ratio for task 't2va' must be 'auto' or one of ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], got '2:1'"
+     }
+    }
+   },
+   {
+    "id": "post_short_edge",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "queued",
+      "progress": 0,
+      "created_at": "<masked>",
+      "size": "192x96",
+      "seconds": "5.166667",
+      "quality": "lossless",
+      "url": null,
+      "urls": null,
+      "remixed_from_video_id": null,
+      "completed_at": null,
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": null,
+      "num_outputs": null,
+      "peak_memory_mb": null,
+      "inference_time_s": null,
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "post_num_frames",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "num_frames is not supported: MiniMax H3 derives the temporal shape from target.duration_seconds"
+     }
+    }
+   },
+   {
+    "id": "post_guidance",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "guidance_scale is not supported: MiniMax H3 serves only the CFG-distilled single-positive-branch checkpoint"
+     }
+    }
+   },
+   {
+    "id": "post_negative",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "negative_prompt is not supported: MiniMax H3 serves only the CFG-distilled single-positive-branch checkpoint"
+     }
+    }
+   },
+   {
+    "id": "post_steps_0",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "num_inference_steps must be positive"
+     }
+    }
+   },
+   {
+    "id": "post_seed_list",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "seed list length must match num_outputs_per_prompt (1) or total outputs (1), got 2"
+     }
+    }
+   },
+   {
+    "id": "post_quality",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid output_quality 'best'. Expected one of: ['maximum', 'high', 'medium', 'low', 'default']"
+     }
+    }
+   },
+   {
+    "id": "post_keyframe_t2va",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "conditions must be empty for task 't2va' (got 1 entries)"
+     }
+    }
+   },
+   {
+    "id": "post_no_media",
+    "reply": {
+     "status": 500,
+     "type": "text/plain",
+     "body": "Internal Server Error"
+    }
+   },
+   {
+    "id": "job",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "completed",
+      "progress": 100,
+      "created_at": "<masked>",
+      "size": "1344x768",
+      "seconds": "5.166667",
+      "quality": "lossless",
+      "url": null,
+      "urls": [
+       null
+      ],
+      "remixed_from_video_id": null,
+      "completed_at": "<masked>",
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": "<masked>",
+      "num_outputs": 1,
+      "peak_memory_mb": "<masked>",
+      "inference_time_s": "<masked>",
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "content_variant_9",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video variant 9 not found"
+     }
+    }
+   },
+   {
+    "id": "delete_done",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "deleted",
+      "progress": 100,
+      "created_at": "<masked>",
+      "size": "1344x768",
+      "seconds": "5.166667",
+      "quality": "lossless",
+      "url": null,
+      "urls": [
+       null
+      ],
+      "remixed_from_video_id": null,
+      "completed_at": "<masked>",
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": "<masked>",
+      "num_outputs": 1,
+      "peak_memory_mb": "<masked>",
+      "inference_time_s": "<masked>",
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "get_deleted",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "content_deleted",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   }
+  ],
+  "ref2va": [
+   {
+    "id": "health",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "status": "ok"
+     }
+    }
+   },
+   {
+    "id": "liveness",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "status": "ok"
+     }
+    }
+   },
+   {
+    "id": "models",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "object": "list",
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "model",
+        "created": "<masked>",
+        "owned_by": "sglang",
+        "root": "<masked>",
+        "parent": null,
+        "max_model_len": null,
+        "num_gpus": 8,
+        "task_type": "TI2V",
+        "supported_task_types": [
+         "TI2V"
+        ],
+        "dit_precision": "bf16",
+        "vae_precision": "fp32",
+        "pipeline_name": "MiniMaxH3Pipeline",
+        "pipeline_class": "MiniMaxH3Pipeline"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "model_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "error": {
+       "message": "The model 'no-such-model' does not exist",
+       "type": "invalid_request_error",
+       "param": "model",
+       "code": "model_not_found"
+      }
+     }
+    }
+   },
+   {
+    "id": "server_info",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "model_path": "<masked>",
+      "served_model_name": "<masked>",
+      "tp_size": 1,
+      "dp_size": 1,
+      "version": "0.5.23"
+     }
+    }
+   },
+   {
+    "id": "model_info",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "model_path": "<masked>",
+      "is_generation": true,
+      "model_type": "diffusion",
+      "architectures": [
+       "MiniMaxH3Pipeline"
+      ],
+      "has_image_understanding": true,
+      "has_audio_understanding": false,
+      "task_type": "TI2V",
+      "supported_task_types": [
+       "TI2V"
+      ],
+      "output_types": [
+       "VIDEO"
+      ],
+      "is_image_gen": false
+     }
+    }
+   },
+   {
+    "id": "no_route",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Not Found"
+     }
+    }
+   },
+   {
+    "id": "put_videos",
+    "reply": {
+     "status": 405,
+     "type": "application/json",
+     "body": {
+      "detail": "Method Not Allowed"
+     }
+    }
+   },
+   {
+    "id": "get_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "delete_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "content_unknown",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "list",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "list_two",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": true
+     }
+    }
+   },
+   {
+    "id": "list_default",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null,
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 2,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "768x1344",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       },
+       {
+        "id": "<masked>",
+        "object": "video",
+        "model": "MiniMaxAI/MiniMax-H3",
+        "status": "completed",
+        "progress": 100,
+        "created_at": "<masked>",
+        "size": "1344x768",
+        "seconds": "4.458333",
+        "quality": "lossless",
+        "url": null,
+        "urls": [
+         null
+        ],
+        "remixed_from_video_id": null,
+        "completed_at": "<masked>",
+        "expires_at": null,
+        "error": null,
+        "file_path": "<masked>",
+        "file_paths": "<masked>",
+        "num_outputs": 1,
+        "peak_memory_mb": "<masked>",
+        "inference_time_s": "<masked>",
+        "revised_prompt": null,
+        "action": null,
+        "lidar": null
+       }
+      ],
+      "object": "list",
+      "first_id": "<masked>",
+      "last_id": "<masked>",
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "list_limit_0",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "greater_than_equal",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be greater than or equal to 1",
+        "input": "0",
+        "ctx": {
+         "ge": 1
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_limit_101",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "less_than_equal",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be less than or equal to 100",
+        "input": "101",
+        "ctx": {
+         "le": 100
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_limit_text",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "int_parsing",
+        "loc": [
+         "query",
+         "limit"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "abc"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_order",
+    "reply": {
+     "status": 422,
+     "type": "application/json",
+     "body": {
+      "detail": [
+       {
+        "type": "literal_error",
+        "loc": [
+         "query",
+         "order"
+        ],
+        "msg": "Input should be 'asc' or 'desc'",
+        "input": "up",
+        "ctx": {
+         "expected": "'asc' or 'desc'"
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "list_after_unknown",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "data": [],
+      "object": "list",
+      "first_id": null,
+      "last_id": null,
+      "has_more": false
+     }
+    }
+   },
+   {
+    "id": "post_not_json",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: 1 validation error for VideoGenerationsRequest\nprompt\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+     }
+    }
+   },
+   {
+    "id": "post_array",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: cannot convert dictionary update sequence element #0 to a sequence"
+     }
+    }
+   },
+   {
+    "id": "post_no_prompt",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid request body: 1 validation error for VideoGenerationsRequest\nprompt\n  Field required [type=missing, input_value={'model': 'MiniMaxAI/Mini..., 'quality': 'lossless'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+     }
+    }
+   },
+   {
+    "id": "post_no_task",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "task is required for MiniMax H3; supported tasks: fl2va, ref2va, t2va"
+     }
+    }
+   },
+   {
+    "id": "post_task",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "unsupported MiniMax H3 task 'i2v'; supported tasks: fl2va, ref2va, t2va"
+     }
+    }
+   },
+   {
+    "id": "post_short",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.duration_seconds must be in [4, 15], got 3"
+     }
+    }
+   },
+   {
+    "id": "post_long",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.duration_seconds must be in [4, 15], got 16"
+     }
+    }
+   },
+   {
+    "id": "post_aspect",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "target.aspect_ratio for task 't2va' must be 'auto' or one of ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], got '2:1'"
+     }
+    }
+   },
+   {
+    "id": "post_short_edge",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "queued",
+      "progress": 0,
+      "created_at": "<masked>",
+      "size": "192x96",
+      "seconds": "5.166667",
+      "quality": "lossless",
+      "url": null,
+      "urls": null,
+      "remixed_from_video_id": null,
+      "completed_at": null,
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": null,
+      "num_outputs": null,
+      "peak_memory_mb": null,
+      "inference_time_s": null,
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "post_num_frames",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "num_frames is not supported: MiniMax H3 derives the temporal shape from target.duration_seconds"
+     }
+    }
+   },
+   {
+    "id": "post_guidance",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "guidance_scale is not supported: MiniMax H3 serves only the CFG-distilled single-positive-branch checkpoint"
+     }
+    }
+   },
+   {
+    "id": "post_negative",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "negative_prompt is not supported: MiniMax H3 serves only the CFG-distilled single-positive-branch checkpoint"
+     }
+    }
+   },
+   {
+    "id": "post_steps_0",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "num_inference_steps must be positive"
+     }
+    }
+   },
+   {
+    "id": "post_seed_list",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "seed list length must match num_outputs_per_prompt (1) or total outputs (1), got 2"
+     }
+    }
+   },
+   {
+    "id": "post_quality",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "Invalid output_quality 'best'. Expected one of: ['maximum', 'high', 'medium', 'low', 'default']"
+     }
+    }
+   },
+   {
+    "id": "post_keyframe_t2va",
+    "reply": {
+     "status": 400,
+     "type": "application/json",
+     "body": {
+      "detail": "conditions must be empty for task 't2va' (got 1 entries)"
+     }
+    }
+   },
+   {
+    "id": "post_no_media",
+    "reply": {
+     "status": 500,
+     "type": "text/plain",
+     "body": "Internal Server Error"
+    }
+   },
+   {
+    "id": "job",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "completed",
+      "progress": 100,
+      "created_at": "<masked>",
+      "size": "1344x768",
+      "seconds": "4.458333",
+      "quality": "lossless",
+      "url": null,
+      "urls": [
+       null
+      ],
+      "remixed_from_video_id": null,
+      "completed_at": "<masked>",
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": "<masked>",
+      "num_outputs": 1,
+      "peak_memory_mb": "<masked>",
+      "inference_time_s": "<masked>",
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "content_variant_9",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video variant 9 not found"
+     }
+    }
+   },
+   {
+    "id": "delete_done",
+    "reply": {
+     "status": 200,
+     "type": "application/json",
+     "body": {
+      "id": "<masked>",
+      "object": "video",
+      "model": "MiniMaxAI/MiniMax-H3",
+      "status": "deleted",
+      "progress": 100,
+      "created_at": "<masked>",
+      "size": "1344x768",
+      "seconds": "4.458333",
+      "quality": "lossless",
+      "url": null,
+      "urls": [
+       null
+      ],
+      "remixed_from_video_id": null,
+      "completed_at": "<masked>",
+      "expires_at": null,
+      "error": null,
+      "file_path": "<masked>",
+      "file_paths": "<masked>",
+      "num_outputs": 1,
+      "peak_memory_mb": "<masked>",
+      "inference_time_s": "<masked>",
+      "revised_prompt": null,
+      "action": null,
+      "lidar": null
+     }
+    }
+   },
+   {
+    "id": "get_deleted",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   },
+   {
+    "id": "content_deleted",
+    "reply": {
+     "status": 404,
+     "type": "application/json",
+     "body": {
+      "detail": "Video not found"
+     }
+    }
+   }
+  ]
+ }
+}

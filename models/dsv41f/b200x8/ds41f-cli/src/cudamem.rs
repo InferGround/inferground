@@ -2711,8 +2711,15 @@ pub mod fake {
         let address = data.as_mut_ptr() as usize;
         let mut map = host_store().lock().map_err(|e| e.to_string())?;
         map.insert(address, std::mem::take(&mut data));
-        HOST_ALLOCS.fetch_add(1, Ordering::SeqCst);
-        HOST_LIVE.fetch_add(1, Ordering::SeqCst);
+        // The counters describe the test that holds the device-test lock. Code from a parallel
+        // test (host-tier pages, the staging arena, the observers) reaches this fake through the
+        // installed backend without the lock; its page is served as before, but it is not counted,
+        // just as its `host_free` is ignored (seen as host_live 13 for 1 under the parallel CPU
+        // gates). The next `reset` reclaims it.
+        if caller_holds_serial() {
+            HOST_ALLOCS.fetch_add(1, Ordering::SeqCst);
+            HOST_LIVE.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(address as *mut c_void)
     }
 
@@ -3300,6 +3307,29 @@ pub mod fake {
             let after = counters();
             assert_eq!((after.live, after.frees, after.host_live), (0, 1, 0));
             assert!(free(device as *mut c_void).is_err(), "a second free of the same block is refused");
+        }
+
+        /// A page-locked allocation from a thread that does not hold the device-test lock - a
+        /// parallel test's host-tier, staging or observer code reaching the installed fake - leaves
+        /// the counters of the test that holds the lock alone, as its free does; the page is still
+        /// served and usable for copies.
+        #[test]
+        fn a_host_allocation_without_the_device_lock_leaves_the_holders_counters_alone() {
+            let _device = enter_device();
+            let host = host_alloc(64).expect("fake host allocation") as usize;
+            let other = std::thread::spawn(|| host_alloc(64).expect("served, not refused") as usize)
+                .join()
+                .expect("the other thread");
+            let after = counters();
+            assert_eq!(
+                (after.host_allocations, after.host_live),
+                (1, 1),
+                "another thread's host allocation was counted"
+            );
+            assert!(check_host(other as *const c_void).is_ok(), "the other thread's page is usable");
+            host_free(host as *mut c_void).expect("the holder frees its page");
+            let after = counters();
+            assert_eq!((after.host_allocations, after.host_live), (1, 0));
         }
     }
 }

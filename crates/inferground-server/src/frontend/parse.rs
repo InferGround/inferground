@@ -17,6 +17,10 @@ pub struct ParseCtx {
     pub thinking: bool,
     /// The rendered prompt opened a reasoning block (`force_reasoning`).
     pub force_reasoning: bool,
+    /// tool_choice is `required` or names a tool (and tools are offered).
+    pub forced: bool,
+    /// The response streams; a parser may treat a whole output differently.
+    pub stream: bool,
 }
 
 /// Reasoning split of a text delta.

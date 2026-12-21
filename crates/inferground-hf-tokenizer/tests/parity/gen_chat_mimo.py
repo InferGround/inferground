@@ -154,6 +154,12 @@ def cases():
             {"id": "p", "type": "function", "function": {"name": "ping", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "p", "content": [{"type": "text", "text": "pong"}]},
     ], tools=TOOLS)
+    # `parameters` left out (optional), or null.
+    clock = {"type": "function", "function": {"name": "clock", "description": "Current time."}}
+    clock_null = {"type": "function", "function": {"name": "clock", "parameters": None}}
+    add("tools.no_parameters", hi, tools=[clock] + TOOLS)
+    add("tools.null_parameters", hi, tools=[clock_null])
+    add("tools.no_parameters.required", hi, tools=[clock], tool_choice="required")
     return out
 
 

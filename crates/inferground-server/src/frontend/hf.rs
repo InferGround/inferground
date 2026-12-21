@@ -12,11 +12,12 @@ use inferground_grammar::dsml_tool_grammar::{dsml_tool_lark, DsmlDialect};
 use inferground_grammar::gate::ReasoningGate;
 use inferground_grammar::glm_tool_grammar::glm47_assistant_lark;
 use inferground_grammar::hy4_tool_grammar::{hy4_tool_lark, Hy4Choice, Hy4Tool};
+use inferground_grammar::json_tool_schema::{llguidance_schema, tool_call_array_schema, JsonTool};
 use inferground_grammar::tool_tags::{tool_tag_lark, TagChoice, TagStyle, TagTool};
 use inferground_grammar::{GrammarCompiler as HfGrammarCompiler, GrammarHandle as HfHandle, GrammarSpec};
 use inferground_hf_tokenizer::chat::EffortProfile;
 use inferground_hf_tokenizer::parse::reasoning::{reasoning_config, ReasoningOptions, ReasoningParser as HfReasoningParser};
-use inferground_hf_tokenizer::parse::tool::{tool_call_id, ToolCallParser};
+use inferground_hf_tokenizer::parse::tool::{parse_forced_output, tool_call_id, JsonArrayDetector, ToolCallParser, ToolDetector};
 use inferground_hf_tokenizer::{ChatFormat, ChatFormatter, HfTokenizer, IncrementalDetokenizer};
 use serde_json::Value;
 
@@ -149,6 +150,47 @@ impl ToolParser for HfTools {
     }
 }
 
+/// Forced tool calls written as a JSON array (the [`ToolFamily::JsonArray`]
+/// constraint), parsed as SGLang 0.5.23 does apart from the model's parser:
+/// streamed through `JsonArrayParser`; a whole output as one JSON value
+/// (`_process_tool_calls`), which keeps the text as content when it does not
+/// decode.
+struct ForcedJsonArray {
+    d: JsonArrayDetector,
+    stream: bool,
+    /// The whole output of a non-streaming response.
+    whole: String,
+}
+
+impl ToolParser for ForcedJsonArray {
+    fn feed(&mut self, text: &str) -> ToolOut {
+        if !self.stream {
+            self.whole.push_str(text);
+            return ToolOut::default();
+        }
+        let (text, items) = self.d.parse_streaming_increment(text);
+        ToolOut { text, calls: HfTools::map(items) }
+    }
+
+    fn finish(&mut self) -> ToolOut {
+        if !self.stream {
+            let whole = std::mem::take(&mut self.whole);
+            return match parse_forced_output(&whole) {
+                Some(items) => ToolOut { text: String::new(), calls: HfTools::map(items) },
+                None => ToolOut { text: whole, calls: Vec::new() },
+            };
+        }
+        let (text, items) = self.d.finish();
+        let mut calls = HfTools::map(items);
+        if let Some((idx, rest)) = self.d.unstreamed_arguments() {
+            if !rest.is_empty() {
+                calls.push(ToolCallChunk { index: idx.max(0) as u32, id: None, name: None, arguments: rest });
+            }
+        }
+        ToolOut { text, calls }
+    }
+}
+
 /// Parser set for the profile's SGLang parser names; the built-in generic
 /// detectors (`think-tags`, `hermes`) stay available for the mock.
 pub fn parsers(reasoning: Option<&str>, tools: Option<&str>) -> Parsers {
@@ -163,8 +205,13 @@ pub fn parsers(reasoning: Option<&str>, tools: Option<&str>) -> Parsers {
         p.reasoning = Some(f);
     }
     if let Some(name) = tools.filter(|n| inferground_hf_tokenizer::parse::tool::TOOL_PARSER_NAMES.contains(n)) {
+        let json_array = tool_family(Some(name)) == Some(ToolFamily::JsonArray);
         let name = name.to_string();
         let f: ToolFactory = Arc::new(move |cx: &ParseCtx| {
+            if json_array && cx.forced {
+                let parser = ForcedJsonArray { d: JsonArrayDetector::new(&cx.tools), stream: cx.stream, whole: String::new() };
+                return Some(Box::new(parser) as Box<dyn ToolParser>);
+            }
             ToolCallParser::new(&name, &cx.tools).map(|p| Box::new(HfTools { p }) as Box<dyn ToolParser>)
         });
         p.tools = Some(f);
@@ -190,6 +237,22 @@ enum ToolFamily {
     /// reasoning gate, for required or named tool_choice and for auto once a
     /// tool is strict; every tool's argument keys are constrained.
     Hy4,
+    /// `mimo` (SGLang 0.5.23): no model-native constraint; tool_choice
+    /// required or named forces a JSON array of calls (`json_schema`),
+    /// behind the reasoning gate, which [`ForcedJsonArray`] parses.
+    JsonArray,
+}
+
+/// The grammar family of a `--tool-call-parser` name.
+fn tool_family(tool_parser: Option<&str>) -> Option<ToolFamily> {
+    match tool_parser {
+        Some("glm47") => Some(ToolFamily::Glm),
+        Some("deepseekv4") => Some(ToolFamily::Dsml(DsmlDialect::V4)),
+        Some("deepseekv41") => Some(ToolFamily::Dsml(DsmlDialect::V41)),
+        Some("hunyuan") => Some(ToolFamily::Hy4),
+        Some("mimo") => Some(ToolFamily::JsonArray),
+        _ => None,
+    }
 }
 
 /// Which tool-call constraint a request gets.
@@ -206,6 +269,8 @@ enum ToolPlan {
     DsmlAnyParameters(DsmlDialect),
     /// The Hy4 structural tag.
     Hy4(Hy4Choice),
+    /// The JSON array of forced calls.
+    JsonArray,
 }
 
 /// The constraint SGLang builds: 0.5.22 for GLM; for DSML the Pro reference,
@@ -214,6 +279,10 @@ enum ToolPlan {
 /// `strict: false` leaves them free). tool_choice auto stays unconstrained
 /// without an explicit `strict: true`, as in both.
 fn tool_plan(family: ToolFamily, t: &super::ToolConstraint) -> ToolPlan {
+    if family == ToolFamily::JsonArray {
+        // `get_structure_constraint`: required and named only; `strict` changes nothing.
+        return if t.required { ToolPlan::JsonArray } else { ToolPlan::None };
+    }
     if family == ToolFamily::Hy4 {
         // `get_structure_constraint`: required and named, or auto with a strict tool.
         return match (t.named, t.required) {
@@ -226,7 +295,7 @@ fn tool_plan(family: ToolFamily, t: &super::ToolConstraint) -> ToolPlan {
     let (style, schema_strict): (TagStyle, fn(&super::ToolFunction) -> bool) = match family {
         ToolFamily::Glm => (TagStyle::Glm, |f| f.strict == Some(true)),
         ToolFamily::Dsml(dialect) => (TagStyle::Dsml(dialect), |f| f.strict != Some(false)),
-        ToolFamily::Hy4 => unreachable!("handled above"),
+        ToolFamily::Hy4 | ToolFamily::JsonArray => unreachable!("handled above"),
     };
     let forced_schema = matches!(family, ToolFamily::Dsml(_)) && t.required && t.functions.iter().any(schema_strict);
     if t.any_strict || forced_schema {
@@ -246,7 +315,7 @@ fn tool_plan(family: ToolFamily, t: &super::ToolConstraint) -> ToolPlan {
         ToolFamily::Glm => ToolPlan::GlmWholeTurn,
         ToolFamily::Dsml(_) if !t.required => ToolPlan::None,
         ToolFamily::Dsml(dialect) => ToolPlan::DsmlAnyParameters(dialect),
-        ToolFamily::Hy4 => unreachable!("handled above"),
+        ToolFamily::Hy4 | ToolFamily::JsonArray => unreachable!("handled above"),
     }
 }
 
@@ -265,14 +334,7 @@ impl HfGrammar {
     pub fn load(tokenizer_json: &Path, vocab: u32, eos: &[u32], tool_parser: Option<&str>, think_end: Vec<u32>) -> Result<Self> {
         let json = std::fs::read_to_string(tokenizer_json).with_context(|| format!("read {}", tokenizer_json.display()))?;
         let gc = HfGrammarCompiler::from_tokenizer_json(&json, Some(vocab as usize), eos)?;
-        let tools = match tool_parser {
-            Some("glm47") => Some(ToolFamily::Glm),
-            Some("deepseekv4") => Some(ToolFamily::Dsml(DsmlDialect::V4)),
-            Some("deepseekv41") => Some(ToolFamily::Dsml(DsmlDialect::V41)),
-            Some("hunyuan") => Some(ToolFamily::Hy4),
-            _ => None,
-        };
-        Ok(Self { gc, tools, think_end })
+        Ok(Self { gc, tools: tool_family(tool_parser), think_end })
     }
 
     /// The constraint applies only after the reasoning block (SGLang
@@ -328,6 +390,16 @@ impl GrammarCompiler for HfGrammar {
                         .map_err(|e| anyhow!("tool-call grammar: {e}"))?;
                         Ok(Some(self.gated(self.gc.compile(&GrammarSpec::Lark(lark))?, force_reasoning, t.block_eos_in_reasoning || ignore_eos)))
                     }
+                    ToolPlan::JsonArray => {
+                        let tools: Vec<JsonTool> =
+                            t.functions.iter().map(|f| JsonTool { name: f.name.clone(), parameters: f.parameters.clone() }).collect();
+                        let named = t.named.then(|| t.functions[0].name.as_str());
+                        let schema = tool_call_array_schema(&tools, named, t.parallel)
+                            .map_err(|e| anyhow!("tool-call schema: {e}"))?
+                            .ok_or_else(|| anyhow!("tool_choice names a tool the request does not offer"))?;
+                        let spec = GrammarSpec::JsonSchema(llguidance_schema(&schema).to_string());
+                        Ok(Some(self.gated(self.gc.compile(&spec)?, force_reasoning, t.block_eos_in_reasoning || ignore_eos)))
+                    }
                     ToolPlan::DsmlAnyParameters(dialect) => {
                         let names: Vec<String> = t.functions.iter().map(|f| f.name.clone()).collect();
                         let lark = dsml_tool_lark(dialect, &names, t.named, t.parallel);
@@ -379,6 +451,7 @@ pub fn load(profile: &ModelProfile, image_hook: Option<Arc<dyn inferground_backe
 mod tests {
     use super::*;
     use crate::frontend::{ToolConstraint, ToolFunction};
+    use crate::frontend::parse::{ToolOut, ToolParser};
     use serde_json::json;
 
     fn constraint(strict: &[Option<bool>], choice: &str) -> ToolConstraint {
@@ -449,6 +522,104 @@ mod tests {
         assert_eq!(tool_plan(ToolFamily::Hy4, &constraint(&[None, Some(true)], "auto")), ToolPlan::Hy4(Hy4Choice::Auto));
         assert_eq!(tool_plan(ToolFamily::Hy4, &constraint(&[None, None], "required")), ToolPlan::Hy4(Hy4Choice::Required));
         assert_eq!(tool_plan(ToolFamily::Hy4, &constraint(&[Some(false)], "named")), ToolPlan::Hy4(Hy4Choice::Named("t0".into())));
+    }
+
+    /// MiMo against SGLang 0.5.23 (`gen_chat_mimo.py` records the constraint
+    /// type per request): the JSON array for required and named, whatever
+    /// `strict` says; nothing for auto.
+    #[test]
+    fn mimo_tool_plans_follow_sglang() {
+        assert_eq!(tool_family(Some("mimo")), Some(ToolFamily::JsonArray));
+        for strict in [vec![None, None], vec![Some(true), None], vec![Some(false), Some(false)]] {
+            assert_eq!(tool_plan(ToolFamily::JsonArray, &constraint(&strict, "auto")), ToolPlan::None, "{strict:?}");
+            for choice in ["required", "named"] {
+                assert_eq!(tool_plan(ToolFamily::JsonArray, &constraint(&strict, choice)), ToolPlan::JsonArray, "{strict:?} {choice}");
+            }
+        }
+    }
+
+    fn mimo_ctx(forced: bool, stream: bool) -> ParseCtx {
+        let tools = vec![json!({"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}})];
+        ParseCtx { tools, thinking: false, force_reasoning: false, forced, stream }
+    }
+
+    fn run(parser: &mut Box<dyn ToolParser>, chunks: &[&str]) -> (String, Vec<ToolCallChunk>) {
+        let mut text = String::new();
+        let mut calls: Vec<ToolCallChunk> = Vec::new();
+        let mut outs: Vec<ToolOut> = chunks.iter().map(|c| parser.feed(c)).collect();
+        outs.push(parser.finish());
+        for o in outs {
+            text.push_str(&o.text);
+            for c in o.calls {
+                match calls.iter_mut().find(|x| x.index == c.index) {
+                    Some(x) => x.arguments.push_str(&c.arguments),
+                    None => calls.push(c),
+                }
+            }
+        }
+        (text, calls)
+    }
+
+    /// A forced MiMo request parses the JSON array (streamed or whole); auto
+    /// keeps MiMo's own `<tool_call>` parser.
+    #[test]
+    fn mimo_forced_calls_parse_as_a_json_array() {
+        let factory = parsers(Some("mimo"), Some("mimo")).tools.unwrap();
+        let out = r#"[{"name": "get_weather", "parameters": {"city": "\u5317\u4eac"}}]"#;
+        let chunks: Vec<&str> = vec![&out[..9], &out[9..30], &out[30..]];
+        for stream in [true, false] {
+            let (text, calls) = run(&mut factory(&mimo_ctx(true, stream)).unwrap(), &chunks);
+            assert_eq!(text, "", "stream {stream}");
+            assert_eq!(calls.len(), 1, "stream {stream}");
+            assert_eq!((calls[0].name.as_deref(), calls[0].arguments.as_str()), (Some("get_weather"), "{\"city\": \"\u{5317}\u{4eac}\"}"));
+            assert!(calls[0].id.as_deref().is_some_and(|id| id.starts_with("call_")));
+        }
+        // A whole output that does not decode stays content, without calls.
+        let (text, calls) = run(&mut factory(&mimo_ctx(true, false)).unwrap(), &["[{\"name\": \"get_weather\"", ", \"parameters\": {"]);
+        assert_eq!((text.as_str(), calls.len()), ("[{\"name\": \"get_weather\", \"parameters\": {", 0));
+        // tool_choice auto: the model's own format.
+        let native = "<tool_call>\n<function=get_weather>\n<parameter=city>A</parameter>\n</function>\n</tool_call>";
+        let (_, calls) = run(&mut factory(&mimo_ctx(false, false)).unwrap(), &[native]);
+        assert_eq!(calls.len(), 1);
+        let (text, calls) = run(&mut factory(&mimo_ctx(false, true)).unwrap(), &[out]);
+        assert_eq!((text.as_str(), calls.len()), (out, 0));
+    }
+
+    /// The MiMo grammar compiles SGLang's JSON-array schema behind the
+    /// reasoning gate, and refuses conflicting `$defs` (a 400, as SGLang).
+    /// Runs when `IG_PARITY_MIMO_DIR` names the checkpoint.
+    #[test]
+    fn mimo_forced_constraint_compiles() {
+        let Some(dir) = std::env::var_os("IG_PARITY_MIMO_DIR").map(std::path::PathBuf::from) else {
+            eprintln!("SKIP: IG_PARITY_MIMO_DIR is unset");
+            return;
+        };
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        let eos: Vec<u32> = match &config["eos_token_id"] {
+            Value::Array(ids) => ids.iter().map(|v| v.as_u64().unwrap() as u32).collect(),
+            v => vec![v.as_u64().unwrap() as u32],
+        };
+        let vocab = config["vocab_size"].as_u64().unwrap() as u32;
+        let g = HfGrammar::load(&dir.join("tokenizer.json"), vocab, &eos, Some("mimo"), Vec::new()).unwrap();
+        let f = |name: &str, parameters: Value| ToolFunction { name: name.into(), parameters, strict: None };
+        let mut t = ToolConstraint {
+            functions: vec![f("a", json!({"$defs": {"X": {"type": "integer"}}})), f("b", json!(null))],
+            any_strict: false,
+            required: true,
+            named: false,
+            parallel: false,
+            enable_thinking: false,
+            block_eos_in_reasoning: false,
+        };
+        assert!(g.compile(&Constraint::Tools(t.clone()), false, false).unwrap().is_some());
+        t.named = true;
+        assert!(g.compile(&Constraint::Tools(t.clone()), false, false).unwrap().is_some());
+        t.named = false;
+        t.functions.push(f("c", json!({"$defs": {"X": {"type": "string"}}})));
+        let e = g.compile(&Constraint::Tools(t.clone()), false, false).expect_err("conflicting $defs");
+        assert!(format!("{e:#}").contains("'X' has multiple schemas"), "{e:#}");
+        t.required = false;
+        assert!(g.compile(&Constraint::Tools(t), false, false).unwrap().is_none());
     }
 
     /// GLM stays on SGLang 0.5.22: an absent `strict` is not strict.

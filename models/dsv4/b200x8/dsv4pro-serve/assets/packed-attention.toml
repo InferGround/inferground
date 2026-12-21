@@ -2,7 +2,7 @@
 #   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/packed-attention ...
 [[asset]]
 name = "packed-attention"
-version = "ac56b50f5b529588"
+version = "8e5a0879c6bced1e"
 license = "Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["**/*"]
 licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-flash-mla.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/triton.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]

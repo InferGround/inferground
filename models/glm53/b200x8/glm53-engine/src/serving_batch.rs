@@ -27,21 +27,25 @@ pub const MAX_MTP_DRAFTS: usize = 7;
 /// verify step with more rows on some rank (more than three drafts for 32 requests) runs in
 /// the extend collective mode instead, the path the verify rows of a mixed step take.
 pub const MAX_DECODE_ROWS: usize = 128;
-/// The fixed context bound of decode-step kernel parameters (DSA page-table width,
-/// paged score and top-k strides, sparse decode `max_kv_len`). A decode step whose longest
-/// context fits uses these fixed values, so a captured decode graph and eager share one
-/// shape; the values only set strides and bounds (the kernels read the real lengths on
-/// the device), and the sparse decode clamps its window to top-k 2048. Longer decode steps
-/// and extend steps keep the per-step values.
-pub const DECODE_CONTEXT_BOUND: u32 = 32_768;
+/// The context bounds of decode-step kernel parameters (DSA page-table width, paged score and
+/// top-k strides, sparse decode `max_kv_len`), the largest the model's context. A decode step
+/// uses the smallest that holds its rank's longest context, so its captured graph and the eager
+/// step share one shape per bound; the values only set strides and bounds (the kernels read the
+/// real lengths on the device), and the sparse decode clamps its window to top-k 2048. Few
+/// bounds: every one needs its own graphs, and in a step of eight ranks the slowest decides.
+/// Extend steps keep the per-step values.
+pub const DECODE_CONTEXTS: [u32; 3] = [32_768, 131_072, 1_048_576];
+/// The largest KV pool per rank the row addressing takes, the bound of the cache kernels' own
+/// argument checks. A pool may hold more than one request's context
+/// (`serve_scheduler::MODEL_CONTEXT`); device memory decides far below this.
+pub const MAX_RESIDENT_TOKENS: u32 = 16 * 1_048_576;
 
-/// `bound` for a decode step whose longest context fits it, else `longest`.
+/// The decode context bound that holds `longest`; `longest` itself in an extend step.
 pub fn decode_context(mode: CollectiveMode, longest: u32) -> u32 {
-    if mode == CollectiveMode::Decode && longest <= DECODE_CONTEXT_BOUND {
-        DECODE_CONTEXT_BOUND
-    } else {
-        longest
+    if mode != CollectiveMode::Decode {
+        return longest;
     }
+    DECODE_CONTEXTS.into_iter().find(|&bound| longest <= bound).unwrap_or(longest)
 }
 
 fn error(message: impl std::fmt::Display) -> Error {
@@ -569,6 +573,9 @@ pub struct DsaMetadata<'p, 'a, D> {
     token_to_sequence: Vec<i32>,
     page_table_64: Vec<i32>,
     page_table_stride: usize,
+    /// Rows that share one pass over their request's keys in the paged decode score
+    /// (`Self::scan_rows`).
+    scan_rows: usize,
     /// Row -> request sequence and that sequence's pages (exact selection's view). They
     /// equal `token_to_sequence` and `page_table_64` unless a decode epoch has a verify
     /// request, whose two units share their request's pages.
@@ -588,6 +595,8 @@ pub struct DsaMetadata<'p, 'a, D> {
 
 /// Rows the score and selection wrappers take in one call.
 const MAX_SCORE_ROWS: usize = 1024;
+/// Rows of one request that one pass of the paged score takes (`GLM53_MQA_PAGED_SCAN_ROWS`).
+const MAX_SCAN_ROWS: usize = 8;
 /// Key window starts are multiples of this, a whole number of the score kernel's KV tiles
 /// (128 keys, or 256 in the reference build): rebasing then keeps every tile's keys.
 const SCORE_KEY_TILE: i32 = 256;
@@ -608,6 +617,18 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
         batch: &'p PackedBatch<'a, D>,
         rank: u8,
         logits_budget_bytes: u64,
+    ) -> Result<Self> {
+        Self::build_for(batch, rank, logits_budget_bytes, false)
+    }
+
+    /// `paged`: a decode step scores straight from the paged cache. If every request then has the
+    /// same number of rows, those rows share one pass over their request's keys, as SGLang's
+    /// target verify does, and the score reads the request's pages: `page_table_64` stays empty.
+    pub fn build_for(
+        batch: &'p PackedBatch<'a, D>,
+        rank: u8,
+        logits_budget_bytes: u64,
+        paged: bool,
     ) -> Result<Self> {
         let rank = usize::from(rank);
         let arena = batch
@@ -679,11 +700,15 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             }
             page_table_stride = page_table_stride.max(seq_len.div_ceil(64) as usize);
         }
-        // Fixed width for a bounded decode step; trailing entries stay -1 below.
-        let longest = u32::try_from(page_table_stride * 64).unwrap_or(u32::MAX);
-        if decode_context(batch.mode(), longest) == DECODE_CONTEXT_BOUND {
-            page_table_stride = (DECODE_CONTEXT_BOUND / 64) as usize;
-        }
+        // A decode step's width is its context bound's; trailing entries stay -1 below.
+        let longest = u32::try_from(page_table_stride * 64).map_err(|_| error("DSA page table is too wide"))?;
+        page_table_stride = (decode_context(batch.mode(), longest) / 64) as usize;
+        let request_rows = sequences.first().map_or(1, |s| s.rows.len());
+        let shared = paged
+            && batch.mode() == CollectiveMode::Decode
+            && request_rows <= MAX_SCAN_ROWS
+            && sequences.iter().all(|s| s.rows.len() == request_rows);
+        let scan_rows = if shared { request_rows } else { 1 };
         // Invalid trailing pages never alias physical page zero.
         let pages_of = |spans: &mut dyn Iterator<Item = (usize, usize)>| -> Result<Vec<i32>> {
             let spans: Vec<_> = spans.collect();
@@ -714,7 +739,11 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             }
             Ok(table)
         };
-        let page_table_64 = pages_of(&mut units.iter().map(|(owner, rows)| (*owner, rows.end - 1)))?;
+        let page_table_64 = if shared {
+            Vec::new()
+        } else {
+            pages_of(&mut units.iter().map(|(owner, rows)| (*owner, rows.end - 1)))?
+        };
         let sequence_pages_64 =
             pages_of(&mut sequences.iter().enumerate().map(|(index, s)| (index, s.rows.end - 1)))?;
         let mut sequence_of_row = Vec::with_capacity(rank_rows.len());
@@ -782,6 +811,7 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
             token_to_sequence,
             page_table_64,
             page_table_stride,
+            scan_rows,
             sequence_of_row,
             sequence_pages_64,
             logits_chunks,
@@ -816,6 +846,11 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
     }
     pub fn page_table_stride(&self) -> usize {
         self.page_table_stride
+    }
+    /// Consecutive rows of one request that the paged score takes in one pass: all of a
+    /// request's, over its row of `sequence_pages_64`, when `page_table_64` is empty; else 1.
+    pub fn scan_rows(&self) -> usize {
+        self.scan_rows
     }
     pub fn sequence_of_row(&self) -> &[i32] {
         &self.sequence_of_row
@@ -860,9 +895,9 @@ impl<'p, 'a, D: ArenaDevice> DsaMetadata<'p, 'a, D> {
                 "DSA score column is outside the request causal window",
             ));
         }
-        let sequence_index = self.token_to_sequence[query_row] as usize;
+        let sequence_index = self.sequence_of_row[query_row] as usize;
         let logical_token = (column - start) as usize;
-        let page = self.page_table_64[sequence_index * self.page_table_stride + logical_token / 64];
+        let page = self.sequence_pages_64[sequence_index * self.page_table_stride + logical_token / 64];
         let location = u32::try_from(page)
             .map_err(|_| error("DSA selected an invalid padding page"))?
             .checked_mul(64)
@@ -1310,9 +1345,8 @@ mod tests {
 
     #[test]
     fn bounded_decode_steps_use_the_fixed_page_table_width() {
-        assert_eq!(decode_context(CollectiveMode::Decode, 1), DECODE_CONTEXT_BOUND);
-        assert_eq!(decode_context(CollectiveMode::Decode, DECODE_CONTEXT_BOUND), DECODE_CONTEXT_BOUND);
-        assert_eq!(decode_context(CollectiveMode::Decode, DECODE_CONTEXT_BOUND + 1), DECODE_CONTEXT_BOUND + 1);
+        let bound = |longest| decode_context(CollectiveMode::Decode, longest);
+        assert_eq!([1, 32_768, 32_769, 131_072, 131_073, 1_048_576].map(bound), [32_768, 32_768, 131_072, 131_072, 1_048_576, 1_048_576]);
         assert_eq!(decode_context(CollectiveMode::Extend, 100), 100);
         let mut arenas = arenas(4, 384);
         let mut own = ReqOwnership::new(8).unwrap();
@@ -1321,7 +1355,7 @@ mod tests {
         let batch = PackedBatch::build(&own, arenas.each_ref(), limits(), &inputs).unwrap();
         assert_eq!(batch.mode(), CollectiveMode::Decode);
         let dsa = DsaMetadata::build(&batch, 3, 8192).unwrap();
-        let width = (DECODE_CONTEXT_BOUND / 64) as usize;
+        let width = (DECODE_CONTEXTS[0] / 64) as usize;
         assert_eq!(dsa.page_table_stride(), width);
         assert_eq!(dsa.page_table_64().len(), width);
         assert!(dsa.page_table_64()[0] >= 0);
@@ -1380,6 +1414,70 @@ mod tests {
             &[input(11, 3, &a, 63, &[5], RequestPhase::Verify)],
         )
         .is_err());
+    }
+
+    #[test]
+    fn verify_rows_of_a_request_share_one_scan_and_its_page_table() {
+        let mut arenas = arenas(4, 384);
+        let mut own = ReqOwnership::new(8).unwrap();
+        let a = attach(&mut arenas[3], &mut own, 11, 11, 1);
+        let b = attach(&mut arenas[3], &mut own, 19, 19, 1);
+        let verify = [
+            input(11, 3, &a, 62, &[5, 6, 7], RequestPhase::Verify),
+            input(19, 3, &b, 40, &[7, 8, 9], RequestPhase::Verify),
+        ];
+        let batch = PackedBatch::build(&own, arenas.each_ref(), limits(), &verify).unwrap();
+        let rows = DsaMetadata::build(&batch, 3, 8192).unwrap();
+        let shared = DsaMetadata::build_for(&batch, 3, 8192, true).unwrap();
+        assert_eq!((rows.scan_rows(), shared.scan_rows()), (1, 3));
+        assert_eq!(rows.page_table_64().len(), 6 * rows.page_table_stride());
+        assert!(shared.page_table_64().is_empty());
+        // The request's table is its longest, last row's; everything else is the same.
+        assert_eq!(shared.sequence_pages_64(), rows.sequence_pages_64());
+        assert_eq!(shared.causal_lengths(), rows.causal_lengths());
+        let width = shared.page_table_stride();
+        for (request, last_row) in [(0, 2), (1, 5)] {
+            let lengths = &shared.causal_lengths()[last_row - 2..=last_row];
+            assert!(lengths.windows(2).all(|l| l[0] < l[1]), "{lengths:?}");
+            assert_eq!(
+                &shared.sequence_pages_64()[request * width..(request + 1) * width],
+                &rows.page_table_64()[last_row * width..(last_row + 1) * width]
+            );
+        }
+        // One row a request: its scan and its row of the one table.
+        let single = [input(11, 3, &a, 62, &[5], RequestPhase::Decode), input(19, 3, &b, 40, &[7], RequestPhase::Decode)];
+        let decode = PackedBatch::build(&own, arenas.each_ref(), limits(), &single).unwrap();
+        let dsa = DsaMetadata::build_for(&decode, 3, 8192, true).unwrap();
+        assert_eq!((dsa.scan_rows(), dsa.page_table_64().len(), dsa.sequence_pages_64().len()), (1, 0, 2 * dsa.page_table_stride()));
+        // Requests with different numbers of rows keep a scan a row.
+        let mixed = [input(11, 3, &a, 62, &[5, 6], RequestPhase::Verify), input(19, 3, &b, 40, &[7], RequestPhase::Decode)];
+        let batch = PackedBatch::build(&own, arenas.each_ref(), limits(), &mixed).unwrap();
+        let dsa = DsaMetadata::build_for(&batch, 3, 8192, true).unwrap();
+        assert_eq!((dsa.scan_rows(), dsa.page_table_64().len()), (1, 3 * dsa.page_table_stride()));
+    }
+
+    #[test]
+    fn page_tables_of_a_very_long_request_beside_many_short_ones_fit_the_stage() {
+        // 32 requests of four verify rows on one rank, one of them with 900,000 tokens of context.
+        let mut arenas = arenas(8192, 1_048_576);
+        let mut own = ReqOwnership::new(8).unwrap();
+        let handles: Vec<_> = (0..32)
+            .map(|i| attach(&mut arenas[0], &mut own, i * 8, u64::from(i * 8), if i == 0 { 7040 } else { 32 }))
+            .collect();
+        let inputs: Vec<_> = handles
+            .iter()
+            .enumerate()
+            .map(|(i, handle)| {
+                let prefix = if i == 0 { 900_000 } else { 4_000 };
+                input(i as u32 * 8, 0, handle, prefix, &[5, 6, 7, 8], RequestPhase::Verify)
+            })
+            .collect();
+        let limits = BatchLimits { active_per_rank: 32, ..limits() };
+        let batch = PackedBatch::build(&own, arenas.each_ref(), limits, &inputs).unwrap();
+        assert_eq!(batch.mode(), CollectiveMode::Decode);
+        let dsa = DsaMetadata::build(&batch, 0, 512 << 20).unwrap();
+        let tables = (dsa.page_table_64().len() + dsa.sequence_pages_64().len()) * 4;
+        assert!(tables + batch.rows().len() * 40 < crate::serving_dsa::STAGE_BYTES, "{tables} bytes of page tables");
     }
 
     #[test]

@@ -35,6 +35,16 @@ def test_window_accounting():
     assert s["batches"]["ttft_p50_s"] == [0.5, None, None, None] and s["ttft_p50_s"] == 0.5, s
 
 
+def test_rate_less_the_token_that_ended_a_reply():
+    """One token less per reply that ended by itself; a reply at max_tokens or cut keeps all of its."""
+    base = {"ok": True, "n_out": 8, "t0": 0.0, "ttft": 0.5, "itl": [1.0] * 7, "latency": 8.0}
+    s = summarise([{**base, "finish": "stop"}, {**base, "finish": "tool_calls"}, {**base, "finish": "length"},
+                   {**base, "finish": None, "disconnected": True}], 0.0, 8.0, 4)
+    assert s["output_tok_per_s"] == 4.0 and s["output_tok_per_s_less_stop_token"] == 3.8, s   # (32 - 2) / 8
+    half = summarise([{**base, "finish": "stop"}], 0.0, 4.0, 2)   # half of the reply in the window
+    assert half["output_tok_per_s"] == 1.0 and half["output_tok_per_s_less_stop_token"] == 0.9, half
+
+
 def test_input_and_total_rates_count_prompts_by_first_token():
     """input / total tok/s (report only): a prompt counts in the window its first token came in;
     a request without usage prompt tokens is counted apart, a request before the window not at all."""

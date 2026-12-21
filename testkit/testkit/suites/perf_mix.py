@@ -159,6 +159,13 @@ def tokens_in(rec: dict, chunks: list[float], begin: float, end: float) -> float
     return n * max(0.0, min(end, t1) - max(begin, t0)) / (t1 - t0)
 
 
+def ended(rec: dict) -> bool:
+    """The reply ended by itself (end of sequence, a stop token or string, a tool call), not at max_tokens or
+    cut: an engine that counts the token that ends a reply has one more token in n_out, one that leaves
+    it out (InferGround before 2026.12.14) does not."""
+    return rec.get("finish") in ("stop", "tool_calls")
+
+
 def _q(vals: list[float], q: float):
     if not vals:
         return None
@@ -177,12 +184,14 @@ def summarise(records: list[dict], begin: float, window_s: float, batches: int) 
     tok = [0.0] * batches
     ttft_b: list[list[float]] = [[] for _ in range(batches)]
     ttft_all, kinds, bands = [], {}, {}
-    total = 0.0
+    total, ends = 0.0, 0.0
     prompt_in, prompt_unknown = 0, 0   # prompt tokens of the requests whose first token came in the window
     for r in records:
         ch = chunk_times(r)
         w = tokens_in(r, ch, begin, end)
         total += w
+        if w and ended(r):
+            ends += w / r["n_out"]
         if w:
             for k in range(batches):
                 tok[k] += tokens_in(r, ch, edges[k], edges[k + 1])
@@ -223,6 +232,9 @@ def summarise(records: list[dict], begin: float, window_s: float, batches: int) 
     rates = {"input_tok_per_s": round(prompt_in / window_s, 1),
              "total_tok_per_s": round((prompt_in + total) / window_s, 1),
              "input_unknown_requests": prompt_unknown}
+    # report only: the output rate less one token per reply that ended by itself, for a comparison with a
+    # run of an engine that does not count that token (at most: a stop string adds none)
+    rates["output_tok_per_s_less_stop_token"] = round((total - ends) / window_s, 1)
     return {"output_tok_per_s": round(total / window_s, 1), **rates, "ttft_p50_s": _r(_q(ttft_all, 0.5), 4),
             "ttft_p90_s": _r(_q(ttft_all, 0.9), 4), "batches": series, "by_kind": dict(sorted(kinds.items())),
             "by_prompt_len": {b: bands[b] for b in LENGTH_BANDS if b in bands},

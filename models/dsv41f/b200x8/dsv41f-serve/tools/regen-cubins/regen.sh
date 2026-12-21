@@ -13,13 +13,14 @@
 #   DEEPGEMM_CACHE, NVCC (or CUDA_HOME), DS41F_REGEN_OUT. See README.md.
 #
 # 1. Run DeepInfer 774ce244 once with the official DSV41F configuration (and once
-#    with nextn 5 for the DSpark kernels) so TileLang 0.1.15 and DeepGEMM 1fc9c669 JIT
-#    the kernels into their caches (--jit-cache, --deepgemm-cache).
+#    with nextn 5 for the DSpark kernels, with requests at temperature 1 for the
+#    reject-sampling sampler) so TileLang 0.1.15 and DeepGEMM 1fc9c669 JIT the
+#    kernels into their caches (--jit-cache, --deepgemm-cache).
 # 2. Harvest and verify them: build_pins.py (base set, <out>/r10) and build_pins_r11.py
 #    (DSpark set, <out>/r11) recompute each binary-cache key from source and nvcc options,
 #    recompile with the same flags (without -lineinfo unless --lineinfo), compare SASS,
 #    and check the launch contract the Rust code expects.
-# 3. stage_release.py lays the 60 + 5 cubins out as <out>/stage/{tilelang,deepgemm}/<ENV>/
+# 3. stage_release.py lays the 61 + 5 cubins out as <out>/stage/{tilelang,deepgemm}/<ENV>/
 #    kernel.cubin (with --reference DIR it also compares SASS with a released tree); then
 #    run scripts/oss/release-assets.py pack on <out>/stage.
 set -euo pipefail

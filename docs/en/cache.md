@@ -7,8 +7,10 @@ tiers, the options that turn them on, routing, the API and what turning the
 cache on has cost in our measurements. Each model's quickstart has the details
 of its own implementation.
 
-**Every tier is off by default on all four models.** SGLang and vLLM keep
-their prefix caches on by default; InferGround does not, because at high
+**Every tier is off by default, except Hy4's GPU prefix cache.** Hy4 turns
+its GPU prefix cache on by default (its host and disk tiers stay off; see
+[its quickstart](quickstart-hy4.md#prefix-cache-and-host-memory-tier)), as
+SGLang and vLLM keep theirs. The other models do not, because at high
 concurrency GPU memory is tight, the hit rate of chat and batch traffic is low,
 and turning the cache on has a cost (see [What it costs](#what-it-costs)).
 Turn it on for workloads that repeat long prefixes: a long system prompt or
@@ -43,7 +45,7 @@ tiers start empty.
 | GLM-5.3 | `prefix_cache = true` | 128 GiB (64 GiB for the server, 64 GiB more) | Uses free pages of the KV pool; no size of its own |
 | DeepSeek-V4-Pro | `prefix_cache = true` | 96 GiB (32 GiB for the server, 64 GiB more) | Turns late binding off and changes how prompts are cut into prefill steps; see [its quickstart](quickstart-dsv4pro.md#known-limitations) |
 | DeepSeek-V4.1-Flash | `prefix_cache_mb = N` (GPU memory per GPU in MiB, at most 16384) | 688 GiB (624 GiB for the server, 64 GiB more) | Reserved at start, so it leaves less memory for running requests; also caches a finished request's output |
-| Hy4 | `prefix_cache = true` | 128 GiB (64 GiB for the server, 64 GiB more) | Uses free pages of the KV pool; no size of its own |
+| Hy4 | on by default (`prefix_cache = false` turns it off) | 128 GiB (64 GiB for the server, 64 GiB more) | Uses free pages of the KV pool; no size of its own. A host tier size you give (`1536G` for long conversations) shrinks at startup to the host memory left after the same 128 GiB |
 
 For example, the GPU prefix cache and an automatic host tier on DeepSeek-V4-Pro,
 in a file passed with `--config`:

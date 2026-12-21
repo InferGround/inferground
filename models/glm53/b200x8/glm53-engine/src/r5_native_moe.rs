@@ -929,6 +929,9 @@ pub struct Runtime {
     ops: [usize; 12],
     bank: Vec<Bank>,
     scratch: Vec<DeviceBuf>,
+    /// The normal-capacity session's allocation that holds slots 2 and 6 and, over both, slot 10
+    /// (`scratch[2]`, `[6]` and `[10]` are views into it).
+    _shared_slots: Option<DeviceBuf>,
     bf16: DeviceBuf,
     ids: DeviceBuf,
     routes: DeviceBuf,
@@ -1320,7 +1323,21 @@ impl Runtime {
             banks
         };
         let sizes = geometry.scratch_bytes();
-        let scratch = sizes.into_iter().map(alloc).collect::<Result<Vec<_>>>()?;
+        let (scratch, shared_slots) = if geometry.normal_only {
+            let (union, offsets) = budget::shared_combine_layout(&sizes);
+            let union = alloc(union)?;
+            let scratch = sizes
+                .iter()
+                .enumerate()
+                .map(|(slot, &bytes)| match offsets[slot] {
+                    Some(offset) => Ok(DeviceBuf::from_dev_ptr(union.ptr_at(offset).cast_mut(), bytes)),
+                    None => alloc(bytes),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            (scratch, Some(union))
+        } else {
+            (sizes.into_iter().map(alloc).collect::<Result<Vec<_>>>()?, None)
+        };
         let ids = alloc(geometry.input * TOP_K * 8)?;
         let routes = alloc(geometry.input * TOP_K * 4)?;
         let bf16 = alloc(geometry.input * HIDDEN * 2)?;
@@ -1492,6 +1509,7 @@ impl Runtime {
             ops,
             bank: banks,
             scratch,
+            _shared_slots: shared_slots,
             bf16,
             ids,
             routes,

@@ -14,6 +14,7 @@ use super::tests::{
     BigramCache, SWA_HOST_PAGES, StateHost, SwaHost, TokenCache, admit, assert_settled, assert_state_settled, assert_swa_settled,
     finish, ring_host_cache, serve, serve_with_snapshot, state_host_cache, swa_host_cache, toks, write_through_cache,
     write_through_cache_keyed,
+    host_tier_cache_keyed,
 };
 use crate::hicache::HostSlotAllocator;
 use crate::hicache::fake::{FakeBackend, FakeSlotAllocator};
@@ -740,6 +741,57 @@ fn bigram_prefetch_continues_the_hash_chain_after_a_host_hit() {
     s.cache.start_loading().unwrap();
     s.cache.check_events().unwrap();
     finish(&mut s.cache, &*s.alloc, r, long.len(), Namespace::default());
+    wait_backups(&mut s.cache);
+    assert_settled(&s.cache, &s.alloc);
+}
+
+#[test]
+fn write_back_sends_evicted_pages_to_the_disk_tier() {
+    let dir = scratch_dir("write-back");
+    let (cache, alloc, host, _backend) = host_tier_cache_keyed::<Vec<i64>>(4, 128, 32, WritePolicy::WriteBack);
+    let host_io = Arc::new(FakeHostPages::default());
+    let file = FileBackend::open(FileStorageConfig {
+        dir: dir.clone(),
+        format_tag: "test-v1".into(),
+        eviction: EvictionConfig::default(),
+    })
+    .unwrap();
+    let mut s = Setup {
+        cache: cache
+            .with_storage(Arc::new(file), Arc::clone(&host_io) as Arc<dyn HostPageIo>,
+                StorageConfig {
+                    prefetch_threshold: 8,
+                    ..StorageConfig::default()
+                },
+                &[],
+            )
+            .unwrap(),
+        alloc,
+        host,
+        host_io,
+        dir,
+    };
+    // The disk tier reads host pages on the host: eviction still waits.
+    s.cache.set_write_back_fence(true).unwrap();
+    s.cache.set_write_back_deferred(true).unwrap();
+    let prompt = toks(0..17);
+    serve(&mut s.cache, &s.alloc, &prompt, &[], Namespace::default());
+    wait_backups(&mut s.cache);
+    assert_eq!(page_files(&s.dir), 0, "nothing reaches host or disk before eviction");
+    s.cache.evict_for_alloc(128).unwrap();
+    assert_eq!((s.cache.counters().write_back_waits, s.cache.counters().write_back_fences), (1, 0));
+    wait_backups(&mut s.cache);
+    assert_eq!(page_files(&s.dir), 4, "the evicted pages follow the host copy to disk");
+    assert_eq!(s.cache.counters().storage_backup_pages, 4);
+    s.cache.evict_host(1 << 20).unwrap();
+    assert_eq!(s.host.available_size(), 32 * 4);
+    let id = s.cache.prefetch(&prompt, Namespace::default()).unwrap().expect("16 tokens to fetch");
+    assert_eq!(wait_prefetch(&mut s.cache, id), 16);
+    let r = admit(&mut s.cache, &s.alloc, &prompt, &[], Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 16));
+    s.cache.start_loading().unwrap();
+    s.cache.check_events().unwrap();
+    finish(&mut s.cache, &s.alloc, r, prompt.len(), Namespace::default());
     wait_backups(&mut s.cache);
     assert_settled(&s.cache, &s.alloc);
 }

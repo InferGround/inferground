@@ -36,7 +36,7 @@
 #   mock       the inferground binary with the CPU mock backend (model-mock),
 #              the backend and server tests, `./build.sh --model mock
 #              --profile dev --no-fetch`, and the feature-axis negative cases
-#   glm53, dsv4pro, dsv41f, hy4
+#   glm53, dsv4pro, dsv41f, hy4, mimo26f
 #              per model: check, clippy and test of the inferground binary crate
 #              with `model-<m>,hw-b200x8` (once that feature pulls in the
 #              model's serve crate), `./build.sh --model <m> --profile dev
@@ -45,6 +45,9 @@
 #   mxh3       MiniMax-H3 (video): its inferground binary is built from its own
 #              sub-workspace (mxh3-serve), so the leg is `./build.sh --model mxh3
 #              --profile dev --no-fetch` and the sub-workspace's check, clippy and test
+#   (each model leg also runs the line's own standing CPU checks, line_checks below: the
+#   isolation of its paths, its audits and self-tests, and the clippy ratchet of its
+#   sub-workspace -- warnings may only go away; root and mock clippy deny warnings)
 #
 #   --only cargo     the legs the public CI runs: root, mock and every model
 #                    (check, clippy and test with IG_NO_CUDA=1, and the dev builds);
@@ -68,10 +71,10 @@ if [ "${CI_NICE:-1}" = 1 ] && [ -z "${CI_GATES_NICED:-}" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ONLY="tools,buildenv,scan,licenses,english,isolation,devicefree,root,mock,glm53,dsv4pro,dsv41f,hy4,mxh3"
+ONLY="tools,buildenv,scan,licenses,english,isolation,devicefree,root,mock,glm53,dsv4pro,dsv41f,hy4,mxh3,mimo26f"
 NO_RUN=0
 ALLOW_MISSING=0
-MODELS=(glm53 dsv4pro dsv41f hy4 mxh3)
+MODELS=(glm53 dsv4pro dsv41f hy4 mxh3 mimo26f)
 HW="hw-b200x8"
 
 while [ $# -gt 0 ]; do
@@ -177,6 +180,7 @@ if want tools; then
   gate tools-build-fa4 python3 scripts/build/build-sh-fa4-selftest.py
   gate tools-target-owner bash scripts/oss/ci-cpu-gates-target-selftest.sh
   gate tools-devicefree python3 scripts/oss/check-crates-device-free.py --self-test
+  gate tools-clippy-ratchet python3 scripts/oss/clippy-ratchet.py --self-test
 fi
 
 if want buildenv; then
@@ -237,6 +241,8 @@ if want english; then
     echo "GATE english FAIL (not a git repository; export with --init-repo or git init first)"; fail=1
   elif [ -f scripts/check-code-english.sh ]; then gate english bash scripts/check-code-english.sh --strict
   else missing english scripts/check-code-english.sh; fi
+  # The docs index is generated (scripts/gen-index.py): it must match the tree.
+  [ -f scripts/gen-index.py ] && [ -f scripts/oss/snapshot.py ] && gate docs-index python3 scripts/gen-index.py --check
 fi
 
 if want isolation; then
@@ -267,7 +273,7 @@ clippy_allows_of() {
 }
 
 subws_of() {
-  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; mxh3) echo models/mxh3/b200x8 ;; esac
+  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; mxh3) echo models/mxh3/b200x8 ;; mimo26f) echo models/mimo26f/b200x8 ;; esac
 }
 
 # Models whose inferground binary is built from their own sub-workspace (not on the
@@ -292,7 +298,7 @@ if want root; then
   # which is a compile_error without exactly one model and one hw feature;
   # the mock and per-model legs build it with those features.
   gate root-check cargo check --all-targets
-  gate root-clippy cargo clippy --all-targets
+  gate root-clippy cargo clippy --all-targets -- -D warnings
   # shellcheck disable=SC2046
   gate root-test cargo test --no-fail-fast $(test_args)
 fi
@@ -301,7 +307,7 @@ if want mock; then
   # crates/inferground is not a default member of the root workspace: always -p.
   if [ -f crates/inferground/Cargo.toml ]; then
     gate mock-check cargo check -p inferground --features "model-mock,$HW" --all-targets
-    gate mock-clippy cargo clippy -p inferground --features "model-mock,$HW" --all-targets
+    gate mock-clippy cargo clippy -p inferground --features "model-mock,$HW" --all-targets -- -D warnings
     # shellcheck disable=SC2046
     gate mock-test cargo test --no-fail-fast -p inferground-backend -p inferground-server -p inferground \
       --features "inferground/model-mock,inferground/$HW" $(test_args)
@@ -330,6 +336,93 @@ if want mock; then
   fi
 fi
 
+# The model lines' own standing CPU checks, run with each model leg: the checks a line's gate
+# runner or pre-push runs that the cargo legs above do not (isolation of the line's paths, the
+# line's audits and self-tests, its clippy ratchet). Internal tools: each runs only when its
+# script is in the tree (the public snapshot leaves them out). Checks that need host paths,
+# weights or built packs stay in the lines' own runners. A check must leave the tree as it found
+# it: every model leg ends with a clean-tree check (line-<m>-tree).
+line_gate() {  # NAME SCRIPT CMD...: gate NAME when SCRIPT exists
+  local name=$1 script=$2; shift 2
+  [ -e "$script" ] && gate "$name" "$@"
+}
+
+iso_line_of() {
+  case "$1" in dsv4pro) echo dsv4 ;; *) echo "$1" ;; esac
+}
+
+line_checks() {  # MODEL SUB_WORKSPACE SUB_WORKSPACE_FEATURES
+  local m=$1 ws=$2 wsf=$3 iso tmp before
+  iso="$(iso_line_of "$m")"
+  before="$(git status --porcelain 2>/dev/null)"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-line-$m.XXXXXX")"
+  line_gate "line-$m-foreign-paths" "scripts/$iso/ISOLATION.toml" \
+    python3 -I scripts/oss/isolation/check_foreign_paths.py --config "scripts/$iso/ISOLATION.toml"
+  case "$m" in
+    dsv4pro)
+      # The engine's strategy features (the default members build it with its defaults only).
+      line_gate "line-$m-engine-single" crates/inferground-engine/Cargo.toml \
+        cargo check -p inferground-engine --no-default-features --features strategy-single
+      line_gate "line-$m-engine-single-test" crates/inferground-engine/Cargo.toml \
+        cargo test -p inferground-engine --no-default-features --features strategy-single --lib
+      line_gate "line-$m-engine-ep8" crates/inferground-engine/Cargo.toml \
+        cargo check -p inferground-engine --no-default-features --features strategy-ep8-b200
+      # sandbox-verify's checks after the cargo steps: the host-structure asserts, the host glue
+      # syntax checks against the stub CUDA headers and the CPU gates and self-tests of the
+      # line's payloads (its cargo steps are the legs above).
+      line_gate "line-$m-structural" scripts/sandbox-verify.sh \
+        env SANDBOX_VERIFY_ONLY=structural B200_RESULT_DIR="$tmp/results" BUILD="$tmp/p2m4-build" \
+        bash scripts/sandbox-verify.sh
+      ;;
+    dsv41f)
+      line_gate "line-$m-op-abi" scripts/dsv41f/op-abi-check.sh bash scripts/dsv41f/op-abi-check.sh
+      line_gate "line-$m-w5v-tap-audit" scripts/dsv41f/w5v-tap-audit-selftest.sh bash scripts/dsv41f/w5v-tap-audit-selftest.sh
+      line_gate "line-$m-abi-symbol-audit" scripts/dsv41f/abi-symbol-audit-selftest.sh bash scripts/dsv41f/abi-symbol-audit-selftest.sh
+      line_gate "line-$m-ep-mode" scripts/dsv41f/ep-mode-selftest.sh bash scripts/dsv41f/ep-mode-selftest.sh
+      line_gate "line-$m-struct-padding" scripts/dsv41f/struct-padding-audit.sh bash scripts/dsv41f/struct-padding-audit.sh --quiet
+      # Code behind cfg(ds41f_cuda_ops) / cfg(ds41f_shim_vendor), type-checked without torch or nvcc.
+      line_gate "line-$m-shim-vendor-cfg" models/dsv41f/b200x8/Cargo.toml bash -c \
+        "cd models/dsv41f/b200x8 && RUSTFLAGS='--cfg ds41f_cuda_ops --cfg ds41f_shim_vendor' cargo check -p ds41f-shim --tests"
+      ;;
+    glm53)
+      line_gate "line-$m-engine-model" crates/inferground-engine/Cargo.toml \
+        cargo check -p inferground-engine --no-default-features --features model-glm53
+      line_gate "line-$m-collect-k-assets" models/glm53/b200x8/glm53-serve/tools/test-collect-k-assets.py \
+        python3 models/glm53/b200x8/glm53-serve/tools/test-collect-k-assets.py
+      ;;
+    hy4)
+      line_gate "line-$m-own-foreign-paths" scripts/hy4/check-foreign-paths.py python3 -I scripts/hy4/check-foreign-paths.py
+      line_gate "line-$m-derive" scripts/hy4/derive-check.py python3 -I scripts/hy4/derive-check.py check
+      line_gate "line-$m-derive-drift" scripts/hy4/derive-check.py python3 -I scripts/hy4/derive-check.py drift --rev HEAD
+      local t
+      for t in assemble-kernels check-pack-pins check-export-lock check-root-depth; do
+        mkdir -p "$tmp/$t"
+        line_gate "line-$m-$t-selftest" "scripts/hy4/$t.py" python3 -I -B "scripts/hy4/$t.py" --selftest "$tmp/$t"
+      done
+      mkdir -p "$tmp/target-guard"
+      line_gate "line-$m-target-guard-selftest" scripts/hy4/target-guard-selftest.sh bash scripts/hy4/target-guard-selftest.sh "$tmp/target-guard"
+      # Clippy warnings in the hy4 sub-workspace may only go away (scripts/hy4/clippy-baseline.json).
+      line_gate "line-$m-clippy-ratchet" scripts/hy4/clippy-ratchet.py python3 -I scripts/hy4/clippy-ratchet.py check
+      ;;
+    mxh3)
+      line_gate "line-$m-citations" scripts/mxh3/check-transformer-citations.py python3 scripts/mxh3/check-transformer-citations.py
+      ;;
+  esac
+  # The other lines' clippy ratchet: their sub-workspace's warnings against
+  # scripts/oss/clippy-baselines/<model>.json (hy4 keeps its own, above).
+  # Internal only: the baselines count the internal tree, and the public tree
+  # drops the device-test files, which changes the counts.
+  if [ "$m" != hy4 ] && [ -f "scripts/oss/clippy-baselines/$m.json" ] && [ -f scripts/oss/snapshot.py ]; then
+    gate "line-$m-clippy-ratchet" python3 scripts/oss/clippy-ratchet.py check --line "$m" --ws "$ws" --features "${wsf#--features }"
+  fi
+  rm -rf "$tmp"
+  if [ "$(git status --porcelain 2>/dev/null)" = "$before" ]; then
+    echo "GATE line-$m-tree OK"
+  else
+    echo "GATE line-$m-tree FAIL (a check changed the tree: $(git status --porcelain | head -5 | tr '\n' ' '))"; fail=1
+  fi
+}
+
 for m in "${MODELS[@]}"; do
   want "$m" || continue
   feats="model-$m,$HW"
@@ -357,6 +450,7 @@ for m in "${MODELS[@]}"; do
   else
     gate "test-$ws" bash -c "cd '$ws' && cargo test --workspace $wsf --no-fail-fast -- --test-threads=$CI_TEST_THREADS $(skips_of "$m")"
   fi
+  line_checks "$m" "$ws" "$wsf"
 done
 
 if [ "$fail" = 0 ]; then echo "CPU_GATES_OK"; else echo "CPU_GATES_FAIL"; fi

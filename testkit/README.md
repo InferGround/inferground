@@ -1,394 +1,338 @@
 # InferGround testkit
 
-A black-box correctness, stability and performance test system for any server
-that speaks the OpenAI and Anthropic HTTP APIs: InferGround itself, or a
-reference engine such as SGLang or vLLM. Everything model- or hardware-specific
-lives in two TOML profiles; the suites never name a model, so adding a model or
-a machine means adding a profile and baselines, not code.
+<!-- non-english:begin -->
+**English** | [简体中文](README.zh-CN.md)
+<!-- non-english:end -->
 
-```bash
-pip install -e testkit            # Python >= 3.10; pinned dependencies
-python -m testkit data import --allow-network   # once, fetch eval sets into the data cache
+testkit tests an LLM inference server from the outside, over its OpenAI and Anthropic HTTP APIs. It
+answers three questions about the server: is its output **correct**, does it stay **stable**, and how
+**fast** is it.
 
-# InferGround: testkit launches `inferground serve`, waits for /health_generate, shuts it down with SIGTERM
-python -m testkit run --model glm53 --hw b200x8 --suite smoke,api \
-    --launch ./target/release/inferground --model-path /path/to/GLM-5.3 --out runs/glm53-api
+- [Purpose](#purpose)
+- [How a test runs](#how-a-test-runs)
+- [Usage](#usage)
+- [How results are judged](#how-results-are-judged)
+- [Reference](REFERENCE.md): every suite, gate, profile key and data set in detail
 
-# Any running server (lifecycle not managed)
-python -m testkit run --model glm53 --hw b200x8 --suite full --base-url http://127.0.0.1:30000 --out runs/x
+## Purpose
 
-# Reference baseline: same cases against a reference engine, recorded with provenance into
-# runs/ref/baselines (the published baselines in testkit/baselines are not touched)
-python -m testkit baseline --engine sglang --engine-version 0.5.22 --engine-config "<launch recipe>" \
-    --model glm53 --hw b200x8 --suite correctness,accuracy --base-url http://127.0.0.1:30000 \
-    --dialect sglang --out runs/ref
-python -m testkit baseline-merge runs/ref/baselines            # list NEW / REPLACE against the tree
-python -m testkit baseline-merge runs/ref/baselines --apply    # then write them into testkit/baselines
+testkit has two purposes.
 
-python -m testkit compare runs/a runs/b    # case-by-case diff of two runs
-```
+**1. Qualify InferGround: every model, on every hardware it supports.** InferGround is built for one
+model on one hardware target at a time, so testkit qualifies it the same way. Each model x hardware
+pair is tested on its own, with its own expectations and reference data, and a release ships only with
+the pairs that pass. A pass on one pair says nothing about another.
 
-Run these from any directory except the repository root, or use the `testkit` command that
-`pip install` puts on the PATH (`testkit run ...`): at the repository root the `testkit/` directory
-itself is found before the installed package and `python -m testkit` fails to import.
-`testkit baseline` writes `<out>/baselines` unless given `--into-tree`, which replaces the tree's
-entry of the same case, metric and engine. `--launch fake` starts testkit's CPU fake server
-(any profile, token-id corpora included) for a dry run of a command line.
+**2. Test any other inference engine.** The suites only use the public HTTP APIs, so the same cases,
+the same load and the same statistics run against SGLang, vLLM or any other compatible server. That
+gives a check of an engine on its own, and a like-for-like comparison between engines.
 
-A reference runs the same decode path as the engine under test: speculative decoding on when the
-engine's release form uses it, off when it does not (the reference's speculation changes the numeric
-path of every token after the first, which logprob comparisons see). A reference recorded on another
-path says so in its entry (`generation_note`). Where a case compares logprobs point by point
-(api.prompt_lengths), each reference is three cold runs that agree on every length's first token; with
-two references the case is judged against the one with the lower own run-to-run error, and its MAE
-threshold is the larger of the gate and the error between the two references' means. The measured MAE
-and that threshold are taken on the same positions: per length, the common token prefix of the engine
-and every run of both references. With fewer than 20 such positions in all, the one-reference rule
-applies instead (the result's `positions_rule_used` says which): the engine's common prefix with the
-judging reference and the gate alone; with fewer than 20 there too, the result is an infrastructure
-error, not a pass or a fail.
+Both purposes ask the same three questions:
 
-Long context (api.long_context, run when the profile sets `[long_context] run = true`): one request
-per length, 16K, 32K, 64K, 128K, 256K, 512K and 1M - 32 tokens, cut at the context the server
-serves (the cap itself is then the last length; `--set api.long_context_lengths=...` picks others).
-The prompts are prefixes of one token stream, the profile's official corpus prompts joined end to
-end; every request is cold (its own cache_salt), greedy, 16 tokens with top-5 logprobs. Each length
-must come back with exactly that many prompt tokens, a finite continuation and a healthy server; a
-profile's `long_context.required_max` above the served context fails. A reference is two cold runs;
-against it every length's first token must match (lengths where the reference's two runs disagree
-are reported only) and the logprob MAE on the common greedy prefix is gated as in
-api.prompt_lengths. A reference that cannot serve the longest lengths records the ones it served.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `profiles/models/<model>.toml` | served name, context length, tool / reasoning formats, features, per-model gates |
-| `profiles/hw/<hw>.toml` | GPUs, memory, cache tier sizes, per-suite wall-clock budgets, client fan-out |
-| `baselines/<model>/<hw>/<suite>.json` | reference numbers; every entry carries provenance (engine, version, recipe, weights, date, job ids: the job ids of the scheduler that ran the measurement, kept as a record of origin; they cannot be looked up from outside) |
-| `data/MANIFEST` | every eval set with its sha256; raw data is never committed |
-| `testkit/suites/` | smoke, api, correctness, accuracy, cache, stability, perf, robust |
-| `testkit/fake_server.py` | CPU fake OpenAI/Anthropic server with fault injection, for the self-test |
-| `tests/` | self-test: clean run passes, every injected defect is caught |
-
-## Profiles
-
-A profile is plain TOML; every value is read by its dotted key (`perf.mix_concurrency` is
-`mix_concurrency` in `[perf]`), and `--set KEY=VALUE` overrides one for a single run.
-
-Model profile, `profiles/models/<model>.toml`:
-
-| Section | Holds |
-|---|---|
-| `[model]` | `id` (the name used everywhere else), `served_name`, `weights_sha256` (the weights a baseline belongs to, from `testkit weights-id`), `max_model_len`, `chat_format`, `tool_call_format`, `reasoning` (`parser`, the request `toggle`, `default_on`; `toggle_on` / `toggle_off` when the switch takes values other than true / false), `vision`, `spec_decode`, `bitwise_deterministic` |
-| `[features]` | what the server claims (tools, parallel tools, reasoning, structured-output kinds, Anthropic API, top logprobs, cache tiers); a case whose feature is absent is skipped, not failed |
-| `[sampling]` | the model's recommended sampling defaults |
-| `[api]`, `[correctness]`, `[accuracy]`, `[cache]`, `[stability]`, `[perf]` | per-suite settings: lengths, concurrency, corpora (data/MANIFEST ids), character budgets for long inputs |
-| `[lifecycle]`, `[paths]`, `[robust.launches.NAME]` | the robustness gates: long-prompt length, counters that tell an injection point was reached, gauges that must return to zero, fatal log substrings; the required paths of path coverage (a `/metrics` series or a log pattern each), the paths without a counter (reported, not judged), launches of their own |
-| `[gates]` | per-model thresholds; a key absent here takes the generic value in `testkit/core.py` (`GENERIC_GATES`) |
-
-The cache tier cases attribute hits to a tier by `cached_tokens_total{source="device|host|storage"}` in
-`/metrics`; for a server that exports its own counter instead, `[cache] tier_hit_metrics` maps a tier to
-it (summed over its labels), e.g. `{ storage = "<server>_disk_prefetched_tokens_total" }`.
-
-Hardware profile, `profiles/hw/<hw>.toml`: `[hw]` (`id`, GPU count and memory, host memory, the
-host and disk cache tier sizes the cache suite uses), `[budgets]` (wall clock per suite; a suite
-past its budget is TEST_BOUND) and `[load]` (client processes, overload concurrency, soak length).
-
-`testkit profiles-check` lists transition-only switches still on (`--release` fails on any).
-
-## Suites
-
-| Suite | Cases | Verdict |
+| Question | What would go wrong | Suites that look for it |
 |---|---|---|
-| smoke | startup, `/health`, `/health_generate`, chat, streaming chat, `/v1/models`, graceful shutdown | all pass |
-| api | field-level schemas, SSE framing and `[DONE]`, `include_usage`, stop / stop_token_ids / max_tokens / min_tokens, logprobs, error codes (400, 401, 413, 404, 503), tool calls (auto, required, named, parallel, streaming), reasoning split and toggle, json_schema / json_object / regex validity, Anthropic `/v1/messages`, official SDK compatibility, `/tokenize` round trip, `/metrics` | protocol cases item by item; validity rates >= gates |
-| correctness | run-to-run self agreement; greedy agreement with the reference; logprob error; sampling distribution vs own logprobs and vs the reference (chi-square, KL); top-k / top-p / min-p support; speculative decoding on vs off; cache hit vs miss for device, host and disk tiers | see "Determinism" |
-| accuracy | GSM8K (1319, 5-shot), MMLU-Pro (1400, seeded subset), GPQA-Diamond (198), LongBench-v2 (short); MMMU validation (seeded 512 of 900, image_1 only, greedy 256 tokens) for vision models | abs(delta) <= sigma x combined stderr |
-| cache | multi-turn, shared system prompt, long document: hit ratio and throughput; eviction pressure at twice the host tier; disk tier after restart | hit ratio >= gate; no errors |
-| stability | mixed soak (ShareGPT, long input, tools, structured, 5% disconnects); concurrency ramp to 2x capacity; disconnect storm; fuzzing; max context boundary; SIGTERM drain; worker kill | no crash; RSS / VRAM / fd trends within gates; errors only where expected |
-| robust | lifecycle injection under overload (client-ended requests while queued, after admission before the first prefill chunk, mid prefill, mid decode, at the response headers, by client timeout, cancelled then resent, mid speculative verify); the C256 agent load for hours with 2 % injections (soak) | healthy throughout, no restart; untouched requests' greedy output as without injection; gauges back to zero; no fatal log line; soak: failure share, last hour vs first hour, no leak |
-| perf | official C256 8K/1K closed loop (gated against the InferGround baseline; measured as SGLang bench_serving does since 2026-11-19: warmup, flush, synchronised start, window from release to the last request's end); C1 / C16 / C64 TTFT, TPOT, ITL percentiles; cache-hit throughput; mixed-load phases (`perf.mix`: greedy, T=0.7, 10% json_schema, 5% disconnects, the soak mix; output rate and TTFT p50 / p90 per phase); agent load (`perf.agent`: AgentX corpus and harness, prefix cache on, per-point tok/s, TTFT p50 / p90, interactivity) | official regression <= gate (baseline of the same method only); perf.mix: no phase significantly slower than the same-machine competitor baseline (see "Mixed load"); perf.agent: same test per point, failed requests <= 10 % (see "Agent load"); rest reported |
+| **Correct** | Wrong or malformed answers; quality lost to quantization, caching or speculative decoding; API replies a client cannot parse | `smoke`, `api`, `correctness`, `accuracy`, `cache`, `video` |
+| **Stable** | Crashes, hangs, leaks, requests lost under overload, faults that only show after hours | `stability`, `robust`, `video` |
+| **Fast** | A release slower than the last one, or slower than another engine on the same machine | `perf` |
 
-### Mixed load (perf.mix)
+`video` is for models that generate video; the other suites are for language models.
 
-perf.official measures one shape; a server can lead there and fall far behind once sampled,
-constrained, disconnecting or long-input requests share the batch. perf.mix runs five phases
-(`perf.mix_phases`), each a closed loop of streamed chat requests: `greedy`, `t07`, `schema10`
-and `disconnect5` at `perf.mix_concurrency` (256), `soak_mix` (stability.soak's mix) at
-`perf.mix_soak_concurrency` (256, the same as the other four phases; it was 384 before 2026-12-01,
-with no recorded reason; a reference only matches a run at the same concurrency, so a 384 baseline
-is never compared with a 256 result); its long documents are cut to `perf.mix_long_chars` when the
-profile sets one (a context the documents must fit), else to `stability.long_chars`. A phase warms up 45 s, measures 180 s and drains up to 60 s
-(`perf.mix_warmup_s`, `_window_s`, `_drain_s`); output tokens come from usage and are counted in
-the window in proportion to each request's chunks there.
+Three design rules make one tool serve both purposes:
 
-Both sides run with the cross-request prefix cache off (decided 2026-11-24). For a InferGround binary
-it launches, testkit passes the profile's `[perf.mix_cache_off] config`, and before measuring it
-checks the state: `serve --print-config` against `[perf.mix_cache_off] check`; for other engines
-`/get_server_info` (SGLang `disable_radix_cache`, or `prefix_cache` / `enable_prefix_caching`) or the
-launch command (`--no-enable-prefix-caching`); an engine that reports none of these needs
-`--set perf.mix_prefix_cache_evidence=TEXT`. A cache that is on, or a state that cannot be
-established, is an ERROR. Every entry records `prefix_cache` (and its evidence), and a reference
-matches only with the same value, so an entry recorded without it is not compared.
+- **Black box.** testkit looks at HTTP replies, `/metrics`, the server log and the processes; it never
+  links against an engine.
+- **Nothing model- or hardware-specific in the code.** Those facts live in two TOML profiles, one for
+  the model and one for the hardware. A new model or machine is a new profile, not new test code.
+- **Every reference number has provenance.** A baseline records the engine, version, launch recipe,
+  weights and date it was measured with, so a comparison can be checked and repeated.
 
-The gate follows the sampling reference test: the window is cut into `perf.mix_batches` (12)
-batches, and per phase one-sided Welch t-tests on the batch values ask whether the output rate is
-below (1 - `perf.mix_tok_s_tolerance`) x the reference's, and whether the log TTFT p50 / p90 is
-above (1 + `perf.mix_ttft_tolerance`) x the reference's; both tolerances are 0 (every phase at
-least the competitor's rate, TTFT no worse). The smallest p times the number of tests must be
->= `mix_pvalue_min` (0.001); a mean behind without significance is listed in
-`behind_not_significant`. The references are every competitor with a perf.mix baseline
-(SGLang, vLLM or DeepInfer, recorded with `testkit baseline --only perf.mix`) of the same method,
-concurrency, window and batch count; without any the case is an ERROR. Each phase (and kind) is
-compared with each of them, the number of tests counting every comparison: a phase passes only when
-it is not significantly behind any competitor. `vs_reference_all` lists every competitor's
-comparison, `vs_reference` the least favourable one per phase. A profile's `perf.mix_known_gaps`
-(`"phase@engine"` or `"phase.metric@engine"` = reason) reports those comparisons under `known_gap`
-with whether they are significant and leaves them out of the gates; `testkit profiles-check` lists
-them.
+## How a test runs
 
-A minority kind cannot move a phase's TTFT p90 (soak_mix has 2 % long documents), so each phase
-also reports TTFT and end-to-end latency p50 / p90 / p99 per request kind (`by_kind`) and TTFT per
-prompt-length band (`by_prompt_len`: prompt_tokens <= 2048, > 2048, unknown without usage), and
-gates every kind the reference has data for (`mix_kind_pvalue_min`, 0.001): TTFT for a streamed
-kind, end-to-end latency for one that is not (long, tools, structured in soak_mix). The count of
-the kind's values above the reference kind's p90 x (1 + `perf.mix_ttft_tolerance`) is tested
-one-sided (binomial, against 10 %), Bonferroni across the kinds; a kind with requests but no value
-in the window fails. A reference without per-kind entries is listed in `kind_not_gated` (`phase.kind.metric@engine`).
+A test of one model on one hardware target goes through six steps. Steps 1 and 2 are done once per
+model x hardware pair; steps 3 to 6 for every build tested.
 
-What the test does not see: the batches all come from one server start, so the t-test measures the
-noise within a run, not between starts. Two starts of the same binary and configuration have
-differed by about 1-1.5% in output rate, in either direction (to be measured exactly). A single run
-against a single reference therefore cannot settle a difference below that; the tolerances stay 0,
-and such a result is read with that noise in mind. (A mode that measures start-to-start noise with
-two starts of the same configuration is an idea, not scheduled.)
-
-### Agent load (perf.agent)
-
-perf.agent replays the InferenceX AgentX corpus (393 Claude Code sessions: prompts with a median of
-142K tokens that grow turn by turn, recorded tool-execution gaps, sub-agent fan-out) with AgentX's own
-harness (`agentx-harness` 1.0.14, its `agentx` scenario), so the numbers use the conventions of its
-public dashboard. `jobs/agentx-setup.sh HOME` installs the harness exactly as `jobs/agentx-requirements.txt`
-and caches the corpus at the pinned revision (data/MANIFEST `agentx-cc-traces-weka-062126`); runs are
-offline. Each point of `perf.agent_points` (`{name = concurrency}`) runs `perf.agent_duration_s` (900, the
-AgentX minimum) after the harness warm-up on a freshly started server; against an external server pass
-`--set perf.agent_point=NAME`. Run it on its own (`--suite perf --only perf.agent`): testkit then launches
-the server with the prefix cache on (`[cache.on]`), on both sides, unlike perf.mix. Agent prompts reuse
-98 % of their prefix, so a cache-off run would only measure long prefill. Metrics per point: total and
-output tok/s, TTFT p50 / p90 and interactivity (1 / ITL p50); gate as perf.mix (batch means, one-sided
-Welch against every competitor with a matching baseline, Bonferroni, `gates.agent_pvalue_min`), plus
-failed requests <= 10 %. A point whose client dispatch lag p99 exceeds `perf.agent_client_lag_p99_max_s`
-(1 s) is invalid (the client may be the bottleneck); the harness' CPU use is reported. Also reported:
-the usage-based cache hit rate of both sides, the theoretical one, and both sides' speculative
-acceptance length next to the AgentX golden one (`perf.agent_golden_al`; AgentX simulates acceptance,
-perf.agent verifies for real). `perf.agent_known_gaps` works as perf.mix's (`all@engine` covers a whole
-competitor). Requests are never pinned to a DP rank: the replay measures the deployment as it routes. A DP
-engine that spreads one session over its ranks (load balancing rather than prefix affinity) loses hits,
-so each side's routing is recorded (`dp_routing`: the routing and prefix-cache keys of
-/get_server_info, plus `perf.agent_dp_routing` for a router in front of the server, e.g. sglang-router's
-policy) next to the usage hit rate per session (`cache_hit_by_session`: quantiles over sessions, also
-without each session's first request in the window). A point is `name = C` or a table with `side`
-(`ours` / `reference` for one side's own variant), `compare_with`, `report_only` and a server `config`
-merged on top of the profile's `[perf.agent_launch]` (config and env for every point); such a point runs on
-its own launch. The acceptance length is read from the server's /metrics counters or, for a launch testkit
-manages, from step-log verify lines (`emitted=` / `rows=`); the same log's queueing (`waiting=`) is reported.
-
-### Robustness (robust, path coverage)
-
-Three release gates added for 12.14 after two escapes that no test reached: a cancel after admission but
-before the first prefill chunk (only under overload with clients that give up), and a hang that needs a
-prefill of 2,048 tokens or more.
-
-- **Path coverage.** Every run writes `metrics.final.json`: the server's `/metrics` at the end of the run
-  and before each restart (one snapshot per server generation; their counters add), and the count of
-  each log-evidenced path in the server log. `testkit path-coverage --model M DIR...` adds them over the
-  runs of one build (runs of more than one build: ERROR) and fails when a `[paths] required` entry stayed
-  at 0 ("path not reached: NAME"); a series the server never printed reads as 0. `gaps` (paths without a
-  counter) and `not_applicable` are listed only. round-summary does the same over the round's stages,
-  and needs every robust run (lifecycle on the default and the agent launch, soak, pressure): a missing one
-  is an ERROR. `round-summary --partial` is for development rounds: the verdict is PARTIAL, never PASS, with
-  the list of what was not run. Several
-  `lifecycle` leases of one round each take a directory of their own (`round.sh ... lifecycle ROUND/lc-agent`).
-- **robust.lifecycle** (round.sh stage `lifecycle`, 30 min). The server runs above its running limit
-  (closed loops of greedy requests; a queue forms) while requests are ended by the client at each point,
-  each at least `lifecycle.per_point` (20) times; a point with a counter in `lifecycle.point_counters` is
-  judged by the counter, the rest as the client saw it. Control prompts (number runs to continue, greedy) are
-  sent at idle, under the load alone (reported) and after each point: identical on a bitwise-deterministic model, otherwise at least
-  `gates.self_agreement_floor`. After the load every gauge of `lifecycle.zero_gauges` (and the generic
-  running, queued and router in-flight gauges) returns to 0 and `kv_used_pages` to its idle value within
-  `lifecycle.drain_s`; `/health` stays 200 every second, the worker count and the server generation do not
-  change, and the server log from the case start holds none of `lifecycle.fatal_log` (plus `panicked at`
-  and `inferground: backend failed:`). Launches: the release default; `--set robust.launch=agent` the C256
-  agent launch (perf.agent's, prefix cache on: the resend point runs, half of the long prompts share a
-  cached preamble); `--set robust.launch=NAME` a `[robust.launches.NAME]` of the profile.
-- **robust.pressure** (profiles with `[lifecycle.pressure]`; stage `lifecycle` with `TK_ONLY=robust.pressure`
-  and `TK_SET=robust.launch=<its launch>`). For paths that need memory pressure (cache eviction,
-  requests taken out of their slot and prefilled again): a launch with a smaller context, hence a
-  smaller KV region, and the profile's phases one after another ("distinct": prompts with nothing in common;
-  "branch": prompts that leave a cached conversation part way). Each counter of the profile must move by its
-  count, every request return all its tokens, and the server stay healthy as in robust.lifecycle.
-- **robust.soak** (round.sh stage `soak`). perf.agent's harness at the `robust.soak_point` (c256) for
-  `robust.soak_hours` (6) of measurement after its warm-up, on the agent launch, with
-  `robust.soak_inject_share` (2 %) of its request rate added as client-ended requests. Gates: failed
-  requests of the harness (injections excluded) <= `robust_fail_share_max` (0.1 %); the last full hour's
-  output rate >= `robust_tput_last_first_min` (95 %) of the first's; each watched gauge's hourly minimum
-  not above 1.05 x the first hour's + 2; host RSS, VRAM and fds as stability.soak judges them; the
-  gauges back at zero after the load; no fatal log line.
-
-### Greedy gates (two paths)
-
-- **Raw completion path** (`correctness.greedy_raw`): token-id prompts of the official corpus
-  through `/v1/completions`, no chat template, greedy, `ignore_eos`, ~1K tokens at the official
-  concurrency. Whole-output identity is gated here: run-to-run (`self_agreement_floor`), against
-  the reference (`greedy_agreement_min`) and not below the SGLang <-> vLLM agreement (its point value;
-  `[correctness] cross_engine_bound = "wilson95"` gates at its Wilson 95 % lower bound instead, for a
-  model whose references agree with themselves less than with each other).
-- **Chat path** (`correctness.self_consistency`, `correctness.greedy_agreement`): a thinking model
-  reasons for the whole budget behind its chat template, where near-tied tokens make whole-output
-  identity meaningless between runs. Identity is reported only; the wide gate is that outputs do
-  not diverge from the reference significantly earlier than a null distribution does (one-sided
-  Mann-Whitney on first-divergence positions): the reference against itself, or, with
-  `correctness.chat_divergence_null = "cross_reference"`, the second reference engine against the
-  reference (for engines whose own runs agree far longer than any two engines do). Plus the logprob
-  error along the common prefix (`correctness.logprobs`).
-
-### Constrained output
-
-`api.structured.*` and the forced `api.tools.required` / `api.tools.named` send 150 requests at
-16-way concurrency (T=0.7, seeds 0..149). Gates: valid rate >= 0.98; no grammar violation (an
-output that ended normally yet does not satisfy its constraint); and, against a reference engine's
-recorded rate, not significantly lower (one-sided Fisher exact test, p >= 0.01). Failures are
-reported as grammar violations, length truncations (the model ran out of tokens, e.g. a
-repetition loop) and other errors.
-
-### Sampling
-
-`correctness.sampling.self` draws one token per request at T=1 and tests the counts against the
-distribution each request reported for itself (the sum of per-request top-20 probabilities; only
-tokens inside every request's top-20 get their own bin, the rest share one), so batch-to-batch
-numerics do not enter. It also reports, without gating, how often requests finishing in the same
-engine step drew the same token against the rate their own distributions predict
-(`concurrent_match_excess`).
-Concurrent requests must sample independently: an engine that shares one random stream across
-data-parallel ranks fails this case (SGLang with DP attention, which broadcasts one seed to every
-rank, does). A reference that fails it records no histogram, and `correctness.sampling.reference`
-uses the next reference engine that passed. With two reference engines,
-`correctness.sampling.reference` gates the KL between the system under test and that reference per
-prompt at no more than the KL between the two reference engines (decided 2026-11-21: SGLang
-and vLLM differ from each other more than InferGround differs from vLLM); its chi-square is reported
-only. With one reference engine it gates the chi-square homogeneity test (Bonferroni across
-prompts, `sampling_chi2_pvalue_min`) and reports the KL only (decided 2026-11-22: the
-smoothed KL is biased upward by roughly (bins - 1) / 2 * (1/n1 + 1/n2), so a fixed KL threshold
-fails engines that sample the same distribution). A reference whose samples are replicated
-(e.g. seeds synced across DP ranks) may record its de-duplicated draws with the effective n.
-`correctness.sampling.truncation`
-judges top-k support per request against that request's own reported ranking.
-
-### Against a reference run
-
-`testkit compare --reference RUN REF` (and `round-summary --reference SUITE=REF`) label each case
-against a reference engine's run of the same cases. Verdicts stay absolute: a case the reference
-itself fails or never ran is labelled "reference non-compliant; judged by absolute gates" and is
-never counted as a regression; only a case that fails where the reference passes is.
-
-### Reference engines with managed lifecycle
-
-`--launch-cmd "<engine command with {port}>"` lets testkit start and stop a reference engine, which
-the managed-only cases need (`correctness.spec_decode_equiv` restarts with speculation off).
-How speculation goes off is per engine: `[correctness.spec_off.<dialect>]` with `add` (options to
-append) and `drop` (option names to remove from the launch command, fnmatch patterns such as
-`--speculative-*`; an option's value goes with it). vLLM has no switch, so its entry drops
-`--speculative-config`. Without an entry, only the InferGround dialect falls back to
-`[correctness].spec_off_args`; a `drop` that matches nothing in the launch command is an ERROR
-(speculation would stay on).
-
-`--set correctness.cache_routed_dp=N` pins request j to DP rank j % N in the cache equivalence
-cases. The rank goes where the engine reads it: SGLang's `routed_dp_rank` body field, vLLM's
-`X-data-parallel-rank` header. For diagnostic runs of the raw path (greedy_raw, spec_decode_equiv),
-`--set correctness.raw_routed_dp=N` pins prompt j the same way and `--set correctness.raw_limit=N`
-keeps the first N prompts (output length unchanged); both are recorded in the cases' `raw_setup`.
-
-### Determinism
-
-Equivalence cases (speculation on / off, cache hit / miss) compare whole outputs on the raw
-completion path, as `correctness.greedy_raw` does; the chat path only reports where outputs part
-(decided 2026-11-21, following the 2026-11-18 gate scheme).
-
-Systems that are not bitwise deterministic (speculative decoding, batch-dependent
-kernels) are first measured against themselves: two runs, same config. Every
-equivalence case (cache hit vs miss, speculation on vs off) must reach
-agreement >= min(lower bound of the self agreement, profile threshold). A
-non-bitwise result is never by itself a pass or a fail.
-
-## result.json
-
-One per suite, in the run's output directory:
-
-```json
-{"job_id": "...", "suite": "correctness", "verdict": "PASS|FAIL|ERROR|TEST_BOUND",
- "config": {"model": "...", "hw": "...", "profile_sha": "...", "baseline_sha": "..."},
- "env": {"binary_sha256": "...", "git_sha": "...", "binary_info": {}, "driver": "...", "cuda": "...",
-         "weights_sha256": "...", "launch": "managed|external"},
- "guard": {"client_cpu_pct": 0, "client_cpu_max_pct": 0, "system_cpu_pct": 0, "gpu_util_pct": 0, "guard": "ok"},
- "cases": [{"id": "correctness.cache_equiv.host", "verdict": "PASS", "metrics": {}, "gates": [], "artifacts": []}],
- "n_runs": 1, "medians": {}, "artifacts": []}
+```text
+ 1 describe          2 record            3 check          4 run             5 judge            6 conclude
+ model profile  -->  baselines from -->  preflight   -->  suites, one  -->  each case     -->  round-summary
+ hardware profile    a reference         (CPU only)       run each          against gates      (release verdict)
+                     engine                               + guard           --> result.json    or compare
 ```
 
-Case ids are fixed (`<suite>.<case>[.<variant>]`) so the same case can be
-compared across models, machines and engines. Every result carries the three
-guard numbers (client CPU, system CPU, GPU utilization); without them the
-suite verdict is ERROR. The guard samples every 2 s; its state is `ok`, `HOST_BOUND`
-(a client process near one full core), `TEST_BOUND` (over the suite's time budget) or `STALL` (the
-sampler woke 10 s or more late: the host or the client process was not running for that long;
-`stall_max_s` gives the longest delay), and HOST_BOUND or STALL also makes the verdict ERROR. Large outputs are stored as artifacts and only their
-md5 and line count appear in `result.json`.
+1. **Describe the target.** The [model profile](profiles/models/) states what the model and server
+   promise: context length, tool and reasoning formats, features, pass thresholds. The
+   [hardware profile](profiles/hw/) states the machine: GPUs, memory, cache sizes, time budgets.
+2. **Record the reference.** The same cases run on a trusted engine with the same weights
+   (`testkit baseline`), and the outputs, scores and rates are stored under
+   [`baselines/<model>/<hardware>/`](baselines/). The baselines for the released language models are
+   already here.
+3. **Check before using a GPU.** `testkit preflight` verifies on the CPU, in seconds, that the data,
+   the baselines, the weights and the right binary are in place.
+4. **Run the suites.** testkit starts the server, or connects to a running one, waits until it is
+   ready, sends the load and shuts the server down. Meanwhile a guard records client CPU, system CPU
+   and GPU load, to prove that the machine and not the client was measured.
+5. **Judge each case.** Every case compares its measurements with a threshold (a *gate*) and the suite
+   writes `result.json`.
+6. **Conclude.** For a release, `testkit round-summary` joins all suites into one verdict. For a
+   comparison, `testkit compare` lists two runs case by case.
 
-A server testkit launches never outlives the run. Every process it spawns carries
-`TESTKIT_RUN_ID`; at the end of a run, on an error, on Ctrl-C, SIGTERM or SIGHUP, testkit
-stops the server's process group and every marked process (TERM, then KILL). If testkit
-itself is killed (SIGKILL, a harness timeout), a small helper process (`testkit/reaper.py`) sees
-it go and does the same after a 10 s grace, so no stray server keeps its port or GPU memory.
+### The suites, in running order
 
-## Self-test
+Cheap suites come first, so a broken build is found in minutes rather than hours. The last column is
+the wall-clock budget on 8x B200, an upper limit. (The one of `stability` leaves room for a longer soak.)
+
+| Order | Suite | What it does | Budget |
+|---|---|---|---|
+| 1 | `smoke` | Starts the server, checks health, one chat, one streamed chat, shuts down cleanly | 15 min |
+| 2 | `api` | Every field, error code and streaming rule of the OpenAI and Anthropic APIs; tool calls; structured output; reasoning; official SDKs | 45 min |
+| 3 | `correctness` | Same prompts as the reference: greedy text, log probabilities and sampling distribution; speculative decoding on vs off; cache hit vs miss | 90 min |
+| 4 | `accuracy` | GSM8K, MMLU-Pro, GPQA-Diamond, LongBench-v2; MMMU for vision models | 4 h |
+| 5 | `cache` | Prefix reuse across requests, eviction under pressure, recovery from disk after a restart | 2 h |
+| 6 | `perf` | Official throughput (256 concurrent, 8K in / 1K out), latency at 1 / 16 / 64, mixed load, agent load | 4 h |
+| 7 | `stability` | 2-hour mixed-load soak, ramp to twice capacity, disconnect storm, fuzzing, maximum context, drain and worker kill | 13 h |
+| 8 | `robust` | Requests cancelled at every stage under overload, memory pressure, six hours of agent load with injected cancellations | see below |
+| - | `video` | Video models: byte-identical output, API, cancellation, restart, soak | 8 h |
+
+`robust` is several runs: about 30 minutes for each lifecycle run, and six hours plus the warm-up of the
+load (minutes to hours, depending on the model) for the soak. Its budget grows with the soak length asked for.
+
+## Usage
+
+### Install and try it without a GPU
+
+Python 3.10 or later.
 
 ```bash
-pip install -e 'testkit[dev]'
-pytest -q testkit/tests       # CPU only, some 20 minutes
+pip install -e 'testkit[fetch,corpus]'     # from the repository root
+testkit data import --allow-network        # once: download the test data
+
+# dry run against a fake CPU server; ends with "suite smoke verdict PASS"
+testkit run --model fake --hw cpu --suite smoke --launch fake --out /tmp/testkit-demo
 ```
 
-Run it when no other heavy build or test (a parallel compile, for one) shares the machine: many
-cases start CPU fake servers and wait on them with wall-clock timeouts, and a starved run can time out.
+Use the `testkit` command. `python -m testkit` works too, but not from the repository root, where
+Python finds the `testkit/` directory before the installed package.
 
-## Data
+### Purpose 1: qualify an InferGround build
 
-`python -m testkit data import` copies each raw set from a local directory
-listed in `$TESTKIT_DATA_SOURCES` (matched by sha256) or, with
-`--allow-network`, downloads it from the URL in `data/MANIFEST`. Derived sets
-(fixed subsets and prompt lists) are rebuilt deterministically and must hash to
-the manifest's sha256. Local additions go in `data/MANIFEST.d/*.toml` (same format; an id
-may appear once). The cache lives in `$TESTKIT_DATA` (default
-`testkit/data/cache`). MMMU is pinned to a dataset revision per subject; its
-derived set `mmmu-validation` carries image_1 as base64 of its original bytes,
-so building it needs the `[fetch]` extra (pyarrow) and running it does not.
-Public baselines keep scores and item ids only.
-
-The official C256 corpora (`official-c256-sharegpt-<model>`, read by `perf.official` and the raw
-correctness cases) are token ids, so they are not distributed: each is generated locally from
-ShareGPT and the tokenizer of a pinned Hugging Face revision, with the procedure of SGLang
-bench_serving's random dataset (input 8192, 512 prompts, seed 42; `testkit/bench/official_corpus.py`),
-and checked against the manifest's sha256 like any import. This needs the `[corpus]` extra
-(transformers and huggingface_hub; only tokenizer files are downloaded, no model code runs):
+The example is GLM-5.3 on 8x B200; for another pair change `--model` and `--hw` (the names are the files
+in `profiles/models/` and `profiles/hw/`).
 
 ```bash
-pip install -e 'testkit[corpus]'
-python -m testkit data import official-c256-sharegpt-glm53 --allow-network
-# prints: official-c256-sharegpt-glm53: ok (<sha256>); the sha256 is the manifest's
+BIN=./target/release/inferground
+WEIGHTS=/path/to/GLM-5.3
+ROUND=runs/glm53-round1              # one directory per build under test
+AGENTX=/path/to/agentx               # the agent load's harness, installed once by:
+bash testkit/jobs/agentx-setup.sh "$AGENTX"
+
+tk() { testkit run --model glm53 --hw b200x8 --launch "$BIN" --model-path "$WEIGHTS" "$@"; }
+AGENT=(--set perf.agent_home="$AGENTX" --set perf.agent_tokenizer="$WEIGHTS")
+
+# check everything first, on the CPU
+testkit preflight --model glm53 --hw b200x8 --launch "$BIN" --model-path "$WEIGHTS" \
+    --suite smoke,api,correctness,accuracy,cache,perf
+
+# correctness
+tk --suite smoke,api   --out $ROUND/smoke-api
+tk --suite correctness --out $ROUND/correctness
+tk --suite accuracy    --out $ROUND/accuracy
+tk --suite cache       --out $ROUND/cache
+
+# performance
+tk --suite perf --only perf.official --only perf.latency --only perf.cache_hit --out $ROUND/perf
+tk --suite perf --only perf.mix           --out $ROUND/perf-mix
+tk --suite perf --only perf.agent "${AGENT[@]}" --out $ROUND/perf-agent
+
+# stability
+tk --suite stability                                               --out $ROUND/stability
+tk --suite robust --only robust.lifecycle                          --out $ROUND/lifecycle
+tk --suite robust --only robust.lifecycle --set robust.launch=agent --out $ROUND/lifecycle-agent
+tk --suite robust --only robust.soak "${AGENT[@]}"            --out $ROUND/soak
+# only for a model whose profile has [lifecycle.pressure]:
+#   tk --suite robust --only robust.pressure --set robust.launch=pressure --out $ROUND/pressure
+
+# the verdict on the build
+testkit round-summary $ROUND
 ```
 
-`--tokenizer DIR` uses a local tokenizer directory instead of fetching the pinned revision. The
-DeepSeek-V4 entry's recorded file wraps the same prompts in an object, so the manifest lists the
-generated file's sha256 under `generate.sha256` too; either file passes.
+Each command starts its own server with the configuration its cases need, so keep `perf`, `stability` and
+`robust` apart from the other suites as above; testkit refuses a mix that would measure the wrong
+configuration.
+
+After a small change you need not run everything: pick suites or single cases
+(`--suite api --only api.tools`). `testkit round-summary --partial` then lists what ran and what is missing
+without giving a release verdict.
+
+### Purpose 2: test another engine
+
+**A running server.** Start the engine yourself and give testkit its address:
+
+```bash
+testkit run --model glm53 --hw b200x8 --base-url http://127.0.0.1:30000 --dialect vllm \
+    --suite smoke,api,correctness,accuracy --out runs/vllm
+```
+
+`--dialect` (`sglang`, `vllm`, `deepinfer` or `inferground`) says how the engine takes options outside the
+OpenAI API; for another engine choose the closest one.
+
+**A server testkit manages.** Cases that restart or stop the server need this. testkit fills in `{port}`:
+
+```bash
+testkit run --model glm53 --hw b200x8 --dialect sglang --suite smoke,stability --out runs/sglang \
+    --launch-cmd "python -m sglang.launch_server --model-path /path/to/GLM-5.3 --port {port}"
+```
+
+**Compare its speed with InferGround.** `testkit baseline` measures without applying InferGround's own
+regression gate, so use it for the performance of the other engine:
+
+```bash
+testkit baseline --engine vllm --engine-version 0.33.0 --engine-config "<the full launch command>" \
+    --model glm53 --hw b200x8 --base-url http://127.0.0.1:30000 --dialect vllm \
+    --suite perf --only perf.official --out runs/vllm-perf
+testkit compare runs/glm53-round1/perf runs/vllm-perf
+```
+
+To make the engine a reference for later InferGround runs, review and store what was recorded:
+`testkit baseline-merge runs/vllm-perf/baselines` lists the changes and `--apply` writes them.
+
+What to know when testing another engine:
+
+- Cases for features the engine lacks, or for InferGround's own endpoints (for example
+  `/health_generate`), fail or are skipped. That is an API difference, not necessarily a defect; read
+  the reason of each case.
+- The `robust` suite and path coverage read InferGround's metrics and log. They qualify InferGround
+  only; for other engines use `stability`.
+- Do not judge an engine against a reference recorded from that same engine.
+
+### Add a model or a hardware target
+
+1. Add `profiles/models/<model>.toml` or `profiles/hw/<hw>.toml`, copying the closest existing one
+   ([the sections](REFERENCE.md#profiles)).
+2. Set `weights_sha256` from `testkit weights-id /path/to/weights`.
+3. Record the baselines of at least one reference engine with `testkit baseline`, and for `perf.official`
+   one of InferGround itself.
+4. Run `testkit preflight` until it passes, then a full round as above.
+
+### Command summary
+
+| Command | Use |
+|---|---|
+| `testkit run` | Run suites against a server |
+| `testkit preflight` | Check data, baselines, weights and binary before using a GPU |
+| `testkit baseline` / `baseline-merge` | Record a reference / review it and store it in the tree |
+| `testkit round-summary` | Join the results of one build into one verdict |
+| `testkit path-coverage` | Check that the tests reached every required code path |
+| `testkit compare` | Compare two runs case by case |
+| `testkit data` | List, verify or download the test data |
+| `testkit weights-id` | Identify a weights directory |
+
+| Option of `run` | Meaning |
+|---|---|
+| `--model`, `--hw` | Profiles to use |
+| `--suite`, `--only` | Suites, and optionally single cases or groups of cases |
+| `--launch` / `--launch-cmd` / `--base-url` | InferGround binary / any launch command / running server |
+| `--model-path`, `--serve-args` | Weights, and extra arguments of `inferground serve` |
+| `--set KEY=VALUE` | Change one setting for this run, e.g. `stability.soak_hours=4` |
+| `--quick` | Small samples, to try a command; never a verdict |
+
+## How results are judged
+
+### Four levels
+
+| Level | Passes when | Where to look |
+|---|---|---|
+| **Gate** | One measurement is within its threshold | `cases[].gates` in `result.json` |
+| **Case** | All its gates hold | `cases[]` in `result.json` |
+| **Suite** | All its cases pass, or are skipped with a reason, and the guard is `ok` | `verdict` in `result.json` |
+| **Round** | All suites ran and passed, and every required code path was reached | `round.json` |
+
+| Verdict | Meaning | What to do |
+|---|---|---|
+| `PASS` | Everything judged is within its gates | - |
+| `FAIL` | The server missed a gate | A defect: read the case's `reason` and `gates` |
+| `ERROR` | The test could not be judged: missing data or baseline, a crash, or a client or host that was itself the bottleneck | Find the cause and rerun; never count it as a pass |
+| `TEST_BOUND` | Out of time budget | Rerun with more time |
+| `SKIP` (case) | The profile does not claim the feature, or the case cannot run in this setup | Check that the reason is expected |
+
+`testkit run` exits with 0 only when every suite passed, so a script can rely on it.
+
+### Correctness
+
+Absolute checks where there is one right answer, statistics where there is not.
+
+| Checked | Passes when |
+|---|---|
+| API behaviour | Every protocol rule holds, one by one |
+| Structured output and forced tool calls | At least 98 % valid, no output that breaks its grammar, and not significantly below the reference (Fisher, p >= 0.01) |
+| Greedy text, whole outputs | At least 96 % agree with the reference and 90 % between two runs of the same build; a profile may set its own values ([why](#where-the-thresholds-come-from)) |
+| Log probabilities | Mean absolute error against the reference <= 0.05, top-1 token equal >= 98 % |
+| Sampling | Tokens follow the model's distribution (chi-square, p >= 0.001) |
+| Speculative decoding, cache tiers | On or off, hit or miss, the output agrees as well as the same build does with itself |
+| Accuracy | Score within 2 combined standard errors of the reference |
+| Cache | Hit ratio >= 80 %, no errors |
+
+Most engines on GPUs do not produce the same bits twice, so a difference is never a failure by itself:
+the build is first measured against itself, and that spread is the yardstick.
+
+### Stability
+
+| Checked | Passes when |
+|---|---|
+| Mixed-load soak (`stability`, 2 h) | No crash, no unexpected error; memory, GPU memory and open files do not grow (<= 64 MiB/h, 16 MiB/h, 10/h) |
+| Overload, disconnects, fuzzing, maximum context | The server stays healthy; errors appear only where expected |
+| Drain and kill | The server stops within 60 s; a dead worker is detected |
+| Cancellation at every stage (`robust`) | Always healthy, no restart, other requests' output unchanged, all gauges back to zero |
+| Agent soak, the longest test (`robust`, 6 h, 2 % of requests cancelled) | At most 0.1 % of the requests fail; the last hour reaches at least 95 % of the first hour's throughput; no leak |
+| Path coverage | Every code path the profile lists was actually reached during the round |
+
+Path coverage guards against the quiet failure of a test suite: passing because the risky code never ran.
+
+### Performance
+
+| Checked | Compared with | Passes when |
+|---|---|---|
+| `perf.official` | InferGround's own baseline | At most 2 % slower; other engines are reported, not judged |
+| `perf.mix`: sampled, structured, disconnecting and long-input requests together | Every competitor with a baseline | Not significantly slower in any phase, in throughput or time to first token (one-sided Welch test, p >= 0.001 after Bonferroni correction) |
+| `perf.agent`: replayed coding-agent sessions | Every competitor with a baseline | The same test, and at most 10 % failed requests |
+| `perf.latency`, `perf.cache_hit` | - | Reported, not judged |
+
+A speed comparison is fair only when both sides use the same machine, weights, parallel layout and load,
+each engine with the best settings known for it. testkit checks what it can: `perf.mix` runs with the prefix cache
+off on both sides and `perf.agent` with it on. Two starts of the same build differ by about 1 to 1.5 %;
+read a smaller gap as noise.
+
+### Where the thresholds come from
+
+The numbers above are the general ones (`GENERIC_GATES` in [`testkit/core.py`](testkit/core.py)). A model
+profile can set its own under `[gates]`, with the evidence beside it. Greedy agreement is the main case:
+on some models two established engines, or two runs of one engine, agree far less than 96 % of the time,
+so the threshold follows what the reference engines themselves reach. `result.json` records the
+threshold each gate used.
+
+### Reading a result
+
+```bash
+python3 - runs/glm53-round1/correctness/result.json <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+print(r["suite"], r["verdict"], r["counts"], "guard:", r["guard"]["guard"])
+for c in r["cases"]:
+    if c["verdict"] != "PASS":
+        print(c["verdict"], c["id"], c.get("reason", ""))
+EOF
+```
+
+**Purpose 1 is met** for a model on a hardware target when `round-summary` says `PASS` for the release build
+with no setting of a release promise overridden. **Purpose 2** gives no single verdict: report each suite's
+result, the cases that failed and why, and the measured speeds with both launch recipes.
+
+A pass means that nothing in the suites found a problem. It cannot prove that none exists; when a
+defect escapes, add the case that would have caught it.
+
+## More
+
+- [REFERENCE.md](REFERENCE.md): suites, gates, profiles, `result.json`, the data sets
+- [docs/en/performance.md](../docs/en/performance.md): how the published performance numbers are measured
+- Self-test of testkit: `pip install -e 'testkit[dev]' && pytest -q testkit/tests` (CPU only, about 20 minutes)
 
 ## Licenses
 

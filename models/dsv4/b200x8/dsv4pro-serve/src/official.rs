@@ -188,6 +188,10 @@ pub const RECIPE_SWITCHES: &[(&str, &str, Disposition)] = &[
     // false (a cached prefix is its owner's). On by default (with H6): +7.8% to +9.5% output on the interactive mixed-load phases and +14.8% on
     // the soak, time to first token down, every API case passing (8x B200).
     ("R2_PRO_LATE_BINDING", "1", Sched("late_binding")),
+    // SGLang's shortest-prefill-first policy (off by default; needs prefix_cache = true, as in
+    // SGLang): waiting requests are admitted, and residents' prefill planned, in order of the
+    // prompt rows past their matched prefix, the oldest started prefill keeping one chunk a pass.
+    ("IG_PRO_SHORTEST_PREFILL_FIRST", "1", Feature("shortest_prefill_first")),
     // Long context: the long region's book pages per owner (the planner admits requests past the
     // short context against it, the workers allocate it; 0 keeps the short context only), the
     // decode passes between two long prefill chunks (0: no limit) and, with the long prefill
@@ -482,6 +486,42 @@ pub fn resolve_late_binding(sched: &mut ConfigTable) -> bool {
     true
 }
 
+/// Shortest prefill first without the prefix cache: it orders waiting requests by their rows past
+/// the matched prefix, as SGLang's cache-aware policy of that name, so with the prefix cache off
+/// the table gets `shortest_prefill_first = false`, whatever it said. The merged table does not
+/// say whether `true` was written or is the default (on), so `true` without the prefix cache is
+/// not refused. Returns whether it switched the key. `validate`, `launch_plan` and
+/// `derived_config` all call it, as they call [`resolve_late_binding`].
+pub fn resolve_shortest_prefill_first(sched: &mut ConfigTable) -> bool {
+    let on = |key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if on("prefix_cache") || !on("shortest_prefill_first") {
+        return false;
+    }
+    sched.insert("shortest_prefill_first".into(), false.into());
+    true
+}
+
+/// `Backend::derived_config` for shortest prefill first: the value in effect, `_source` "auto"
+/// when [`resolve_shortest_prefill_first`] turned it off, else "set" (the defaults or the user's
+/// table), and why.
+pub fn derived_shortest_prefill_first(sched: &ConfigTable) -> ConfigTable {
+    let mut merged = crate::profile::sched_defaults();
+    merged.extend(sched.clone());
+    let switched = resolve_shortest_prefill_first(&mut merged);
+    let basis = if switched {
+        "prefix_cache = false: shortest prefill first orders waiting requests by their rows past \
+         the matched prefix"
+    } else {
+        "as set"
+    };
+    let value = merged.get("shortest_prefill_first").cloned().unwrap_or(serde_json::Value::Null);
+    let mut out = ConfigTable::new();
+    out.insert("shortest_prefill_first".into(), value);
+    out.insert("shortest_prefill_first_source".into(), (if switched { "auto" } else { "set" }).into());
+    out.insert("shortest_prefill_first_basis".into(), basis.into());
+    out
+}
+
 /// `Backend::derived_config` for late binding: the value in effect, `_source` "auto" when
 /// [`resolve_late_binding`] turned it off, else "set" (the defaults or the user's table), and why.
 pub fn derived_late_binding(sched: &ConfigTable) -> ConfigTable {
@@ -701,6 +741,7 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     merged.extend(user);
     resolve_variable_cuts(&mut merged);
     resolve_late_binding(&mut merged);
+    resolve_shortest_prefill_first(&mut merged);
     resolve_long_prefix_cache(&mut merged);
     worker_env(&merged, None)?;
     let cpus = |key: &str, count: usize| -> Result<(), String> {
@@ -818,6 +859,11 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     let wait = &merged["long_block_wait"];
     if !wait.as_u64().is_some_and(|passes| passes >= 1) {
         return Err(format!("scheduler key long_block_wait = {wait}: expected a pass count of at least 1"));
+    }
+    // Which top-k libraries the launch spec names (`launch::with_long_assets`); no worker switch.
+    let exact = &merged["long_exact_topk"];
+    if !exact.is_boolean() {
+        return Err(format!("scheduler key long_exact_topk = {exact}: expected a boolean"));
     }
     cpus("main_cpus", crate::backend::OWNERS)?;
     cpus("serve_cpu", 1)
@@ -1062,7 +1108,10 @@ mod tests {
 
     #[test]
     fn defaults_reproduce_every_official_switch_that_is_not_dropped() {
-        let env = worker_env(&defaults(), Some(&b200x8())).unwrap();
+        // As the launch resolves them: without the prefix cache, shortest prefill first is off.
+        let mut official = defaults();
+        resolve_shortest_prefill_first(&mut official);
+        let env = worker_env(&official, Some(&b200x8())).unwrap();
         for &(name, value, disposition) in RECIPE_SWITCHES {
             let got = env.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str());
             match disposition {
@@ -1221,6 +1270,46 @@ mod tests {
         // With speculative decoding on, the environment is the frozen one.
         let on = serve_env(&defaults(), None).unwrap();
         assert!(on.contains(&("R2_PRO_COMMIT_RECEIPT_ONLY", "1".into())));
+    }
+
+    #[test]
+    fn shortest_prefill_first_is_on_by_default_with_the_prefix_cache_only() {
+        let on = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_shortest_prefill_first(&mut merged);
+            worker_env(&merged, Some(&b200x8())).unwrap().iter()
+                .any(|(n, v)| *n == "IG_PRO_SHORTEST_PREFILL_FIRST" && v == "1")
+        };
+        let derived = |table: &ConfigTable| {
+            let d = derived_shortest_prefill_first(table);
+            (d["shortest_prefill_first"].as_bool(), d["shortest_prefill_first_source"].as_str().map(str::to_owned))
+        };
+        let auto = Some("auto".to_owned());
+        let set = Some("set".to_owned());
+        assert_eq!(defaults()["shortest_prefill_first"], serde_json::Value::Bool(true));
+        // The defaults (the prefix cache off, as the official method runs): off, and why.
+        assert_eq!(validate(&ConfigTable::new()), Ok(()));
+        assert!(!on(&ConfigTable::new()));
+        assert_eq!(derived(&ConfigTable::new()), (Some(false), auto.clone()));
+        assert!(derived_shortest_prefill_first(&ConfigTable::new())["shortest_prefill_first_basis"]
+            .as_str().unwrap().contains("prefix_cache = false"));
+        // Written true without the prefix cache: not refused, and off.
+        let mut sched = ConfigTable::new();
+        sched.insert("shortest_prefill_first".into(), true.into());
+        assert_eq!(validate(&sched), Ok(()));
+        assert!(!on(&sched));
+        assert_eq!(derived(&sched), (Some(false), auto));
+        // The prefix cache on: on.
+        let mut cached = ConfigTable::new();
+        cached.insert("prefix_cache".into(), true.into());
+        assert_eq!(validate(&cached), Ok(()));
+        assert!(on(&cached));
+        assert_eq!(derived(&cached), (Some(true), set.clone()));
+        // Turned off next to it: off, as set.
+        cached.insert("shortest_prefill_first".into(), false.into());
+        assert!(!on(&cached));
+        assert_eq!(derived(&cached), (Some(false), set));
     }
 
     #[test]

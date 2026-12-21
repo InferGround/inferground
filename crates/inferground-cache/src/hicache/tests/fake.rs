@@ -27,6 +27,9 @@ pub struct FakeBackend {
     pub next_stream: AtomicUsize,
     /// When set, recorded events stay pending until `release_all`.
     pub hold: AtomicBool,
+    /// When set, `synchronize_event` on a pending event blocks until another
+    /// thread completes it (a slow device copy), instead of failing the test.
+    pub block_on_sync: AtomicBool,
     pub pending: Mutex<Vec<Arc<FakeEvent>>>,
     /// Pools with no host layers (logical anchors).
     pub logical: Mutex<Vec<PoolName>>,
@@ -109,6 +112,16 @@ impl L2Backend for FakeBackend {
     fn synchronize(&self, _stream: &FakeStream) {}
 
     fn synchronize_event(&self, event: &FakeEventHandle) {
+        if self.block_on_sync.load(Ordering::SeqCst) {
+            let started = std::time::Instant::now();
+            while !self.query(event) {
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(10),
+                    "test synchronized on an event nothing completes"
+                );
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        }
         assert!(self.query(event), "test synchronized on a pending event");
     }
 

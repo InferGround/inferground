@@ -42,6 +42,9 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     ("DS41F_ALLOC_POOL_MB", "40960"),
     ("DS41F_ALLOC_POOL_WORKSPACE_FREE", "1"),
     ("DS41F_ALLOC_SLOTS", "1"),
+    // A branched prompt is also captured at its branch point (`[scheduler]
+    // cache_branch_snapshot`); without a prefix cache, as here, nothing is captured.
+    ("DS41F_CACHE_BRANCH_SNAPSHOT", "1"),
     ("DS41F_COMPRESS_PREFILL_NATIVE_FAST_MATH", "1"),
     ("DS41F_COMPRESS_PROJ_FP32", "1"),
     ("DS41F_COPY_ASYNC", "1"),
@@ -50,6 +53,10 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     // Measured under load: DeepGEMM instances loaded lazily stalled the lockstep group for
     // seconds; every instance of the JIT caches is loaded at backend start.
     ("DS41F_DG_JIT_PRELOAD", "1"),
+    // DSpark drafts of sampled requests sampled at their temperature, top-p and top-k and verified
+    // by DeepInfer's rejection sampling (`[scheduler] dspark_reject_sampling`); the official
+    // benchmark is greedy, so its verify launches keep greedy drafts and equality.
+    ("DS41F_DSPARK_REJECT_SAMPLING", "1"),
     ("DS41F_ENGRAM_PARALLEL_SIZE", "8"),
     ("DS41F_ENGRAM_RESIDENT", "0"),
     ("DS41F_EP_SESSION_LIFETIME", "1"),
@@ -76,10 +83,15 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     ("DS41F_LOGITS_FULL", "1"),
     ("DS41F_LOGITS_ROW", "1"),
     // Above the 32K tier (two geometries): the KV arena holds one full-length long request
-    // beside the short slots, and under load a long prompt's prefill waits 1 decode step per 2,048
-    // rows (`[scheduler] long_kv_requests`, `long_prefill_interval`).
+    // beside the short slots, and a long prompt's prefill chunks take the ordinary prefill votes
+    // (`[scheduler] long_kv_requests`, `long_prefill_interval` 0); a long dispatch takes 16384
+    // rows of the waiting long prompts in order and one tail dispatch every ready long tail
+    // (`long_dispatch_rows`, `long_pack`, `long_tails_packed`).
+    ("DS41F_LONG_DISPATCH_ROWS", "16384"),
     ("DS41F_LONG_KV_REQUESTS", "1"),
-    ("DS41F_LONG_PREFILL_INTERVAL", "1"),
+    ("DS41F_LONG_PACK", "1"),
+    ("DS41F_LONG_PREFILL_INTERVAL", "0"),
+    ("DS41F_LONG_TAILS_PACKED", "1"),
     ("DS41F_MHC_MEGA_ATTN", "1"),
     ("DS41F_MHC_MEGA_FFN", "1"),
     ("DS41F_MHC_NATIVE_DECODE", "1"),
@@ -221,6 +233,9 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     ("DS41F_ROPE_YARN_NATIVE", "1"),
     ("DS41F_S11_ROPE_RESIDENT", "1"),
     ("DS41F_SF_DEVICE", "1"),
+    // Above the 32K tier a long prompt that has waited its pace goes ahead of short prompts
+    // (`[scheduler] short_prefill_first`).
+    ("DS41F_SHORT_PREFILL_FIRST", "0"),
     ("DS41F_SKIP_POINTER_CLASS_ASSERT", "1"),
     ("DS41F_STEP_HASH_INLINE", "0"),
     ("DS41F_STEP_TIMING", "0"),
@@ -231,6 +246,8 @@ pub const OFFICIAL_ENV: &[(&str, &str)] = &[
     ("DS41F_TORCH_MODEL_GRAPH", "0"),
     ("DS41F_TORCH_MODEL_GRAPH_FIRST", "0"),
     ("DS41F_TORCH_TAIL_STREAM_ORDERED", "0"),
+    // Lazy long reservations admit with one spare KV chunk (`[scheduler] upgrade_headroom`).
+    ("DS41F_UPGRADE_HEADROOM", "0"),
     ("NCCL_CUMEM_ENABLE", "1"),
     ("NCCL_GIN_ERROR_QUERY_SEC", "432000"),
     ("NCCL_NO_CACHE", "NCCL_WIN_STRIDE,NCCL_GIN_TYPE,NCCL_GIN_GDAKI_MAX_QP_RD_ATOMIC"),
@@ -338,8 +355,21 @@ mod tests {
         assert_eq!(get("DS41F_OSS_REFILL_OVERTAKE"), None);
         // The serving default: a long prompt's KV pages mapped on its first chunk.
         assert_eq!(get("DS41F_KV_ARENA_MAP_PROMPT"), Some("1"));
-        // Two geometries above the 32K tier: one full long request, a chunk every 16 steps.
+        // Two geometries above the 32K tier: one full long request, no pacing of its chunks.
         assert_eq!(get("DS41F_LONG_KV_REQUESTS"), Some("1"));
-        assert_eq!(get("DS41F_LONG_PREFILL_INTERVAL"), Some("1"));
+        assert_eq!(get("DS41F_LONG_PREFILL_INTERVAL"), Some("0"));
+        // Long dispatches of 16384 rows packing the waiting long prompts and the ready tails; no
+        // headroom, short prompts not first.
+        assert_eq!(get("DS41F_LONG_DISPATCH_ROWS"), Some("16384"));
+        assert_eq!(get("DS41F_LONG_PACK"), Some("1"));
+        assert_eq!(get("DS41F_LONG_TAILS_PACKED"), Some("1"));
+        for name in ["DS41F_UPGRADE_HEADROOM", "DS41F_SHORT_PREFILL_FIRST"] {
+            assert_eq!(get(name), Some("0"), "{name}");
+        }
+        assert_eq!(get("DS41F_LONG_PREFILL_MAX_SUM_K"), None);
+        // Prompt captures at the branch point and the last page boundary before the tail.
+        assert_eq!(get("DS41F_CACHE_BRANCH_SNAPSHOT"), Some("1"));
+        // Sampled DSpark drafts and rejection sampling for sampled requests.
+        assert_eq!(get("DS41F_DSPARK_REJECT_SAMPLING"), Some("1"));
     }
 }

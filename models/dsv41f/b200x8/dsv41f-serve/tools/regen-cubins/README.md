@@ -1,7 +1,7 @@
 # Regenerating the pinned DSV41F device kernels
 
-These tools rebuild the 65 pinned cubins of the official R11 configuration from DeepInfer's
-JIT caches: 60 TileLang 0.1.15 exports of DeepInfer 774ce244 (release asset `tilelang-cubins`)
+These tools rebuild the 66 pinned cubins of the official R11 configuration from DeepInfer's
+JIT caches: 61 TileLang 0.1.15 exports of DeepInfer 774ce244 (release asset `tilelang-cubins`)
 and 5 DeepGEMM 1fc9c669 template instances (`deepgemm-cubins`). They run offline on a build
 host, CPU only (nothing compiled is executed, `CUDA_VISIBLE_DEVICES` is forced empty), and are
 never used at serve time. Python 3 standard library only.
@@ -20,6 +20,7 @@ never used at serve time. Python 3 standard library only.
 |---|---|---|
 | `--jit-cache DIR` | `TILELANG_JIT_CACHE` | TileLang 0.1.15 JIT cache root (holds `linux-x86_64/kernels` and `cuda-binaries`) |
 | `--tilelang-src DIR` | `TILELANG_SRC` | TileLang 0.1.15 source root used by the JIT run |
+| `--tilelang-key-root DIR` | `--tilelang-src` | the path the JIT run had for that source root, when the tree has moved since: the binary-cache keys are computed with it, the recompile reads the headers from `--tilelang-src` |
 | `--deepgemm-cache DIR` (repeatable) | `DEEPGEMM_CACHE`, else `<jit-cache>/../../deep_gemm/cache` | DeepGEMM JIT cache with `sm100_bf16_gemm.<key>/` entries |
 | `--out DIR` | `DS41F_REGEN_OUT` | output root |
 | `--nvcc PATH` | `NVCC`, else `$CUDA_HOME/bin/nvcc` (`CUDA_HOME` default `/usr/local/cuda`) | nvcc; `cuobjdump` is taken from the same directory |
@@ -41,7 +42,9 @@ models/dsv41f/b200x8/dsv41f-serve/tools/regen-cubins/regen.sh \
 `regen.sh` runs
 
 1. `build_pins.py --out <out>/r10` (R10 set, 52 entries: 43 plus three instances each for the 32K, 128K and 1M context tiers) and `build_pins_r11.py --out <out>/r11`
-   (R11 set, 13 entries: 12 plus the G2 structured-output token bitmask). For every env var the engine reads they locate the DeepInfer kernel,
+   (R11 set, 14 entries: 12 plus the G2 structured-output token bitmask and the reject-sampling
+   sampler `DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR`, whose cache entry comes from a DeepInfer
+   run at temperature 1 with speculation). For every env var the engine reads they locate the DeepInfer kernel,
    check its identity against what the Rust source records (source sha256, cache key, byte
    length) or against the Rust launch contract (symbols, argument count and sizes, geometry
    constants, TileLang host launch), recompute TileLang's binary-cache key to find the cubin
@@ -50,7 +53,7 @@ models/dsv41f/b200x8/dsv41f-serve/tools/regen-cubins/regen.sh \
    `<ENV>/kernel.cubin`, the compiled source, `manifest.json`, `pins.tsv` and a relative
    `jit-cache-kernel-to-cubin.json`.
 2. `stage_release.py`, which lays out `<out>/stage/{tilelang,deepgemm}/<ENV>/kernel.cubin`
-   exactly as the release assets (60 + 5; `DS41F_R10_NATIVE_QA_NORM_STRIDED_DIR` is a copy of
+   exactly as the release assets (61 + 5; `DS41F_R10_NATIVE_QA_NORM_STRIDED_DIR` is a copy of
    the `QA_NORM_WIDTH8` image) and writes `<out>/stage/pins.tsv` (sha256, bytes, whether the
    sha is pinned in the Rust source, host-path strings). With `--reference` it also checks
    that every staged cubin has the same SASS as a released tree.
@@ -138,7 +141,7 @@ fused sampler has such asserts; SASS verified identical). Pass
 
 The release cubins are reproducible **at the SASS level**: a rebuild with
 `regen.sh` on any host gives the same `cuobjdump -sass` (address comments
-removed) for all 65 kernels, which `stage_release.py --reference` checks.
+removed) for all 66 kernels, which `stage_release.py --reference` checks.
 Byte-for-byte equality across hosts is not guaranteed for one kernel,
 `DS41F_R10_NATIVE_ENGRAM_TEXT_GATE_DIR`: nvcc derives its `_INTERNAL_<hash>_`
 symbol prefix from the absolute source path (`-frandom-seed` does not change

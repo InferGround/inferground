@@ -3365,6 +3365,9 @@ pub mod capacity_worker;
 #[path = "capacity_l2.rs"]
 pub(crate) mod capacity_l2;
 
+#[path = "capacity_copy_thread.rs"]
+pub(crate) mod capacity_copy_thread;
+
 #[path = "capacity_sampler.rs"]
 pub(crate) mod capacity_sampler;
 
@@ -3373,6 +3376,9 @@ pub(crate) mod capacity_requests;
 
 #[path = "capacity_nn.rs"]
 pub(crate) mod capacity_nn;
+
+#[path = "capacity_torch_cache.rs"]
+mod capacity_torch_cache;
 
 #[path = "r5_native_indexer.rs"]
 mod r5_native_indexer;

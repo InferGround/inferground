@@ -819,6 +819,7 @@ dependencies = [
  "glm53-engine",
  "inferground-backend",
  "inferground-grammar",
+ "libc",
  "serde_json",
  "smallvec",
 ]
@@ -966,6 +967,7 @@ dependencies = [
  "hy4-vit",
  "inferground-backend",
  "inferground-grammar",
+ "libc",
  "serde_json",
  "smallvec",
 ]
@@ -1184,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "inferground"
-version = "2026.12.14"
+version = "2026.12.21"
 dependencies = [
  "anyhow",
  "clap",
@@ -1198,6 +1200,7 @@ dependencies = [
  "inferground-image",
  "inferground-server",
  "libc",
+ "mimo26f-serve",
  "serde_json",
  "toml",
 ]
@@ -1451,6 +1454,50 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "mimo26f-engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "inferground-cache",
+ "mimo26f-kernels",
+ "mimo26f-kvio-cuda",
+ "mimo26f-sampling-cuda",
+ "serde_json",
+]
+
+[[package]]
+name = "mimo26f-kernels"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "mimo26f-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "mimo26f-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
+name = "mimo26f-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "inferground-backend",
+ "inferground-grammar",
+ "libc",
+ "mimo26f-engine",
+ "serde_json",
+ "smallvec",
+]
 
 [[package]]
 name = "minijinja"

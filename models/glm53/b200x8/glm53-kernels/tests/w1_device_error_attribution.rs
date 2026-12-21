@@ -149,7 +149,7 @@ fn w1_cu_wrappers_peek_and_do_not_consume_the_last_error() {
     // The launch checks of the current translation units (39 when the host layer landed;
     // later kernels added their wrappers since, the last being glm53_r5_embed_greedy's).
     assert_eq!(
-        peek_sites, 58,
+        peek_sites, 59,
         "every wrapper's launch check must peek (found {peek_sites} sites)"
     );
     eprintln!("glm53-w1-error-attribution-cu OK files={files} peek_sites={peek_sites}");

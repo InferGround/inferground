@@ -1,4 +1,4 @@
-// Independent deterministic FlashInfer profile; the sealed buffer ABI is shared.
+// The deterministic selection (smaller index first among equal scores); the sealed buffer ABI is shared.
 #ifndef GLM53_CAPACITY_DSA_EXACT_H
 #define GLM53_CAPACITY_DSA_EXACT_H
 #include "dsa_select.h"

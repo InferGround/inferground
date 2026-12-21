@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
 type Raw = *mut c_void;
+/// What a pooled step runs on the indexer cache right after a layer's K store (`full_exchanged`).
+type ScoreExchange<'a> = &'a mut dyn FnMut(&DeviceBuf) -> Result<()>;
 const MAX_ROWS: usize = crate::serving_batch::MAX_STEP_ROWS;
 pub(crate) const MAX_DSA_SEQUENCES_PER_STEP: usize = 32;
 /// Request sequences a rank holds at most in one step: a pooled prefill step may hold more than
@@ -30,8 +32,22 @@ const MAX_STEP_SEQUENCES: usize = CP_MAX_SEQUENCES;
 const MAX_DSA_UNITS_PER_STEP: usize = crate::serving_batch::MAX_DECODE_ROWS;
 const _: () = assert!(MAX_DSA_UNITS_PER_STEP >= 4 * MAX_DSA_SEQUENCES_PER_STEP);
 const TOPK: usize = 2048;
-/// Metadata staging: two page tables (scored units and request sequences) at most.
-const STAGE_BYTES: usize = 8 << 20;
+/// Page-table entries a scored unit or a request sequence has at most: 64-token pages of a
+/// 1,048,576-token context.
+const MAX_CONTEXT_PAGES: usize = 16_384;
+/// Entries kept for a grouped step's rebased key offsets (`dsa_groups::rebased_cu`): one per
+/// sequence and a leading zero per group, and one more.
+const GROUPED_CU_ENTRIES: usize =
+    MAX_STEP_SEQUENCES + 1 + MAX_STEP_SEQUENCES.div_ceil(MAX_DSA_SEQUENCES_PER_STEP);
+/// Metadata staging: every upload of a step at its largest (`Workspace`), each 16-byte aligned.
+/// The two page tables (scored units and request sequences) share the stride of the rank's
+/// longest context, so one very long request beside many short ones fills both.
+pub(crate) const STAGE_BYTES: usize = (MAX_DSA_UNITS_PER_STEP + MAX_STEP_SEQUENCES) * MAX_CONTEXT_PAGES * 4
+    + (MAX_DSA_UNITS_PER_STEP + 1) * 4
+    + GROUPED_CU_ENTRIES * 4
+    + MAX_ROWS * (2 * 8 + 7 * 4)
+    + 4
+    + 14 * 16;
 /// Test-only (the sticky-error gate): the next DSA step of this process starts with its sticky
 /// physical-mapping status already set, as a failing mapping kernel would leave it.
 #[cfg(feature = "fault-injection")]
@@ -522,10 +538,10 @@ impl Runtime {
             zero: alloc(MAX_ROWS * 4)?,
             owners: alloc(MAX_ROWS * 4)?,
             sequence_of_row: alloc(MAX_ROWS * 4)?,
-            sequence_pages: alloc(MAX_STEP_SEQUENCES * 16384 * 4)?,
-            grouped_cu_key: alloc((MAX_STEP_SEQUENCES + 1 + dsa_groups::groups(MAX_STEP_SEQUENCES).len()) * 4)?,
+            sequence_pages: alloc(MAX_STEP_SEQUENCES * MAX_CONTEXT_PAGES * 4)?,
+            grouped_cu_key: alloc(GROUPED_CU_ENTRIES * 4)?,
             grouped_sequence_of_row: alloc(MAX_ROWS * 4)?,
-            pages: alloc(MAX_DSA_UNITS_PER_STEP * 16384 * 4)?,
+            pages: alloc(MAX_DSA_UNITS_PER_STEP * MAX_CONTEXT_PAGES * 4)?,
             query: alloc(MAX_ROWS * 32 * 128)?,
             weights: alloc(MAX_ROWS * 32 * 4)?,
             keys: alloc(cache_tokens as usize * 128)?,
@@ -958,7 +974,7 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
         layer: u16,
         input: Projection<'_>,
         mut observer: Option<&mut ScoreObserver<'_>>,
-        mut exchange: Option<&mut dyn FnMut(&DeviceBuf) -> Result<()>>,
+        mut exchange: Option<ScoreExchange<'_>>,
     ) -> Result<Selection<'_>> {
         self.check_layer(layer)?;
         let index = self.runtime.schedule[self.next_layer]
@@ -1355,6 +1371,12 @@ mod tests {
         assert_eq!(std::mem::offset_of!(SelectArgs, scores), 32);
         assert_eq!(std::mem::offset_of!(KArgs, projection), 24);
         assert_eq!(std::mem::offset_of!(ScoreArgs, query), 24);
+    }
+    #[test]
+    fn grouped_key_offsets_of_the_most_sequences_fit_their_buffer() {
+        assert_eq!(GROUPED_CU_ENTRIES, MAX_STEP_SEQUENCES + 1 + dsa_groups::groups(MAX_STEP_SEQUENCES).len());
+        let cu: Vec<i32> = (0..=MAX_STEP_SEQUENCES as i32).collect();
+        assert!(dsa_groups::rebased_cu(&cu).len() <= GROUPED_CU_ENTRIES);
     }
     #[test]
     fn a_new_generation_may_start_only_at_an_adopted_cache_prefix() {

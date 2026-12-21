@@ -103,6 +103,19 @@ pub trait ModelBackend: Send + Sync + Sized + 'static {
         max_model_len
     }
 
+    /// The longest length any deployment with this merged `[scheduler]` table can serve, in
+    /// tokens: the bound for `--max-model-len`, the deployment's length when none is given, and
+    /// `max_model_len_limit` in `serve --print-config` and the server info. For a model whose
+    /// scheduler keys change its KV sizing (so the longest length depends on them). `sched` is
+    /// the merged table before `validate_config` runs: a table the model would refuse should give
+    /// `profile.max_model_len` (the start is refused right after). The same rules as
+    /// [`served_max_model_len`](Self::served_max_model_len): cheap, no printing, a pure function
+    /// of its inputs and the process env. Default: `profile.max_model_len`.
+    fn max_model_len_limit(profile: &ModelProfile, sched: &ConfigTable) -> u32 {
+        let _ = sched;
+        profile.max_model_len
+    }
+
     /// Values `launch` will derive from the deployment rather than read as set, for a
     /// `[scheduler]` key whose default means "pick at start" (for example `0` = auto): the
     /// value in effect and, by convention, `<key>_source` and `<key>_basis` next to it.

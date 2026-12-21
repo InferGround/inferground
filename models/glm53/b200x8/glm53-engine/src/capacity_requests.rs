@@ -97,7 +97,7 @@ impl Requests {
         if usize::from(rank) >= RANKS
             || pool_tokens == 0
             || !pool_tokens.is_multiple_of(128)
-            || pool_tokens > 1_048_576
+            || pool_tokens > crate::serving_batch::MAX_RESIDENT_TOKENS
             || limits.prefill_tokens_per_rank() as usize > crate::serving_batch::MAX_STEP_ROWS
         {
             return Err(error(
@@ -707,6 +707,25 @@ mod tests {
         assert!(metadata_only.write_kv_row(7, 0, 0, 1).is_err());
         unsafe { moved.retire_quiescent(7, 7) }.unwrap();
         assert_eq!(moved.available_tokens(), 256);
+    }
+    #[test]
+    fn a_pool_larger_than_the_context_holds_more_than_one_full_request() {
+        use crate::serving_batch::MAX_RESIDENT_TOKENS;
+        let pool = 1_048_576 + 196_608;
+        let mut requests = Requests::new(0, pool, limits()).unwrap();
+        requests.admit(0, 0, 1_048_576).unwrap();
+        requests.admit(8, 8, 196_608).unwrap();
+        assert_eq!(requests.available_tokens(), 0);
+        assert!(requests.admit(16, 16, 128).is_err());
+        let chunk = |request_id| Chunk { request_id, tokens: &[3, 5, 7], phase: RequestPhase::Extend };
+        let plan = requests.plan(&[chunk(0), chunk(8)], CollectiveMode::Extend).unwrap();
+        assert_eq!(plan.rows().len(), 6);
+        let blocks: usize = requests.arena.pool().owned_slots().iter().map(|set| set.blocks.len()).sum();
+        assert_eq!(blocks, pool as usize / 128);
+        // One request never takes more than the model's context, whatever the pool holds.
+        let mut alone = Requests::new(0, pool, limits()).unwrap();
+        assert!(alone.admit(0, 0, 1_048_576 + 128).is_err());
+        assert!(Requests::new(0, MAX_RESIDENT_TOKENS + 128, limits()).is_err());
     }
     #[test]
     fn million_token_reservation_is_actual_pool_capacity_not_a_logical_clamp() {

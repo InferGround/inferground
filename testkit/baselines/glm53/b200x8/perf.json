@@ -3837,38 +3837,46 @@
   },
   {
    "case": "perf.official",
-   "mean": 4424.0,
+   "mean": 4890.5,
    "method": "bench_serving-aligned-2026-11-19",
    "metric": "output_tok_per_s",
-   "n": 2,
+   "n": 1,
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches of the official recipe, runtime compilation disabled",
-    "date": "2026-11-21",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 10240 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; runtime compilation enabled (private cache)",
+    "date": "2026-12-11",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, official runtime caches",
     "job_ids": [
-     "20261121-205257-0863",
-     "20261121-213118-3714"
+     "20261211-180555-2806"
     ],
-    "note": "b200-node, testkit's aligned client (bench_serving-aligned-2026-11-19: warm-up 64, /flush_cache, streamed /v1/completions, token-id prompts) on the official C256 stage environment with the compile guard on; two samples, 4,412.6 and 4,435.4 (0.5% apart), each its own server start. That stage's manifest uses --chunked-prefill-size 32768 while the earlier 4,859 tok/s C256 reference used 65536 and SGLang's /generate client, so the two are not the same measurement. Replaces 4,386.7 (spawn-join method). Report-only.",
+    "note": "One sample (one server start), measured on a second B200 node, not the node of the reading it replaces; no two-start average of this configuration exists yet. testkit's aligned client (bench_serving-aligned-2026-11-19: warm-up 64, /flush_cache, streamed /v1/completions, token-id prompts), three repeats in the one start: 4,769.4, 4,890.5 and 4,924.7 (mean here = the median; the first is the warm pass, and no runtime compilation is logged after it began). 8x NVIDIA B200, driver 580.159.04 (CUDA 13.0), SM clock 1,965 MHz before and after every repeat. Replaces 4,424.0 (SGLang 20a491d1, chunked prefill 32768). Report-only: vs_sglang is not a gate.",
     "profile": {
      "accuracy.max_tokens": 16384,
      "accuracy.thinking": true,
      "correctness.max_tokens": 256,
      "correctness.raw_output_len": 1024,
-     "sha256": "18ebd658e69e6fba548b30f035be30f4d1a14193fd54fa971830e695b7fd8851"
+     "sha256": "2aa1ee11879ef96d1595d2cdf20600d0615921d43599052519881e1cfda68ed1"
     },
-    "runs": 2,
+    "runs": 1,
     "samples": [
-     4412.6,
-     4435.4
+     4769.4,
+     4890.5,
+     4924.7
     ],
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 11.4
+   "replaces": {
+    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
+    "job_ids": [
+     "20261121-205257-0863",
+     "20261121-213118-3714"
+    ],
+    "mean": 4424.0,
+    "note": "SGLang 20a491d1 at --chunked-prefill-size 32768, the published recipe's value: not its best setting (about 10% slower than 65536 at C256)"
+   },
+   "stderr": null
   },
   {
    "case": "perf.official",

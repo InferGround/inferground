@@ -3093,6 +3093,313 @@
    "skip_special_tokens": false,
    "stop": null,
    "tool_call_constraint": null
+  },
+  {
+   "name": "tools.no_parameters",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "clock",
+       "description": "Current time."
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the weather.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         },
+         "days": {
+          "type": "integer"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "c",
+           "f"
+          ]
+         },
+         "detail": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "search",
+       "description": "Search.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "top_k": {
+          "type": "number"
+         },
+         "filters": {
+          "type": "object"
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "shape",
+       "description": "A union whose branch decides the argument types.",
+       "parameters": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "circle"
+           },
+           "size": {
+            "type": "number"
+           }
+          }
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "const": "label"
+           },
+           "size": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "function",
+      "function": {
+       "name": "ping",
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"clock\", \"description\": \"Current time.\", \"parameters\": null}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Get the weather.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"c\", \"f\"]}, \"detail\": {\"type\": \"boolean\"}}, \"required\": [\"city\"]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"Search.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"top_k\": {\"type\": \"number\"}, \"filters\": {\"type\": \"object\"}, \"tags\": {\"type\": \"array\", \"items\": {\"type\": \"string\"}}}}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"shape\", \"description\": \"A union whose branch decides the argument types.\", \"parameters\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"circle\"}, \"size\": {\"type\": \"number\"}}}, {\"type\": \"object\", \"properties\": {\"kind\": {\"const\": \"label\"}, \"size\": {\"type\": \"string\"}}}]}}, \"defer_loading\": null}\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"parameters\": {\"type\": \"object\", \"properties\": {}}, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 381,
+   "token_sha256": "ef7410ff870aae2d126591f0dc3e836b5944d0e0a1ef7c08796fcc719140e269",
+   "token_ids": null,
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.null_parameters",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "clock",
+       "parameters": null
+      }
+     }
+    ]
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"clock\", \"parameters\": null, \"description\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 57,
+   "token_sha256": "ead5f800834361cf1a87ff816068a8b5d84a7e77c1c024fbd5d0c6a4853c26bb",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    2610,
+    525,
+    3897,
+    448,
+    279,
+    2701,
+    7375,
+    1447,
+    27,
+    15918,
+    397,
+    4913,
+    1313,
+    788,
+    330,
+    1688,
+    497,
+    330,
+    1688,
+    788,
+    5212,
+    606,
+    788,
+    330,
+    20666,
+    497,
+    330,
+    13786,
+    788,
+    845,
+    11,
+    330,
+    4684,
+    788,
+    845,
+    2137,
+    330,
+    62095,
+    57726,
+    788,
+    845,
+    532,
+    522,
+    15918,
+    29,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": null
+  },
+  {
+   "name": "tools.no_parameters.required",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "clock",
+       "description": "Current time."
+      }
+     }
+    ],
+    "tool_choice": "required"
+   },
+   "prompt": "<|im_start|>system\nYou are provided with the following tools:\n\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"clock\", \"description\": \"Current time.\", \"parameters\": null}, \"defer_loading\": null}\n</tools><|im_end|><|im_start|>user\nHi<|im_end|><|im_start|>assistant\n",
+   "token_count": 59,
+   "token_sha256": "9fef718966698b4bced0d2bbb531d121edd2b147e2af936305fe7861bb9188de",
+   "token_ids": [
+    151644,
+    8948,
+    198,
+    2610,
+    525,
+    3897,
+    448,
+    279,
+    2701,
+    7375,
+    1447,
+    27,
+    15918,
+    397,
+    4913,
+    1313,
+    788,
+    330,
+    1688,
+    497,
+    330,
+    1688,
+    788,
+    5212,
+    606,
+    788,
+    330,
+    20666,
+    497,
+    330,
+    4684,
+    788,
+    330,
+    5405,
+    882,
+    10465,
+    330,
+    13786,
+    788,
+    845,
+    2137,
+    330,
+    62095,
+    57726,
+    788,
+    845,
+    532,
+    522,
+    15918,
+    29,
+    151645,
+    151644,
+    872,
+    198,
+    13048,
+    151645,
+    151644,
+    77091,
+    198
+   ],
+   "force_reasoning": false,
+   "skip_special_tokens": false,
+   "stop": null,
+   "tool_call_constraint": "json_schema"
   }
  ]
 }

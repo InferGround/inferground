@@ -1,0 +1,291 @@
+# MiMo-V2.6-Flash x b200x8: pinned build and runtime artifacts.
+#
+# Read by scripts/build/fetch-artifacts.py (./build.sh --model mimo26f) and crates/inferground/build.rs (cargo
+# feature model-mimo26f): what a build puts under inferground-kernels/ next to the binary. The runtime wheels go to
+# runtime/, the kernel groups to mimo26f/; mimo26f-engine's mimo::installed loads from there. The serve crate
+# reports this file's sha256 prefix as the kernel stamp (src/lib.rs KERNELS_TOML).
+
+# The build scripts in the tree read IG_CUDA_ARCH; build.sh unsets it, so the default architecture of those scripts
+# applies whatever the caller's shell sets.
+[build]
+off = ["IG_CUDA_ARCH"]
+
+# FlashInfer 0.7.2's trtllm-gen cubins (1,555,830,598 bytes): the fused MoE module asks for its expert GEMMs by name
+# and sha256, and the engine serves them from this directory. The wheel is fetched from the FlashInfer GitHub
+# release and never redistributed by InferGround (the cubins are NVIDIA binaries under the FlashInfer release).
+# Hash provenance: the sha256 and size GitHub publishes for the release asset (API field "digest").
+[[artifact]]
+name = "flashinfer-cubin"
+kind = "kernel"
+version = "0.7.2"
+url = "https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.2/flashinfer_cubin-0.7.2-py3-none-any.whl"
+sha256 = "31704fa5b2562d459d34c67cee9e80e0abb96c82f89943d542276d5a92c88079"
+dest = "mimo26f/flashinfer-cubin"
+unpack = "wheel"
+
+# The pinned runtime: the libraries of the environment the kernels were measured in (torch 2.14.1+cu130, TVM-FFI
+# 0.1.11, NCCL 2.30.7 and the CUDA 13 libraries torch needs), each wheel fetched from PyPI by sha256. Every
+# library the ranks load by path is also checked against a sha256 of its own before it is loaded
+# (mimo26f-engine's mimo/installed_kit.json).
+#
+# "# lib:" lines: the directories crates/inferground/build.rs writes into the binary's DT_RPATH
+# ($ORIGIN/inferground-kernels/runtime/<dir>, NCCL first), as build-check.toml's [binary] rpath lists them; the ranks
+# get the same directories as their library path (mimo::installed LIBRARY_DIRS).
+
+# --- torch, TVM-FFI and NCCL -------------------------------------------------------------------
+
+[[artifact]]
+name = "torch"
+kind = "runtime"
+version = "2.14.1"
+url = "https://files.pythonhosted.org/packages/cp312/t/torch/torch-2.14.1-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "23011fe29a99b591eabb3a31a25080c62e2c2f0690a3c798744e5489dae50451" # lock
+dest = "torch"
+unpack = "wheel"
+# lib: torch/torch/lib  (BSD-3-Clause)
+
+[[artifact]]
+name = "tvm-ffi"
+kind = "runtime"
+version = "0.1.11"
+url = "https://files.pythonhosted.org/packages/cp312/a/apache-tvm-ffi/apache_tvm_ffi-0.1.11-cp312-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "2843f084cdc94dedacd8b257a395a2b71b8a3dc7fc99711b148bf1d161983128" # local
+dest = "tvm-ffi"
+unpack = "wheel"
+# lib: tvm-ffi/tvm_ffi/lib  (Apache-2.0)
+
+[[artifact]]
+name = "nccl"
+kind = "runtime"
+version = "2.30.7"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nccl-cu13/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_x86_64.whl"
+sha256 = "cefa7fdb9710efd0f39c5f1be1d61ff6fc9a996c451265bd7fbdcf9455ed4b50" # local and lock
+dest = "nccl"
+unpack = "wheel"
+# lib: nccl/nvidia/nccl/lib  (BSD-3-Clause; first in the DT_RPATH)
+
+# NVSHMEM's host library: libtorch_cuda.so -> libtorch_nvshmem.so -> libnvshmem_host.so.3.
+
+[[artifact]]
+name = "nvshmem"
+kind = "runtime"
+version = "3.4.5"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nvshmem-cu13/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "290f0a2ee94c9f3687a02502f3b9299a9f9fe826e6d0287ee18482e78d495b80" # lock
+dest = "nvshmem"
+unpack = "wheel"
+# lib: nvshmem/nvidia/nvshmem/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+# --- the CUDA 13 libraries torch and the kernels need --------------------------------------------
+
+[[artifact]]
+name = "cuda-runtime"
+kind = "runtime"
+version = "13.0.96"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-runtime/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "7f82250d7782aa23b6cfe765ecc7db554bd3c2870c43f3d1821f1d18aebf0548" # local
+dest = "cuda"
+unpack = "wheel"
+# lib: cuda/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cublas"
+kind = "runtime"
+version = "13.1.1.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cublas/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "37936a16db8fe4ac1f065c2139360608a543a09275cb1a1af612e08cfa065436" # local
+dest = "cublas"
+unpack = "wheel"
+# lib: cublas/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cudnn"
+kind = "runtime"
+version = "9.24.0.43"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cudnn-cu13/nvidia_cudnn_cu13-9.24.0.43-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "71f181cd810e90f9b6023b01186fe82d13d65f0ec098581ee201d39fad769e4b" # lock
+dest = "cudnn"
+unpack = "wheel"
+# lib: cudnn/nvidia/cudnn/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "cufft"
+kind = "runtime"
+version = "12.0.0.61"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cufft/nvidia_cufft-12.0.0.61-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "6c44f692dce8fd5ffd3e3df134b6cdb9c2f72d99cf40b62c32dde45eea9ddad3" # lock
+dest = "cufft"
+unpack = "wheel"
+# lib: cufft/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cufile"
+kind = "runtime"
+version = "1.15.1.6"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cufile/nvidia_cufile-1.15.1.6-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "08a3ecefae5a01c7f5117351c64f17c7c62efa5fffdbe24fc7d298da19cd0b44" # lock
+dest = "cufile"
+unpack = "wheel"
+# lib: cufile/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "curand"
+kind = "runtime"
+version = "10.4.0.35"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-curand/nvidia_curand-10.4.0.35-py3-none-manylinux_2_27_x86_64.whl"
+sha256 = "1aee33a5da6e1db083fe2b90082def8915f30f3248d5896bcec36a579d941bfc" # lock
+dest = "curand"
+unpack = "wheel"
+# lib: curand/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cusparse"
+kind = "runtime"
+version = "12.6.3.3"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cusparse/nvidia_cusparse-12.6.3.3-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "2b3c89c88d01ee0e477cb7f82ef60a11a4bcd57b6b87c33f789350b59759360b" # lock
+dest = "cusparse"
+unpack = "wheel"
+# lib: cusparse/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cusparselt"
+kind = "runtime"
+version = "0.8.1"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cusparselt-cu13/nvidia_cusparselt_cu13-0.8.1-py3-none-manylinux2014_x86_64.whl"
+sha256 = "786ce87568c303fadb5afcc7102d454cd3040d75f6f8626f5db460d1871f4dd0" # lock
+dest = "cusparselt"
+unpack = "wheel"
+# lib: cusparselt/nvidia/cusparselt/lib  (NVIDIA EULA: obtained from PyPI at build time only, never redistributed)
+
+[[artifact]]
+name = "nvrtc"
+kind = "runtime"
+version = "13.0.88"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-nvrtc/nvidia_cuda_nvrtc-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "ad9b6d2ead2435f11cbb6868809d2adeeee302e9bb94bcf0539c7a40d80e8575" # lock
+dest = "nvrtc"
+unpack = "wheel"
+# lib: nvrtc/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "cupti"
+kind = "runtime"
+version = "13.0.85"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cuda-cupti/nvidia_cuda_cupti-13.0.85-py3-none-manylinux_2_25_x86_64.whl"
+sha256 = "4eb01c08e859bf924d222250d2e8f8b8ff6d3db4721288cf35d14252a4d933c8" # lock
+dest = "cupti"
+unpack = "wheel"
+# lib: cupti/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+[[artifact]]
+name = "nvjitlink"
+kind = "runtime"
+version = "13.0.88"
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-nvjitlink/nvidia_nvjitlink-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
+sha256 = "13a74f429e23b921c1109976abefacc69835f2f433ebd323d3946e11d804e47b" # lock
+dest = "nvjitlink"
+unpack = "wheel"
+# lib: nvjitlink/nvidia/cu13/lib  (NVIDIA CUDA EULA (redistributable runtime): obtained from PyPI at build time)
+
+# --- the CuTe DSL runtime the CuTe DSL kernels call (libcute_dsl_runtime.so) -----------------------
+
+[[artifact]]
+name = "cutlass-dsl-cu13"
+kind = "runtime"
+version = "4.8.0"
+url = "https://files.pythonhosted.org/packages/cp312/n/nvidia-cutlass-dsl-libs-cu13/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp312-cp312-manylinux_2_28_x86_64.whl"
+sha256 = "463cd7f0c452ffeeecb530a15aeb1b10cbbd2c8da6c5aa2fecf65f836258a732" # lock
+dest = "cutlass-dsl"
+unpack = "wheel"
+
+# --- the kernel groups: InferGround release assets (assets/<group>.toml) ---------------------------
+
+[[artifact]]
+# license: Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
+name = "jit"
+kind = "kernel"
+version = "76da41c96379"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-jit-76da41c96379.tar.gz"
+sha256 = "e968b30ac398012bb6627e8ee70528bf1496dd338ddc11d7f203de3d2f395094"
+dest = "mimo26f/jit"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "cute"
+kind = "kernel"
+version = "53968c117c65"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-cute-53968c117c65.tar.gz"
+sha256 = "5a68ef9e45de718a759a942467da5d5e2d7b04590a5f7f355ddc5a7afcfd38b8"
+dest = "mimo26f/cute"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT; InferGround release asset, see MANIFEST.json inside
+name = "router"
+kind = "kernel"
+version = "b4df3c3cc49c"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-router-b4df3c3cc49c.tar.gz"
+sha256 = "a3b4790a80f9c17d15c818c7407e0df2d566636895ccc9bc149baa9e9831cdc4"
+dest = "mimo26f/router"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "sampler"
+kind = "kernel"
+version = "3251ce8eedc0"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-sampler-3251ce8eedc0.tar.gz"
+sha256 = "265e3be2125c05698f3bede1a0743e1d17329bef8a6b9270bf18c87af64d54d5"
+dest = "mimo26f/sampler"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "deepgemm"
+kind = "kernel"
+version = "1587cfc0d5b6"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-deepgemm-1587cfc0d5b6.tar.gz"
+sha256 = "4ee07338c0905c7d8c9835eef270bc19cf64aeff098ee0bd8a73cc6ea5fdbb47"
+dest = "mimo26f/deepgemm"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: MIT AND Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+name = "deepgemm-runtime"
+kind = "kernel"
+version = "9821ff5ed80b"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-deepgemm-runtime-9821ff5ed80b.tar.gz"
+sha256 = "9ea542b4a90274485708fb8a1c2a139cac2bfd4f3bc04148bb6ef57a7190dc98"
+dest = "mimo26f/deepgemm-runtime"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
+name = "flashinfer-sampling"
+kind = "kernel"
+version = "c4da0865e44e"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-flashinfer-sampling-c4da0865e44e.tar.gz"
+sha256 = "8f6bb73c58b3c5f0aab31108edfa844f184b3a20bde8342bf0823fb418062b83"
+dest = "mimo26f/flashinfer-sampling"
+unpack = "tar"
+strip_components = 1
+
+[[artifact]]
+# license: Apache-2.0 AND MIT AND Apache-2.0 WITH LLVM-exception AND BSD-3-Clause AND BSL-1.0 AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
+name = "mtp"
+kind = "kernel"
+version = "01be2ec5ad2b"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-mtp-01be2ec5ad2b.tar.gz"
+sha256 = "89d18ac77e529285f3f7e34152279383ccdb4cbb369b0f5682362e2b7334d72c"
+dest = "mimo26f/mtp"
+unpack = "tar"
+strip_components = 1
+

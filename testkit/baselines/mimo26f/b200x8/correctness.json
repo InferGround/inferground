@@ -1,0 +1,250 @@
+{
+ "entries": [
+  {
+   "argmax_hit": "32/32",
+   "artifact": {
+    "path": "artifacts/sglang/correctness.cache_equiv.device_logprobs.mae_hit.json.gz",
+    "sha256": "9ce83181d6f32402ad2ddf7fd3cebbd40ff7a825d3f60451dea8d23a25d93c78"
+   },
+   "case": "correctness.cache_equiv.device_logprobs",
+   "flat": {
+    "argmax_hit": "7/8",
+    "argmax_self": "8/8",
+    "hit_tail_tokens": {
+     "distinct": 7,
+     "max": 121,
+     "min": 12,
+     "p50": 57
+    },
+    "hits": "8/8",
+    "mae_hit": 0.04092,
+    "mae_hit_page_aligned": null,
+    "mae_p05_hit": 0.04238,
+    "mae_p05_self": 0.0,
+    "mae_self": 0.0,
+    "top1_hit": 0.03996,
+    "top1_self": 0.0
+   },
+   "mae_p05_hit": 0.02582,
+   "mean": 0.33465,
+   "metric": "mae_hit",
+   "n": 32,
+   "prompts_sha": "24b24d61daf13466",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --enable-cache-report",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-013254-2108"
+    ],
+    "options": {
+     "correctness.cache_routed_dp": 8
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.greedy_raw.greedy_raw_outputs.json.gz",
+    "sha256": "cdd94dd012831a679613b5dfa5a2a361f52863f9edc02ab5e795b9d980b53fea"
+   },
+   "case": "correctness.greedy_raw",
+   "mean": 0.8747514910536779,
+   "metric": "greedy_raw_outputs",
+   "n": 503,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-010154-5029"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.logprobs.logprobs.json.gz",
+    "sha256": "f95d719f054aa0d91bf74fd36ee953d77f1be95a0896ab85ea9db21e537e9ed4"
+   },
+   "case": "correctness.logprobs",
+   "mean": 0.028414175287286132,
+   "metric": "logprobs",
+   "n": 2026,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-010154-5029"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "replay_note": "mean as the original run recorded it (self MAE of its two runs); the artifact is the batch's last run only, and n counts that run's tokens, not the positions the two runs were compared on",
+   "stderr": null
+  },
+  {
+   "case": "correctness.sampling.not_greedy",
+   "mean": 0.0,
+   "metric": "identical_rate",
+   "n": 64,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-013254-2108"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.sampling.self.first_token_hist.json.gz",
+    "sha256": "e38c737792f6bfee01922525ab6b3e7f863e29c4e2e02870145aebb91520989b"
+   },
+   "case": "correctness.sampling.self",
+   "dedup": {
+    "block": 8,
+    "p_bonferroni_n_eff": 0.856932,
+    "per_prompt": [
+     {
+      "identical_share": 0.892,
+      "n": 250,
+      "offset": 0
+     },
+     {
+      "identical_share": 0.8072,
+      "n": 249,
+      "offset": 7
+     },
+     {
+      "identical_share": 0.8876,
+      "n": 249,
+      "offset": 6
+     },
+     {
+      "identical_share": 0.9036,
+      "n": 249,
+      "offset": 5
+     }
+    ]
+   },
+   "mean": 0.0,
+   "metric": "first_token_hist",
+   "n": 249,
+   "note": "attention DP 8 shares the sampling seed across ranks: aligned blocks of 8 consecutive requests drew one token, so one draw per block is kept (n_eff). The raw run failed sampling.self on the replication; at n_eff it passes. Samples are not independent; the distribution itself is consistent.",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache",
+    "date": "2026-12-14",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261214-154335-3688"
+    ],
+    "options": {
+     "correctness.sampling_concurrency": 1
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "b5a082fb616038f3fcec27128cdd43970ebde77c2e47b68be47828d87564eb7b"
+    },
+    "recorded_from": "concurrency-1 run, raw sampling.self FAIL p_bonferroni 3.85e-22 on the DP replication; one draw kept per aligned block of 8 consecutive requests with an identical-block threshold of 0.80: identical-block shares 0.892/0.807/0.888/0.904 for the four prompts, p_bonferroni at n_eff 0.856932. The 0.80 threshold was set by the user on 2026-12-14 for this reference only (the default and the other models stay at 0.95). Broken blocks mostly hold two distinct tokens (7+1, 6+2, 5+3, 4+4), first difference at position 1-2: draws from two seeds mixed in one block, no alignment drift, 0 failed requests in 8000.",
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "reference_verdict": "PASS",
+   "stderr": null
+  },
+  {
+   "artifact": {
+    "path": "artifacts/sglang/correctness.self_consistency.greedy_outputs.json.gz",
+    "sha256": "0685488e5d26f0f4d0b6f53d985fba15f1927fecddce46821c48b0a6378f0d07"
+   },
+   "case": "correctness.self_consistency",
+   "mean": 0.056862745098039215,
+   "metric": "greedy_outputs",
+   "n": 510,
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache",
+    "date": "2026-12-10",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261210-035923-5660"
+    ],
+    "options": {
+     "correctness.self_concurrency": "1,32"
+    },
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "fd063e387a7465af72e2a9b283e425d22fbd12494d7b8a808d9e6f0a80ccba99"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null
+  }
+ ],
+ "hw": "b200x8",
+ "model": "mimo26f",
+ "schema": 1,
+ "suite": "correctness"
+}

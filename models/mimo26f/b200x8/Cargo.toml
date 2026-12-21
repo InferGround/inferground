@@ -1,0 +1,24 @@
+# InferGround MiMo-V2.6-Flash (mimo26f) sub-workspace.
+#
+# Isolated on purpose: `mimo26f-kernels` is a build crate (build.rs drives nvcc) and
+# must never be folded into the main InferGround workspace, where a missing CUDA
+# toolchain would break plain `cargo check --workspace` / `cargo test --workspace`.
+# The root Cargo.toml excludes this directory; the host workspace reaches
+# `mimo26f-engine` through an optional path dependency on the host model axis.
+#
+# Ordering constraint: the host model axis adds an optional
+# path dependency on `mimo26f-engine`, and cargo fails at resolve time (rc=101) while
+# that directory is absent. So this skeleton must exist *before* the `model-mimo26f`
+# feature is registered.
+[workspace]
+resolver = "2"
+members = ["mimo26f-kernels", "mimo26f-engine", "mimo26f-serve", "mimo26f-kvio-cuda", "mimo26f-sampling-cuda"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

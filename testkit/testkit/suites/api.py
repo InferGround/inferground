@@ -206,11 +206,22 @@ def max_tokens(ctx):
 
 @case("api.min_tokens")
 def min_tokens(ctx):
-    """min_tokens suppresses EOS until N tokens were generated."""
+    """min_tokens suppresses EOS until N tokens were generated. An EOS that ended the reply is not one of them:
+    where its logprob entry shows it is counted, the count must be past N."""
     d = ctx.client.chat([{"role": "user", "content": "Reply with just: ok"}], max_tokens=64, min_tokens=24,
                         temperature=0, **_no_think(ctx))
     u = d["usage"]["completion_tokens"]
     check(u >= 24, f"completion_tokens {u} < min_tokens 24")
+    if u == 24 and d["choices"][0]["finish_reason"] == "stop":
+        # the same request with logprobs: is the EOS the 24th token?
+        d = ctx.client.chat([{"role": "user", "content": "Reply with just: ok"}], max_tokens=64, min_tokens=24,
+                            temperature=0, logprobs=True, top_logprobs=1, **_no_think(ctx))
+        ch = d["choices"][0]
+        lp = (ch.get("logprobs") or {}).get("content") or []
+        last, text = (lp[-1]["token"] if lp else ""), ch["message"].get("content") or ""
+        check(d["usage"]["completion_tokens"] > 24 or ch["finish_reason"] != "stop"
+              or (last.strip() and text.rstrip().endswith(last.strip())),
+              "the EOS is the 24th token: min_tokens 24 let it through one token early")
 
 
 def _greedy_text(ctx, n=96):
@@ -1208,7 +1219,7 @@ def prompt_lengths(ctx):
     """Token-id prompts of exact lengths (prefixes of the profile's official corpus prompts): the
     server counts exactly that many prompt tokens and returns a finite greedy continuation; with a
     reference baseline, its chosen-token logprobs on the common greedy prefix are gated like
-    correctness.logprobs (MAE, top-1 match) and every length's first token must be the reference's.
+    correctness.logprobs (MAE, top-1 match) and every length's first token must be the reference's (under FIRST_TOKEN_RULE).
     A recorded reference is REFERENCE_RUNS cold runs (prefix cache flushed and a fresh cache_salt
     before each) whose first tokens agree at every length, on the prompt SELECTION_RULE picks per
     length; it is kept as run 1 (logprobs) and all runs (logprobs_runs), and the MAE is gated against
@@ -1306,15 +1317,9 @@ def prompt_lengths(ctx):
         ctx.rec.metric("replaced_report_only", {
             L: {"prompt": v.get("prompt"), "engine_first": (rmine.get(L) or [[None]])[0][0],
                 "reference_first_tokens": v.get("first_tokens")} for L, v in replaced.items()})
-    # The first generated token of every length must be the reference's (a wrong state for one
-    # parity shows here first; the common-prefix comparison alone would skip that length).
-    common = [L for L in mine if mine[L] and ref.get(L)]
-    firsts = [L for L in common if mine[L][0][0] == ref[L][0][0]]
-    ctx.rec.metric("first_token_match", f"{len(firsts)}/{len(common)}")
-    ctx.rec.metric("first_token_differs", sorted(set(common) - set(firsts), key=int))
-    ctx.rec.gate("logprob_top1_match_min", len(firsts) / len(common) if common else None, metric="first_token_match")
     bad_ref = _postsampling_logprobs(ref)
-    if bad_ref:
+    if bad_ref:   # the first-token gate is still judged (no tie: one-hot logprobs cannot show one)
+        _first_token_gate(ctx, _first_token_judgement(mine, ref, None, None, (), 0.0))
         raise InfraError(f"reference {ref_e['provenance']['engine']} logprobs are not raw: {bad_ref}; the logprob "
                          "comparison needs a reference that returns log_softmax (record it with such an engine)")
     # MAE against the mean of the reference's runs (the reference's own run-to-run noise averaged
@@ -1329,6 +1334,13 @@ def prompt_lengths(ctx):
     base = ctx.model.get("gates.logprob_mae_max")
     base = float(base if base is not None else GENERIC_GATES["logprob_mae_max"][1])
     other = _second_reference(ctx, ref_e, runs) if runs is not None else None
+    # The first generated token of every length must be the reference's (a wrong state for one
+    # parity shows here first; the common-prefix comparison alone would skip that length), under
+    # FIRST_TOKEN_RULE: lengths where the two references disagree are not judged, and a token the
+    # judging reference scores within logprob_mae_max of its own first token counts as a tie.
+    ft = _first_token_judgement(mine, ref, runs, other[1] if other else None,
+                                other[0]["lengths"] if other else (), base)
+    judged, firsts = _first_token_gate(ctx, ft)
     inter = inter_info = None
     rule_used = "one_reference"
     if other is not None:
@@ -1377,7 +1389,7 @@ def prompt_lengths(ctx):
     ctx.rec.metric("positions", n)
     ctx.rec.metric("min_positions", MIN_POSITIONS)
     if n < MIN_POSITIONS:
-        if len(firsts) < len(common):
+        if len(firsts) < len(judged):
             ctx.rec.note(f"{n} positions (< {MIN_POSITIONS}): the MAE is not judged; the first-token gate decides")
             return
         raise InfraError(f"{n} compared positions (< {MIN_POSITIONS}): too few to judge the logprob MAE"
@@ -1388,6 +1400,67 @@ def prompt_lengths(ctx):
     else:
         ctx.rec.gate("logprob_mae_max", mae, metric="mae")
     ctx.rec.gate("logprob_top1_match_min", top1, metric="top1_match")
+
+
+# First-token rule (from testkit 2026.12.21 on; earlier trees required the judging reference's
+# first token at every length): a length where the second reference, on the same prompt, chose another
+# first token than the judging reference is not judged (the references themselves disagree there), and
+# on the other lengths a different token still matches when its logprob, averaged over the judging
+# reference's runs, is within logprob_mae_max of the reference's own first token (a tie the reference
+# cannot tell apart either); a token missing from any run's top list never matches that way.
+FIRST_TOKEN_RULE = ("per length, the judging reference's first token; lengths where the second reference "
+                    "(same prompt) chose another first token are not judged; a different token matches when "
+                    "the judging reference's run mean scores it within logprob_mae_max of its own first token")
+
+
+def _first_token_gate(ctx, ft: dict):
+    """Records FIRST_TOKEN_RULE's outcome and its gate; (judged, accepted)."""
+    judged, firsts = ft["judged"], ft["accepted"]
+    ctx.rec.metric("first_token_rule", FIRST_TOKEN_RULE)
+    ctx.rec.metric("first_token_match", f"{len(firsts)}/{len(judged)}")
+    ctx.rec.metric("first_token_differs", sorted(set(judged) - set(firsts), key=int))
+    ctx.rec.metric("first_token_references_disagree", ft["references_disagree"])
+    ctx.rec.metric("first_token_ties", ft["ties"])
+    ctx.rec.gate("logprob_top1_match_min", len(firsts) / len(judged) if judged else None, metric="first_token_match")
+    return judged, firsts
+
+
+def _first_token_judgement(mine: dict, ref: dict, runs, other_runs, same_lengths, tie: float) -> dict:
+    """FIRST_TOKEN_RULE on the lengths both the engine and the judging reference answered:
+    {judged, accepted, references_disagree, ties}."""
+    runs = runs or [ref]
+    judged, accepted, disagree, ties = [], [], [], {}
+    for L in mine:
+        if not mine[L] or not ref.get(L):
+            continue
+        rfirst = ref[L][0][0]
+        if other_runs and L in same_lengths and any((r.get(L) or [[None]])[0][0] not in (None, rfirst)
+                                                    for r in other_runs):
+            disagree.append(L)
+            continue
+        judged.append(L)
+        efirst = mine[L][0][0]
+        if efirst == rfirst:
+            accepted.append(L)
+            continue
+        own, alt = [], []
+        for r in runs:
+            pos = (r.get(L) or [None])[0]
+            if not pos or pos[0] != rfirst:
+                break
+            tops = dict((t, v) for t, v in pos[2] or [])
+            if efirst not in tops:
+                break
+            own.append(pos[1])
+            alt.append(tops[efirst])
+        else:
+            gap = sum(own) / len(own) - sum(alt) / len(alt)
+            if gap <= tie:
+                accepted.append(L)
+                ties[L] = {"engine": efirst, "reference": rfirst, "gap": round(gap, 6)}
+    key = int
+    return {"judged": sorted(judged, key=key), "accepted": sorted(accepted, key=key),
+            "references_disagree": sorted(disagree, key=key), "ties": ties}
 
 
 # Positions of a comparison with two references: per length, the common token prefix of the engine

@@ -226,6 +226,22 @@ pub(crate) struct TierCounters {
     /// Admissions that found every load-back slot busy (upstream's three per step): a host
     /// hit there is served as a device miss.
     pub host_load_slot_full: u64,
+    /// Admissions whose host hit was not loaded back because every load-back slot was busy
+    /// (as `host_load_slot_full`, but only those that had a host hit).
+    pub load_back_no_slot: u64,
+    /// Admissions whose host hit was not loaded back for want of device room, after the
+    /// backups in flight landed and eviction ran again. (A load below the cache's load-back
+    /// threshold cannot happen here: a host hit is whole 128-token pages.)
+    pub load_back_no_room: u64,
+    /// Host-hit tokens of those two kinds of admission: tokens the host tier held that the
+    /// request did not get as a hit.
+    pub load_back_skipped_tokens: u64,
+    /// Load-backs short of device room that waited for backups in flight to land, the time
+    /// they waited (ns), the longest wait (ns) and the waits of 100 ms or more.
+    pub load_back_backup_waits: u64,
+    pub load_back_backup_wait_ns: u64,
+    pub load_back_backup_wait_max_ns: u64,
+    pub load_back_backup_slow_waits: u64,
 }
 
 // `inferground_cache` does not export its key trait, so each key type gets its own
@@ -558,6 +574,13 @@ macro_rules! rank_cache_inner {
                     disk_prefetch_unfulfilled_tokens: c.storage_prefetch_unfulfilled_tokens,
                     disk_backup_pages: c.storage_backup_pages,
                     host_load_slot_full: self.load_slot_full,
+                    load_back_no_slot: c.load_back_skipped_no_slot,
+                    load_back_no_room: c.load_back_skipped_no_room,
+                    load_back_skipped_tokens: c.load_back_skipped_tokens,
+                    load_back_backup_waits: c.load_back_backup_waits,
+                    load_back_backup_wait_ns: c.load_back_backup_wait_ns,
+                    load_back_backup_wait_max_ns: c.load_back_backup_wait_max_ns,
+                    load_back_backup_slow_waits: c.load_back_backup_slow_waits,
                 }
             }
         }
@@ -1075,10 +1098,68 @@ mod tests {
         let held = r.pool_mut().tree_alloc(free_pages).unwrap();
         let a = cache.admit(2, None, &prompt, &mut r).unwrap();
         assert_eq!(a.cached(), 0);
+        // Counted as a host hit skipped for want of room; nothing was in flight to wait for.
+        let c = cache.counters();
+        assert_eq!((c.load_back_no_room, c.load_back_no_slot, c.load_back_skipped_tokens), (1, 0, 256));
+        assert_eq!((c.load_back_backup_waits, c.load_back_backup_wait_ns), (0, 0));
         cache.release(2, &mut r).unwrap();
         r.pool_mut().tree_drop(&held).unwrap();
         assert_eq!(r.available_tokens(), 1024);
         r.check_cache_counts().unwrap();
+    }
+
+    /// A host hit whose room is held by a request that has just finished (its pages stay
+    /// locked until their host copy lands): the load-back waits for that copy, evicts the
+    /// pages it unlocked and loads the hit, in the same admission. The wait is counted, with
+    /// its length.
+    #[test]
+    fn a_load_back_waits_for_the_backup_that_locks_its_room() {
+        for bigram in [false, true] {
+            let copier = Arc::new(MemoryCopier::default());
+            copier.block_on_sync.store(true, Ordering::Relaxed);
+            let mut r = requests(1024);
+            let mut cache = RankCache::new(bigram, Some(tier(&copier, 64, None))).unwrap();
+            let a: Vec<u32> = (0..300).collect();
+            let b: Vec<u32> = (1000..1300).collect();
+            let (_, table_a) = run(&mut cache, &mut r, 1, &a, &[5]);
+            cache.evict(1 << 20, &mut r).unwrap();
+            // b finishes with its host copy in flight: its two pages stay locked.
+            copier.hold.store(true, Ordering::Relaxed);
+            run(&mut cache, &mut r, 2, &b, &[5]);
+            assert!(cache.pending() > 0, "bigram={bigram}");
+            // Hold every free block, as running requests would: only b's pages could make room.
+            let free_pages = r.available_tokens() / PAGE as u32;
+            assert_eq!(free_pages, 6, "bigram={bigram}");
+            let held = r.pool_mut().tree_alloc(free_pages).unwrap();
+            // The copy lands while the admission waits for it.
+            let lands = Duration::from_millis(150);
+            let slow = Arc::clone(&copier);
+            let landing = std::thread::spawn(move || {
+                std::thread::sleep(lands);
+                slow.hold.store(false, Ordering::Relaxed);
+            });
+            let hit = cache.admit(3, None, &a, &mut r).unwrap();
+            landing.join().unwrap();
+            assert_eq!((hit.hit.device_len, hit.hit.host_len), (0, 256), "bigram={bigram}");
+            let device = copier.device.lock().unwrap().clone();
+            for (i, &block) in hit.blocks.iter().enumerate() {
+                assert_eq!(device[&block], MemoryCopier::seed(table_a[i]), "bigram={bigram} page {i}");
+            }
+            let c = cache.counters();
+            assert_eq!((c.load_back_backup_waits, c.load_back_backup_slow_waits), (1, 1), "bigram={bigram}");
+            assert!(c.load_back_backup_wait_max_ns >= 100_000_000, "bigram={bigram}: {c:?}");
+            assert_eq!(c.load_back_backup_wait_ns, c.load_back_backup_wait_max_ns, "bigram={bigram}");
+            assert_eq!((c.load_back_no_room, c.load_back_no_slot, c.load_back_skipped_tokens), (0, 0, 0), "bigram={bigram}");
+            cache.release(3, &mut r).unwrap();
+            r.pool_mut().tree_drop(&held).unwrap();
+            // b's copy landed before its pages went: it comes back from the host tier.
+            let (again, _) = run(&mut cache, &mut r, 4, &b, &[5]);
+            assert_eq!((again.hit.device_len, again.hit.host_len), (0, 256), "bigram={bigram}");
+            assert_eq!(cache.held_locks(), 0);
+            cache.evict(1 << 20, &mut r).unwrap();
+            assert_eq!(r.available_tokens(), 1024);
+            r.check_cache_counts().unwrap();
+        }
     }
 
     /// A host hit with no free page to load into takes the pages of other unlocked device nodes
@@ -1410,7 +1491,9 @@ mod tests {
         copier.hold.store(true, Ordering::Relaxed);
         let hits: Vec<u32> = (0..4).map(|k| cache.admit(100 + k as u64, None, &prompts[k], &mut r).unwrap().hit.host_len).collect();
         assert_eq!(hits, vec![256, 256, 256, 0]);
-        assert_eq!(cache.counters().host_load_slot_full, 1);
+        let c = cache.counters();
+        assert_eq!(c.host_load_slot_full, 1);
+        assert_eq!((c.load_back_no_slot, c.load_back_no_room, c.load_back_skipped_tokens), (1, 0, 256));
         cache.release(103, &mut r).unwrap();
         copier.hold.store(false, Ordering::Relaxed);
         cache.check_events(&mut r).unwrap();

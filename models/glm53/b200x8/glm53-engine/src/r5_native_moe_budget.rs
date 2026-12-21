@@ -61,9 +61,43 @@ impl Geometry {
     }
 }
 
+/// Slots 2, 6 and 10 of [`Geometry::scratch_bytes`] in one allocation: slot 2 at 0, slot 6 at the next
+/// 4 KiB boundary after it, slot 10 (the combine source) at 0 over both. Its writer, the layer's
+/// gather or weighted sum, runs after the last read of slots 2 and 6. Its reader, the combine, is
+/// waited for on the compute stream, by its own stream wait or `r10_ep_combine_wait`, and the round
+/// retires in that stream's order, so the next write of slot 2 or 6 follows it. The allocation's
+/// bytes, and each slot's offset in it (`None`: a slot of its own).
+pub(super) fn shared_combine_layout(sizes: &[usize; 11]) -> (usize, [Option<usize>; 11]) {
+    let six = sizes[2].next_multiple_of(4096);
+    let mut offsets = [None; 11];
+    offsets[2] = Some(0);
+    offsets[6] = Some(six);
+    offsets[10] = Some(0);
+    ((six + sizes[6]).max(sizes[10]), offsets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The combine source lies over slots 2 and 6 alone, which do not overlap each other, and frees
+    /// its whole size at the served geometry.
+    #[test]
+    fn the_combine_source_shares_the_allocation_of_slots_2_and_6() {
+        let sizes = Geometry::capacity_normal(4096).scratch_bytes();
+        assert_eq!((sizes[2], sizes[6], sizes[10]), (427_819_008, 570_425_344, 855_638_016));
+        let (union, offsets) = shared_combine_layout(&sizes);
+        assert_eq!((offsets[2], offsets[6], offsets[10]), (Some(0), Some(427_819_008), Some(0)));
+        assert_eq!(offsets.iter().flatten().count(), 3);
+        assert_eq!(union, sizes[2] + sizes[6]);
+        for (slot, offset) in offsets.iter().enumerate() {
+            assert!(offset.is_none_or(|offset| offset + sizes[slot] <= union && offset % 4096 == 0));
+        }
+        let mut uneven = sizes;
+        uneven[2] += 1;
+        assert_eq!(shared_combine_layout(&uneven).1[6], Some(427_819_008 + 4096));
+        uneven[10] = 2 * union;
+        assert_eq!(shared_combine_layout(&uneven).0, 2 * union);
+    }
     #[test]
     fn legacy_ledger_is_preserved_and_normal_group_bounds_cover_real_route_counts() {
         let old = Geometry::legacy();

@@ -1,0 +1,13 @@
+# MiMo-V2.6-Flash kernel group router as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
+# 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (2 files).
+[[asset]]
+name = "router"
+version = "b4df3c3cc49c"
+license = "Apache-2.0 AND MIT"
+files = ["**/*"]
+licenses = ["LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE"]
+regenerate = "scripts/mimo26f/build-router-triton.py"
+dest = "mimo26f/router"
+kind = "kernel"
+toolchain = {"sglang" = "0.5.23"}

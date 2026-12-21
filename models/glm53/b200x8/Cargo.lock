@@ -398,6 +398,7 @@ dependencies = [
  "glm53-engine",
  "inferground-backend",
  "inferground-grammar",
+ "libc",
  "serde_json",
  "smallvec",
 ]

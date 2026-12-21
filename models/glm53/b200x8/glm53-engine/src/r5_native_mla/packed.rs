@@ -163,7 +163,7 @@ fn geometry(rows: usize, tokens: u32, max_length: u32) -> Result<()> {
     if !(1..=MAX_ROWS).contains(&rows)
         || tokens == 0
         || !tokens.is_multiple_of(128)
-        || tokens > 1_048_576
+        || tokens > crate::serving_batch::MAX_RESIDENT_TOKENS
         || max_length == 0
         || max_length > tokens
     {

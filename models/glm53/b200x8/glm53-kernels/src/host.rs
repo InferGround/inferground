@@ -18,7 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use crate::{check_rt, Error, Result};
@@ -39,6 +39,9 @@ const D2D: i32 = 3;
 const HOST_ALLOC_PORTABLE: u32 = 1;
 /// `cudaHostAllocMapped`: the host pointer is device-accessible (UVA).
 const HOST_ALLOC_MAPPED: u32 = 2;
+/// `cudaHostRegisterDefault`: under UVA (64-bit Linux) the registered range is both
+/// mapped and portable, the same as an `alloc_pinned` buffer.
+const HOST_REGISTER_DEFAULT: u32 = 0;
 /// `cudaStreamNonBlocking`: no implicit synchronisation with the legacy stream.
 const STREAM_NON_BLOCKING: u32 = 1;
 /// `cudaEventDisableTiming`: an ordering-only event (no elapsed-time support).
@@ -64,11 +67,22 @@ extern "C" {
     fn cudaHostAlloc(ptr: *mut *mut c_void, bytes: usize, flags: u32) -> i32;
     fn cudaFreeHost(ptr: *mut c_void) -> i32;
     fn cudaHostGetDevicePointer(dev: *mut *mut c_void, host: *mut c_void, flags: u32) -> i32;
+    fn cudaHostRegister(ptr: *mut c_void, bytes: usize, flags: u32) -> i32;
+    fn cudaHostUnregister(ptr: *mut c_void) -> i32;
     fn cudaMemcpyAsync(
         dst: *mut c_void,
         src: *const c_void,
         bytes: usize,
         kind: i32,
+        stream: *mut c_void,
+    ) -> i32;
+    fn glm53_small_copy(
+        dst: *mut c_void,
+        src: *const c_void,
+        count: u32,
+        unit: u32,
+        blocks: u32,
+        threads: u32,
         stream: *mut c_void,
     ) -> i32;
     fn cudaMemcpy2DAsync(
@@ -79,6 +93,17 @@ extern "C" {
         width: usize,
         height: usize,
         kind: i32,
+        stream: *mut c_void,
+    ) -> i32;
+    #[allow(clippy::too_many_arguments)]
+    fn cudaMemcpyBatchAsync(
+        dsts: *const *mut c_void,
+        srcs: *const *const c_void,
+        sizes: *const usize,
+        count: usize,
+        attrs: *const CopyAttributes,
+        attrs_idxs: *const usize,
+        num_attrs: usize,
         stream: *mut c_void,
     ) -> i32;
     fn cudaStreamCreateWithFlags(stream: *mut *mut c_void, flags: u32) -> i32;
@@ -334,6 +359,132 @@ pub unsafe fn d2d_2d_async(
     )
 }
 
+/// `cudaMemcpyAttributes` (`cudaMemLocation` is a type and an id; unset here, they only
+/// matter for managed or pageable memory).
+#[repr(C)]
+struct CopyAttributes {
+    src_access_order: i32,
+    src_location: [i32; 2],
+    dst_location: [i32; 2],
+    flags: u32,
+}
+/// `cudaMemcpySrcAccessOrderStream`: sources are read in stream order.
+const SRC_ACCESS_ORDER_STREAM: i32 = 1;
+
+/// Whether [`h2d_async`], [`d2h_async`] and [`DeviceBuf::read`] copy with a kernel.
+static SMALL_COPY_KERNEL: AtomicBool = AtomicBool::new(false);
+
+/// Copy the step's own small uploads and read-backs with a kernel over the pinned bytes, for the
+/// whole process from now on.
+///
+/// A copy engine runs its work in the order it was queued, whatever the stream. On a B200 a 4 KB
+/// upload of a step waits for every page of a host-tier load queued before it, and a 64-byte
+/// read-back for every page written back (680 ms behind 38 GB); copies within the device do not
+/// wait. A process with a host tier turns this on before its first step; without one the copy
+/// engines are idle and the default, `cudaMemcpyAsync`, stays.
+pub fn use_small_copy_kernel() {
+    SMALL_COPY_KERNEL.store(true, Relaxed);
+}
+
+/// The largest copy the kernel takes; a larger one goes to a copy engine.
+const SMALL_COPY_BYTES: usize = 1 << 20;
+
+/// Whether the kernel makes a copy of `bytes`.
+fn small_copy(bytes: usize) -> bool {
+    SMALL_COPY_KERNEL.load(Relaxed) && (1..=SMALL_COPY_BYTES).contains(&bytes)
+}
+
+/// `(count, unit, blocks, threads)` of the launch: the widest element that both pointers and the
+/// length allow, 256 threads a block, at most 16 blocks.
+fn small_copy_launch(dst: usize, src: usize, bytes: usize) -> (u32, u32, u32, u32) {
+    let unit = [8, 4].into_iter().find(|&unit| (dst | src | bytes).is_multiple_of(unit)).unwrap_or(1);
+    let count = bytes / unit;
+    (count as u32, unit as u32, count.div_ceil(256).clamp(1, 16) as u32, count.clamp(1, 256) as u32)
+}
+
+/// One copy between the device and pinned host memory on `stream`: the kernel when it is on and
+/// the copy is small, else `cudaMemcpyAsync`. Returns the CUDA error code.
+///
+/// # Safety
+/// Both sides are valid for `bytes` until the stream has run the copy, and the host side is
+/// mapped pinned memory.
+unsafe fn pinned_copy(dst: *mut c_void, src: *const c_void, bytes: usize, kind: i32, stream: *mut c_void) -> i32 {
+    if small_copy(bytes) {
+        let (count, unit, blocks, threads) = small_copy_launch(dst as usize, src as usize, bytes);
+        unsafe { glm53_small_copy(dst, src, count, unit, blocks, threads, stream) }
+    } else {
+        unsafe { cudaMemcpyAsync(dst, src, bytes, kind, stream) }
+    }
+}
+
+/// Copies between device and pinned host memory, issued together to the copy engines
+/// (`cudaMemcpyBatchAsync`): no kernel, so no SM is taken from the kernels of other streams.
+#[derive(Default)]
+pub struct HostCopies {
+    dsts: Vec<*mut c_void>,
+    srcs: Vec<*const c_void>,
+    sizes: Vec<usize>,
+}
+
+impl HostCopies {
+    pub fn push(&mut self, dst: usize, src: usize, bytes: usize) {
+        self.dsts.push(dst as *mut c_void);
+        self.srcs.push(src as *const c_void);
+        self.sizes.push(bytes);
+    }
+    pub fn len(&self) -> usize {
+        self.sizes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.sizes.is_empty()
+    }
+    /// `(dst, src, bytes)` of each copy.
+    pub fn list(&self) -> Vec<(usize, usize, usize)> {
+        (0..self.len()).map(|i| (self.dsts[i] as usize, self.srcs[i] as usize, self.sizes[i])).collect()
+    }
+
+    /// Enqueue copies `range` on `stream`, in no order among themselves.
+    ///
+    /// # Safety
+    /// Every copy joins device memory to host memory registered with CUDA, in the direction
+    /// `to_host` names; both sides stay valid until the stream has run them, and no two
+    /// copies of the batch overlap.
+    pub unsafe fn enqueue(&self, range: std::ops::Range<usize>, to_host: bool, stream: &Stream) -> Result {
+        if range.is_empty() {
+            return Ok(());
+        }
+        let (dsts, srcs, sizes) = (&self.dsts[range.clone()], &self.srcs[range.clone()], &self.sizes[range]);
+        let attributes = CopyAttributes {
+            src_access_order: SRC_ACCESS_ORDER_STREAM,
+            src_location: [0; 2],
+            dst_location: [0; 2],
+            flags: 0,
+        };
+        let first = 0usize;
+        let bytes = sizes.iter().sum::<usize>() as u64;
+        let kind = if to_host { D2H } else { H2D };
+        check_rt(
+            // SAFETY: the three arrays hold `sizes.len()` entries and are read before the call
+            // returns; the copies themselves are the caller's contract.
+            unsafe {
+                observation::measure_copy_call(observation::Operation::MemcpyAsync, bytes, kind, || {
+                    cudaMemcpyBatchAsync(
+                        dsts.as_ptr(),
+                        srcs.as_ptr(),
+                        sizes.as_ptr(),
+                        sizes.len(),
+                        &attributes,
+                        &first,
+                        1,
+                        stream.as_raw(),
+                    )
+                })
+            },
+            "cudaMemcpyBatchAsync",
+        )
+    }
+}
+
 thread_local! {
     /// Capture nesting depth for this thread. A counter rather than a flag so a
     /// nested guard cannot clear the state while an outer capture is still open.
@@ -464,6 +615,9 @@ pub struct DeviceBuf {
     dev: i32,
     /// Owning allocation vs non-owning view over foreign memory (I-B3).
     owned: bool,
+    /// Length of the host mapping when `host` is a mapping pinned with
+    /// `cudaHostRegister` ([`DeviceBuf::alloc_host_registered`]); 0 otherwise.
+    mapped: usize,
     return_lease: Option<return_frame::Lease>,
     retained_parent: Option<std::sync::Arc<dyn std::any::Any+Send+Sync+std::panic::RefUnwindSafe>>,
 }
@@ -495,6 +649,7 @@ impl DeviceBuf {
             bytes,
             dev: current_device(),
             owned: true,
+            mapped: 0,
             return_lease: None,
             retained_parent: None,
         })
@@ -527,6 +682,58 @@ impl DeviceBuf {
             bytes,
             dev: -1,
             owned: true,
+            mapped: 0,
+            return_lease: None,
+            retained_parent: None,
+        })
+    }
+
+    /// Mapped pinned host memory for a large pool, allocated the way SGLang allocates
+    /// its host KV pool: a shared anonymous mapping whose pages are all faulted in
+    /// first, then pinned with `cudaHostRegister` (default flags: mapped and portable
+    /// under UVA, like [`Self::alloc_pinned`]). With a few hundred GiB per GPU and
+    /// every GPU pinning at once, this pins several times faster than `cudaHostAlloc`,
+    /// which faults and pins the pages itself. The pages start zeroed. Drop
+    /// unregisters the range and unmaps it.
+    pub fn alloc_host_registered(bytes: usize) -> Result<Self> {
+        Self::alloc_host_registered_with(bytes, host_pages::MADV_POPULATE_WRITE)
+    }
+
+    /// [`Self::alloc_host_registered`] with the `madvise` advice that fills the pages
+    /// as a parameter, so a test can take the fallback for kernels that lack it.
+    fn alloc_host_registered_with(bytes: usize, populate: i32) -> Result<Self> {
+        if CaptureGuard::active() {
+            return Err(Error(
+                "cudaHostRegister is illegal during graph capture (I-G3): allocate outside the window",
+            ));
+        }
+        let len = host_pages::mapped_len(bytes)
+            .ok_or(Error("host mapping: the size overflows when rounded up to whole pages"))?;
+        let host = host_pages::map_filled(len, populate)
+            .map_err(|e| crate::error::leak(format!("host mapping of {len} bytes: {e}")))?;
+        if let Err(e) = check_rt(
+            unsafe { cudaHostRegister(host, len, HOST_REGISTER_DEFAULT) },
+            "cudaHostRegister",
+        ) {
+            host_pages::unmap(host, len);
+            return Err(e);
+        }
+        let mut dev_ptr = std::ptr::null_mut();
+        if let Err(e) = check_rt(
+            unsafe { cudaHostGetDevicePointer(&mut dev_ptr, host, 0) },
+            "cudaHostGetDevicePointer",
+        ) {
+            unsafe { cudaHostUnregister(host) };
+            host_pages::unmap(host, len);
+            return Err(e);
+        }
+        Ok(DeviceBuf {
+            ptr: dev_ptr,
+            host,
+            bytes,
+            dev: -1,
+            owned: true,
+            mapped: len,
             return_lease: None,
             retained_parent: None,
         })
@@ -541,7 +748,7 @@ impl DeviceBuf {
     pub unsafe fn from_retained_owner<T:std::any::Any+Send+Sync+std::panic::RefUnwindSafe>(
         ptr:*mut c_void,bytes:usize,device:i32,owner:std::sync::Arc<T>,
     )->Self {
-        Self{ptr,host:std::ptr::null_mut(),bytes,dev:device,owned:false,
+        Self{ptr,host:std::ptr::null_mut(),bytes,dev:device,owned:false,mapped:0,
             return_lease:None,retained_parent:Some(owner)}
     }
 
@@ -556,6 +763,7 @@ impl DeviceBuf {
             bytes,
             dev: current_device(),
             owned: false,
+            mapped: 0,
             return_lease: None,
             retained_parent: None,
         }
@@ -652,6 +860,29 @@ impl DeviceBuf {
                 "device read is illegal during graph capture (I-G3): use d2h_async on an explicit stream",
             ));
         }
+        if small_copy(out.len()) {
+            let stage = pinned_alloc(out.len());
+            if !stage.is_null() {
+                let copied = check_rt(
+                    unsafe {
+                        observation::measure_copy_call(observation::Operation::MemcpyAsync, (out.len()) as u64, D2H, || pinned_copy(
+                            stage as *mut c_void,
+                            (self.ptr as *const u8).add(off) as *const c_void,
+                            out.len(),
+                            D2H,
+                            per_thread_stream(),
+                        ))
+                    },
+                    "small copy d2h",
+                )
+                .and_then(|()| sync_per_thread());
+                // A block whose copy may still run is not given back.
+                copied?;
+                unsafe { std::ptr::copy_nonoverlapping(stage, out.as_mut_ptr(), out.len()) };
+                pinned_free(stage, out.len());
+                return Ok(());
+            }
+        }
         check_rt(
             unsafe {
                 observation::measure_copy_call(observation::Operation::MemcpyAsync, (out.len()) as u64, D2H, || cudaMemcpyAsync(
@@ -724,11 +955,85 @@ impl Drop for DeviceBuf {
                     observation::measure_call(observation::Operation::SetDevice, (0) as u64, || cudaSetDevice(cur));
                 }
             }
+        } else if self.mapped > 0 {
+            unsafe { cudaHostUnregister(self.host) };
+            host_pages::unmap(self.host, self.mapped);
         } else {
             unsafe {
                 observation::measure_call(observation::Operation::FreeHost, (self.bytes.max(1)) as u64, || cudaFreeHost(self.host));
             }
         }
+    }
+}
+
+/// Shared anonymous host mappings for [`DeviceBuf::alloc_host_registered`] (Linux).
+mod host_pages {
+    use std::ffi::c_void;
+
+    const PROT_READ: i32 = 0x1;
+    const PROT_WRITE: i32 = 0x2;
+    const MAP_SHARED: i32 = 0x01;
+    const MAP_ANONYMOUS: i32 = 0x20;
+    const MAP_POPULATE: i32 = 0x8000;
+    const SC_PAGESIZE: i32 = 30;
+    const EINVAL: i32 = 22;
+    /// `MADV_POPULATE_WRITE` (Linux 5.14): faults every page in, writable, and
+    /// reports a failure such as `ENOMEM` instead of leaving pages unpopulated.
+    pub(super) const MADV_POPULATE_WRITE: i32 = 23;
+
+    extern "C" {
+        fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
+            -> *mut c_void;
+        fn munmap(addr: *mut c_void, len: usize) -> i32;
+        fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+        fn sysconf(name: i32) -> i64;
+    }
+
+    /// `bytes` rounded up to whole pages, at least one; `None` on overflow.
+    pub(super) fn mapped_len(bytes: usize) -> Option<usize> {
+        let page = unsafe { sysconf(SC_PAGESIZE) };
+        let page = if page > 0 { page as usize } else { 4096 };
+        bytes.max(1).checked_next_multiple_of(page)
+    }
+
+    fn map(len: usize, extra_flags: i32) -> std::io::Result<*mut c_void> {
+        let p = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                len,
+                PROT_READ | PROT_WRITE,
+                MAP_SHARED | MAP_ANONYMOUS | extra_flags,
+                -1,
+                0,
+            )
+        };
+        if p as isize == -1 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(p)
+        }
+    }
+
+    /// A shared anonymous mapping of `len` bytes with every page already faulted in
+    /// and writable, so `cudaHostRegister` pins real pages. The pages are filled by
+    /// `madvise(populate)`; a kernel that does not know the advice (`EINVAL`) gets
+    /// the mapping again with `MAP_POPULATE`. Asking for both would walk the mapping
+    /// twice, and only the advice reports a failure to fill it.
+    pub(super) fn map_filled(len: usize, populate: i32) -> std::io::Result<*mut c_void> {
+        let p = map(len, 0)?;
+        if unsafe { madvise(p, len, populate) } == 0 {
+            return Ok(p);
+        }
+        let e = std::io::Error::last_os_error();
+        unmap(p, len);
+        if e.raw_os_error() != Some(EINVAL) {
+            return Err(e);
+        }
+        map(len, MAP_POPULATE)
+    }
+
+    pub(super) fn unmap(p: *mut c_void, len: usize) {
+        unsafe { munmap(p, len) };
     }
 }
 
@@ -1397,7 +1702,7 @@ pub fn h2d_async(
     }
     check_rt(
         unsafe {
-            observation::measure_copy_call(observation::Operation::MemcpyAsync, (data.len()) as u64, H2D, || cudaMemcpyAsync(
+            observation::measure_copy_call(observation::Operation::MemcpyAsync, (data.len()) as u64, H2D, || pinned_copy(
                 (dst.ptr as *mut u8).add(off) as *mut c_void,
                 (stage.host as *const u8).add(stage_off) as *const c_void,
                 data.len(),
@@ -1433,7 +1738,7 @@ pub fn d2h_async(
     assert!(off + bytes <= src.bytes, "d2h_async source out of range");
     check_rt(
         unsafe {
-            observation::measure_copy_call(observation::Operation::MemcpyAsync, (bytes) as u64, D2H, || cudaMemcpyAsync(
+            observation::measure_copy_call(observation::Operation::MemcpyAsync, (bytes) as u64, D2H, || pinned_copy(
                 (stage.host as *mut u8).add(stage_off) as *mut c_void,
                 (src.ptr as *const u8).add(off) as *const c_void,
                 bytes,
@@ -1469,6 +1774,30 @@ fn graph_stub(update: impl FnOnce(&mut [usize; 4])) {
         update(&mut v);
         c.set(v);
     });
+}
+
+/// What the declarations-only `cudaHostRegister` / `cudaHostUnregister` saw on this
+/// thread. Per thread, like the graph counters, so tests running beside each other
+/// do not see each other's calls.
+#[cfg(glm53_no_cuda)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HostRegisterStub {
+    pub registers: usize,
+    pub unregisters: usize,
+    /// `(ptr, bytes, flags)` of the last register.
+    pub last: (usize, usize, u32),
+    pub last_unregistered: usize,
+}
+#[cfg(glm53_no_cuda)]
+thread_local! {
+    pub(crate) static HOST_REGISTER_STUB: Cell<HostRegisterStub> =
+        const { Cell::new(HostRegisterStub { registers: 0, unregisters: 0, last: (0, 0, 0), last_unregistered: 0 }) };
+}
+
+/// The register / unregister calls the stubs saw on this thread.
+#[cfg(all(test, glm53_no_cuda))]
+pub(crate) fn stub_register_calls() -> HostRegisterStub {
+    HOST_REGISTER_STUB.with(|c| c.get())
 }
 
 /// Only the declarations-only stubs count calls, so in a hardware build this
@@ -1661,6 +1990,30 @@ mod host_stubs {
         0
     }
 
+    /// Records the call on this thread (see [`stub_register_calls`]); the pages stay
+    /// the caller's.
+    #[no_mangle]
+    pub extern "C" fn cudaHostRegister(ptr: *mut c_void, bytes: usize, flags: u32) -> i32 {
+        HOST_REGISTER_STUB.with(|c| {
+            let mut v = c.get();
+            v.registers += 1;
+            v.last = (ptr as usize, bytes, flags);
+            c.set(v);
+        });
+        0
+    }
+
+    #[no_mangle]
+    pub extern "C" fn cudaHostUnregister(ptr: *mut c_void) -> i32 {
+        HOST_REGISTER_STUB.with(|c| {
+            let mut v = c.get();
+            v.unregisters += 1;
+            v.last_unregistered = ptr as usize;
+            c.set(v);
+        });
+        0
+    }
+
     #[no_mangle]
     pub extern "C" fn cudaMemcpyAsync(
         _dst: *mut c_void,
@@ -1670,6 +2023,21 @@ mod host_stubs {
         _stream: *mut c_void,
     ) -> i32 {
         1
+    }
+
+    /// Copies at once, so a test can read what the launch would have moved.
+    #[no_mangle]
+    pub extern "C" fn glm53_small_copy(
+        dst: *mut c_void,
+        src: *const c_void,
+        count: u32,
+        unit: u32,
+        _blocks: u32,
+        _threads: u32,
+        _stream: *mut c_void,
+    ) -> i32 {
+        unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, count as usize * unit as usize) };
+        0
     }
 
     #[no_mangle]
@@ -1682,6 +2050,21 @@ mod host_stubs {
         _width: usize,
         _height: usize,
         _kind: i32,
+        _stream: *mut c_void,
+    ) -> i32 {
+        1
+    }
+
+    #[no_mangle]
+    #[allow(clippy::too_many_arguments)]
+    pub extern "C" fn cudaMemcpyBatchAsync(
+        _dsts: *const *mut c_void,
+        _srcs: *const *const c_void,
+        _sizes: *const usize,
+        _count: usize,
+        _attrs: *const CopyAttributes,
+        _attrs_idxs: *const usize,
+        _num_attrs: usize,
         _stream: *mut c_void,
     ) -> i32 {
         1
@@ -1823,6 +2206,24 @@ mod tests {
             Ok(b) => b,
             Err(_) if stub_mode() => DeviceBuf::from_dev_ptr(std::ptr::null_mut(), bytes),
             Err(e) => panic!("device allocation failed on hardware: {}", e.0),
+        }
+    }
+
+    /// The launch covers every byte once with the widest element the copy allows.
+    #[test]
+    fn a_small_copy_launch_covers_the_copy() {
+        for (dst, src, bytes, want) in [
+            (0x1000, 0x2000, 4, (1, 4, 1, 1)),
+            (0x1000, 0x2000, 8, (1, 8, 1, 1)),
+            (0x1000, 0x2004, 4096, (1024, 4, 4, 256)),
+            (0x1000, 0x2000, 32768, (4096, 8, 16, 256)),
+            (0x1000, 0x2000, 13, (13, 1, 1, 13)),
+            (0x1001, 0x2000, 16, (16, 1, 1, 16)),
+            (0x1000, 0x2000, SMALL_COPY_BYTES, (131072, 8, 16, 256)),
+        ] {
+            let got = small_copy_launch(dst, src, bytes);
+            assert_eq!(got, want, "{dst:#x} {src:#x} {bytes}");
+            assert_eq!(got.0 as usize * got.1 as usize, bytes);
         }
     }
 
@@ -2197,6 +2598,93 @@ mod tests {
             "the write touched bytes outside its range"
         );
         drop(buf);
+    }
+
+    /// Resident bytes of the mapping that starts at `addr`, from /proc/self/smaps;
+    /// `None` when no mapping starts there.
+    fn resident_bytes_of_mapping(addr: usize) -> Option<usize> {
+        let smaps = std::fs::read_to_string("/proc/self/smaps").expect("smaps is readable");
+        let mut in_mapping = false;
+        for line in smaps.lines() {
+            if let Some((range, _)) = line.split_once(' ') {
+                if let Some((start, _)) = range.split_once('-') {
+                    if let Ok(start) = usize::from_str_radix(start, 16) {
+                        in_mapping = start == addr;
+                        continue;
+                    }
+                }
+            }
+            if in_mapping {
+                if let Some(kb) = line.strip_prefix("Rss:") {
+                    let kb: usize = kb.trim().trim_end_matches("kB").trim().parse().expect("Rss in kB");
+                    return Some(kb * 1024);
+                }
+            }
+        }
+        None
+    }
+
+    /// A registered host buffer: every page is resident before `cudaHostRegister`
+    /// sees it, the whole page-rounded range is registered with the default flags,
+    /// the device pointer is the UVA one, and the bytes start zeroed and round-trip.
+    #[cfg(glm53_no_cuda)]
+    #[test]
+    fn host_registered_pages_are_filled_before_the_register() {
+        let bytes = 3 * 4096 + 100;
+        let before = stub_register_calls();
+        let mut buf = DeviceBuf::alloc_host_registered(bytes).expect("mapping and stub register");
+        let after = stub_register_calls();
+        let len = host_pages::mapped_len(bytes).unwrap();
+        assert_eq!(len % 4096, 0);
+        assert!(len >= bytes);
+        assert_eq!(after.registers, before.registers + 1, "one register per buffer");
+        assert_eq!(after.last, (buf.host as usize, len, 0), "the whole mapping, default flags");
+        assert_eq!(resident_bytes_of_mapping(buf.host as usize), Some(len), "every page is faulted in");
+        assert!(buf.is_pinned());
+        assert_eq!(buf.bytes(), bytes);
+        assert_eq!(buf.ptr() as usize, buf.host as usize, "UVA: the device sees the host address");
+        assert!(buf.host_bytes().unwrap().iter().all(|b| *b == 0), "anonymous pages start zeroed");
+        let payload = [7u8; 16];
+        buf.write(bytes - 16, &payload).expect("host copy");
+        assert_eq!(&buf.host_bytes().unwrap()[bytes - 16..], &payload);
+    }
+
+    /// Drop unregisters the exact base it registered, unmaps the range, and does not
+    /// go through `cudaFreeHost`.
+    #[cfg(glm53_no_cuda)]
+    #[test]
+    fn host_registered_drop_unregisters_and_unmaps() {
+        let buf = DeviceBuf::alloc_host_registered(1 << 20).expect("mapping and stub register");
+        let base = buf.host as usize;
+        let before = stub_register_calls();
+        assert!(resident_bytes_of_mapping(base).is_some());
+        drop(buf);
+        let after = stub_register_calls();
+        assert_eq!(after.unregisters, before.unregisters + 1, "one unregister per buffer");
+        assert_eq!(after.last_unregistered, base);
+        assert_eq!(resident_bytes_of_mapping(base), None, "the mapping is gone");
+    }
+
+    /// A kernel without the populate advice (`EINVAL`, here forced with an advice no
+    /// kernel knows) still gets every page faulted in, through `MAP_POPULATE`.
+    #[cfg(glm53_no_cuda)]
+    #[test]
+    fn host_registered_falls_back_to_map_populate() {
+        let unknown_advice = 4095;
+        let buf = DeviceBuf::alloc_host_registered_with(64 << 10, unknown_advice).expect("fallback mapping");
+        assert_eq!(resident_bytes_of_mapping(buf.host as usize), Some(64 << 10));
+    }
+
+    /// A zero-byte request still maps (and registers) one page, as `alloc_pinned`
+    /// allocates at least one byte; an overflowing size is a named error.
+    #[cfg(glm53_no_cuda)]
+    #[test]
+    fn host_registered_sizes_round_to_whole_pages() {
+        let buf = DeviceBuf::alloc_host_registered(0).expect("one page");
+        assert_eq!(stub_register_calls().last.1, host_pages::mapped_len(1).unwrap());
+        assert_eq!(buf.bytes(), 0);
+        let err = DeviceBuf::alloc_host_registered(usize::MAX).err().expect("overflow is refused");
+        assert!(err.0.contains("overflows"), "{}", err.0);
     }
 
     /// I-P3: the pool is keyed by exact size, so a block comes back at the same

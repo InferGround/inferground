@@ -17,7 +17,8 @@
 //! - [`pool::MaskWorkerPool`]: resident mask workers that own each request's
 //!   matcher for its whole life (the backend step loop's entry point).
 //! - [`glm_tool_grammar`], [`dsml_tool_grammar`], [`dsml`]: tool-call grammars;
-//!   [`tool_tags`]: the ones for requests with a `strict` tool.
+//!   [`tool_tags`]: the ones for requests with a `strict` tool;
+//!   [`json_tool_schema`]: the JSON-array constraint of forced tool calls.
 //! - [`engine`]: the earlier per-sequence engine ([`GrammarEngine`],
 //!   [`SeqConstraint`]: compute_mask -> sample -> commit).
 
@@ -34,6 +35,7 @@ pub mod gbnf;
 pub mod glm_tool_grammar;
 pub mod handle;
 pub mod hy4_tool_grammar;
+pub mod json_tool_schema;
 pub mod hf_env;
 pub mod pool;
 pub mod token_env;

@@ -357,6 +357,15 @@ pub struct HiCacheController<B: L2Backend, A: DeviceKvAllocator<B>> {
     layer_done_counter: Arc<LayerDoneCounter<B>>,
     /// Fence H2D behind the forward stream (overlap scheduling).
     load_fence: bool,
+    /// Order the forward stream behind write-back copies instead of blocking
+    /// the host on them; implies the H2D fence.
+    write_back_fence: bool,
+    /// Write acks the forward stream was fenced on, kept until their copies
+    /// complete (the device work still reads their index buffers).
+    fenced_write_acks: VecDeque<HiCacheAck<B>>,
+    /// Write acks retired without a fence yet: the caller fences the forward
+    /// stream on them (`fence_deferred_writes`) before it writes freed slots.
+    deferred_write_acks: VecDeque<HiCacheAck<B>>,
     next_op_id: u64,
     write_queue: Vec<CacheOperation>,
     load_queue: Vec<CacheOperation>,
@@ -385,6 +394,9 @@ impl<B: L2Backend, A: DeviceKvAllocator<B>> HiCacheController<B, A> {
             transfer_layer_id_max,
             layer_done_counter,
             load_fence: false,
+            write_back_fence: false,
+            fenced_write_acks: VecDeque::new(),
+            deferred_write_acks: VecDeque::new(),
             next_op_id: 0,
             write_queue: Vec::new(),
             load_queue: Vec::new(),
@@ -414,6 +426,79 @@ impl<B: L2Backend, A: DeviceKvAllocator<B>> HiCacheController<B, A> {
     /// `load_fence_stream`, set by overlap schedulers).
     pub fn set_load_fence(&mut self, enabled: bool) {
         self.load_fence = enabled;
+    }
+
+    /// Fence write-back copies on the forward stream instead of waiting for
+    /// them on the host (upstream `_fence_write_back_on_streams`). Loads are
+    /// then fenced behind the forward stream too, so a load reads a host page
+    /// only after the copy writing it.
+    pub fn set_write_back_fence(&mut self, enabled: bool) {
+        self.write_back_fence = enabled;
+    }
+
+    pub fn write_back_fence(&self) -> bool {
+        self.write_back_fence
+    }
+
+    /// Submit queued writes and make the current (forward) stream wait for
+    /// every write ack; the host does not block. Returns each ack's node ids
+    /// and bytes, as `pop_write_ack` would; the acks stay held until
+    /// `retire_fenced_writes` sees them complete.
+    pub fn fence_write_acks(&mut self) -> Result<Vec<(Vec<NodeId>, u64)>, ControllerError> {
+        self.start_writing()?;
+        let mut fenced = Vec::with_capacity(self.ack_write_queue.len());
+        while let Some(mut ack) = self.ack_write_queue.pop_front() {
+            self.engine.backend().wait_event(None, &ack.finish_event);
+            fenced.push((std::mem::take(&mut ack.node_ids), ack.num_bytes));
+            self.fenced_write_acks.push_back(ack);
+        }
+        Ok(fenced)
+    }
+
+    /// Submit queued writes and hand back every write ack's node ids and
+    /// bytes without ordering any stream behind them; the acks stay held
+    /// until `fence_deferred_writes` or completion.
+    pub fn defer_write_acks(&mut self) -> Result<Vec<(Vec<NodeId>, u64)>, ControllerError> {
+        self.start_writing()?;
+        let mut deferred = Vec::with_capacity(self.ack_write_queue.len());
+        while let Some(mut ack) = self.ack_write_queue.pop_front() {
+            deferred.push((std::mem::take(&mut ack.node_ids), ack.num_bytes));
+            self.deferred_write_acks.push_back(ack);
+        }
+        Ok(deferred)
+    }
+
+    /// Make the current (forward) stream wait for every deferred write ack
+    /// still running. Returns how many it waited on.
+    pub fn fence_deferred_writes(&mut self) -> usize {
+        self.retire_fenced_writes();
+        let n = self.deferred_write_acks.len();
+        while let Some(ack) = self.deferred_write_acks.pop_front() {
+            self.engine.backend().wait_event(None, &ack.finish_event);
+            self.fenced_write_acks.push_back(ack);
+        }
+        n
+    }
+
+    /// Drop the fenced and deferred write acks whose copies completed; never
+    /// blocks. Returns how many are still in flight.
+    pub fn retire_fenced_writes(&mut self) -> usize {
+        let backend = self.engine.backend().as_ref();
+        let done = count_ready(backend, &self.fenced_write_acks);
+        self.fenced_write_acks.drain(..done);
+        let done = count_ready(backend, &self.deferred_write_acks);
+        self.deferred_write_acks.drain(..done);
+        self.fenced_writes_in_flight()
+    }
+
+    /// Fenced or deferred write copies not yet seen complete.
+    pub fn fenced_writes_in_flight(&self) -> usize {
+        self.fenced_write_acks.len() + self.deferred_write_acks.len()
+    }
+
+    /// Deferred write copies the forward stream is not yet fenced on.
+    pub fn deferred_writes_in_flight(&self) -> usize {
+        self.deferred_write_acks.len()
     }
 
     fn op_id(&mut self) -> u64 {
@@ -689,8 +774,14 @@ impl<B: L2Backend, A: DeviceKvAllocator<B>> HiCacheController<B, A> {
         let producer = counter.event_set(producer_id);
         let backend = Arc::clone(self.engine.backend());
         backend.record(&producer.start_event, None);
-        if self.load_fence {
+        if self.load_fence || self.write_back_fence {
             self.engine.fence_host_to_device_on_current_stream();
+        }
+        // A load may read a host page a deferred copy is writing, or write a
+        // device slot it is reading; the forward stream need not be fenced yet.
+        let h2d = self.engine.host_to_device_stream();
+        for ack in &self.deferred_write_acks {
+            self.engine.backend().wait_event(Some(h2d), &ack.finish_event);
         }
         let mut on_layer_done = |layer: u32, stream: &B::Stream| producer.complete(layer, stream);
         let (completion, in_flight) = self.engine.submit_host_to_device(

@@ -16,6 +16,7 @@ accuracy = "10m"
 cache = "10m"
 stability = "15m"
 perf = "10m"
+video = "10m"
 
 [load]
 client_procs = 4

@@ -27,15 +27,41 @@ use super::batch_decode::{
     PackedPrefillProgress, PackedPrefillRequest, DSPARK_BLOCK, DSPARK_PLACEHOLDER_DRAFT, R11_PLACEHOLDER_REQUEST,
 };
 use super::decode_group_votes::{GroupVotes, Vote};
+use super::batch_decode::decode_batch_graph_profile::ReplayDurations;
 use super::decode_native_sampler::{NativeSampler, SamplingRow, BITMASK_WORDS, VOCAB};
+use super::dspark_reject::{
+    accepted as accepted_drafts, acceptance, draft_params, Acceptance, DraftSource, RejectPlan, RequestRows,
+};
 pub use super::decode_native_sampler::LaunchStage;
 /// Per-request sampling parameters of [`ServeRank::submit`].
 pub use super::decode_native_sampler::RowParams;
 use super::decode_scheduler::{
-    r11_continuous, r11_nextn, r11_yoco_keep, Aborted, DecodeScheduler, Work,
+    r11_continuous, r11_nextn, r11_yoco_keep, Aborted, DecodeScheduler, PrefillShortfall, Work,
 };
 use super::generation_sequence_probe::closed_loop_batch_probe::{decode_vote, expert_replace_round, next_phase};
 use super::{prepare_generation_model, GenerationModel};
+
+/// A rank's prefill dispatches by shortfall class (`DecodeScheduler::prefill_shortfall`): rows at
+/// the cap, then classes a (no prefill left), b (a long prompt held back), c (a row cap) and d
+/// (anything else). Host-side step log diagnostics.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ShortfallTally([u64; 5]);
+
+impl ShortfallTally {
+    /// Count `shortfall` and return its step log fields: the dispatch's rows cap, reason and class,
+    /// and the rank's counts so far.
+    fn fields(&mut self, shortfall: PrefillShortfall) -> String {
+        let class = shortfall.why.class();
+        let index = ["full", "a", "b", "c", "d"].iter().position(|c| *c == class).expect("a known class");
+        self.0[index] += 1;
+        let [full, a, b, c, d] = self.0;
+        format!(
+            " pf_cap={} pf_why={} pf_class={class} pf_seen=full:{full},a:{a},b:{b},c:{c},d:{d}",
+            shortfall.cap,
+            shortfall.why.label()
+        )
+    }
+}
 
 /// Ranks of the DP8 group.
 const RANKS: usize = 8;
@@ -51,6 +77,9 @@ const GROUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// reference (`FROZEN_REFERENCE_MIN_BLOCKS`); replaced by the real pool size
 /// with the global page pool.
 const KV_WATERMARK_BLOCKS: usize = 968_380;
+/// The index chunk probe (`DS41F_INDEX_CHUNK_PROBE`, diagnostics) can run in this build: the
+/// CUDA memory backend and the vendor entries are compiled in. The engine build asserts it.
+pub const INDEX_CHUNK_PROBE_DEVICE_BUILD: bool = crate::model40::index_chunk_probe::DEVICE_BUILD;
 
 /// What a rank needs to open the engine.
 #[derive(Debug, Clone)]
@@ -98,6 +127,36 @@ pub struct CacheAdmission {
     /// Where the request's prefill ends a chunk so that it can be captured (a multiple of
     /// 128 past the hit and before the tail), or `None`.
     pub snapshot_point: Option<usize>,
+    /// Where the cache's full KV match ends without a snapshot to resume from (a multiple of
+    /// 128 past the hit and before `snapshot_point`), or `None`: with
+    /// `DS41F_CACHE_BRANCH_SNAPSHOT` the request is captured there as well (see
+    /// [`branch_point_of`]).
+    pub branch_point: Option<usize>,
+}
+
+/// `DS41F_CACHE_BRANCH_SNAPSHOT` (`[scheduler] cache_branch_snapshot`): capture a request's
+/// prompt at the cache's branch point as well as at its last page boundary before the tail, as
+/// upstream tracks a hybrid model's state at `mamba_branching_seqlen` besides the prompt's own
+/// end: the next prompt that shares that prefix (another conversation's turn with the same
+/// system and tool prefix) hits it instead of none, and the conversation's own next turn still
+/// hits the whole prompt. Off by default.
+fn branch_snapshot() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| branch_snapshot_from(std::env::var("DS41F_CACHE_BRANCH_SNAPSHOT").ok().as_deref()))
+}
+
+fn branch_snapshot_from(value: Option<&str>) -> bool {
+    match value {
+        None | Some("") | Some("0") | Some("false") => false,
+        Some("1") | Some("true") => true,
+        Some(other) => panic!("DS41F_CACHE_BRANCH_SNAPSHOT must be 0 or 1, got {other:?}"),
+    }
+}
+
+/// The extra capture point of an admitted text request: the branch point when `branch` is on
+/// (the index reports one only before the request's own snapshot point).
+fn branch_point_of(admission: &CacheAdmission, branch: bool) -> Option<usize> {
+    admission.branch_point.filter(|&point| branch && admission.snapshot_point.is_some_and(|end| point < end))
 }
 
 /// Prefix cache: where a capture at `point` writes (`point / 128` cache pages, the hit's
@@ -106,6 +165,10 @@ pub struct CacheAdmission {
 pub struct CacheCapture {
     pub point: usize,
     pub pages: Vec<u32>,
+    /// The pages before `hit / 128` are the tree's, which holds those tokens already (they came
+    /// from them, or they are another request's of the same tokens): the engine copies only the
+    /// slot's pages `[hit, point)`.
+    pub hit: usize,
     pub state_slot: u32,
 }
 
@@ -122,6 +185,16 @@ pub trait PrefixIndex {
     /// The engine queued the reserved capture: it enters the tree now, while the request still
     /// decodes (a request with the same prefix hits from here on), and the request's locks go.
     fn commit_capture(&mut self, rid: u64) -> Result<(), String>;
+    /// Branch point: the request's capture at `branch` was committed; reserve its next capture
+    /// at `point` (its own snapshot point) on top of the tree's prefix there, matched again (it
+    /// may hold another request's pages of that prefix). The engine copies only `[branch,
+    /// point)` into it ([`CacheCapture::pages`] past `branch / 128`). `None`: not cached past
+    /// the branch point. Committed or abandoned as a capture from `reserve_capture`.
+    fn reserve_continued(&mut self, rid: u64, prompt: &[u32], branch: usize, point: usize)
+        -> Result<Option<CacheCapture>, String> {
+        let _ = (rid, prompt, branch, point);
+        Ok(None)
+    }
     /// The request left the rank (finished, stopped or failed): what it still holds is released
     /// (a capture is committed when it is queued). Idempotent.
     fn finish(&mut self, rid: u64) -> Result<(), String>;
@@ -205,17 +278,71 @@ struct StepLog {
     verify: VerifyTally,
     /// The dispatch's wait for a draft step's readback (`ServeRank::settle_draft`), if it read one.
     draft_read_ns: Option<u128>,
+    /// KV memory host work ([`crate::kv_arena::HostCost`]): the thread's totals when this step's
+    /// record began, and what its hit installs, prefix captures and finished requests' captures
+    /// added. [`StepLog::cost_fields`] logs those three and the step's whole.
+    cost_at_start: crate::kv_arena::HostCost,
+    cost_install: crate::kv_arena::HostCost,
+    cost_capture: crate::kv_arena::HostCost,
+    cost_retire: crate::kv_arena::HostCost,
+}
+
+impl StepLog {
+    fn new(pool: crate::allocpool::PoolStats) -> Self {
+        Self { pool, cost_at_start: crate::kv_arena::host_cost(), ..Self::default() }
+    }
+
+    /// ` ins_*`, ` cap_*`, ` ret_*` and ` kv_*` (the whole step, decode-time growth included) for
+    /// each part that did any KV memory work: chunks mapped and the time of mapping (`map_us`,
+    /// reclaims included), reclaims and their time, copy submissions, their entries and time.
+    fn cost_fields(&self) -> String {
+        use std::fmt::Write;
+        let whole = crate::kv_arena::host_cost().since(self.cost_at_start);
+        let mut out = String::new();
+        for (name, cost) in [("ins", self.cost_install), ("cap", self.cost_capture), ("ret", self.cost_retire), ("kv", whole)] {
+            if cost.is_zero() {
+                continue;
+            }
+            let _ = write!(
+                out,
+                " {name}_map_us={} {name}_chunks={} {name}_reclaim_us={} {name}_reclaims={} {name}_copy_us={} \
+                 {name}_calls={} {name}_entries={}",
+                cost.map_ns / 1000, cost.chunks, cost.reclaim_ns / 1000, cost.reclaims, cost.copy_ns / 1000,
+                cost.calls, cost.entries
+            );
+        }
+        out
+    }
 }
 
 /// A verify dispatch on its `DS41F_SERVE_STEP_LOG` line: the drafts its rows proposed, the
 /// tokens they emitted (accepted drafts plus the bonus token, before the output-length cap and
-/// stop handling), and how many rows emitted 1, 2, ... tokens.
+/// stop handling), and how many rows emitted 1, 2, ... tokens; then the rows' context and the
+/// host time of the launch's phases ([`VerifyTiming`]).
 #[derive(Default)]
 struct VerifyTally {
     drafted: usize,
     emitted: usize,
     /// `emitted_rows[n - 1]`: the rows that emitted `n` tokens.
     emitted_rows: Vec<u32>,
+    timing: Option<VerifyTiming>,
+}
+
+/// One verify launch's context and host wall time, to tell a slow step's host work from its
+/// device work: the longest and the summed context of its rows (committed tokens plus the input
+/// token), the phases `prep` (drafts, sampling rows, masks, staging), `launch` (the target
+/// forward, head and sampler up to the tokens' read-back), `accept` (acceptance and commits) and
+/// `draft` (the next draft step's launch), and with `DS41F_R10_BATCH_GRAPH_PROFILE=1` the graph
+/// replay's segments (`ReplayDurations::micros`).
+#[derive(Clone, Copy, Default)]
+struct VerifyTiming {
+    ctx_max: usize,
+    ctx_sum: usize,
+    prep: Duration,
+    launch: Duration,
+    accept: Duration,
+    draft: Duration,
+    replay: Option<ReplayDurations>,
 }
 
 impl VerifyTally {
@@ -243,7 +370,17 @@ impl VerifyTally {
         let buckets = self.emitted_rows.len().max(Self::MIN_BUCKETS);
         let hist: Vec<String> =
             (0..buckets).map(|i| self.emitted_rows.get(i).copied().unwrap_or(0).to_string()).collect();
-        format!(" emitted={} drafted={} emitted_hist={}", self.emitted, self.drafted, hist.join(","))
+        let mut out = format!(" emitted={} drafted={} emitted_hist={}", self.emitted, self.drafted, hist.join(","));
+        if let Some(t) = &self.timing {
+            out += &format!(
+                " ctx_max={} ctx_sum={} prep_us={} launch_us={} accept_us={} draft_us={}",
+                t.ctx_max, t.ctx_sum, t.prep.as_micros(), t.launch.as_micros(), t.accept.as_micros(), t.draft.as_micros()
+            );
+            if let Some(replay) = &t.replay {
+                out += &format!(" replay_us={}", replay.micros());
+            }
+        }
+        out
     }
 }
 
@@ -253,6 +390,11 @@ struct CachePlan {
     pages: Vec<u32>,
     state_slot: Option<u32>,
     snapshot_point: Option<usize>,
+    /// The branch point still to capture (before `snapshot_point`), or `None`.
+    branch_point: Option<usize>,
+    /// The branch point whose capture entered the tree: the capture at `snapshot_point` then
+    /// continues from it (`PrefixIndex::reserve_continued`).
+    continued_from: Option<usize>,
     /// The hit was copied into the request's slot (before its first prefill row).
     installed: bool,
     /// The snapshot point was handled (captured, or refused by the index or the engine).
@@ -334,11 +476,18 @@ fn settles_in_begin(work: &Work, planned: &Planned, grammar: impl Fn(usize) -> b
 }
 
 /// The drafts of a draft step to the requests it ran for (`owners`, in draft-request order); a
-/// request that left meanwhile (finished or stopped) is skipped.
-fn hand_out_drafts(requests: &mut BTreeMap<usize, Request>, owners: Vec<usize>, drafted: Vec<[usize; DSPARK_BLOCK]>) {
-    for (owner, draft) in owners.into_iter().zip(drafted) {
+/// request that left meanwhile (finished or stopped) is skipped. `generation`: the draft
+/// launch's, with sampled drafts (each request's draft logprobs are then its index's rows).
+fn hand_out_drafts(
+    requests: &mut BTreeMap<usize, Request>,
+    owners: Vec<usize>,
+    drafted: Vec<[usize; DSPARK_BLOCK]>,
+    generation: Option<u64>,
+) {
+    for (index, (owner, draft)) in owners.into_iter().zip(drafted).enumerate() {
         if let Some(request) = requests.get_mut(&owner) {
             request.drafts = Some(draft);
+            request.draft_source = generation.map(|generation| DraftSource { generation, index });
         }
     }
 }
@@ -658,6 +807,9 @@ struct Request {
     grammar: bool,
     /// The latest DSpark drafts (`None` before the first draft step).
     drafts: Option<[usize; DSPARK_BLOCK]>,
+    /// With sampled drafts (`DS41F_DSPARK_REJECT_SAMPLING=1`): the draft launch and index of
+    /// `drafts`, whose logprobs rejection sampling reads while that launch's pool holds them.
+    draft_source: Option<DraftSource>,
     /// Its logit processors, its penalty slot once it decodes, and how many of its
     /// output tokens that slot has recorded.
     processing: LogitProcessing,
@@ -694,6 +846,11 @@ pub struct ServeRank {
     /// The planned dispatch's admission diagnostics (`DS41F_DIAG_ADMISSION=1`, default off):
     /// taken between the plan and the commit, appended to the step log line.
     admit_diag: String,
+    /// With the step log: why the planned prefill dispatch's rows fall short of its row cap
+    /// (taken between the plan and the commit), and this rank's prefill dispatches so far by
+    /// [`ShortfallTally`] class.
+    prefill_shortfall: Option<PrefillShortfall>,
+    shortfall_tally: ShortfallTally,
     /// Between a dispatch's plan and its commit (the two-phase step of the device mask sampler;
     /// the one-call `step` never leaves it set): cancels then wait in
     /// `pending_aborts` for the commit.
@@ -814,6 +971,9 @@ impl ServeRank {
         // without which every entry call refuses.
         let forward_stream = crate::device_prelude(i32::from(config.rank))
             .map_err(|error| format!("the forward's stream could not be installed: {error}"))?;
+        // Diagnostics (`DS41F_INDEX_CHUNK_PROBE`, unset by default): rank 0's chunked index
+        // selection probe, while the device is still empty.
+        crate::model40::index_chunk_probe::run_in_serve(config.rank);
         let logit_device = make_logit_device.map(|make| make()).transpose()?;
         let model = prepare_generation_model(&config.weights, Some(40), Some(ep), Some(&native_engram), None)?;
         let votes = GroupVotes::open(&format!("ds41f-serve-{}", config.vote_group), usize::from(config.rank), GROUP_TIMEOUT)
@@ -856,6 +1016,8 @@ impl ServeRank {
             placeholder_eager_steps: 0,
             group_decode_idle: false,
             admit_diag: String::new(),
+            prefill_shortfall: None,
+            shortfall_tally: ShortfallTally::default(),
             mid_dispatch: false,
             pending_aborts: Vec::new(),
             pending: None,
@@ -868,7 +1030,8 @@ impl ServeRank {
             penalty_owner: Vec::new(),
             launch_failures: Vec::new(),
             prefix_index: None,
-            step_log: (std::env::var("DS41F_SERVE_STEP_LOG").as_deref() == Ok("1")).then(StepLog::default),
+            step_log: (std::env::var("DS41F_SERVE_STEP_LOG").as_deref() == Ok("1"))
+                .then(|| StepLog::new(crate::allocpool::PoolStats::default())),
             votes,
             scheduler,
             progress: PackedPrefillProgress::default(),
@@ -1100,6 +1263,7 @@ impl ServeRank {
         let cache = match self.prefix_index.as_mut() {
             Some(prefix) => {
                 let admission = prefix.admit(rid, prompt, salt)?;
+                let snapshot_point = admission.snapshot_point;
                 let whole = admission.pages.len() * crate::layer0::KV_ALLOCATION_PAGE == admission.hit;
                 // A request with images caches the text before its first image only: the index
                 // keeps its hit and snapshot point below that image's page, the scheduler checks.
@@ -1111,24 +1275,35 @@ impl ServeRank {
                         prompt.len(),
                         max_new as usize,
                         admission.hit,
-                        admission.snapshot_point,
+                        snapshot_point,
                         spans.clone(),
                     )
                 } else {
-                    self.scheduler.submit_cached(index, prompt.len(), max_new as usize, admission.hit, admission.snapshot_point)
+                    self.scheduler.submit_cached(index, prompt.len(), max_new as usize, admission.hit, snapshot_point)
                 };
                 if let Err(error) = queued {
                     // Not queued: the index holds nothing for it any more.
                     prefix.finish(rid)?;
                     return Err(error);
                 }
+                // A text request also ends a producer chunk at its branch point, captured first.
+                let branch_point = branch_point_of(&admission, branch_snapshot() && spans.is_empty())
+                    .filter(|&point| match self.scheduler.branch_last_submitted(point) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            eprintln!("ds41f serve rank {}: request {rid} not captured at its branch point: {error}", self.rank);
+                            false
+                        }
+                    });
                 Some(CachePlan {
                     hit: admission.hit,
                     pages: admission.pages,
                     state_slot: admission.state_slot,
-                    snapshot_point: admission.snapshot_point,
+                    snapshot_point,
+                    branch_point,
+                    continued_from: None,
                     installed: admission.hit == 0,
-                    captured: admission.snapshot_point.is_none(),
+                    captured: snapshot_point.is_none(),
                 })
             }
             None if !spans.is_empty() => {
@@ -1157,6 +1332,7 @@ impl ServeRank {
             logprobs,
             grammar,
             drafts: None,
+            draft_source: None,
             processing,
             penalty_slot: None,
             penalty_counted: 0,
@@ -1212,7 +1388,8 @@ impl ServeRank {
                 if let (Some(point), Some(slot)) = (request.generated_point, slot) {
                     let tokens: Vec<u32> = request.ids[..point.min(request.ids.len())].iter().map(|&t| t as u32).collect();
                     let captured = match prefix.reserve_generated(request.rid, &tokens) {
-                        Ok(Some(capture)) => match self.engine.capture_generated(slot, point, &capture.pages, capture.state_slot) {
+                        Ok(Some(capture)) => match self.engine.capture_generated(slot, point, capture.hit, &capture.pages,
+                                                                                 capture.state_slot) {
                             Ok(()) => prefix.commit_generated(request.rid),
                             Err(error) => prefix.abandon_generated(request.rid).and(Err(error)),
                         },
@@ -1295,6 +1472,10 @@ impl ServeRank {
         let below = self.scheduler.allocated_kv_blocks() * 10 <= KV_WATERMARK_BLOCKS * 9;
         let phase = next_phase(&mut self.scheduler, &mut self.votes, below, self.group_decode_idle)?;
         let dispatch = self.scheduler.plan(phase, below);
+        self.prefill_shortfall = match &dispatch.work {
+            Work::Prefill(rows) if self.step_log.is_some() => Some(self.scheduler.prefill_shortfall(rows, below)),
+            _ => None,
+        };
         self.admit_diag = if super::decode_scheduler::diag_admission() {
             self.scheduler.admission_diag(&dispatch)
         } else {
@@ -1388,7 +1569,8 @@ impl ServeRank {
         if let Some(log) = self.step_log.as_mut().filter(|_| logged) {
             *log.draft_read_ns.get_or_insert(0) += wait.elapsed().as_nanos();
         }
-        hand_out_drafts(&mut self.requests, owners, drafted);
+        let generation = self.engine.draft_pool().map(|pool| pool.generation);
+        hand_out_drafts(&mut self.requests, owners, drafted, generation);
         Ok(())
     }
 
@@ -1492,6 +1674,7 @@ impl ServeRank {
                 self.pending_aborts.push(rid);
             }
         }
+        let retire_cost = crate::kv_arena::host_cost();
         for finished in self.scheduler.commit_with_counts(dispatch, counts.as_deref())? {
             if let Some(request) = self.requests.remove(&finished.request) {
                 release_penalty_slot(&mut self.penalty_owner, &request);
@@ -1502,15 +1685,21 @@ impl ServeRank {
                 self.engine.release_slot(finished.slot);
             }
         }
+        if let Some(log) = self.step_log.as_mut() {
+            log.cost_retire = log.cost_retire.plus(crate::kv_arena::host_cost().since(retire_cost));
+        }
         self.mid_dispatch = false;
         self.stop_pending(&mut out);
         if let (Some(log), Some(shape)) = (self.step_log.as_mut(), shape) {
             let pool = crate::allocpool::stats();
-            let taken = std::mem::replace(log, StepLog { pool, ..StepLog::default() });
+            // The dispatch's transient peak: the live figure below is taken after its buffers went back.
+            let peak_live = crate::allocpool::take_live_high();
+            let costs = log.cost_fields();
+            let taken = std::mem::replace(log, StepLog::new(pool));
             let line = format!(
                 "DS41F-SERVE-STEP rank={} {shape} host_us={} installs={} install_us={} captures={} capture_us={} running={} \
                  waiting={} pool_requests={} pool_fresh={} pool_evicted={} pool_retained_mib={} pool_live_mib={} \
-                 grammar_rows={} grammar_wait_us={} t_us={}{}{}{}{}{}{}\n",
+                 grammar_rows={} grammar_wait_us={} t_us={} pool_peak_live_mib={}{}{}{}{}{}{}{}{}\n",
                 self.rank, started.elapsed().as_micros(), taken.installs, taken.install_ns / 1000, taken.captures,
                 taken.capture_ns / 1000, self.scheduler.running_count(), self.scheduler.waiting_count(),
                 pool.requests - taken.pool.requests, pool.fresh - taken.pool.fresh, pool.evicted - taken.pool.evicted,
@@ -1519,10 +1708,13 @@ impl ServeRank {
                 // window, since the log itself carries no time.
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros()),
                 // After t_us, so the parsers that read the fields up to it keep matching.
+                peak_live >> 20,
                 evict_fields(&pool, &taken.pool, crate::allocpool::take_evict_max()),
                 hot_fields(&pool, &taken.pool),
                 taken.verify.fields(),
                 taken.draft_read_ns.map_or(String::new(), |ns| format!(" draft_read_us={}", ns / 1000)),
+                self.prefill_shortfall.take().map_or(String::new(), |shortfall| self.shortfall_tally.fields(shortfall)),
+                costs,
                 if self.admit_diag.is_empty() { "" } else { " " },
                 std::mem::take(&mut self.admit_diag)
             );
@@ -1663,10 +1855,12 @@ impl ServeRank {
         // Prefix cache (interface A): a hit's pages and snapshot go into its slot before the
         // request's first prefill row runs, which starts at the hit.
         let install_started = std::time::Instant::now();
+        let install_cost = crate::kv_arena::host_cost();
         let installs = self.install_hits(rows)?;
         if let Some(log) = self.step_log.as_mut() {
             log.installs += installs;
             log.install_ns += install_started.elapsed().as_nanos();
+            log.cost_install = log.cost_install.plus(crate::kv_arena::host_cost().since(install_cost));
         }
         // The prompts this launch finishes get their first token's processors (staged
         // before `packed` borrows the requests' prompts).
@@ -1705,10 +1899,12 @@ impl ServeRank {
         // Prefix cache (interface C): right after the dispatch that ended a request's chunk at
         // its snapshot point, before that slot's next launch.
         let capture_started = std::time::Instant::now();
+        let capture_cost = crate::kv_arena::host_cost();
         let captures = self.capture_points(rows);
         if let Some(log) = self.step_log.as_mut() {
             log.captures += captures;
             log.capture_ns += capture_started.elapsed().as_nanos();
+            log.cost_capture = log.cost_capture.plus(crate::kv_arena::host_cost().since(capture_cost));
         }
         self.expert_replace()?;
         if tokens.len() != finished.len() {
@@ -1765,12 +1961,31 @@ impl ServeRank {
         let mut captures = 0;
         for row in rows {
             let Some(request) = self.requests.get_mut(&row.request) else { continue };
-            let Some(plan) = request.cache.as_mut().filter(|plan| !plan.captured) else { continue };
-            let Some(point) = plan.snapshot_point.filter(|&point| point == row.tokens.end && !row.finishes_prompt) else {
+            let Some(plan) = request.cache.as_mut() else { continue };
+            let point = row.tokens.end;
+            if row.finishes_prompt {
                 continue;
+            }
+            // The branch point comes first (the scheduler ends a chunk there), then the prompt's
+            // own snapshot point, on top of the branch capture once that entered the tree.
+            let branch = plan.branch_point == Some(point);
+            if !branch && (plan.captured || plan.snapshot_point != Some(point)) {
+                continue;
+            }
+            let from = if branch { 0 } else { plan.continued_from.unwrap_or(0) };
+            let reserved = if branch {
+                plan.branch_point = None;
+                prefix.reserve_capture(request.rid, point)
+            } else {
+                plan.captured = true;
+                if from == 0 {
+                    prefix.reserve_capture(request.rid, point)
+                } else {
+                    let prompt: Vec<u32> = request.ids[..request.prompt].iter().map(|&t| t as u32).collect();
+                    prefix.reserve_continued(request.rid, &prompt, from, point)
+                }
             };
-            plan.captured = true;
-            let capture = match prefix.reserve_capture(request.rid, point) {
+            let capture = match reserved {
                 Ok(Some(capture)) => capture,
                 Ok(None) => continue,
                 Err(error) => {
@@ -1779,15 +1994,25 @@ impl ServeRank {
                 }
             };
             captures += 1;
-            let queued = self.engine.capture_prefix(row.slot, capture.point, &capture.pages, capture.state_slot,
-                                                    &self.progress);
+            // Only the pages past the tree's prefix: a continued capture's branch point, or the
+            // request's own hit (the slot's pages before it were installed from those pages).
+            let queued = if capture.hit == 0 {
+                self.engine.capture_prefix(row.slot, capture.point, &capture.pages, capture.state_slot, &self.progress)
+            } else {
+                self.engine.capture_prefix_past(row.slot, capture.point, capture.hit, &capture.pages, capture.state_slot,
+                                                &self.progress)
+            };
             if queued.is_ok() {
                 // Into the tree at once (not when the request leaves): the copies are queued on
                 // the model stream, and every later device access to these pages and this slot
                 // (an install for a hit, a capture that reuses an evicted page) is queued on the
                 // same stream after them, so it sees the capture's content.
-                if let Err(error) = prefix.commit_capture(request.rid) {
-                    eprintln!("ds41f serve rank {}: prefix capture of request {} not committed: {error}", self.rank, request.rid);
+                match prefix.commit_capture(request.rid) {
+                    Ok(()) if branch => plan.continued_from = Some(point),
+                    Ok(()) => {}
+                    Err(error) => {
+                        eprintln!("ds41f serve rank {}: prefix capture of request {} not committed: {error}", self.rank, request.rid);
+                    }
                 }
             }
             if let Err(error) = queued {
@@ -1909,6 +2134,7 @@ impl ServeRank {
         received: &mut Option<HashMap<u64, RequestMask>>,
         out: &mut ServeStep,
     ) -> Result<Vec<usize>, String> {
+        let started = std::time::Instant::now();
         let mut drafts = Vec::with_capacity(rows.len());
         let mut draft_tokens = Vec::with_capacity(rows.len());
         for row in rows {
@@ -1944,6 +2170,35 @@ impl ServeRank {
         }
         self.sampler.set_rows(&params)?;
         self.sampler.set_logprob_rows(&ks);
+        // DSpark rejection sampling (`DS41F_DSPARK_REJECT_SAMPLING=1`): each request's
+        // acceptance against the last draft launch's logprobs pool. A launch with no request
+        // verified by rejection stages no plan and runs as with the switch off.
+        let pool = self.engine.draft_pool();
+        let modes: Vec<Acceptance> = rows
+            .iter()
+            .map(|row| {
+                let request = &self.requests[&row.request];
+                acceptance(&request.params, request.processing.min_p > 0.0, request.drafts.is_some(), request.draft_source, pool)
+            })
+            .collect();
+        let reject_plan = match pool {
+            Some(pool) => {
+                let request_rows: Vec<RequestRows<'_>> = rows
+                    .iter()
+                    .zip(&modes)
+                    .zip(&draft_tokens)
+                    .map(|((row, &acceptance), drafts)| RequestRows {
+                        acceptance,
+                        drafts,
+                        greedy: self.requests[&row.request].params.is_greedy(),
+                    })
+                    .collect();
+                RejectPlan::build(&request_rows, pool)?
+            }
+            None => None,
+        };
+        let rejecting = reject_plan.is_some();
+        self.sampler.set_reject_plan(reject_plan)?;
         // Row i of a constrained request: the mask after its first i drafts, for
         // i up to its legal drafts; later rows are never emitted.
         let launch: Vec<(usize, usize)> = rows
@@ -1968,6 +2223,7 @@ impl ServeRank {
                 verify_requests.push(BatchDecodeRequest { slot: row.slot, ids: &ids[..row.position + 1 + i] });
             }
         }
+        let launched = std::time::Instant::now();
         let model = &mut self.model;
         let tokens = match (late, keys) {
             (Some(wait), Some(keys)) => {
@@ -2007,17 +2263,26 @@ impl ServeRank {
         remove_drafts(&mut self.requests, &row_requests, &committed);
         // A stage the target launch did not take must not reach the draft's sampling.
         self.sampler.set_launch_stage(None);
+        // Nor a reject plan a later launch.
+        self.sampler.set_reject_plan(None)?;
         let tokens = tokens?;
+        let read_back = std::time::Instant::now();
         let row_logprobs = self.sampler.take_logprobs();
-        // Acceptance: the longest draft prefix equal to the sampled targets. The
-        // drafts are greedy (deterministic proposals), so this is exact
-        // rejection sampling: draft j survives with probability p(draft j) and
-        // the first mismatch is a draw from the residual.
+        let accept = self.sampler.take_accept_results();
+        if rejecting && accept.len() < tokens.len() {
+            return Err("the verify launch returned no accept result for some row".into());
+        }
+        // Acceptance (`dspark_reject::accepted`): by equality, the longest draft prefix equal
+        // to the sampled targets, which is exact for any drafts (the targets are sampled
+        // independently of them: draft j survives with probability p(draft j) and the first
+        // mismatch is a draw from the residual); by rejection, the run of rows the kernel
+        // accepted (their tokens are the drafts).
         let mut counts = Vec::with_capacity(rows.len());
         let mut offset = 0;
-        for (draft, &k) in draft_tokens.iter().zip(&drafts) {
+        for ((draft, &k), &mode) in draft_tokens.iter().zip(&drafts).zip(&modes) {
             let targets = &tokens[offset..offset + k + 1];
-            let accepted = (0..k).take_while(|&j| draft[j] == targets[j]).count();
+            let bits = if rejecting { &accept[offset..offset + k + 1] } else { &[][..] };
+            let accepted = accepted_drafts(mode, draft, targets, bits)?;
             counts.push(accepted + 1);
             offset += k + 1;
         }
@@ -2051,11 +2316,25 @@ impl ServeRank {
                 accepted: n - 1,
                 golden: *request.ids.last().expect("a verified request has a token"),
                 seed: request.seed,
+                params: draft_params(&request.params, request.processing.min_p > 0.0),
             });
             owners.push(row.request);
         }
         // Deferred (default): the drafts are read back when the next dispatch starts.
+        let drafting = std::time::Instant::now();
         self.engine.launch_draft(&model.geo, &model.topo, &mut model.weights, &self.sampler, &draft_requests)?;
+        if let Some(log) = self.step_log.as_mut() {
+            let ended = std::time::Instant::now();
+            log.verify.timing = Some(VerifyTiming {
+                ctx_max: rows.iter().map(|row| row.position + 1).max().unwrap_or(0),
+                ctx_sum: rows.iter().map(|row| row.position + 1).sum(),
+                prep: launched - started,
+                launch: read_back - launched,
+                accept: drafting - read_back,
+                draft: ended - drafting,
+                replay: self.engine.take_last_replay(),
+            });
+        }
         self.pending_draft = Some(owners);
         if !self.defer_draft_read {
             self.settle_draft(true)?;
@@ -2240,6 +2519,22 @@ mod tests {
     use super::{plan_launch, release_penalty_slot, LaunchKind, LogitProcessing, MinPRow, PenaltyRecord, Request, RowParams, VerifyTally, VOCAB};
     use std::collections::BTreeMap;
 
+    /// A prefill line's shortfall fields: the dispatch's cap, reason and class, then the rank's
+    /// prefill dispatches so far by class (this one included).
+    #[test]
+    fn shortfall_fields_count_the_rank_s_prefill_dispatches_by_class() {
+        use super::super::decode_scheduler::{PrefillShortfall, ShortfallWhy};
+        let mut tally = super::ShortfallTally::default();
+        let paced = PrefillShortfall { cap: 65536, why: ShortfallWhy::LongPacing };
+        assert_eq!(tally.fields(paced), " pf_cap=65536 pf_why=long_pacing pf_class=b pf_seen=full:0,a:0,b:1,c:0,d:0");
+        let capped = PrefillShortfall { cap: 2048, why: ShortfallWhy::LongCap };
+        assert_eq!(tally.fields(capped), " pf_cap=2048 pf_why=long_cap pf_class=c pf_seen=full:0,a:0,b:1,c:1,d:0");
+        let full = PrefillShortfall { cap: 65536, why: ShortfallWhy::Full };
+        tally.fields(full);
+        let idle = PrefillShortfall { cap: 65536, why: ShortfallWhy::Idle };
+        assert!(tally.fields(idle).ends_with(" pf_why=idle pf_class=a pf_seen=full:1,a:1,b:1,c:1,d:0"));
+    }
+
     /// The pool's eviction fields of a step-log line: per-dispatch differences of the counters and the
     /// longest free; none when the dispatch evicted nothing.
     #[test]
@@ -2282,6 +2577,17 @@ mod tests {
         let mut wide = VerifyTally::default();
         wide.add(&[7], &[8]);
         assert_eq!(wide.fields(), " emitted=8 drafted=7 emitted_hist=0,0,0,0,0,0,0,1");
+        let ms = std::time::Duration::from_micros;
+        wide.timing = Some(super::VerifyTiming {
+            ctx_max: 200_000, ctx_sum: 350_000, prep: ms(120), launch: ms(18_400), accept: ms(35), draft: ms(900), replay: None,
+        });
+        assert_eq!(
+            wide.fields(),
+            " emitted=8 drafted=7 emitted_hist=0,0,0,0,0,0,0,1 ctx_max=200000 ctx_sum=350000 prep_us=120 launch_us=18400 accept_us=35 draft_us=900"
+        );
+        let replay = super::ReplayDurations { metadata: ms(410), output_wait: ms(16_000), ..Default::default() };
+        wide.timing.as_mut().unwrap().replay = Some(replay);
+        assert!(wide.fields().ends_with(" draft_us=900 replay_us=410,0,0,0,0,0,0,0,0,0,16000"), "{}", wide.fields());
     }
 
     fn request(prompt: &[usize], outputs: &[usize], processing: LogitProcessing, params: RowParams) -> Request {
@@ -2295,6 +2601,7 @@ mod tests {
             logprobs: None,
             grammar: false,
             drafts: None,
+            draft_source: None,
             processing,
             penalty_slot: None,
             penalty_counted: 0,
@@ -2325,8 +2632,10 @@ mod tests {
             "stage.after_mask(",
             "\"native fused sampler LSE\"",
             "\"native fused sampler token selection\"",
+            // DSpark rejection sampling: the reject pass, if any, before the min-p rows' draw.
+            "Some(plan) => Some(self.reject_pass(",
             "stage.after_sample(",
-            "let bytes = tokens.download()?;",
+            "let bytes = first.download()?;",
         ];
         for pair in order.windows(2) {
             assert!(at(pair[0]) < at(pair[1]), "{} before {}", pair[0], pair[1]);
@@ -2649,6 +2958,9 @@ mod tests {
         let prelude_at = open.find("crate::device_prelude(").expect("open calls the shared device_prelude");
         let load_at = open.find("prepare_generation_model(").expect("open loads the model");
         assert!(prelude_at < load_at, "device_prelude must run before the model loads");
+        // The index chunk probe (diagnostics) needs the prelude and an empty device.
+        let probe_at = open.find("index_chunk_probe::run_in_serve(").expect("open runs the probe hook");
+        assert!(prelude_at < probe_at && probe_at < load_at, "the probe runs between the prelude and the load");
         assert!(!this.contains(&["fn device", "_prelude("].concat()), "no local copy of the prelude");
     }
 
@@ -2693,11 +3005,17 @@ mod tests {
         }
         requests.get_mut(&6).unwrap().drafts = Some([9; DSPARK_BLOCK]);
         // Request 5 left between the launch and the readback.
-        hand_out_drafts(&mut requests, vec![4, 5, 3], vec![[40; DSPARK_BLOCK], [50; DSPARK_BLOCK], [30; DSPARK_BLOCK]]);
+        hand_out_drafts(&mut requests, vec![4, 5, 3], vec![[40; DSPARK_BLOCK], [50; DSPARK_BLOCK], [30; DSPARK_BLOCK]], None);
         assert_eq!(requests[&3].drafts, Some([30; DSPARK_BLOCK]));
         assert_eq!(requests[&4].drafts, Some([40; DSPARK_BLOCK]));
         assert_eq!(requests[&6].drafts, Some([9; DSPARK_BLOCK]), "not an owner");
         assert!(!requests.contains_key(&5));
+        assert!(requests.values().all(|request| request.draft_source.is_none()), "switch off: no source");
+        // Sampled drafts: each owner's index in the launch, request 5's index skipped with it.
+        hand_out_drafts(&mut requests, vec![4, 5, 3], vec![[41; DSPARK_BLOCK], [51; DSPARK_BLOCK], [31; DSPARK_BLOCK]], Some(9));
+        assert_eq!(requests[&4].draft_source, Some(super::DraftSource { generation: 9, index: 0 }));
+        assert_eq!(requests[&3].draft_source, Some(super::DraftSource { generation: 9, index: 2 }));
+        assert_eq!(requests[&6].draft_source, None);
     }
 
     /// Deferred draft read (ordering rules): every launched draft step is pending until
@@ -2758,5 +3076,32 @@ mod tests {
                 "every unmap is in reclaim_idle, after its sync: {unmaps:?} (sync at {sync}, end {reclaim_end})");
         assert!(arena.contains("fn sync(&self) -> Result<(), String> {\n            crate::cudamem::device_sync()\n        }"),
                 "the CUDA device's sync is a device synchronisation");
+    }
+}
+
+#[cfg(test)]
+mod branch_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn the_branch_point_is_an_extra_capture_only_when_on_and_before_the_snapshot_point() {
+        let admission = CacheAdmission { hit: 0, pages: Vec::new(), state_slot: None, snapshot_point: Some(3840), branch_point: Some(2048) };
+        assert_eq!(branch_point_of(&admission, false), None);
+        assert_eq!(branch_point_of(&admission, true), Some(2048));
+        let plain = CacheAdmission { branch_point: None, ..admission.clone() };
+        assert_eq!(branch_point_of(&plain, true), None);
+        let no_end = CacheAdmission { snapshot_point: None, ..admission.clone() };
+        assert_eq!(branch_point_of(&no_end, true), None);
+        let past = CacheAdmission { branch_point: Some(3840), ..admission };
+        assert_eq!(branch_point_of(&past, true), None);
+    }
+
+    #[test]
+    fn the_switch_reads_0_or_1() {
+        assert!(!branch_snapshot_from(None));
+        assert!(!branch_snapshot_from(Some("0")));
+        assert!(branch_snapshot_from(Some("1")));
+        assert!(branch_snapshot_from(Some("true")));
+        assert!(std::panic::catch_unwind(|| branch_snapshot_from(Some("2"))).is_err());
     }
 }

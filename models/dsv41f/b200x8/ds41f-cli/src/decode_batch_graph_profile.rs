@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(in crate::decode40) struct ReplayDurations {
     pub metadata: Duration,
     pub engram: Duration,
@@ -24,6 +24,20 @@ pub(super) struct ReplayProfile {
     calls: u64,
     // Keep max as well as the mean so staging stalls remain visible.
     segments: [(u128, u128); 11],
+}
+
+impl ReplayDurations {
+    /// The segments in microseconds, in the receipt's order (`ReplayProfile::receipt`), joined by
+    /// commas: the step log's per-replay field.
+    pub(in crate::decode40) fn micros(&self) -> String {
+        [
+            self.metadata, self.engram, self.validate_and_enqueue, self.graph_signature, self.graph_enqueue,
+            self.final_norm_and_head, self.sampler_enqueue, self.sampler_inputs, self.sampler_lse_enqueue,
+            self.sampler_select_enqueue, self.output_wait,
+        ]
+        .map(|segment| segment.as_micros().to_string())
+        .join(",")
+    }
 }
 
 impl ReplayProfile {

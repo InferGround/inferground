@@ -1,0 +1,13 @@
+# MiMo-V2.6-Flash kernel group cute as a release asset (scripts/oss/release-assets.py pack), written by
+# scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
+# 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (14 files).
+[[asset]]
+name = "cute"
+version = "53968c117c65"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/flash-attention.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/quack.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/mimo26f/p2-gen-fa4.py"
+dest = "mimo26f/cute"
+kind = "kernel"
+toolchain = {"nvidia-cutlass-dsl" = "4.8.0", "sglang" = "0.5.23", "flashinfer" = "0.7.2"}

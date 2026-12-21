@@ -1,0 +1,4 @@
+{
+  "metadata": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/exact/libnative-pro-c4-paged-metadata.so", "sha256": "fb26d3c3288f967a90790ed7a60aaa5e1a42462c78dd7ef0f677bc9d45f90454"},
+  "bridge": {"path": "{kernels}/dsv4pro/packed-attention/run/packed-build/long/exact/libnative-pro_c4_nonpaged_long.so", "sha256": "60acc3719cc752d16622c8eaf3dee4ca57d92d73200c668409bf8bc11da0a2d9"}
+}

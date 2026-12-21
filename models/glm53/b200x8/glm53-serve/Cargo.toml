@@ -19,6 +19,7 @@ inferground-backend = { path = "../../../../crates/inferground-backend" }
 inferground-grammar = { path = "../../../../crates/inferground-grammar" }
 glm53-engine = { path = "../glm53-engine" }
 anyhow = "1"
+libc = "0.2"
 serde_json = "1"
 smallvec = "1"
 

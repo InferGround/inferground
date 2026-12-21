@@ -89,6 +89,25 @@ SPECS = [
              "num_rows"]},
          single_kernel=True, checks=["< 505)"],
          replaces=None, note="G2: DeepInfer's apply_token_bitmask_by_step_inplace, vocab 129280 (505 x 256), no ftp"),
+    # The cache entry comes from a DeepInfer run at temperature 1 with speculation (DSpark reject
+    # sampling): the JIT cache needs that run too (regen.sh step 1).
+    dict(env="DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR", kind="tilelang",
+         jit_key="a43731aec4720fb74388e4128d793dd373ffc5de1d73f4eb079d87f03fe99f23",
+         recorded=dict(source_sha256="f20a4a74a69b25125d5ab29dda1302625a02b95fb5826b5235fb7cd490e86d3d",
+                       cache_key="a43731aec4720fb74388e4128d793dd373ffc5de1d73f4eb079d87f03fe99f23"),
+         symbols={"_fused_sample_kernel": ["logits", "lse", "temperatures", "logits_stride", "temperature_stride",
+                                           "count"],
+                  "_fused_sample_kernel_1": [
+             "accept_probs", "accept_result_verify", "token", "draft_selected_logprobs", "is_verify",
+             "draft_ids", "draft_logprobs", "logits", "logprobs", "lse", "read_rows", "position", "seed",
+             "temperatures", "top_k", "top_p", "top_k_stride", "draft_logprobs_stride", "logits_stride",
+             "logprobs_stride", "top_p_stride", "pool_rows", "seed_offset", "temperature_stride", "count"]},
+         checks=["129280", "__launch_bounds__(256, 3) _fused_sample_kernel(",
+                 "__launch_bounds__(256, 4) _fused_sample_kernel_1(", "is_verify[", "mtp_info_read_rows["],
+         host_checks=["((int64_t)67584)", "((int64_t)49152)", "((int64_t)256)"],
+         replaces="(new) DeepInfer fused_sample_tl(129280, True, True)",
+         note=("verify rows of sampled requests: DeepInfer's rejection sampling against the draft logprobs "
+               "(threads 256; LSE smem 67584, sample smem 49152; vocab 129280)")),
     dict(env="DS41F_R11_NATIVE_HEAD_160_DIR", kind="deepgemm", dg_entry="sm100_bf16_gemm.33634cf2edbee2b939b9b6dffe5d07c0",
          recorded=dict(source_sha256="f61fb2f1ed39252da30db4073236dacc5dc7fcf11efc5b87af44e6ce05f139f7", cache_key="33634cf2edbee2b939b9b6dffe5d07c0", bytes=50216),
          symbols={}, replaces="(new) DeepInfer DeepGEMM instance", note="draft head: BLOCK_M 160, 8 stages; launch load 80x128, store 16x128, smem 230204"),
@@ -113,8 +132,8 @@ def main():
     bp.configure(a)
     out_dir = bp.OUT
     os.makedirs(out_dir, exist_ok=True)
-    binmap = bp.cuda_binary_key.build_map(bp.JIT, bp.TILELANG_SRC)
-    json.dump(bp.cuda_binary_key.build_map(bp.JIT, bp.TILELANG_SRC, relative=True),
+    binmap = bp.binary_map()
+    json.dump(bp.binary_map(relative=True),
               open(os.path.join(out_dir, "jit-cache-kernel-to-cubin.json"), "w"), indent=1)
     rust_all = "".join(open(os.path.join(bp.RUST, f)).read() for f in sorted(os.listdir(bp.RUST))
                        if f.endswith(".rs"))
@@ -123,7 +142,7 @@ def main():
     manifest = json.load(open(mpath))["entries"] if os.path.exists(mpath) else {}
     for spec in SPECS:
         env = spec["env"]
-        if only and env not in only:
+        if (only and env not in only) or (spec.get("on_request") and env not in only):
             continue
         print(f"== {env}", flush=True)
         cubin, ev, failures, key, src_sha, info = bp.harvest(spec, binmap)

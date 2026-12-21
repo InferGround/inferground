@@ -1,12 +1,13 @@
-// Pinned FlashInfer deterministic Small-tie profile; the original candidate stays unchanged.
+// SGLang's deterministic top-k (dsa_topk_sglang.cu: the smaller index wins among equal scores), put
+// into ascending order by the pinned FlashInfer finalizer.
 #include "dsa_exact.h"
+#include "dsa_topk_sglang.h"
 #include <flashinfer/math.cuh>
 #include <flashinfer/topk.cuh>
 #include <cstdio>
 namespace {
 thread_local int owner=-1;thread_local char diagnostic[192]{};
 using namespace flashinfer::sampling;
-constexpr auto select_kernel=FilteredTopKUnifiedKernel<float,int32_t,1,true,FilteredTopKMode::Ragged,TopKTieBreak::Small>;
 constexpr auto finalize_kernel=FinalizeTopKIndicesKernel<true,FilteredTopKMode::Ragged,256,8,uint8_t,int32_t>;
 int fail(int status,const char* operation){std::snprintf(diagnostic,sizeof(diagnostic),"%s status=%d",operation,status);return status;}
 __global__ void physical_page64(const int32_t* raw,const int32_t* lengths,const int32_t* rows,
@@ -32,10 +33,8 @@ extern "C" int glm53_capacity_exact_select_preload(int rank){
     owner=-1;if(rank<0||rank>=8)return fail(GLM53_DSA_GEOMETRY,"invalid cold rank");
     int device=-1;auto status=cudaGetDevice(&device);if(status!=cudaSuccess)return fail(int(status),"get device");
     if(device!=rank)return fail(GLM53_DSA_SELECT_NOT_PRELOADED,"cold device differs from rank");
-    status=cudaFuncSetAttribute(select_kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,FILTERED_TOPK_SMEM_DYNAMIC);
-    if(status!=cudaSuccess)return fail(int(status),"set selector shared memory");
-    cudaFuncAttributes attributes{};status=cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(select_kernel));
-    if(status!=cudaSuccess)return fail(int(status),"preload selector");
+    status=glm53_dsa_topk_sglang_preload();if(status!=cudaSuccess)return fail(int(status),"preload selector");
+    cudaFuncAttributes attributes{};
     status=cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(finalize_kernel));
     if(status!=cudaSuccess)return fail(int(status),"preload deterministic finalizer");
     status=cudaFuncGetAttributes(&attributes,physical_page64);if(status!=cudaSuccess)return fail(int(status),"preload physical transform");
@@ -60,18 +59,16 @@ extern "C" int glm53_capacity_dsa_select_exact(const Glm53DsaSelect* a){
     for(unsigned i=1;i<6;++i)if(glm53_dsa_overlap(a->scores_f32,inputs[i]))return fail(GLM53_DSA_ALIAS,"mutable scores alias metadata");
     if(owner<0)return fail(GLM53_DSA_SELECT_NOT_PRELOADED,"cold selector preload required");
     const auto stream=static_cast<cudaStream_t>(a->stream);
-    // These are the exact selected SDK kernels. Ordinary launches fully wait for MQA.
-    const float* input=static_cast<const float*>(a->scores_f32.data);
+    // Ordinary launches fully wait for MQA.
     int32_t* output=static_cast<int32_t*>(a->raw_indices_i32.data);
-    float* unused_values=nullptr;const int32_t* offsets=static_cast<const int32_t*>(a->zero_offsets_i32.data);
+    const int32_t* offsets=static_cast<const int32_t*>(a->zero_offsets_i32.data);
     int64_t unused_stride=0;const int32_t* unused_rows=nullptr;
     const int32_t* lengths=static_cast<const int32_t*>(a->lengths_i32.data);
     const int32_t* starts=static_cast<const int32_t*>(a->row_starts_i32.data);
     uint32_t rows=a->rows,top_k=2048,score_stride=a->score_stride;
-    void* select_args[]={&input,&output,&unused_values,&offsets,&unused_stride,&unused_rows,
-        &lengths,&starts,&unused_rows,&rows,&top_k,&score_stride};
-    auto status=cudaLaunchKernel(reinterpret_cast<const void*>(select_kernel),dim3(rows),dim3(FILTERED_TOPK_BLOCK_THREADS),
-        select_args,FILTERED_TOPK_SMEM_DYNAMIC,stream);
+    // Paged decode passes the zero offsets as its row starts: every window starts at column 0.
+    auto status=glm53_dsa_topk_sglang(static_cast<float*>(a->scores_f32.data),score_stride,lengths,
+        starts==offsets?nullptr:starts,offsets,output,rows,a->key_tokens,stream);
     if(status!=cudaSuccess)return fail(int(status),"launch exact selector");
     uint8_t* no_values=nullptr;
     void* finalize_args[]={&output,&no_values,&offsets,&unused_stride,&unused_rows,&unused_rows,&top_k,&score_stride};

@@ -42,7 +42,7 @@ def classify(ra: dict | None, rb: dict | None) -> str:
         return "skipped"
     if b is None or (b == "ERROR" and rb["reason"].startswith("not run")):
         return "ref_not_run"
-    if b == "ERROR" and rb["reason"].startswith("server crashed during this case"):
+    if b in ("ERROR", "FAIL") and rb["reason"].startswith("server crashed during this case"):
         return "ref_crashed"
     if b == "PASS":
         return "both_pass" if a == "PASS" else "regression"

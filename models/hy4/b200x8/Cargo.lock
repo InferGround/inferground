@@ -507,6 +507,7 @@ dependencies = [
  "hy4-vit",
  "inferground-backend",
  "inferground-grammar",
+ "libc",
  "serde_json",
  "smallvec",
 ]

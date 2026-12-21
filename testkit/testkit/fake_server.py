@@ -197,6 +197,18 @@ def decode(ids) -> str:
     return bytes(i for i in ids if 0 <= i < 256).decode("utf-8", "replace")
 
 
+_CODE_TAIL = "\nWhat was the code word? The code word is"
+_CODE_WORD = re.compile(r"Remember the code word: ([a-z]+)\.\n")
+
+
+def code_word(ids) -> str | None:
+    """The word of a robust.thresholds prompt (head 'Remember the code word: W.', tail asking for it), else None."""
+    if len(ids) < 2 * len(_CODE_TAIL) or decode(ids[-len(_CODE_TAIL):]) != _CODE_TAIL:
+        return None
+    m = _CODE_WORD.match(decode(ids[:64]))
+    return m.group(1) if m else None
+
+
 # ---------------------------------------------------------------------------
 # structured output generation
 
@@ -361,6 +373,11 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
         phash ^= 2   # a different (wrong) model state for odd prompt lengths above 144
     if ST.fault("long_prompt_wrong") and len(prompt_ids) > 8192:
         phash ^= 4   # a wrong model state for prompts longer than 8K (a long-context path defect)
+    if forced_text is None:
+        word = code_word(prompt_ids)
+        if word is not None:
+            # robust.thresholds' prompt: the toy model reads its code word back unless a fault broke its state
+            forced_text = " " + (word if phash == _h(tuple(prompt_ids)) ^ variant else word[::-1]) + "."
     target = forced_text if forced_text is not None else canned_text(phash)
     target_ids = encode(target) + [EOS]
     # fault eos_first_sglang: the model would end at once, and ignore_eos (as SGLang's) does not mask
@@ -374,6 +391,7 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
     lps: list[dict] = []
     finish = "length"
     text = ""
+    stopped, end_lp = None, None   # the token that ended the reply, and its logprob entry
     n_lp = sp["top_logprobs"] if sp["top_logprobs"] is not None else (1 if sp["logprobs"] else 0)
     want_lp = bool(sp["logprobs"])
     budget = min(sp["max_tokens"], max(0, ST.args.max_model_len - len(prompt_ids)))
@@ -410,15 +428,22 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
         sp_i = {**sp, "min_p": 0.0} if i > 0 and ST.fault("min_p_first_only") else sp
         tok = sample(logits, sp_i, rng) if forced_text is None else g if g != EOS or logits[EOS] > -1e8 else 32
         if tok == EOS and not (eos_sglang and sp["ignore_eos"]):   # (fault: an EOS that does not stop)
-            if want_lp:  # like real engines: the sampled EOS carries its logprob entry
-                lsm = log_softmax(logits)
-                top = sorted(range(VOCAB), key=lambda k: -lsm[k])[: max(n_lp, 0)]
-                lps.append({"token": tok_str(tok), "id": tok, "logprob": lsm[tok],
-                            "top": [(tok_str(k), k, lsm[k]) for k in top]})
-                toks.append(tok)  # counted in completion_tokens, as engines count the sampled EOS
-            finish = "stop"
-            break
-        if tok in sp["stop_token_ids"] and i >= sp["min_tokens"]:
+            stopped = tok
+        elif tok in sp["stop_token_ids"] and i >= sp["min_tokens"]:
+            stopped = tok
+        if stopped is not None:
+            # as engines do: the token that ends the reply counts and has its logprob entry, and is not
+            # in the text (faults: not counted at all, counted without an entry, shown)
+            if not ST.fault("stop_token_uncounted"):
+                toks.append(tok)
+                if want_lp and not ST.fault("stop_token_no_logprob"):
+                    lsm = log_softmax(logits)
+                    top = sorted(range(VOCAB), key=lambda k: -lsm[k])[: max(n_lp, 0)]
+                    lps.append({"token": tok_str(tok), "id": tok, "logprob": lsm[tok],
+                                "top": [(tok_str(k), k, lsm[k]) for k in top]})
+                    end_lp = lps[-1]
+            if ST.fault("stop_token_in_text"):
+                text += tok_str(tok)
             finish = "stop"
             break
         lp = None
@@ -461,7 +486,7 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
     if use_cache:
         # the generated tokens enter the prefix cache too (as a serving engine's radix / paged cache):
         # a follow-up whose prompt repeats this reply hits them
-        gen = [] if ST.fault("no_generated_cache") else [t for t in toks if t != EOS]   # fault: prompt only
+        gen = [] if ST.fault("no_generated_cache") else toks[:-1] if stopped is not None and toks[-1:] == [stopped] else list(toks)   # fault: prompt only
         if cache_upto is not None:
             cache_insert(prompt_ids[:cache_upto], sp.get("cache_salt", ""))
         else:
@@ -469,7 +494,7 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
     with ST.lock:
         ST.counters["generation_tokens_total"] += len(toks)
         ST.counters["prompt_tokens_total"] += len(prompt_ids)
-    return {"tokens": toks, "text": text, "finish": finish, "logprobs": lps, "cached": cached}
+    return {"tokens": toks, "text": text, "finish": finish, "logprobs": lps, "end_lp": end_lp, "cached": cached}
 
 
 # ---------------------------------------------------------------------------
@@ -726,6 +751,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/abort_request":   # ends a streaming request by its response id
                 if not body.get("rid"):
                     return self._err(400, "`rid` is required")
+                if ST.fault("abort_hang"):   # fault: the abort is read and never answered
+                    time.sleep(3600)
                 hit = body["rid"] in ST.streams and not ST.fault("abort_ignored")
                 if hit:
                     ST.aborts.add(body["rid"])
@@ -834,6 +861,9 @@ class Handler(BaseHTTPRequestHandler):
             if c is not None and not isinstance(c, (str, list)):
                 raise BadRequest("invalid message content")
         sp = sampling_params(body)
+        n_choices = body.get("n", 1)
+        if isinstance(n_choices, bool) or not isinstance(n_choices, int) or not 1 <= n_choices <= 8:
+            raise BadRequest("n must be an integer in [1, 8]")
         stream = bool(body.get("stream", False))
         thinking = thinking_on(body)
         prompt = render_chat(msgs, body.get("tools"), thinking)
@@ -906,9 +936,15 @@ class Handler(BaseHTTPRequestHandler):
             choice = {"index": 0, "message": msg, "finish_reason": finish}
             if sp["logprobs"]:
                 choice["logprobs"] = {"content": [self._lp_chat(lp) for lp in res["logprobs"]]}
+            # n > 1: the toy model is greedy, every choice is the same; fault n_logprobs_dropped loses the
+            # logprobs of every choice but the first (a defect only the combination n + logprobs shows)
+            choices = [choice] + [dict(json.loads(json.dumps(choice)), index=k) for k in range(1, n_choices)]
+            if ST.fault("n_logprobs_dropped"):
+                for ch in choices[1:]:
+                    ch.pop("logprobs", None)
             out = {"id": rid, "object": "chat.completion", "created": now(), "model": ST.args.served_name,
-                   "choices": [choice],
-                   "usage": self._usage(len(ids), len(res["tokens"]) + _call_tokens(calls), res["cached"])}
+                   "choices": choices,
+                   "usage": self._usage(len(ids), n_choices * (len(res["tokens"]) + _call_tokens(calls)), res["cached"])}
             if ST.fault("missing_usage"):
                 out.pop("usage")
             if ST.fault("missing_field_id"):
@@ -916,12 +952,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, out)
         # streaming
         self._start_sse()
+        replay: list = []
+
+        def emit(obj):
+            if n_choices > 1:
+                replay.append(obj)
+            self._sse(obj)
         base = {"id": rid, "object": "chat.completion.chunk", "created": now(), "model": ST.args.served_name}
-        self._sse({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
+        emit({**base, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
                                         "finish_reason": None}]})
         if reasoning:
             for piece in re.findall(r"\S+\s*", reasoning):
-                self._sse({**base, "choices": [{"index": 0, "delta": {"reasoning_content": piece},
+                emit({**base, "choices": [{"index": 0, "delta": {"reasoning_content": piece},
                                                 "finish_reason": None}]})
         sent = [0]
         truncated = [False]
@@ -934,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
             ch = {"index": 0, "delta": {"content": tok_str(tok)}, "finish_reason": None}
             if lp is not None:
                 ch["logprobs"] = {"content": [self._lp_chat(lp)]}
-            self._sse({**base, "choices": [ch]})
+            emit({**base, "choices": [ch]})
             sent[0] += 1
             if ST.fault("sse_truncate") and sent[0] == 3:
                 self._chunk(b"data: {\"partial\": ")
@@ -954,17 +996,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         if calls:
             for k, c in enumerate(calls):
-                self._sse({**base, "choices": [{"index": 0, "delta": {"tool_calls": [
+                emit({**base, "choices": [{"index": 0, "delta": {"tool_calls": [
                     {"index": k, "id": c["id"], "type": "function",
                      "function": {"name": c["function"]["name"], "arguments": ""}}]}, "finish_reason": None}]})
                 args = c["function"]["arguments"]
                 for j in range(0, len(args), 7):
-                    self._sse({**base, "choices": [{"index": 0, "delta": {"tool_calls": [
+                    emit({**base, "choices": [{"index": 0, "delta": {"tool_calls": [
                         {"index": k, "function": {"arguments": args[j:j + 7]}}]}, "finish_reason": None}]})
         finish = "tool_calls" if calls else res["finish"]
-        self._sse({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})
+        if res["end_lp"] is not None:
+            emit({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": None,
+                                            "logprobs": {"content": [self._lp_chat(res["end_lp"])]}}]})
+        emit({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})
+        for k in range(1, n_choices):   # the other choices of n > 1, the same tokens under their own index
+            for obj in replay:
+                self._sse({**obj, "choices": [dict(ch, index=k) for ch in obj["choices"]]})
         if include_usage:
-            self._sse({**base, "choices": [], "usage": self._usage(len(ids), len(res["tokens"]) + _call_tokens(calls),
+            self._sse({**base, "choices": [], "usage": self._usage(len(ids), n_choices * (len(res["tokens"]) + _call_tokens(calls)),
                                                                     res["cached"])})
         if not ST.fault("sse_no_done"):
             self._sse("[DONE]")
@@ -973,6 +1021,10 @@ class Handler(BaseHTTPRequestHandler):
     def _lp_chat(self, lp):
         return {"token": lp["token"], "logprob": lp["logprob"], "bytes": list(lp["token"].encode()),
                 "top_logprobs": [{"token": s, "logprob": v, "bytes": list(s.encode())} for s, _, v in lp["top"]]}
+
+    def _lp_completion(self, lps):
+        return {"tokens": [lp["token"] for lp in lps], "token_logprobs": [lp["logprob"] for lp in lps],
+                "top_logprobs": [{s: v for s, _, v in lp["top"]} for lp in lps]}
 
     def _usage(self, p, c, cached):
         u = {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c,
@@ -1034,7 +1086,10 @@ class Handler(BaseHTTPRequestHandler):
         def on_token(tok, lp):
             if rid in ST.aborts:
                 raise Aborted()
-            self._sse({**base, "choices": [{"index": 0, "text": tok_str(tok), "finish_reason": None}]})
+            ch = {"index": 0, "text": tok_str(tok), "finish_reason": None}
+            if lp is not None:
+                ch["logprobs"] = self._lp_completion([lp])
+            self._sse({**base, "choices": [ch]})
 
         ST.streams.add(rid)
         try:
@@ -1043,7 +1098,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._sse_aborted(base, {"text": ""})
         except BrokenPipeError:
             return
-        self._sse({**base, "choices": [{"index": 0, "text": "", "finish_reason": res["finish"]}]})
+        ch = {"index": 0, "text": "", "finish_reason": res["finish"]}
+        if res["end_lp"] is not None:
+            ch["logprobs"] = self._lp_completion([res["end_lp"]])
+        self._sse({**base, "choices": [ch]})
         if include_usage:
             self._sse({**base, "choices": [], "usage": self._usage(len(ids), len(res["tokens"]), res["cached"])})
         if not ST.fault("sse_no_done"):

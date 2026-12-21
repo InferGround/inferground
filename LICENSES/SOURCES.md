@@ -82,6 +82,13 @@ Vendored trees that ship their license next to the code:
 | vllm-project/vllm (glm53 r4_cutlass) | `models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/vllm-LICENSE` |
 | NVIDIA CUTLASS (glm53, vLLM path) | `models/glm53/b200x8/glm53-kernels/cuda/r4_cutlass/cutlass-vllm-LICENSE` |
 | DeepInfer RoPE port | `models/dsv41f/b200x8/LICENSES/DeepInfer-RoPE-Apache-2.0.txt` |
+| sgl-project/sglang (mimo26f r4_cutlass) | `models/mimo26f/b200x8/mimo26f-kernels/cuda/r4_cutlass/sglang-LICENSE` |
+| vllm-project/vllm (mimo26f r4_cutlass) | `models/mimo26f/b200x8/mimo26f-kernels/cuda/r4_cutlass/vllm-LICENSE` |
+| NVIDIA CUTLASS (mimo26f, SGLang path) | `models/mimo26f/b200x8/mimo26f-kernels/cuda/r4_cutlass/cutlass-sglang-LICENSE` |
+| NVIDIA CUTLASS (mimo26f, vLLM path) | `models/mimo26f/b200x8/mimo26f-kernels/cuda/r4_cutlass/cutlass-vllm-LICENSE` |
+| sgl-project/sglang kvcacheio kernels (mimo26f, vendored unmodified; provenance in `UPSTREAM.md`) | `models/mimo26f/b200x8/mimo26f-kvio-cuda/LICENSE` |
+| apache/tvm-ffi headers and DLPack (mimo26f, vendored unmodified) | `models/mimo26f/b200x8/mimo26f-kvio-cuda/csrc/vendor/tvm_ffi/LICENSE`, `NOTICE` |
+| FlashInfer 0.7.1 and SGLang v0.5.22 sampling kernels (mimo26f, headers fetched at build time) | `models/mimo26f/b200x8/mimo26f-sampling-cuda/LICENSES/flashinfer-0.7.1.LICENSE`, `sglang-0.5.22.LICENSE` |
 
 Ported code (no upstream text copied), recorded with the upstream files it
 follows:
@@ -128,10 +135,21 @@ License texts carried by DeepSeek-V4.1-Flash release assets (release tag `assets
 
 | Asset | Contents | License files in the asset | Notes |
 |---|---|---|---|
-| dsv41f-tilelang-cubins-774ce244 | TileLang 0.1.15 cubins (60 kernels) generated from DeepInfer 774ce244 and TileKernels sources | DeepInfer.LICENSE, TileKernels.LICENSE, tilelang.LICENSE, cutlass.LICENSE |  |
+| dsv41f-tilelang-cubins-774ce244-r1 | TileLang 0.1.15 cubins (61 kernels) generated from DeepInfer 774ce244 and TileKernels sources | DeepInfer.LICENSE, TileKernels.LICENSE, tilelang.LICENSE, cutlass.LICENSE |  |
 | dsv41f-deepgemm-cubins-1fc9c669 | DeepGEMM 1fc9c669 cubins (5 kernels), compiled with nvcc 13.2 | DeepGEMM.LICENSE, cutlass.LICENSE |  |
 | dsv41f-engram-fetch-triton-08ac6abf46f8 | Triton 3.8.0 AOT cubins of InferGround's Engram fetch kernel (2 kernels) | LICENSE, NOTICE, triton.LICENSE |  |
 | dsv41f-cutlass-include-f3fde583 | NVIDIA CUTLASS f3fde583 (v4.2.1) `include/`, unmodified (802 headers) | cutlass.LICENSE | Source asset: headers DeepGEMM compiles against at prepare time; staged from the upstream archive by `scripts/oss/stage-cutlass-include.sh` (archive sha256 2e5890306557bd87136e1d6914e4ee42536050b9116433848175520fd15991f2) |
+
+License texts carried by each MiMo-V2.6-Flash release asset (release tag `assets`, unpacked
+under `inferground-kernels/mimo26f/<group>/`): jit, cute, router, sampler, deepgemm,
+deepgemm-runtime, flashinfer-sampling and mtp. The asset specs are in
+`models/mimo26f/b200x8/mimo26f-serve/assets/`; the table of contents and license files of
+each group, and the texts the repository's `LICENSES/` does not carry
+(`cccl.LICENSE`, `cccl-3.0.1.LICENSE`, `quack.LICENSE`; the copy of
+`flash-attention.LICENSE` there is the same text as `LICENSES/flash-attention.LICENSE`), are in
+[`models/mimo26f/b200x8/mimo26f-serve/LICENSES/SOURCES.md`](../models/mimo26f/b200x8/mimo26f-serve/LICENSES/SOURCES.md).
+The trtllm-gen kernel images the fused MoE module of the jit group loads are not in an
+asset: the build downloads them from FlashInfer's v0.7.2 release (`flashinfer-cubin`).
 
 License texts carried by the MiniMax-H3 release asset (release tag `assets`). `LICENSE`
 and `NOTICE` are InferGround's own; the other files are in this directory. The asset's

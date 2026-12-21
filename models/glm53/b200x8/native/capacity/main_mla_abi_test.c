@@ -41,7 +41,7 @@ int main(void){
     C(absorbed.bytes,1,GLM53_MAIN_EXTENT);C(query.bytes,1,GLM53_MAIN_EXTENT);
     C(output.bytes,1,GLM53_MAIN_EXTENT);C(output.data,(void*)0x10000000,GLM53_MAIN_ALIAS);
     S(latent_stride,511,GLM53_MAIN_GEOMETRY);S(rope_stride,63,GLM53_MAIN_GEOMETRY);
-    S(rope_stride,1048577,GLM53_MAIN_GEOMETRY);S(cache_tokens,1048577,GLM53_MAIN_GEOMETRY);
+    S(rope_stride,1048577,GLM53_MAIN_GEOMETRY);S(cache_tokens,16777217,GLM53_MAIN_GEOMETRY);
     S(element_bytes,4,GLM53_MAIN_GEOMETRY);S(reserved,1,GLM53_MAIN_GEOMETRY);
     S(cache.bytes,1,GLM53_MAIN_EXTENT);S(locations.bytes,1,GLM53_MAIN_EXTENT);
     S(status.bytes,1,GLM53_MAIN_EXTENT);S(cache.data,(void*)0x10000000,GLM53_MAIN_ALIAS);

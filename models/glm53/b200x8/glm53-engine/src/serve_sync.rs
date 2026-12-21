@@ -45,6 +45,11 @@ pub const PARTIAL_EXTEND: u32 = 1 << 5;
 /// This rank's decoding requests need more verify rows than a decode-mode step takes
 /// (more than three drafts): a pure verify step runs in the extend collective mode on every rank.
 pub const WIDE_DECODE: u32 = 1 << 6;
+/// This rank has a ready prompt longer than the prefill-decode interval's long-prompt length
+/// (any ready prompt, without that length).
+pub const LONG_EXTEND: u32 = 1 << 7;
+/// This rank has a ready prompt no longer than the interval's long-prompt length.
+pub const SHORT_EXTEND: u32 = 1 << 8;
 
 /// One rank's per-step word (32 bytes).
 #[repr(C)]
@@ -52,7 +57,8 @@ pub const WIDE_DECODE: u32 = 1 << 6;
 pub struct StepWord {
     pub epoch: u64,
     pub flags: u32,
-    pub rows: u32,
+    /// This rank's decoding requests (the prefill-decode interval's decode floor).
+    pub decoding: u32,
     pub reserved: [u32; 4],
 }
 

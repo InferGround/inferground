@@ -6,7 +6,7 @@
 //! client delays only itself. Measurement admission (manifest checks, NCCL unique id, rank
 //! configuration files) stays in the harness, which hands over a launch spec.
 pub use crate::serve_scheduler::{SamplingExtras, TokenLogprob};
-use crate::serve_wire::{error_event, parse_generate, parse_rid, Channel, Sample, MODEL_CONTEXT};
+use crate::serve_wire::{error_event, parse_generate, parse_rid, Channel, Sample};
 
 /// Most alternatives per token (OpenAI `top_logprobs`).
 pub const MAX_TOP_LOGPROBS: u8 = 20;
@@ -87,7 +87,9 @@ impl Spec {
             .collect::<Result<Vec<_>, String>>()?;
         let active_per_rank = number(&v["active_per_rank"], "active_per_rank")? as usize;
         let resident_tokens = number(&v["resident_tokens"], "resident_tokens")?;
-        if !(1..=32).contains(&active_per_rank) || resident_tokens == 0 || resident_tokens > MODEL_CONTEXT {
+        if !(1..=32).contains(&active_per_rank) || resident_tokens == 0
+            || resident_tokens > u64::from(crate::serving_batch::MAX_RESIDENT_TOKENS)
+        {
             return Err("spec budgets refused".into());
         }
         Ok(Spec {
@@ -441,6 +443,83 @@ pub struct TierCounters {
     pub disk_backup_pages: u64,
     /// Admissions that found every load-back slot busy (a host hit there was a device miss).
     pub host_load_slot_full: u64,
+    /// Write-back: how often and how long (ns) an eviction waited for its copies to the host.
+    pub host_write_back_waits: u64,
+    pub host_write_back_wait_ns: u64,
+    /// Write-back: tokens dropped uncopied because the host tier had no room.
+    pub host_write_back_dropped_tokens: u64,
+}
+
+/// Where the machine's time goes, from the `step` events. The ranks step together, so a step
+/// lasts as long as its slowest rank and a copy one rank waits for holds all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepCounters {
+    /// Steps without and with prompt rows, and their time on rank 0's GPU timeline from the end
+    /// of the step before (idle time included).
+    pub decode_steps: u64,
+    pub decode_ns: u64,
+    pub extend_steps: u64,
+    pub extend_ns: u64,
+    /// Steps with prompt rows that first wait, on some rank, for pages loaded back from the host
+    /// tier, and the longest GPU timeline gap among those ranks: the wait, if the copy had not
+    /// landed yet, and the time every step needs between two forwards.
+    pub load_back_steps: u64,
+    pub load_back_wait_ns: u64,
+    /// Steps before which some rank waited for write-back copies, and the longest such wait.
+    pub write_back_steps: u64,
+    pub write_back_wait_ns: u64,
+}
+
+/// The step whose events are arriving: its part of [`StepCounters`] is added when the next
+/// step's first event comes in.
+#[derive(Default)]
+struct StepClock {
+    epoch: u64,
+    step: StepCounters,
+    total: StepCounters,
+}
+impl StepClock {
+    fn add(&mut self, rank: usize, v: &Value) {
+        let Some(epoch) = v["epoch"].as_u64() else { return };
+        if epoch != self.epoch {
+            self.total = self.read();
+            self.step = StepCounters::default();
+            self.epoch = epoch;
+        }
+        let ns = |k: &str| (v[k].as_f64().unwrap_or(0.0).max(0.0) * 1e6) as u64;
+        let (gap, s) = (ns("gpu_gap_ms"), &mut self.step);
+        if rank == 0 {
+            let (steps, time) = match v["mode"].as_str() {
+                Some("e") => (&mut s.extend_steps, &mut s.extend_ns),
+                _ => (&mut s.decode_steps, &mut s.decode_ns),
+            };
+            *steps = 1;
+            *time = gap + ns("gpu_ms");
+        }
+        // The gap holds the host's wait for the rank's write-back copies as well.
+        let write_back = v["write_back_ns"].as_u64().unwrap_or(0);
+        if write_back > 0 {
+            s.write_back_steps = 1;
+            s.write_back_wait_ns = s.write_back_wait_ns.max(write_back);
+        }
+        if v["loaded"].as_u64().unwrap_or(0) > 0 {
+            s.load_back_steps = 1;
+            s.load_back_wait_ns = s.load_back_wait_ns.max(gap.saturating_sub(write_back));
+        }
+    }
+    fn read(&self) -> StepCounters {
+        let (t, s) = (&self.total, &self.step);
+        StepCounters {
+            decode_steps: t.decode_steps + s.decode_steps,
+            decode_ns: t.decode_ns + s.decode_ns,
+            extend_steps: t.extend_steps + s.extend_steps,
+            extend_ns: t.extend_ns + s.extend_ns,
+            load_back_steps: t.load_back_steps + s.load_back_steps,
+            load_back_wait_ns: t.load_back_wait_ns + s.load_back_wait_ns,
+            write_back_steps: t.write_back_steps + s.write_back_steps,
+            write_back_wait_ns: t.write_back_wait_ns + s.write_back_wait_ns,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -460,6 +539,8 @@ struct State {
     flushed: [Option<Result<u64, String>>; RANKS],
     /// Per rank: the cache tiers' counters from its last `tiers` event.
     tiers: [TierCounters; RANKS],
+    /// The time of the steps so far.
+    steps: StepClock,
     /// Submissions withheld by `hold_submissions`, in registration order.
     held: Vec<(usize, Value)>,
     released: bool,
@@ -705,6 +786,7 @@ impl Front {
                 }
             }
             Some("step") => {
+                s.steps.add(rank, v);
                 // Requests the rank could not serve this step fail alone with its reason (they
                 // have no items here); the rank retires them like cancelled ones.
                 if let Some(failed) = v.get("failed") {
@@ -891,6 +973,9 @@ impl Front {
                     disk_prefetch_unfulfilled_tokens: n("disk_prefetch_unfulfilled_tokens")?,
                     disk_backup_pages: n("disk_backup_pages")?,
                     host_load_slot_full: n("host_load_slot_full")?,
+                    host_write_back_waits: n("host_write_back_waits")?,
+                    host_write_back_wait_ns: n("host_write_back_wait_ns")?,
+                    host_write_back_dropped_tokens: n("host_write_back_dropped_tokens")?,
                 };
             }
             Some("flushed") => {
@@ -1183,10 +1268,20 @@ impl Front {
         self.spec.active_per_rank * RANKS + self.spec.queue_capacity
     }
 
-    /// Per-rank requests and reservations (`load`).
+    /// The time of the steps so far, for the whole machine.
+    pub fn step_counters(&self) -> StepCounters {
+        self.state.lock().unwrap().steps.read()
+    }
+
     /// Every rank's cache-tier counters (from their last `tiers` events).
     pub fn tier_counters(&self) -> [TierCounters; RANKS] {
         self.state.lock().unwrap().tiers
+    }
+
+    /// Per-rank requests and reservations (`load`).
+    /// The KV pool of one rank, in tokens, as launched.
+    pub fn resident_tokens(&self) -> u64 {
+        self.spec.resident_tokens
     }
 
     pub fn load(&self) -> Load {
@@ -1232,10 +1327,11 @@ impl Front {
             StopMask::default()
         };
         let reserve = self.reservation(request.input_ids.len(), request.max_new_tokens);
-        if reserve > self.spec.resident_tokens {
+        let limit = crate::serve_scheduler::request_limit(self.spec.resident_tokens);
+        if reserve > limit {
             let extra = self.reservation_extra.load(Ordering::Acquire);
             let output = u64::from(request.max_new_tokens.saturating_add(extra));
-            return Err(Refusal::TooLong { max: self.spec.resident_tokens.saturating_sub(output) });
+            return Err(Refusal::TooLong { max: limit.saturating_sub(output) });
         }
         let (key, rank) = {
             let mut s = self.state.lock().unwrap();
@@ -1467,6 +1563,40 @@ fn read_request(reader: &mut impl BufRead) -> Result<HttpRequest, Option<(u16, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The machine's step time is rank 0's, a copy wait that of the slowest rank of its step.
+    #[test]
+    fn step_counters_take_the_slowest_rank_of_each_step() {
+        let mut c = StepClock::default();
+        let step = |epoch: u64, mode: &str, gap: f64, span: f64| json!({"event":"step","epoch":epoch,"mode":mode,"gpu_gap_ms":gap,"gpu_ms":span});
+        let ms = 1_000_000;
+        // The first step has no step before it: no gap.
+        c.add(0, &json!({"event":"step","epoch":1,"mode":"e","gpu_gap_ms":null,"gpu_ms":300.0}));
+        c.add(1, &step(1, "e", 5.0, 300.0));
+        assert_eq!(c.read(), StepCounters { extend_steps: 1, extend_ns: 300 * ms, ..StepCounters::default() });
+        // Ranks 1 and 2 load back; rank 2 also waited 50 ms for its write-back copies.
+        c.add(0, &step(2, "d", 1.0, 180.0));
+        let mut one = step(2, "d", 120.0, 60.0);
+        one["loaded"] = json!(1024);
+        let mut two = step(2, "d", 130.0, 50.0);
+        two["loaded"] = json!(256);
+        two["write_back_ns"] = json!(50 * ms);
+        c.add(1, &one);
+        c.add(2, &two);
+        let want = StepCounters {
+            extend_steps: 1,
+            extend_ns: 300 * ms,
+            decode_steps: 1,
+            decode_ns: 181 * ms,
+            load_back_steps: 1,
+            load_back_wait_ns: 120 * ms,
+            write_back_steps: 1,
+            write_back_wait_ns: 50 * ms,
+        };
+        assert_eq!(c.read(), want);
+        c.add(0, &step(3, "d", 1.0, 49.0));
+        assert_eq!(c.read(), StepCounters { decode_steps: 2, decode_ns: 231 * ms, ..want });
+    }
+
     #[test]
     fn requests_parse_and_bodies_are_bounded() {
         let raw = b"POST /generate HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}";
@@ -1858,6 +1988,7 @@ done"#;
         // The refusal names the longest prompt that fits: 9,216 less 1,024 out and 4 draft positions.
         assert_eq!(front.submit(request(8190), Box::new(Quiet)), Err(Refusal::TooLong { max: 8188 }));
         assert!(front.healthy(), "{:?}", front.failure());
+        assert_eq!(front.resident_tokens(), 9216);
         front.submit(request(8188), Box::new(Quiet)).unwrap();
         front.submit(salted(16, Some("tenant-a")), Box::new(Quiet)).unwrap();
         front.submit(salted(17, Some("")), Box::new(Quiet)).unwrap();

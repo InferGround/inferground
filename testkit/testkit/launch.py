@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import random
 import shlex
 import signal
 import socket
@@ -58,7 +59,35 @@ def drop_flags(argv: list[str], patterns: list[str]) -> tuple[list[str], list[st
     return out, removed
 
 
-def free_port() -> int:
+# A served engine may bind more ports at fixed offsets from its --port without checking them first: SGLang
+# with DP attention takes the DP handshake at +13 and its ZMQ block from +233 (dist init, then the derived
+# ports). A port from bind(0) lies in the kernel's ephemeral range, where any outgoing connection may hold
+# one of those offsets ("detokenizer_port ... is not available"). So the port is picked below SGLang's own
+# random range (22000 and up) and below the ephemeral range, with every offset free.
+PORT_OFFSETS = (0, 13) + tuple(range(233, 241))
+PORT_LOW, PORT_HIGH = 12000, 21999
+
+
+def _bindable(port: int) -> bool:
+    for host in ("0.0.0.0", "127.0.0.1"):
+        s = socket.socket()
+        try:
+            s.bind((host, port))
+        except OSError:
+            return False
+        finally:
+            s.close()
+    return True
+
+
+def free_port(rng=None, free=_bindable) -> int:
+    """A port for a managed server: in PORT_LOW..PORT_HIGH with the port and every PORT_OFFSETS port above it
+    free; bind(0) only when that whole range is taken."""
+    rng = rng or random.SystemRandom()
+    top = PORT_HIGH - max(PORT_OFFSETS)
+    for p in rng.sample(range(PORT_LOW, top + 1), min(400, top + 1 - PORT_LOW)):
+        if all(free(p + o) for o in PORT_OFFSETS):
+            return p
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -129,6 +158,7 @@ class ManagedServer:
         env = dict(os.environ)
         env.update(self.env)
         env["TESTKIT_RUN_ID"] = self.run_id
+        env.setdefault("RUST_BACKTRACE", "1")   # a Rust engine's panic prints its stack into the log
         self._arm_reaper()
         t0 = time.monotonic()
         self.proc = subprocess.Popen(self.argv(), stdout=log, stderr=subprocess.STDOUT, env=env,
@@ -366,6 +396,18 @@ class ManagedServer:
         return [dict(describe(pid), gpu_mem_mib=mem) for pid, mem in gpu_compute_pids()
                 if pid in mine or has_marker(pid, self.run_id)]
 
+    def recheck_leftovers(self, first: list[dict], wait: float = 15.0, every: float = 1.0) -> list[dict]:
+        """A process found at clean-up may still be on its way out (a GPU worker the engine itself
+        force-killed, already without a command line): look again for up to ``wait`` s and return
+        only those of ``first`` still alive (a live process of this run, or a GPU compute process)."""
+        t_end = time.monotonic() + wait
+        while True:
+            live = set(self.owned()) | {pid for pid, _ in gpu_compute_pids()}
+            still = [x for x in first if x["pid"] in live]
+            if not still or time.monotonic() >= t_end:
+                return still
+            time.sleep(every)
+
     def alive(self) -> bool:
         return bool(self.proc) and self.proc.poll() is None
 
@@ -442,9 +484,9 @@ def describe(pid: int) -> dict:
 
 
 def gpu_compute_pids() -> list[tuple[int, int]]:
-    import shutil
+    from testkit.core import nvidia_smi
 
-    if not shutil.which("nvidia-smi"):
+    if not nvidia_smi():
         return []
     try:
         out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
@@ -552,6 +594,17 @@ def merged_serve_config(table: dict, serve_args: list[str], path: Path) -> list[
     header = f"# written by testkit: {existing or 'no --config given'} + profile [serve.config]\n"
     path.write_text(header + toml_dumps(merged))
     return rest + ["--config", str(path)]
+
+
+def launched_serve_args(server: "ManagedServer | None", serve_args: str | None) -> str:
+    """The serve arguments a managed InferGround start really passes (after the host, port and API key):
+    with a merged --config file in place of the given one, so --print-config describes that start."""
+    if server is None or "--port" not in server.argv_template:
+        return serve_args or ""
+    rest = list(server.argv_template[server.argv_template.index("--port") + 2:])
+    if rest[:1] == ["--api-key"]:
+        rest = rest[2:]
+    return shlex.join(rest)
 
 
 def build_launcher(args, served_name: str, out_dir: Path, serve_config: dict | None = None) -> ManagedServer | None:

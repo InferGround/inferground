@@ -40,6 +40,9 @@ pub(crate) struct MimoDetector {
 /// SGLang raised while converting a call.
 struct Raised;
 
+/// A parsed call: the function name and its arguments.
+type Call = (String, Map<String, Value>);
+
 impl MimoDetector {
     pub(crate) fn new(tools: Vec<Value>) -> Self {
         Self {
@@ -113,7 +116,7 @@ impl MimoDetector {
     }
 
     /// `_parse_tool_call`: `None` when the body holds no complete function.
-    fn parse_call(&self, body: &str) -> Result<Option<(String, Map<String, Value>)>, Raised> {
+    fn parse_call(&self, body: &str) -> Result<Option<Call>, Raised> {
         let Some(m) = self.function.captures(body) else { return Ok(None) };
         let func = py_strip(&m[1]).to_owned();
         let mut params = Map::new();

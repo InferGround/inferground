@@ -54,15 +54,38 @@ kv_arena_map_prompt = true
 # each decode step with it, without CUDA graphs). long_kv_requests: full-length
 # requests of the served tier the KV cache holds per GPU beside the short slots
 # (at least 1; shorter long requests share that room). long_prefill_interval:
-# under load, decode steps per 2048 rows of a long prompt's prefill (0: no
-# wait; 1 is 1 step per 2048-row chunk on the 1M tier, 8 per 16384-row chunk on
-# 128K). Both as DeepSeek-V4-Pro's keys of the same names.
+# under load, decode steps per 2048 rows of a long prompt's prefill (0, the
+# default: no wait, the long prompt's chunks take the ordinary prefill votes; 1
+# is 1 step per 2048-row chunk on the 1M tier, 8 per 16384-row chunk on 128K).
+# Both as DeepSeek-V4-Pro's keys of the same names. long_dispatch_rows:
+# rows of one long prefill dispatch (0: the index plane's bound, 2048 on the 1M
+# tier; else a multiple of 1024 in 2048..=16384, the index selection chunked;
+# 16384 by default). long_pack: a long dispatch takes the waiting long prompts
+# in order (on by default); long_tails_packed: one tail dispatch takes every
+# ready long tail (on by default);
+# upgrade_headroom: a long request is admitted beside the waiting upgrades;
+# short_prefill_first: a GPU's short prompts go ahead of its long prompts' chunks.
 long_kv_requests = 1
-long_prefill_interval = 1
+long_prefill_interval = 0
+long_dispatch_rows = 16384
+long_pack = true
+long_tails_packed = true
+upgrade_headroom = false
+short_prefill_first = false
+# Prefix cache: also capture a prompt at the cache's branch point (where its
+# match of another prompt's prefix ends without a snapshot), before its own last
+# page boundary before the tail.
+cache_branch_snapshot = true
 # Bucketed verify and draft graphs, and the captured draft step.
 verify_buckets = true
 draft_buckets = true
 draft_graph = true
+# DSpark drafts of sampled requests (temperature above 0) sampled at the
+# request's temperature, top-p and top-k and verified by DeepInfer's rejection
+# sampling; greedy requests keep greedy drafts verified by equality. Needs the
+# DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR kernel directory (in the
+# tilelang-cubins release asset). false: greedy drafts for every request.
+dspark_reject_sampling = true
 # Numerics. false (default, DeepInfer's default and the official
 # configuration): the split-K reduction order follows the batch, so chunking,
 # prefix-cache hits and batch neighbours change results statistically, not

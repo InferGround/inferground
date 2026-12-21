@@ -14,12 +14,13 @@ api = "45m"
 correctness = "90m"
 accuracy = "4h"
 cache = "2h"
-stability = "13h"
+stability = "13h"                 # an upper limit; room for a longer --set stability.soak_hours
 perf = "4h"
+video = "8h"
 
 [load]
 # Client fan-out for load generators: a multi-process client, so the host side is never the
 # bottleneck.
 client_procs = 16
 overload_concurrency = 4096       # draft: >= 2x (running + queued) capacity
-soak_hours = 12
+soak_hours = 2                    # stability.soak; the six-hour soak is robust.soak

@@ -456,9 +456,9 @@ strip_components = 1
 # license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "leaves"
 kind = "kernel"
-version = "48ebd71cd82b"
-url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-leaves-48ebd71cd82b.tar.gz"
-sha256 = "780d6fba432d6f6dc8139b46de3dd1efe9f4b1ccdab04b849924b2ef8b67e5a9"
+version = "b4a18c056976"
+url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-leaves-b4a18c056976.tar.gz"
+sha256 = "c3796b05517e21c4e8d1cc435937055d157c31b1a24f0404ab0f586a8244903f"
 dest = "glm53/leaves"
 unpack = "tar"
 strip_components = 1

@@ -548,6 +548,7 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
         &a,
         &file,
         &profile,
+        &|sched| Selected::max_model_len_limit(&profile, sched),
         Selected::host_memory_reserve(),
         &inferground_cache::host_size::read_host_memory,
     )?;
@@ -577,9 +578,9 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
             "served_model_name": cfg.served_model_name,
             "api_key_set": cfg.api_key.is_some(),
             "max_model_len": cfg.max_model_len,
-            // The model's upper bound; max_model_len is the deployment's value
-            // (CLI, --config, else the built-in default config, else this).
-            "max_model_len_limit": profile.max_model_len,
+            // The model's upper bound for this scheduler table; max_model_len is the
+            // deployment's value (CLI, --config, else the built-in default config, else this).
+            "max_model_len_limit": cfg.max_model_len_limit,
             "max_queued_requests": cfg.max_queued_requests,
             "kv_host_cache_bytes": cfg.kv_host_cache_bytes,
             "kv_host_cache_source": cfg.host_tier.source.as_str(),
@@ -661,7 +662,7 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
         "artifacts_dir": prepared.dir,
         "served_model_name": cfg.served_model_name,
         "max_model_len": cfg.max_model_len,
-        "max_model_len_limit": profile.max_model_len,
+        "max_model_len_limit": cfg.max_model_len_limit,
         "max_queued_requests": cfg.max_queued_requests,
         "kv_host_cache_bytes": cfg.kv_host_cache_bytes,
         "kv_host_cache_source": cfg.host_tier.source.as_str(),

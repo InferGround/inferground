@@ -1,0 +1,1168 @@
+{
+ "entries": [
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 2.559,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.disconnect.ttft_p90_s",
+   "n": 415,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 415,
+    "p50": 1.057,
+    "p90": 2.559,
+    "p99": 4.828
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 2.556,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.kind.sharegpt.ttft_p90_s",
+   "n": 7525,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 7525,
+    "p50": 1.06,
+    "p90": 2.556,
+    "p99": 4.682
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    12728.371,
+    12302.838,
+    12443.188,
+    12421.188,
+    12422.109,
+    12491.467,
+    12448.5,
+    12335.595,
+    12479.523,
+    12238.33,
+    12373.109,
+    12370.338
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 12421.2,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 35.20519252915895,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.80929,
+    0.68594,
+    0.68589,
+    1.03242,
+    1.13601,
+    0.78802,
+    1.06742,
+    1.11566,
+    1.08413,
+    1.12121,
+    1.09977,
+    1.04079
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.0595,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.05076676651124804,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.86263,
+    3.08319,
+    3.18041,
+    2.23592,
+    2.25046,
+    2.69551,
+    2.27377,
+    1.81776,
+    2.64564,
+    2.44854,
+    2.16074,
+    2.63745
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 2.5566,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "disconnect5.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.11586877355047352,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 2.989,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.kind.sharegpt.ttft_p90_s",
+   "n": 6812,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 6812,
+    "p50": 1.126,
+    "p90": 2.989,
+    "p99": 5.403
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    13348.709,
+    12842.66,
+    13112.081,
+    13383.597,
+    13113.653,
+    12497.929,
+    12438.532,
+    12402.477,
+    11988.427,
+    12296.014,
+    12828.046,
+    11611.348
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 12655.3,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 157.9755719957543,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.64651,
+    0.87896,
+    1.0593,
+    0.78721,
+    0.7827,
+    0.72208,
+    1.23699,
+    1.19697,
+    1.36449,
+    1.91846,
+    1.06367,
+    1.65954
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.1264,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.1127741237446057,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.58252,
+    3.42589,
+    2.66636,
+    2.94913,
+    3.43917,
+    4.20572,
+    2.62412,
+    3.04936,
+    2.70904,
+    2.49428,
+    2.72829,
+    2.71816
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 2.9889,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "greedy.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.1440677899637893,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 3.423,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.sharegpt.ttft_p90_s",
+   "n": 6391,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 6391,
+    "p50": 0.816,
+    "p90": 3.423,
+    "p99": 6.637
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "latency_s": {
+    "n": 726,
+    "p50": 1.311,
+    "p90": 3.707,
+    "p99": 6.399
+   },
+   "mean": 3.707,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.kind.structured.latency_p90_s",
+   "n": 726,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    12172.745,
+    12131.885,
+    11821.797,
+    12027.747,
+    11878.395,
+    11296.493,
+    11865.369,
+    11940.336,
+    12279.159,
+    12094.294,
+    12257.891,
+    11607.661
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 11947.8,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 81.91526046695256,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.9936,
+    0.87298,
+    0.72795,
+    0.87523,
+    0.78933,
+    0.77186,
+    0.83096,
+    0.7479,
+    0.73725,
+    0.79331,
+    0.91393,
+    0.92558
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 0.8164,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.024455184934938038,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    3.10495,
+    2.93263,
+    3.35188,
+    3.34514,
+    3.8425,
+    4.45134,
+    3.79241,
+    3.54326,
+    3.21815,
+    2.91531,
+    3.16267,
+    3.77487
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 3.4228,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "schema10.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.12961711076169535,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.757,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.disconnect.ttft_p90_s",
+   "n": 443,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 443,
+    "p50": 0.78,
+    "p90": 1.757,
+    "p99": 3.585
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "latency_s": {
+    "n": 1045,
+    "p50": 2.117,
+    "p90": 3.252,
+    "p99": 4.871
+   },
+   "mean": 3.252,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.long.latency_p90_s",
+   "n": 1045,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.909,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
+   "n": 5674,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 5674,
+    "p50": 0.815,
+    "p90": 1.909,
+    "p99": 3.816
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "latency_s": {
+    "n": 883,
+    "p50": 1.359,
+    "p90": 2.546,
+    "p99": 4.137
+   },
+   "mean": 2.546,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.structured.latency_p90_s",
+   "n": 883,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "latency_s": {
+    "n": 823,
+    "p50": 1.689,
+    "p90": 2.73,
+    "p99": 4.38
+   },
+   "mean": 2.73,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.kind.tools.latency_p90_s",
+   "n": 823,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    12072.003,
+    12132.168,
+    12182.023,
+    12406.81,
+    12283.577,
+    12359.243,
+    12247.267,
+    12318.279,
+    12135.932,
+    12139.615,
+    12273.913,
+    12385.331
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 12244.7,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 32.12800508158101,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.94494,
+    0.76158,
+    0.75499,
+    0.79129,
+    0.96785,
+    0.77745,
+    0.90633,
+    0.77742,
+    0.94926,
+    0.77573,
+    0.89644,
+    0.78012
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 0.8102,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.024335723159938594,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    2.23865,
+    1.78408,
+    2.03602,
+    1.67836,
+    1.7847,
+    1.80041,
+    2.07416,
+    1.73381,
+    1.79765,
+    2.16295,
+    2.21756,
+    1.71246
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.8738,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "soak_mix.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.06083265800112899,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 3.048,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.kind.sharegpt.ttft_p90_s",
+   "n": 6909,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": null,
+   "ttft_s": {
+    "n": 6909,
+    "p50": 1.379,
+    "p90": 3.048,
+    "p99": 5.435
+   },
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    12538.597,
+    12180.802,
+    11514.004,
+    10765.265,
+    11397.131,
+    11808.311,
+    12295.229,
+    12908.706,
+    12880.872,
+    13022.986,
+    12553.91,
+    12121.515
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 12165.6,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.output_tok_per_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 198.69911183008765,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    0.7916,
+    1.14808,
+    1.63306,
+    2.23228,
+    2.15115,
+    1.52625,
+    1.26616,
+    1.23297,
+    0.985,
+    0.7662,
+    0.72487,
+    0.83846
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 1.3792,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p50_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.14982749191094147,
+   "window_s": 180.0
+  },
+  {
+   "batch_count": 12,
+   "batches": [
+    3.05973,
+    2.54664,
+    3.02442,
+    3.63881,
+    2.70594,
+    3.55479,
+    2.29234,
+    2.79171,
+    3.12223,
+    2.76439,
+    3.21608,
+    3.85521
+   ],
+   "case": "perf.mix",
+   "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: three scheduling settings were run on the same launch, machine and day (load balance by total tokens; the same plus the prefill delayer; the same plus a prefill-decode interval of 32). This one, the last, gave the highest output throughput in all five phases and the lowest TTFT p90; the launch's own round-robin balance queued requests per DP rank and stalled every rank on single-request prefills, so it is not used",
+   "mean": 3.0476,
+   "method": "mix-batch-means-2026-11-22",
+   "metric": "t07.ttft_p90_s",
+   "n": 12,
+   "prefix_cache": "off",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
+   "provenance": {
+    "commit": "release",
+    "config": "CUDA_HOME=/usr/local/cuda-13.0 FLASHINFER_NO_DOWNLOAD=1 python -m sglang.launch_server --model-path <weights> --trust-remote-code --host 127.0.0.1 --port {port} --tp-size 8 --attn-dp-size 8 --ep-size 8 --enable-dp-lm-head --mm-enable-dp-encoder --mem-fraction-static 0.65 --chunked-prefill-size 16384 --reasoning-parser mimo --tool-call-parser mimo --served-model-name mimo26f --max-running-requests 256 --moe-dense-tp-size 1 --disable-radix-cache --load-balance-method total_tokens --prefill-decode-interval 32",
+    "date": "2026-12-15",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261215-030921-7174"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 16384,
+     "accuracy.thinking": true,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "2b5101744e724b5ca078fd75be53d126f2958fb78b6e1e4d5cb6704a043dc24d"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+   },
+   "stderr": 0.1342047878524184,
+   "window_s": 180.0
+  }
+ ],
+ "hw": "b200x8",
+ "model": "mimo26f",
+ "schema": 1,
+ "suite": "perf"
+}

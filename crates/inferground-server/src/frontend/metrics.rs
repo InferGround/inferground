@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use inferground_backend::{BackendMetrics, LoadSnapshot, MetricKind};
+use inferground_backend::{BackendMetrics, LoadSnapshot, MetricKind, MetricSample};
 
 /// Monotonic counter.
 #[derive(Default)]
@@ -129,24 +129,42 @@ impl FrontendMetrics {
         self.ttft.render(&mut o, "inferground:time_to_first_token_seconds", "Time to first token.", &l);
         self.itl.render(&mut o, "inferground:inter_token_latency_seconds", "Inter-token latency.", &l);
         self.e2e.render(&mut o, "inferground:e2e_request_latency_seconds", "End-to-end request latency.", &l);
-        let mut seen = std::collections::BTreeSet::new();
-        for s in &backend.samples {
-            let name = format!("inferground:{}", s.name);
-            if seen.insert(s.name) {
-                let kind = match s.kind {
-                    MetricKind::Counter => "counter",
-                    MetricKind::Gauge => "gauge",
-                };
-                let _ = writeln!(o, "# HELP {name} {}\n# TYPE {name} {kind}", s.help);
+        // The text format wants every sample of a family in one group under its HELP/TYPE: a
+        // sample after another family's lines starts a new (untyped) family in a parser. A
+        // backend may list its samples rank by rank, so they are grouped by family here.
+        for family in families(&backend.samples) {
+            let first = family[0];
+            let name = format!("inferground:{}", first.name);
+            let kind = match first.kind {
+                MetricKind::Counter => "counter",
+                MetricKind::Gauge => "gauge",
+            };
+            let _ = writeln!(o, "# HELP {name} {}\n# TYPE {name} {kind}", first.help);
+            for s in family {
+                let mut labels = l.clone();
+                for (k, v) in &s.labels {
+                    let _ = write!(labels, "{k}=\"{}\",", escape(v));
+                }
+                let _ = writeln!(o, "{name}{{{}}} {}", labels.trim_end_matches(','), s.value);
             }
-            let mut labels = l.clone();
-            for (k, v) in &s.labels {
-                let _ = write!(labels, "{k}=\"{}\",", escape(v));
-            }
-            let _ = writeln!(o, "{name}{{{}}} {}", labels.trim_end_matches(','), s.value);
         }
         o
     }
+}
+
+/// The samples grouped by name: families in the order their first sample comes, the samples of
+/// a family in the order they come.
+fn families(samples: &[MetricSample]) -> Vec<Vec<&MetricSample>> {
+    let mut index = std::collections::HashMap::new();
+    let mut out: Vec<Vec<&MetricSample>> = Vec::new();
+    for s in samples {
+        let i = *index.entry(s.name).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        out[i].push(s);
+    }
+    out
 }
 
 fn escape(s: &str) -> String {
@@ -192,4 +210,96 @@ fn render_process(o: &mut String, labels: &str) {
     let _ = writeln!(o, "# HELP inferground:worker_processes Worker processes of this server.\n# TYPE inferground:worker_processes gauge\ninferground:worker_processes{{{labels}}} {n}");
     let _ = writeln!(o, "# HELP inferground:worker_resident_memory_bytes Summed resident memory of the workers.\n# TYPE inferground:worker_resident_memory_bytes gauge\ninferground:worker_resident_memory_bytes{{{labels}}} {rss_sum}");
     let _ = writeln!(o, "# HELP inferground:worker_open_fds Summed open file descriptors of the workers.\n# TYPE inferground:worker_open_fds gauge\ninferground:worker_open_fds{{{labels}}} {fd_sum}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(name: &'static str, rank: usize, value: f64) -> MetricSample {
+        MetricSample { name, help: "h", kind: MetricKind::Counter, labels: vec![("rank", rank.to_string())], value }
+    }
+
+    /// Two counter families, three ranks, listed rank by rank as a backend does.
+    fn rank_outer() -> BackendMetrics {
+        let mut samples = Vec::new();
+        for rank in 0..3 {
+            samples.push(sample("a_total", rank, rank as f64));
+            samples.push(sample("b_total", rank, 10.0 + rank as f64));
+        }
+        BackendMetrics { samples }
+    }
+
+    /// Check the text format's grouping: every sample line belongs to the family of the TYPE line
+    /// above it (a histogram's `_bucket`, `_sum` and `_count` included), and no family is typed
+    /// twice. Returns the sample lines of each family, in order.
+    fn grouped(text: &str) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        let mut kind = "";
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("# TYPE ") {
+                let (name, k) = rest.split_once(' ').expect("TYPE name kind");
+                assert!(out.iter().all(|(f, _)| f != name), "family {name} typed twice in\n{text}");
+                out.push((name.to_string(), Vec::new()));
+                kind = match k {
+                    "histogram" => "histogram",
+                    _ => "",
+                };
+                continue;
+            }
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            let name = line.split(['{', ' ']).next().unwrap();
+            let (family, lines) = out.last_mut().unwrap_or_else(|| panic!("sample before any TYPE: {line}"));
+            let belongs = name == family
+                || (kind == "histogram" && ["_bucket", "_sum", "_count"].iter().any(|s| name == format!("{family}{s}")));
+            assert!(belongs, "sample `{line}` is outside its family (under {family}) in\n{text}");
+            lines.push(line.to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn backend_samples_listed_rank_by_rank_render_one_group_per_family() {
+        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &rank_outer());
+        let families = grouped(&text);
+        let lines_of = |f: &str| families.iter().find(|(n, _)| n == f).unwrap_or_else(|| panic!("no {f} in\n{text}")).1.clone();
+        let rank = |r: usize| format!("model_name=\"m\",rank=\"{r}\"");
+        assert_eq!(lines_of("inferground:a_total"), (0..3).map(|r| format!("inferground:a_total{{{}}} {r}", rank(r))).collect::<Vec<_>>());
+        assert_eq!(
+            lines_of("inferground:b_total"),
+            (0..3).map(|r| format!("inferground:b_total{{{}}} {}", rank(r), 10 + r)).collect::<Vec<_>>()
+        );
+        // Families keep the order of their first sample.
+        let a = families.iter().position(|(n, _)| n == "inferground:a_total").unwrap();
+        assert_eq!(families[a + 1].0, "inferground:b_total");
+        assert!(text.contains("# HELP inferground:a_total h\n# TYPE inferground:a_total counter\n"));
+    }
+
+    #[test]
+    fn backend_samples_already_grouped_render_as_before() {
+        let mut by_family = rank_outer();
+        by_family.samples.sort_by_key(|s| s.name);
+        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &by_family);
+        let backend = &text[text.find("# HELP inferground:a_total").expect("backend families")..];
+        let mut expect = String::new();
+        for (f, base) in [("a_total", 0), ("b_total", 10)] {
+            expect += &format!("# HELP inferground:{f} h\n# TYPE inferground:{f} counter\n");
+            for r in 0..3 {
+                expect += &format!("inferground:{f}{{model_name=\"m\",rank=\"{r}\"}} {}\n", base + r);
+            }
+        }
+        assert_eq!(backend, expect);
+    }
+
+    #[test]
+    fn families_groups_by_name_in_first_seen_order() {
+        let samples = rank_outer().samples;
+        let groups = families(&samples);
+        assert_eq!(groups.len(), 2);
+        assert!(groups[0].iter().all(|s| s.name == "a_total") && groups[1].iter().all(|s| s.name == "b_total"));
+        assert_eq!(groups[0].iter().map(|s| s.value).collect::<Vec<_>>(), [0.0, 1.0, 2.0]);
+        assert!(families(&[]).is_empty());
+    }
 }

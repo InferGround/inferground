@@ -1,0 +1,39 @@
+# MiniMax-H3 (text / image / reference to video with audio) on one 8-GPU node.
+
+[model]
+id = "mxh3"
+kind = "video"
+served_name = "MiniMaxAI/MiniMax-H3"
+weights_sha256 = ""
+
+[video]
+cases = "video/mxh3.json"
+reference = "video/mxh3-reference.json"
+fps = 24
+frame_align = [17, 5]              # frames are aligned up to 17n + 5
+audio_hz = 32000
+restart_error = "server restarted before the job finished"
+
+[video.metrics]
+aborts = "inferground:mxh3_aborts_total"
+jobs_stored = "inferground:mxh3_jobs_stored"
+
+[lifecycle]
+zero_gauges = ["inferground:mxh3_num_queue_reqs", "inferground:mxh3_num_running_reqs"]
+fatal_log = ["BACKEND_FAILED"]
+drain_s = 180
+
+[paths]
+required = [
+  { name = "abort while queued", metric = 'inferground:mxh3_aborts_total{phase="queue"}', stage = "lifecycle" },
+  { name = "abort while denoising", metric = 'inferground:mxh3_aborts_total{phase="denoise"}', stage = "lifecycle" },
+  { name = "abort while encoding", metric = 'inferground:mxh3_aborts_total{phase="encode"}', stage = "lifecycle" },
+  { name = "bad request", metric = 'inferground:mxh3_rejected_requests_total{code="400"}', stage = "equiv" },
+  { name = "bad form field", metric = 'inferground:mxh3_rejected_requests_total{code="422"}', stage = "equiv" },
+  { name = "full queue", metric = 'inferground:mxh3_rejected_requests_total{code="429"}', stage = "lifecycle" },
+  { name = "completed job", metric = 'inferground:mxh3_requests_total{status="completed"}', stage = "equiv" },
+  { name = "switch to ref2va", metric = 'inferground:mxh3_dit_swaps_total{to="ref2va"}', stage = "equiv" },
+  { name = "switch to fl2va", metric = 'inferground:mxh3_dit_swaps_total{to="fl2va"}', stage = "equiv" },
+  { name = "reference prefetch hit", metric = 'inferground:mxh3_ref2va_prefetch_total{result="hit"}', stage = "equiv" },
+  { name = "expired job swept", metric = 'inferground:mxh3_jobs_swept_total{reason="ttl"}', stage = "soak" },
+]

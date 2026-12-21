@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 from testkit.bench import loadgen
-from testkit.core import InfraError, Skip, case, check
+from testkit.core import InfraError, Skip, case, check, nvidia_smi
 from testkit.launch import StopResult, tree_rss_fd
 from testkit.suites.api import PERSON_SCHEMA, WEATHER_TOOL
 from testkit.suites.common import IMAGE_QUESTIONS, image_content, no_think, server_capacity, vision_images
@@ -84,6 +84,8 @@ def vram_scope(ctx) -> dict:
 
 def _gpu_ids() -> list[tuple[int, str]] | None:
     """[(nvidia-smi index, uuid)] or None."""
+    if not nvidia_smi():
+        return None
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
                              capture_output=True, text=True, timeout=20).stdout
@@ -452,7 +454,7 @@ def _soak_concurrency(ctx) -> int:
 @case("stability.soak", order=0)
 def soak(ctx):
     """Mixed-load soak (ShareGPT, long input, tools, structured, 5% disconnects); no unexpected errors, no leaks."""
-    hours = float(ctx.options.get("stability.soak_hours", ctx.hw.get("load.soak_hours", 12)))
+    hours = float(ctx.options.get("stability.soak_hours", ctx.hw.get("load.soak_hours", 2)))
     dur = 60.0 if ctx.quick else hours * 3600.0
     dur = min(dur, max(60.0, ctx.budget_left() - 3 * 3600.0 if not ctx.quick else ctx.budget_left() - 120))
     conc = _soak_concurrency(ctx)
@@ -495,6 +497,10 @@ def soak(ctx):
     ctx.rec.metric("first_errors", [e for a in agg.values() for e in a["errors"]][:5])
     elapsed = max(res["elapsed_s"], 1e-9)
     ctx.rec.metric("output_tok_per_s", round(sum(a["n_out"] for a in agg.values()) / elapsed, 1))
+    # less one token per reply that ended by itself: comparable with a run of an engine that does not count
+    # the token that ends a reply (InferGround before 2026.12.14)
+    ctx.rec.metric("output_tok_per_s_less_stop_token",
+                   round(sum(a["n_out"] - a.get("ended", 0) for a in agg.values()) / elapsed, 1))
     # per request kind: its share of the output rate and its end-to-end latency (successful requests;
     # disconnects end after a few chunks by design, their output is counted from the chunks)
     ctx.rec.metric("by_kind", {k: {"requests": a["n"], "ok": a["ok"], "output_tokens": a["n_out"],

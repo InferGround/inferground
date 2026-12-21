@@ -149,3 +149,61 @@ def test_cache_equiv_records_hit_ratio(tmp_path):
     assert int(n) > 0 and int(k) == int(n), cases["correctness.cache_equiv.device"]["metrics"]
     k, n = cases["correctness.cache_equiv.device_logprobs"]["metrics"]["corpus_hits"].split("/")
     assert int(n) > 0 and int(k) == int(n)
+
+
+
+def test_eviction_device_pool_only(monkeypatch):
+    """A profile with no host tier and cache.device_pool_tokens: eviction_pressure is not relaunched
+    and its working set is twice the device pool (2 x 8,388,608 tokens / 8,000 per document + 1 = 2098
+    documents); a profile with a host tier still relaunches."""
+    from testkit.suites import cache
+
+    class Model(dict):
+        def get(self, k, d=None):
+            return dict.get(self, k, d)
+
+    class Rec:
+        def __init__(self):
+            self.m = {}
+
+        def metric(self, k, v):
+            self.m[k] = v
+
+        def note(self, _):
+            pass
+
+        def gate(self, *a, **k):
+            pass
+
+    class Ctx:
+        quick = False
+        options: dict = {}
+
+        def __init__(self, model):
+            self.model, self.rec = Model(model), Rec()
+            self.client = type("C", (), {"get": staticmethod(lambda _p: type("R", (), {"status_code": 200})())})()
+
+        def check_budget(self):
+            pass
+
+    relaunched = []
+    monkeypatch.setattr(cache, "host_tier_restart", lambda ctx: relaunched.append(1))
+    monkeypatch.setattr(cache, "host_tier_bytes", lambda ctx: 512 * 2 ** 30)
+    monkeypatch.setattr(cache, "chat_item", lambda *a, **k: {})
+    monkeypatch.setattr(cache, "_doc", lambda *a, **k: "")
+    monkeypatch.setattr(cache, "run_items", lambda ctx, items, name: {"elapsed_s": 0.0, "records": []})
+    monkeypatch.setattr(cache, "failed", lambda res: [])
+    monkeypatch.setattr(cache, "no_think", lambda ctx: {})
+
+    device = {"features.cache_tiers": ["device"], "cache.device_pool_tokens": 8388608,
+              "cache.kv_bytes_per_token": 23040}
+    ctx = Ctx(device)
+    cache.eviction_pressure(ctx)
+    assert not relaunched
+    assert ctx.rec.m["docs"] == 2098 and ctx.rec.m["working_set_tokens"] == 2 * 8388608
+
+    # the same pool size with a host tier listed: sized on the host tier and relaunched, as before
+    ctx = Ctx(dict(device, **{"features.cache_tiers": ["device", "host"]}))
+    cache.eviction_pressure(ctx)
+    assert relaunched == [1] and ctx.rec.m["docs_uncapped"] == 2 * 512 * 2 ** 30 // 23040 // 8000 + 1
+    assert ctx.rec.m["docs"] == 4096

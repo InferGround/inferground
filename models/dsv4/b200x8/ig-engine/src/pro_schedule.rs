@@ -614,6 +614,9 @@ struct Request {
     /// serving layer runs when the pass that admits it is about to be planned
     /// ([`ProScheduler::pending_admissions`]); never admitted while set.
     match_pending: bool,
+    /// Shortest prefill first with `match_pending`: the hit the owner's tree last reported for
+    /// the waiting request ([`ProScheduler::set_waiting_prefixes`]), for the queue order only.
+    waiting_hit: usize,
     /// Prefix cache: the request waited for a match ([`ProScheduler::defer_to_match`]); with
     /// [`ProScheduler::enable_rematch_after_retract`] a retraction has it matched again.
     deferred_match: bool,
@@ -802,6 +805,9 @@ pub struct ProScheduler {
     /// requests over every owner fill the admitting owners' vacant slots, longest prompt
     /// first to the owner with the fewest unprefilled rows ([`ProScheduler::rebind`]).
     late_binding: bool,
+    /// `[scheduler] shortest_prefill_first` (default off): waiting requests and residents'
+    /// prefill in order of uncached work ([`Self::enable_shortest_prefill_first`]).
+    shortest_prefill_first: bool,
     /// Requests [`ProScheduler::rebind`] moved to another owner so far.
     late_bound: u64,
     /// Long geometry: book pages of each owner's long region; 0 admits no request past the
@@ -921,6 +927,7 @@ impl ProScheduler {
             sampled_diag: None,
             continue_grammar: false,
             late_binding: false,
+            shortest_prefill_first: false,
             late_bound: 0,
             long_region_pages: 0,
             rematch_retracted: false,
@@ -1045,6 +1052,28 @@ impl ProScheduler {
     /// cache nothing else depends on it, so the serving layer allows it only with the cache off.
     pub fn enable_late_binding(&mut self) {
         self.late_binding = true;
+    }
+
+    /// `[scheduler] shortest_prefill_first`, SGLang's shortest-prefill-first policy: each
+    /// owner's waiting queue is kept in order of uncached work (the prompt rows past the
+    /// matched prefix, at least 1; then arrival), and a prefill pass plans its residents'
+    /// chunks in order of the rows they still have to prefill, except that the oldest started
+    /// prefill keeps one chunk of the pass (as SGLang caps its chunked request at the budget
+    /// the shorter waiting requests leave). Needs the prefix cache in SGLang, so late binding
+    /// (off with the prefix cache) is refused with it. Set before any request.
+    pub fn enable_shortest_prefill_first(&mut self) -> Result<()> {
+        if self.request_ordinal != 0 || self.late_binding {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.shortest_prefill_first = true;
+        Ok(())
+    }
+
+    /// Shortest prefill first: `owner`'s waiting queue in order of [`prefill_work`].
+    fn order_waiting(&mut self, owner: usize) {
+        if self.shortest_prefill_first {
+            self.ranks[owner].waiting.make_contiguous().sort_by_key(prefill_work);
+        }
     }
 
     /// Requests moved to another owner at admission so far (H7).
@@ -1276,6 +1305,7 @@ impl ProScheduler {
             for request in retracted {
                 self.ranks[owner].waiting.push_front(request);
             }
+            self.order_waiting(owner);
         }
         self.note_retractions(&events, requeued);
         events
@@ -1404,6 +1434,7 @@ impl ProScheduler {
                 events.push(event);
             }
             self.ranks[owner].waiting.push_front(request);
+            self.order_waiting(owner);
         }
         for &owner in short_owners {
             if owner >= DP_OWNERS || std::mem::replace(&mut seen[owner], true) {
@@ -1454,6 +1485,7 @@ impl ProScheduler {
         request.next_input = None;
         request.draft = None;
         request.match_pending = rematch && request.deferred_match;
+        request.waiting_hit = 0;
         request.preferred_slot = Some(slot);
         request
     }
@@ -1465,6 +1497,7 @@ impl ProScheduler {
         request.position = 0;
         request.prefill_start = 0;
         request.match_pending = rematch && request.deferred_match;
+        request.waiting_hit = 0;
         request
     }
 
@@ -1487,7 +1520,7 @@ impl ProScheduler {
     /// busiest owner's rows instead of where the long prompts happened to arrive. An owner
     /// whose queue front a whole 8192-token prompt holds is not a target.
     fn rebind(&mut self, allow_new_prefill: [bool; DP_OWNERS]) {
-        if !self.late_binding {
+        if !self.late_binding || self.shortest_prefill_first {
             return;
         }
         let mut vacant = [0usize; DP_OWNERS];
@@ -1906,8 +1939,10 @@ impl ProScheduler {
             cancelled: false,
             finishing: None,
             match_pending: false,
+            waiting_hit: 0,
             deferred_match: false,
         });
+        self.order_waiting(owner);
         Ok(id)
     }
 
@@ -1956,6 +1991,45 @@ impl ProScheduler {
         }
     }
 
+    /// Shortest prefill first: the requests to look up in their owners' trees before a pass that
+    /// would admit `pending` picks its admissions: every request of those owners still waiting
+    /// for its match, the queue's last first, so that a lookup that refreshes recency leaves the
+    /// front's prefix the most recent (SGLang matches its whole waiting queue each pass to sort
+    /// it, which also keeps those prefixes from eviction). Empty without the policy.
+    pub fn waiting_to_look_up(&self, pending: &[(usize, RequestId)]) -> Vec<(usize, RequestId)> {
+        if !self.shortest_prefill_first {
+            return Vec::new();
+        }
+        (0..DP_OWNERS).filter(|owner| pending.iter().any(|(o, _)| o == owner))
+            .flat_map(|owner| self.ranks[owner].waiting.iter().rev()
+                .filter(|request| request.match_pending)
+                .map(move |request| (owner, request.id)))
+            .collect()
+    }
+
+    /// Shortest prefill first: what the owners' trees hold now of waiting requests' prompts
+    /// ([`Self::waiting_to_look_up`]); orders those owners' queues by the work left. The requests
+    /// still wait for their match, which takes the hit and its lock.
+    pub fn set_waiting_prefixes(&mut self, hits: &[(usize, RequestId, usize)]) -> Result<()> {
+        if !self.shortest_prefill_first {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        for &(owner, id, hit) in hits {
+            let queue = &mut self.ranks.get_mut(owner).ok_or(ScheduleError::InvalidRequest)?.waiting;
+            let request = queue.iter_mut().find(|request| request.id == id).ok_or(ScheduleError::UnknownRequest)?;
+            if !request.match_pending || hit > request.prompt.len() {
+                return Err(ScheduleError::InvalidRequest);
+            }
+            request.waiting_hit = hit;
+        }
+        for owner in 0..DP_OWNERS {
+            if hits.iter().any(|hit| hit.0 == owner) {
+                self.order_waiting(owner);
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a pass that admits `pending` (waiting requests) also prefills, so that matching
     /// them first ends no graph episode the pass would have kept. Without `no_mixed_steps` any
     /// prefill does. With it, as [`Self::prepare_rank_local_step`] decides its turn with these
@@ -2002,6 +2076,12 @@ impl ProScheduler {
         }
         req.position = cached;
         req.prefill_start = cached;
+        // A request matched at the pass that admits it keeps its place: the pass picked its
+        // admissions in the order of the lookup, and a match shorter than that (no room for a
+        // host-tier load) must not put an unmatched request before it.
+        if !req.deferred_match {
+            self.order_waiting(owner);
+        }
         Ok(true)
     }
 
@@ -2331,7 +2411,9 @@ impl ProScheduler {
     /// start), the other ranks' as they were, the vacated (finishing) spans dropped everywhere. So a long
     /// producer needs a surviving span already past the short context (vacating its last
     /// long request would leave a short plan), and a short producer must have no surviving
-    /// span that two more positions could take past it.
+    /// span that two more positions could take past it. Only this check sees every rank's
+    /// current positions: a worker's copy of the other ranks' is as old as the last plan it
+    /// was sent, so it checks its own spans alone.
     fn continuation_keeps_geometry(&self, plan: &RankLocalStepPlan) -> bool {
         let short = crate::pro_geometry::SHORT_MAX_CONTEXT;
         let (mut producer_long, mut kept_long, mut may_cross) = (false, false, false);
@@ -2956,7 +3038,11 @@ impl ProScheduler {
             })
             .collect();
         if phase == Phase::Prefill {
-            active.sort_by_key(|(_, req)| req.id.ordinal);
+            if self.shortest_prefill_first {
+                active.sort_by_key(|(_, req)| prefill_work(req));
+            } else {
+                active.sort_by_key(|(_, req)| req.id.ordinal);
+            }
         }
         // Long prefill limit: a held long request takes no chunk in this pass.
         let ready = |req: &Request| needs_prefill(req) && !(self.long_prefill_held && long_prompt(req));
@@ -2979,6 +3065,9 @@ impl ProScheduler {
             .flatten();
         if let Some((_, rows)) = long_block {
             budget = budget.min(self.long_rows - rows);
+        }
+        if phase == Phase::Prefill && self.shortest_prefill_first {
+            keep_started_chunk(&mut active, budget, |req| ready(req) && long_block.is_none_or(|(id, _)| id != req.id));
         }
         for (slot, req) in active {
             let position = req.position;
@@ -3139,6 +3228,45 @@ fn full_prefill_successor(plan: &RankLocalStepPlan) -> bool {
 
 fn needs_prefill(request: &Request) -> bool {
     request.position < request.prompt.len()
+}
+
+/// Shortest prefill first's order: the prompt rows still to prefill (past the matched prefix
+/// while waiting, or past what the owner's tree last reported for a request still waiting for
+/// its match; past the prefilled position when resident; at least 1), then arrival.
+fn prefill_work(request: &Request) -> (usize, u64) {
+    let done = if request.match_pending { request.waiting_hit } else { request.position };
+    (request.prompt.len().saturating_sub(done).max(1), request.id.ordinal)
+}
+
+/// Shortest prefill first, on a prefill pass's residents in [`prefill_work`] order: the
+/// oldest started prefill (a chunk of it ran) that `planned` takes from the pass's `budget`
+/// moves ahead of the shorter prompts that would leave it fewer than
+/// `min(its remaining rows, 128)` rows, so it keeps one chunk a pass, as SGLang's chunked
+/// request keeps the budget its shorter waiting requests leave (at least a page).
+fn keep_started_chunk(active: &mut Vec<(SlotId, &Request)>, budget: usize, planned: impl Fn(&Request) -> bool) {
+    let Some(from) = active.iter().enumerate()
+        .filter(|(_, (_, req))| planned(req) && needs_prefill(req) && req.position > req.prefill_start)
+        .min_by_key(|(_, (_, req))| req.id.ordinal)
+        .map(|(index, _)| index)
+    else {
+        return;
+    };
+    let started = active[from].1;
+    let keep = (started.prompt.len() - started.position).min(MAX_PACKED_BF16_PREFILL_ROWS);
+    let mut used = 0usize;
+    let mut to = from;
+    for (index, (_, req)) in active[..from].iter().enumerate() {
+        if !planned(req) || !needs_prefill(req) {
+            continue;
+        }
+        used += req.prompt.len() - req.position;
+        if used + keep > budget {
+            to = index;
+            break;
+        }
+    }
+    let entry = active.remove(from);
+    active.insert(to, entry);
 }
 
 /// Long geometry: a prompt past the short context (its prefill reaches the long region; the long

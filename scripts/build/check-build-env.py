@@ -45,6 +45,7 @@ SERVE_DIRS = {
     "dsv41f": "models/dsv41f/b200x8/dsv41f-serve",
     "hy4": "models/hy4/b200x8/hy4-serve",
     "mxh3": "models/mxh3/b200x8/mxh3-serve",
+    "mimo26f": "models/mimo26f/b200x8/mimo26f-serve",
 }
 # Models whose inferground binary is built from their own sub-workspace:
 # the sub-workspace, its serve crate, and the features build.sh passes.

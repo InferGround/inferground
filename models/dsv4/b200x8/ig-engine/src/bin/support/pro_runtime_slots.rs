@@ -81,6 +81,8 @@ pub(super) struct SlotProtocol {
     /// The long prefix cache: the prepared step this rank refused (nothing of it staged); only
     /// its discard follows.
     refused: Option<StepId>,
+    /// Shortest prefill first: the prompts of the requests waiting for this owner.
+    waiting: WaitingPrompts,
 }
 
 #[derive(Deserialize)]
@@ -193,6 +195,43 @@ struct PrefixQuery {
     prompt: Vec<u32>,
     #[serde(default)]
     cache_salt: Option<String>,
+}
+
+/// Shortest prefill first: one waiting request to look up in its owner's tree. The prompt comes
+/// with the first lookup only; the owner keeps it while the lookups name the request.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitingQuery {
+    owner: usize,
+    request: RequestId,
+    #[serde(default)]
+    prompt: Option<Vec<u32>>,
+    #[serde(default)]
+    cache_salt: Option<String>,
+}
+
+/// The prompts and namespaces of an owner's waiting requests, by request (epoch, ordinal).
+#[derive(Default)]
+struct WaitingPrompts(std::collections::HashMap<(u64, u64), (Option<String>, Vec<u32>)>);
+
+impl WaitingPrompts {
+    /// Take in one lookup's `queries` (the whole waiting queue): keep what is new, forget what
+    /// is no longer named, and give each query's namespace and prompt in order.
+    fn update(&mut self, queries: Vec<WaitingQuery>) -> R<Vec<(Option<&str>, &[u32])>> {
+        let key = |request: RequestId| (request.epoch, request.ordinal);
+        let named: Vec<(u64, u64)> = queries.iter().map(|query| key(query.request)).collect();
+        for query in queries {
+            if let Some(prompt) = query.prompt {
+                self.0.insert(key(query.request), (query.cache_salt, prompt));
+            }
+        }
+        let keep: std::collections::HashSet<(u64, u64)> = named.iter().copied().collect();
+        self.0.retain(|request, _| keep.contains(request));
+        named.iter().map(|request| {
+            let (salt, prompt) = self.0.get(request).ok_or("a waiting request's prompt never came")?;
+            Ok((salt.as_deref(), prompt.as_slice()))
+        }).collect()
+    }
 }
 
 fn field<T: DeserializeOwned>(packet: &Value, name: &str) -> R<T> {
@@ -1049,6 +1088,20 @@ impl SlotProtocol {
                 emit(&json!({"type":"prefix_matched","id":id,"rank":rank,"owner":rank,"hits":hits,
                              "cache_stats":model.prefix_cache_stats()}))?;
             }
+            "look_up_prefixes" => {
+                // Shortest prefill first: what this owner's tree holds of its waiting requests'
+                // prompts now, for the order they are admitted in. Locks and loads nothing.
+                if !self.active || self.prepared.is_some() {
+                    return Err("Pro prefix lookup needs an idle slot epoch".into());
+                }
+                let mut queries: Vec<WaitingQuery> = field(packet, "requests")?;
+                queries.retain(|query| query.owner == rank);
+                let requests: Vec<RequestId> = queries.iter().map(|query| query.request).collect();
+                let cached = model.look_up_prefixes(self.waiting.update(queries)?)?;
+                let hits: Vec<Value> = requests.iter().zip(cached)
+                    .map(|(request, cached)| json!({"request": request, "cached_tokens": cached})).collect();
+                emit(&json!({"type":"prefixes_looked_up","id":id,"rank":rank,"owner":rank,"hits":hits}))?;
+            }
             "release_prefix_matches" => {
                 // Prefix cache: this owner's matches of requests cancelled before their first
                 // prefill step ran here (no slot retirement comes for them), released between
@@ -1089,6 +1142,23 @@ impl SlotProtocol {
 mod tests {
     use super::*;
     use ig_engine::pro_schedule::{Config, ProScheduler};
+
+    /// The owner keeps a waiting request's prompt from the first lookup that names it to the
+    /// first that does not; a prompt it never got is an error, not a miss.
+    #[test]
+    fn waiting_prompts_are_kept_while_the_lookups_name_them() {
+        let queries = |entries: Value| -> Vec<WaitingQuery> { serde_json::from_value(entries).unwrap() };
+        let request = |ordinal: u64| json!({"epoch": 1, "ordinal": ordinal});
+        let mut waiting = WaitingPrompts::default();
+        let first = waiting.update(queries(json!([
+            {"owner": 2, "request": request(8), "prompt": [3], "cache_salt": null},
+            {"owner": 2, "request": request(7), "prompt": [1, 2], "cache_salt": "tenant"}]))).unwrap();
+        assert_eq!(first, [(None, &[3u32][..]), (Some("tenant"), &[1, 2][..])]);
+        let second = waiting.update(queries(json!([{"owner": 2, "request": request(7)}]))).unwrap();
+        assert_eq!(second, [(Some("tenant"), &[1u32, 2][..])]);
+        assert_eq!(waiting.0.len(), 1, "a request no longer named is forgotten");
+        assert!(waiting.update(queries(json!([{"owner": 2, "request": request(8)}]))).is_err());
+    }
 
     /// D3: a continuation receipt's `masks` hold one list per rank; a rank reads its own.
     #[test]

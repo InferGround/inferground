@@ -858,7 +858,7 @@ impl NativeDecodeIndexK {
     ) -> Result<Self, String> {
         let (keys, scales) = prefix;
         let page_rows = model40::native_index_k_page_rows(ratio)?;
-        let page_shape = [capacity.div_ceil(page_rows), model40::NATIVE_INDEX_K_PAGE_STRIDE];
+        let page_shape = [capacity.div_ceil(page_rows), model40::native_index_k_page_stride(page_rows)];
         if rows > capacity || keys.shape != [rows, 64] || scales.shape != [rows]
             || pages.shape != page_shape || pages.dtype != dtype::U8
         {
@@ -908,7 +908,7 @@ impl NativeDecodeIndexK {
         }
         let physical_slot = if completed { rows_before } else { 0 };
         let dense_slot = if completed { rows_before } else { self.capacity };
-        let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
+        let stride = model40::native_index_k_page_stride(self.page_rows);
         let page = physical_slot / self.page_rows;
         let row = physical_slot % self.page_rows;
         let mut metadata = [0; 32];
@@ -4475,6 +4475,29 @@ fn compare(prefill: &PrefillCapture, decoded: &DecodeOutcome) -> Result<Value, S
 // entry point
 // ---------------------------------------------------------------------------
 
+/// The device admission of a walk on this rank's (already selected) device: this build's CUDA
+/// memory backend, one allocation, and the vendor device path. It does not set the buffer mode;
+/// [`model40::init_device`] does, once the checkpoint's tensor map is open.
+pub(crate) fn device_admission() -> Result<(), String> {
+    // A device build posts its own gate here, before the first allocation.
+    crate::cudamem::install_default();
+    if crate::cudamem::backend() != "cuda" {
+        return Err(
+            "decode: this walk needs device buffers and this build has no CUDA memory backend \
+             (no cudaMalloc); rebuild with --features cuda-mem and --features cuda-ops against a \
+             host with libcudart"
+                .to_string(),
+        );
+    }
+    crate::cudamem::alloc(64)
+        .and_then(|ptr| crate::cudamem::free(ptr))
+        .map_err(|err| format!("decode: the device could not allocate: {err}"))?;
+    if let layer0::DeviceGate::Refused(why) = layer0::device_gate() {
+        return Err(format!("decode: the vendor device path is refused: {why}"));
+    }
+    Ok(())
+}
+
 /// The device gate, the model plan, the vendor backend and the layer-selection
 /// switch, in the order every decode entry needs them.
 ///
@@ -4503,22 +4526,7 @@ fn open_device_model(
             format!("decode: create EP session directory {}: {e}", config.session_dir.display())
         })?;
     }
-    // A device build posts its own gate here, before the first allocation.
-    crate::cudamem::install_default();
-    if crate::cudamem::backend() != "cuda" {
-        return Err(
-            "decode: this walk needs device buffers and this build has no CUDA memory backend \
-             (no cudaMalloc); rebuild with --features cuda-mem and --features cuda-ops against a \
-             host with libcudart"
-                .to_string(),
-        );
-    }
-    crate::cudamem::alloc(64)
-        .and_then(|ptr| crate::cudamem::free(ptr))
-        .map_err(|err| format!("decode: the device could not allocate: {err}"))?;
-    if let layer0::DeviceGate::Refused(why) = layer0::device_gate() {
-        return Err(format!("decode: the vendor device path is refused: {why}"));
-    }
+    device_admission()?;
     if let Some(profile) = &mut startup {
         profile.mark("cuda_device_and_admission");
     }
@@ -6154,11 +6162,16 @@ mod batch_decode;
 pub(crate) mod decode_native_kv;
 #[path = "decode_native_sampler.rs"]
 mod decode_native_sampler;
+#[path = "dspark_reject.rs"]
+mod dspark_reject;
 #[path = "decode_batch_trace.rs"]
 mod decode_batch_trace;
 #[cfg(target_os = "linux")]
 #[path = "decode_scheduler.rs"]
 mod decode_scheduler;
+#[cfg(target_os = "linux")]
+#[path = "long_dispatch_corpus.rs"]
+pub(crate) mod long_dispatch_corpus;
 
 /// The SWA ring size for code outside decode40 (129, or 134 under nextn 5).
 pub(crate) fn r11_swa_ring() -> usize {
@@ -8967,7 +8980,6 @@ mod tests {
         let _stream = crate::cudamem::install_forward_stream(0).expect("install device stream");
         crate::cudamem::set_thread_mode(Some(crate::cudamem::Mode::Device));
         crate::layer0::ensure_backend().expect("initialize the native DeepGEMM backend");
-        let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
         for batch in [8, 32] {
             if std::env::var_os("DS41F_R10_NATIVE_SWA_INDEX_DIR").is_some() {
                 let config = include_str!("../../ds41f-model/tests/fixtures/config.json");
@@ -8988,6 +9000,7 @@ mod tests {
                 println!("NATIVE-DECODE-SWA-INDEX-BATCH width={batch}");
             }
             for (page_rows, sparse) in [(64, false), (128, true)] {
+                let stride = model40::native_index_k_page_stride(page_rows);
                 let per_request = 576_usize.div_ceil(page_rows);
                 let block_count = per_request * batch;
                 let mut page_bytes = vec![0; block_count * stride];

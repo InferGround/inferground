@@ -65,7 +65,7 @@ def test_lengths_are_cut_at_the_served_context():
     ctx = _Ctx(max_len=None)
     ctx.model["long_context.lengths"] = [4096, 2048]
     assert _long_context_lengths(ctx, None)[0] == [2048, 4096]   # the profile's own lengths
-    keep, cap = _long_context_lengths(_Ctx(), 900086)              # HY4's default served context (pooled prefill on)
+    keep, cap = _long_context_lengths(_Ctx(), 900086)              # HY4's default served context
     assert keep[-1] == 900054 and cap == 900054 and 1048544 not in keep
 
 

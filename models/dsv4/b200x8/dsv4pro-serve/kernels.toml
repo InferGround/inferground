@@ -194,9 +194,9 @@ unpack = "wheel"
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "b32-graph"
 kind = "kernel"
-version = "77d08bb4420a21be"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-b32-graph-77d08bb4420a21be.tar.gz"
-sha256 = "1f4380f3a4ca4a236aca41a29d88ced26b6c0d3369cf2cc71c78ffc4e6dba090"
+version = "4d8858e90791bbb8"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-b32-graph-4d8858e90791bbb8.tar.gz"
+sha256 = "f1ea9ee55e9877cab5b96bee05ae743fa34e24420836647e506bc4130b16e3e9"
 dest = "dsv4pro/b32-graph"
 unpack = "tar"
 strip_components = 1
@@ -219,9 +219,9 @@ env_subdir = "dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "full-prefill"
 kind = "kernel"
-version = "1c3ff1940b0cf3b4"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-full-prefill-1c3ff1940b0cf3b4.tar.gz"
-sha256 = "0ff7b121e88185ebcb1a2942d9eb27243b608849e135a763b355d28f97c8c041"
+version = "afcf17aebc3fac3a"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-full-prefill-afcf17aebc3fac3a.tar.gz"
+sha256 = "cf13f44df7308b92f866cd1e897aa68f0c369bc3778df0b93bef550524831138"
 dest = "dsv4pro/full-prefill"
 unpack = "tar"
 strip_components = 1
@@ -241,9 +241,9 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "megamoe"
 kind = "kernel"
-version = "4e80ffab9450154a"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-megamoe-4e80ffab9450154a.tar.gz"
-sha256 = "37d3d6a2d2002de026f22379b2e0f119338e9e7f0f2c2e83ddcdada3054f83bf"
+version = "d547a55f165d7461"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-megamoe-d547a55f165d7461.tar.gz"
+sha256 = "1223a269f15544f359ca3b93c23d6ec7a7d787bce0eca6cd4a7ca3ba1430bbe5"
 dest = "dsv4pro/megamoe"
 unpack = "tar"
 strip_components = 1
@@ -252,9 +252,9 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "packed-attention"
 kind = "kernel"
-version = "ac56b50f5b529588"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-packed-attention-ac56b50f5b529588.tar.gz"
-sha256 = "2c54eed029aba990e79c76613ba28ad17a2471544be07bd865b925a3ff8e5f38"
+version = "8e5a0879c6bced1e"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-packed-attention-8e5a0879c6bced1e.tar.gz"
+sha256 = "b77d2c9b7ad303b9ed7600bc553a005b9b16bca1973b316e59dadabe5b432fcb"
 dest = "dsv4pro/packed-attention"
 unpack = "tar"
 strip_components = 1
@@ -263,9 +263,9 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "vendor"
 kind = "kernel"
-version = "8ee67f764dc8861a"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-vendor-8ee67f764dc8861a.tar.gz"
-sha256 = "a9a8174f117d5e034f41e2bcb71f1fe45c31cc81b6f8e3a06863a590027986df"
+version = "b92f314097111f27"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-vendor-b92f314097111f27.tar.gz"
+sha256 = "6e457468ead9b14e5d291d831d4296a0032f26b67d04563b83e3122272cb4bad"
 dest = "dsv4pro/vendor"
 unpack = "tar"
 strip_components = 1
@@ -274,9 +274,9 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "verify-graph"
 kind = "kernel"
-version = "4019598753efb056"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-verify-graph-4019598753efb056.tar.gz"
-sha256 = "392e0f81d8aa5ba36317691d3de709c4d1e8ebf31944f0ad7abce9282624ae3c"
+version = "ac942e5a3f3fff2b"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-verify-graph-ac942e5a3f3fff2b.tar.gz"
+sha256 = "17917c2d4e38da289321b6093a093648d72f265f3c256a578647e8713c2820ad"
 dest = "dsv4pro/verify-graph"
 unpack = "tar"
 strip_components = 1
@@ -325,6 +325,7 @@ strip_components = 1
 #             reads to run the generator into inferground-kernels/dsv4pro/cute-norm before cargo.
 # Both give the same bytes (the generator refuses any other output).
 # >>> cute-norm prebuilt
+
 [[artifact]]
 # license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
 name = "cute-norm"
@@ -430,3 +431,4 @@ strip_components = 1
 #~ unpack = "none"
 
 # <<< cute-norm generate
+

@@ -4174,3 +4174,129 @@ fn the_short_room_drops_a_refused_step_and_retracts_without_ending_a_request() {
     assert_eq!((outcome.retracted.len(), outcome.aborts.len()), (1, 0), "the lone resident is retracted, not ended");
     assert_eq!(scheduler.resident_counts()[0], 0);
 }
+
+#[test]
+fn shortest_prefill_first_is_set_before_requests_and_without_late_binding() {
+    let mut late = planner(2, 4);
+    late.enable_late_binding();
+    assert_eq!(late.enable_shortest_prefill_first(), Err(ScheduleError::InvalidConfig));
+    let mut started = planner(2, 4);
+    started.submit(0, vec![101; 4], 2).unwrap();
+    assert_eq!(started.enable_shortest_prefill_first(), Err(ScheduleError::InvalidConfig));
+    planner(2, 4).enable_shortest_prefill_first().unwrap();
+}
+
+/// One slot per owner: the request the first pass admits on owner 0, of prompts submitted in
+/// this order (with a prefix hit of `cached[i]` rows), with and without shortest prefill first.
+fn first_admitted(prompts: &[usize], cached: &[usize], spf: bool) -> RequestId {
+    let mut scheduler = ProScheduler::new(
+        Config { slots_per_owner: 1, max_waiting_per_owner: 8, max_context: 9216, prefill_tokens_per_owner: 8192 },
+        91,
+    )
+    .unwrap();
+    if spf {
+        scheduler.enable_shortest_prefill_first().unwrap();
+    }
+    let ids: Vec<RequestId> = prompts.iter().enumerate()
+        .map(|(i, &len)| scheduler.submit(0, (0..len as i32).map(|t| 100 + (t + i as i32) % 50).collect(), 2).unwrap())
+        .collect();
+    for (&id, &hit) in ids.iter().zip(cached) {
+        if hit > 0 {
+            assert!(scheduler.set_cached_prefix(0, id, hit).unwrap());
+        }
+    }
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+    plan.ranks[0].sequences[0].request
+}
+
+#[test]
+fn shortest_prefill_first_admits_the_least_uncached_work_first() {
+    let ids = |n: u64| RequestId { epoch: 91, ordinal: n };
+    // Arrival order without it; the shortest prompt with it.
+    assert_eq!(first_admitted(&[3000, 500, 1500], &[0, 0, 0], false), ids(1));
+    assert_eq!(first_admitted(&[3000, 500, 1500], &[0, 0, 0], true), ids(2));
+    // Uncached work, not prompt length: 3000 rows with 2816 matched leave 184 to prefill.
+    assert_eq!(first_admitted(&[3000, 500, 1500], &[2816, 0, 0], true), ids(1));
+    // Equal work: arrival order.
+    assert_eq!(first_admitted(&[700, 700, 700], &[0, 0, 0], true), ids(1));
+}
+
+/// With the matches at the pass that admits (the serving layer's way), the waiting requests'
+/// hits come from a lookup: until it, a request counts its whole prompt; after it, the queue is
+/// in order of uncached work, and a match that turns out shorter keeps its place.
+#[test]
+fn shortest_prefill_first_orders_requests_waiting_for_their_match_by_the_lookup() {
+    let config = Config { slots_per_owner: 1, max_waiting_per_owner: 8, max_context: 9216, prefill_tokens_per_owner: 8192 };
+    for spf in [true, false] {
+        let mut scheduler = ProScheduler::new(config, 91).unwrap();
+        if spf {
+            scheduler.enable_shortest_prefill_first().unwrap();
+        }
+        let ids: Vec<RequestId> = [3000, 500, 1500].iter().map(|&len| {
+            let id = scheduler.submit(0, (0..len).map(|t| 100 + t % 50).collect(), 2).unwrap();
+            scheduler.defer_to_match(0, id).unwrap();
+            id
+        }).collect();
+        let (first, short) = (ids[0], ids[1]);
+        let pending = scheduler.pending_admissions([true; DP_OWNERS]);
+        if !spf {
+            assert_eq!(pending, [(0, first)], "arrival order");
+            assert!(scheduler.waiting_to_look_up(&pending).is_empty());
+            assert!(scheduler.set_waiting_prefixes(&[(0, first, 256)]).is_err());
+            continue;
+        }
+        assert_eq!(pending, [(0, short)], "no lookup yet: the shortest prompt");
+        // The whole queue, its last first.
+        let waiting = scheduler.waiting_to_look_up(&pending);
+        assert_eq!(waiting, [(0, first), (0, ids[2]), (0, short)]);
+        assert!(scheduler.waiting_to_look_up(&[(1, short)]).is_empty(), "another owner's queue");
+        scheduler.set_waiting_prefixes(&[(0, first, 2816), (0, ids[2], 0), (0, short, 0)]).unwrap();
+        // 3000 rows with 2816 in the tree leave 184 to prefill.
+        assert_eq!(scheduler.pending_admissions([true; DP_OWNERS]), [(0, first)]);
+        // The match finds less (its host part had no room): the pass keeps its admission.
+        assert!(scheduler.set_cached_prefix(0, first, 256).unwrap());
+        assert!(scheduler.pending_admissions([true; DP_OWNERS]).is_empty(), "nothing unmatched goes first");
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+        assert_eq!((plan.ranks[0].sequences[0].request, plan.ranks[0].sequences[0].positions.start), (first, 256));
+        // A matched request is no longer looked up, nor one the owner does not know.
+        assert!(scheduler.set_waiting_prefixes(&[(0, first, 0)]).is_err());
+    }
+}
+
+/// The release variable settings (8192 full prefill, 1024 variable rows, tail padding without
+/// its rows, span buckets): a 4000-row prompt that ran one chunk, then three short prompts; the
+/// next pass's spans on owner 0 (request, positions).
+fn spans_after_a_started_prompt(spf: bool) -> (Vec<(RequestId, std::ops::Range<usize>)>, [RequestId; 4]) {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(84, 8).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+    scheduler.enable_variable_prefill_rows(1024).unwrap();
+    scheduler.enable_variable_span_buckets_with_diag(None).unwrap();
+    scheduler.enable_variable_unpadded_tails().unwrap();
+    if spf {
+        scheduler.enable_shortest_prefill_first().unwrap();
+    }
+    let prompt = |len: usize, seed: i32| (0..len as i32).map(|t| 100 + (t + seed) % 50).collect::<Vec<_>>();
+    let long = scheduler.submit(0, prompt(4000, 0), 3).unwrap();
+    let first = no_mix_kinds(&mut scheduler, 1);
+    assert_eq!(first[0].ranks[0].sequences[0].positions, 0..1024);
+    let short = [300, 400, 500].map(|len| scheduler.submit(0, prompt(len, len as i32), 3).unwrap());
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+    let spans = plan.ranks[0].sequences.iter().map(|span| (span.request, span.positions.clone())).collect();
+    (spans, [long, short[0], short[1], short[2]])
+}
+
+#[test]
+fn shortest_prefill_first_plans_short_prompts_first_and_the_started_one_keeps_a_chunk() {
+    // Off: the started prompt, the oldest, takes the pass's 1024 rows.
+    let (spans, [long, ..]) = spans_after_a_started_prompt(false);
+    assert_eq!(spans, vec![(long, 1024..2048)]);
+    // On: 300 and 400 rows whole, then the started prompt (the 500-row prompt would leave it
+    // fewer than 128 rows), then what is left for the 500-row prompt.
+    let (spans, [long, a, b, c]) = spans_after_a_started_prompt(true);
+    assert_eq!(spans[..2], [(a, 0..300), (b, 0..400)]);
+    assert_eq!(spans[2].0, long);
+    assert!(spans[2].1.start == 1024 && spans[2].1.len() >= 128, "{spans:?}");
+    assert!(spans[3..].iter().all(|(id, positions)| *id == c && positions.start == 0), "{spans:?}");
+    assert!(spans.iter().map(|(_, positions)| positions.len()).sum::<usize>() <= 1024, "{spans:?}");
+}

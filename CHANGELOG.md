@@ -5,6 +5,381 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release
 is named after its release day, `YEAR.MONTH.DAY` without leading zeros, and
 tagged `v` plus that name.
 
+## [2026.12.21] - 2026-12-21
+
+### Added
+
+- GLM-5.3: a rule for loads of long multi-turn conversations that holds back
+  the prefill of long prompts so that decoding runs between them, off by
+  default. Four keys under `[scheduler]` turn it on:
+  `prefill_decode_interval = 32`, `prefill_interval_long_prompt = 16384`,
+  `prefill_interval_min_decode = 2` and `prefill_interval_fill = 75` (the
+  last three need the first; see the
+  [quick start](docs/en/quickstart-glm53.md#4-serve)). On an agentic
+  multi-turn load at 256 concurrent conversations with the prefix cache on
+  (8x B200, the first 13 minutes, two runs), total throughput rises from
+  188,174 to 246,409-247,737 tokens/s and the time between tokens at p90
+  falls from 109 to 34-35 ms. The costs, from the same runs: prompts with
+  more than 32,768 uncached tokens get their first token later (p90 28 s to
+  71-83 s), prompts with at most 2,048 uncached tokens 0.8-1.4 s later at the
+  median, and decode steps at p99 take 79-88 ms instead of 38 ms; with 16
+  requests decoding, a new 106,000-token prompt got its first token about
+  20 s later. The official method is not affected (0.997 of the default's
+  output throughput with 8,192-token prompts, 0.998 with 32,768-token
+  prompts).
+
+- MiMo-V2.6-Flash on 8x B200 (`./build.sh --model mimo26f --hw b200x8`,
+  feature `model-mimo26f`), text in and text out, in DP8 + EP8 with a
+  context of up to 1,048,576 tokens. Multi-token prediction with the
+  checkpoint's three draft heads is on by default (`[scheduler] mtp = false`
+  or `--disable-speculative-decoding` turns it off); the prefix cache is off
+  by default and there is no host or disk tier yet. The weights are under the
+  MIT License; users download them from Xiaomi, and InferGround does not
+  distribute them. See the [quick start](docs/en/quickstart-mimo26f.md) and
+  the [performance page](models/mimo26f/b200x8/PERFORMANCE.md).
+- `robust.thresholds`: prompts of exactly T-1, T and T+1 tokens, and batches
+  of B-1, B and B+1, around each threshold where the engine switches path
+  (listed in the model profile), plus the context limit. Every reply must
+  read back a code word hidden at the start of its prompt.
+- `robust.pairs`: request features (streaming, logprobs, n, stop strings,
+  JSON schema, tool calls, images, long prompts, prefix hits, thinking)
+  combined so that every pair of them is tested together; each reply must
+  keep the contract of its own features.
+- `round-summary --escapes FILE --release VERSION` lists the defects found
+  after a release that the gates now catch, each with the run that proves it,
+  and fails the round when one has no proof.
+
+### Changed
+
+- GLM-5.3 selects the rows of its sparse attention with the deterministic
+  top-k kernel of SGLang 1.0.0 instead of FlashInfer's. Decode steps no longer
+  grow with the longest context on the machine: with one request of 600,000
+  tokens on each GPU, a step takes 26 ms instead of 35 ms. The official
+  throughput does not go down (8,682 to 8,747 output tok/s, four runs each).
+  The selected rows are the same as before except in one case: when the
+  2,048th score of a row is exactly zero and the zero scores of that row are
+  partly +0 and partly -0, another position with the same score can be chosen.
+  This has only been seen with made-up scores; on 60 sets of scores stored
+  from real requests the result is the same byte for byte.
+- GLM-5.3: with the prefix cache on (`prefix_cache = true`), three settings now
+  default to the values long multi-turn conversations need: the waiting
+  requests with the least uncached prompt go first
+  (`shortest_prefill_first`), cached pages are copied to the host tier when
+  the GPU evicts them, with the steps running on while they copy
+  (`host_cache_write_policy = "write_back_async"`, with the host tier on and
+  the disk tier off),
+  and each GPU's KV pool
+  holds 1,146,880 tokens instead of 1,048,576 (`resident_tokens`). With the
+  prefix cache off, the default and the official benchmark's setting,
+  nothing changes. In an agentic multi-turn load at 256 concurrent
+  conversations (8x B200, the first 13 minutes), total throughput rises
+  from 85,671 to 188,174 tokens/s and the median time to first token falls
+  from 22.1 to 4.7 s. The costs: with the prefix cache on and prompts that
+  share nothing, output throughput is 0.9% lower (8,634 to 8,559 tokens/s,
+  three runs each) and the time per output token 1.8% longer (25.43 to
+  25.89 ms at the median); each GPU has about 3.1 GiB less free memory once
+  the server is ready. Setting a key restores its previous behaviour:
+  `shortest_prefill_first = false`, `host_cache_write_policy =
+  "write_through"`, `resident_tokens = 1048576`. `shortest_prefill_first =
+  true` without the prefix cache is no longer refused at start: the policy
+  stays off there. The write-back default applies only with the host tier
+  on and the disk tier off; otherwise the policy stays write-through, so
+  that with the disk tier every cached page is on disk across a restart
+  (under write-back a page reaches the disk only after the GPU evicts it). `serve --print-config`
+  shows the pool and the prefill order in effect under `derived` and the
+  write policy under `cache_tiers`.
+
+- Hy4 turns its GPU prefix cache on by default (`[scheduler] prefix_cache =
+  true` in its built-in configuration; `prefix_cache = false` in a
+  `--config` file turns it off). The host-memory and disk tiers stay off by
+  default. For long multi-turn conversations `--kv-host-cache-size 1536G` is
+  recommended; the Hy4 quickstart gives its gain and its costs (official
+  throughput about 4% lower, 1.5 TiB of pinned host memory, about 2 minutes
+  longer startup).
+- Hy4 fits a host tier size given with `--kv-host-cache-size` to the host's
+  free memory at startup. Before, a given size was pinned as given; now it
+  is capped at the free memory less 64 GiB for the server and 64 GiB spare,
+  and the host tier, with the disk tier, stays off if less than 8 GiB would
+  be left. If free memory cannot be read, the size is used as given.
+  `serve --print-config` shows the size given; the startup log shows the
+  fitted size and why it shrank. `auto` is unchanged.
+- Hy4 with `[scheduler] mega_moe = true` serves 804,086 tokens per request
+  instead of 805,366: its default KV pool now also counts the start-up
+  memory measured with Mega MoE on. The default launch (900,086) and the
+  other modes are unchanged.
+- testkit's `correctness.self_consistency` now makes three greedy runs of the
+  chat prompts instead of two and reports how often outputs are identical as
+  a range over every pair of runs (`correctness.self_runs`, default 3). One
+  pair can differ from the next by many points, so a single rate was not a
+  sound comparison between releases. The gates are unchanged.
+- `correctness.cache_logprobs_routed_dp` pins
+  correctness.cache_equiv.device_logprobs alone to DP rank j % N, ahead of
+  `cache_routed_dp`. The MiMo-V2.6-Flash profile sets it to 8, the condition
+  its SGLang reference was recorded under: one prompt's hit-vs-miss readings
+  change with the rank there, on SGLang too. No other profile sets it, and
+  cache_equiv.device stays unpinned.
+- video.restart takes `video.restart_cut_extra`, fields added to the two
+  jobs the stop cuts. The fake video server holds a job that carries
+  `fake_hold` in progress until it is stopped, so the testkit's own test
+  of the case no longer races the stop.
+- A run against an SGLang server testkit launched is ERROR when SGLang's
+  custom allreduce did not come up and it fell back to NCCL, which changes
+  its throughput and outputs while it still serves.
+- A server testkit launches gets a port between 12000 and 21999 whose
+  offsets an engine also binds (SGLang with DP attention: +13 and
+  +233 to +240) are free, instead of any free port from the ephemeral range,
+  where an outgoing connection could already hold one of them.
+- When a server testkit launched crashes, testkit now restarts it (twice per
+  suite by default, `runner.crash_restarts`) and runs the remaining cases
+  instead of marking them all as not run. The case the server crashed under
+  is FAIL. Throughput and stability cases that ran on a restarted server are
+  marked void. Each crash leaves a `crash-<n>/` directory with the server
+  log, its last metrics, nvidia-smi output, the kernel log tail and the
+  process stacks, and servers start with `RUST_BACKTRACE=1`.
+- testkit scores GSM8K by the first answer line: the first `#### N` in a
+  reply is its answer, and only a reply without one (a chat reply) is scored
+  by its last number, as before. A reply that wrote its answer line and then
+  went on writing (another question, a re-solved example) was scored by the
+  last number it wrote and counted wrong. Completion and chat GSM8K use the
+  same rule; the stop strings are unchanged. Hy4's GSM8K in the
+  completion format moves up by about 7 percentage points (0.569 to 0.644
+  for the SGLang reference), so its numbers are not comparable with those of
+  earlier releases; GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash and the
+  chat format move by at most 0.1 point. The references were rescored from
+  their recorded outputs, which are now kept with them, and record the rule
+  they were scored with; a run is compared only with a reference scored the
+  same way. The published numbers of 2026.12.7 and 2026.12.14 stay as they
+  were.
+
+- DeepSeek-V4.1-Flash: seven serving defaults change for long multi-turn
+  conversations with the prefix cache on (agent conversations with
+  subagents, 256 concurrent, `prefix_cache_mb = 16384`). On that load, the
+  release build with its new defaults runs at 1.31 of SGLang's total
+  throughput on the same replay and the same 8x B200 (one run);
+  v2026.12.14's defaults ran at 0.34 and 0.35 (two runs). The seven defaults
+  alone gave 1.05 (1.06 and 1.04 in two runs), the rejection sampling below
+  took it to 1.08 (one run), the prefix-cache fix under Fixed to 1.21, and
+  the graph metadata fix under Fixed to 1.31. Output throughput is 1.46 of
+  SGLang's, and the overall time to first token at p90 is 7.8 s against
+  SGLang's 11.7 s.
+  - `router_capacity_divert = false`. A request whose prompt prefix a GPU
+    holds now goes to that GPU even when that GPU is at its running limit,
+    as in SGLang's cache-aware router. Before, it went to another GPU and
+    recomputed its whole prefix there. The balance thresholds (32 requests
+    or a factor of 1.1) still send a request to the least-loaded GPU once
+    the loads differ that much. On this load, with the four settings further
+    down already on, the change alone took the total from 0.64 to 0.89 of
+    SGLang's.
+  - `long_prefill_interval = 0` (was 1). A prompt longer than 32K tokens no
+    longer pauses its prefill for a decode step after every chunk; its
+    chunks are scheduled like any other prompt's. 0.89 to 1.01.
+  - `cache_branch_snapshot = true` (new key). With the prefix cache on, a
+    prompt that shares the start of another prompt (a system prompt and
+    tools) and then differs is cached both where the two differ and at its
+    own end. A new conversation with the same start, such as a subagent's
+    first turn, now reuses that part: such first turns reuse 29% of their
+    prompt instead of 8%. Later turns hit as before. 1.01 to 1.05.
+  - `long_dispatch_rows = 16384` (was 0), `long_pack = true` and
+    `long_tails_packed = true` (were `false`). Above 32K tokens, one prefill
+    dispatch of long prompts takes up to 16,384 rows and packs the waiting
+    long prompts in arrival order, and one dispatch takes every ready long
+    prompt's final rows. Before, a dispatch took one long prompt, in
+    2,048-row chunks on the 1M tier.
+  - Compact index-K pages (the engine variable `DS41F_INDEX_K_COMPACT`, now
+    1 when unset). The KV cache, the prefix cache and its host tier keep
+    only the index-K bytes a page holds: 113,920 B per 128-token cache page
+    instead of 548,352 B. The same `prefix_cache_mb` now holds 3.1 times the
+    tokens (10.9M instead of 3.5M tokens per GPU at 16384 MiB). The host
+    tier's disk files written by v2026.12.14 are not read back: their tags
+    carry the old layout.
+
+  The last four go together. With only the first three keys changed, the
+  load ran at 0.26 of SGLang's. The device prefix cache then held a third as
+  many tokens, the KV cache ran full, and 286 GB came back from the host
+  tier, against 4.7 GB with all seven.
+
+  With the prefix cache off, the default, the prefix-cache keys have no
+  effect, and the long-prompt keys act only on prompts over 32K tokens. The
+  official benchmark (8K prompts, no prefix cache) does not lose. In A/B
+  runs of the official C256 benchmark (four runs, ABBA), the three keys
+  measured 23,670 against 22,452 tokens/s, within run-to-run noise. The four
+  further settings measured 5% more output throughput (1.05 times). Only the
+  compact pages act there.
+
+  To restore the previous behaviour, set the keys back in the `[scheduler]`
+  table of `--config`: `router_capacity_divert = true`,
+  `long_prefill_interval = 1`, `cache_branch_snapshot = false`,
+  `long_dispatch_rows = 0`, `long_pack = false`, `long_tails_packed =
+  false`. For the interleaved index-K pages, also export
+  `DS41F_INDEX_K_COMPACT=0`.
+
+- DeepSeek-V4.1-Flash: speculative decoding of sampled requests now uses
+  rejection sampling. This is the new `[scheduler]` key
+  `dspark_reject_sampling`, default `true`.
+  - What changes: for a request with a temperature above 0, the DSpark
+    drafts are now sampled at the request's own temperature, top-p and
+    top-k. DeepInfer's rejection sampling then accepts or rejects them, and
+    a rejected position is resampled from the remaining probability, as
+    DeepInfer and SGLang do. Before, the drafts were greedy and accepted
+    only where the sampled token equalled them.
+  - Sampled requests now give different text, token for token, than in
+    v2026.12.14 for the same prompt and sampling parameters. The
+    distribution they sample from does not change: rejection sampling
+    samples exactly from the model's distribution. A statistical test of
+    sampled outputs against the previous code found no difference
+    (Bonferroni p 0.08 and 1.0; two runs of the same code gave 1.0).
+  - Unchanged: greedy requests (temperature 0), requests with `min_p`, and
+    every step without a sampled request keep greedy drafts accepted by
+    exact match, so their output does not change. The official benchmark
+    (greedy) measured the same throughput, 1.006 times over four runs
+    (ABBA).
+  - Measured gain: on the long-conversation load above, the tokens per
+    verify step went from 2.86 to 3.27, and the total throughput from 1.05
+    of SGLang's with the seven defaults alone (two runs) to 1.08 with them
+    and the rejection sampling (one run, before the prefix-cache fix under
+    Fixed).
+  - Cost and install: each GPU uses about 64 MiB more memory for the drafts'
+    log-probabilities. The kernel is one more instance in the
+    `tilelang-cubins` release asset, `dsv41f-tilelang-cubins-774ce244-r1`
+    (61 kernels); the build fetches it.
+  - To turn it off: `dspark_reject_sampling = false` restores greedy drafts
+    for every request.
+
+### Fixed
+
+- The 2026.12.14 notes said that DeepSeek-V4-Pro's server process no longer
+  grew in memory under long loads, because each request now builds its draft
+  lookup index when it produces its first token. That change matters only
+  with lookup drafts on (an experimental setting, off by default): with the
+  default settings the index is never built, and the growth comes from
+  elsewhere (see Known limitations). The 2026.12.14 release notes on GitHub
+  are corrected.
+- Hy4's `/metrics` lists each cache-tier metric's samples of all eight GPUs
+  together. Before, the samples went out GPU by GPU, so other metrics split
+  a metric's samples, and a scraper reading the text format kept only part
+  of them (the first GPU's under the counter, the last GPU's under a
+  separate untyped family); host-tier hits could not be summed over the
+  GPUs.
+- Stopping a Hy4 server no longer reports a group failure
+  (`HY4_CAPACITY_FRONT_FAILURE ... worker closed its output`) when a GPU
+  worker still busy at the drain deadline is stopped; every request is
+  cancelled by then. Each worker that did not stop on its own gets one
+  `HY4_CAPACITY_FRONT_STOP` line: killed at the deadline, exited with a
+  code, or ended by a signal.
+- Hy4: a request with about 845,000 tokens of context or more, decoding
+  beside many short requests, no longer takes a GPU worker down; the staging
+  buffer for the step's page-table uploads was 8 MiB and is now 10.7 MiB per
+  GPU.
+- DeepSeek-V4-Pro: fixed a server exit when several requests grew past 9472
+  positions while decoding and one of them finished before another request
+  arrived.
+- DeepSeek-V4.1-Flash: with the prefix cache on, a finishing request no
+  longer copies its whole cached prefix again. When a request finished, the
+  cache reserved new pages for every token of its conversation, copied them
+  all, and then freed the copies of the part the cache already held; to make
+  room it also evicted other conversations. A prompt's capture likewise
+  copied its cache hit back over the cache's own pages. Both now copy only
+  the tokens the cache does not hold yet, as SGLang's radix cache does. The
+  cache ends up with the same contents, so outputs do not change: hits
+  against misses stay bitwise equal in the cache-equivalence tests, and the
+  generated-token test reads the same as in v2026.12.14. On the
+  long-conversation load above, a finishing request cost its GPU 17.7 ms per
+  100K tokens of conversation, and the other seven GPUs waited for it; now
+  it costs 3.0 ms. The total went from 1.08 to 1.21 of SGLang's. With the
+  prefix cache off, the default, nothing changes.
+- DeepSeek-V4.1-Flash: a speculative verify step no longer rebuilds its
+  graph inputs' whole block table. Every step, the host rebuilt and copied
+  the full table of every row (up to 8,192 page ids a row on the 1M tier),
+  although a row's table changes only when another request takes its slot.
+  It now rewrites only the rows whose slot changed, in place in the
+  page-locked buffer the graph reads. At 60K-token contexts, that part of a
+  step's host work went from 0.9 to 0.01 ms with 8 rows and from 1.9 to 0.01
+  ms with 16 rows, and the step's launch from 11.9 to 10.6 ms and from 13.9
+  to 11.9 ms. Outputs do not change: hits against misses stay bitwise equal
+  in the cache-equivalence tests. On the long-conversation load above, the
+  total went from 1.21 to 1.31 of SGLang's (one run each). The official
+  benchmark measured 1.016 times over four runs each (ABAB), within
+  run-to-run noise.
+- DeepSeek-V4.1-Flash: with the prefix cache on, the cache handed pages it
+  had freed out again in descending order. Its copies merge only pages in
+  ascending order, so once the cache was full, a hit's install and a capture
+  copied their pages one at a time. Freed pages now come back in ascending
+  order, as in SGLang's sorted free list, and are copied as runs of
+  consecutive pages. Only which cache pages hold which tokens changes: hits
+  against misses stay bitwise equal in the cache-equivalence tests. With the
+  prefix cache off, the default, nothing changes.
+- DeepSeek-V4-Pro, DeepSeek-V4.1-Flash, GLM-5.3, Hy4, MiMo-V2.6-Flash and
+  MiniMax-H3: the server raises its open-file soft limit to 65,535 (or to the
+  hard limit, when that is lower) at start-up, as SGLang and vLLM do; under a
+  shell's usual limit of 1,024, a burst of more than about a thousand
+  connections could get neither replies nor 503s for the requests past the
+  capacity until the clients timed out, and now those requests get a 503 at
+  once.
+- Structured output and constrained tool calls with speculative decoding no
+  longer fail now and then with HTTP 500 ("the grammar rejected a token") on
+  a token the grammar allows, and no longer get a wrong token mask for some
+  steps; inside an object key such a mask could forbid ending the key, so the
+  output ran on in the key up to the length limit. The grammar library
+  (llguidance 1.9.1) kept its last token mask across a rollback, and the
+  masks for a draft chain roll back after each step, so a later step in
+  another part of the output (an object key rather than a string in an
+  array, say) could get that mask. The mask is now dropped after every
+  rollback, as llguidance does itself since 1.10.0. In the 2026.12.21
+  release tests four GLM-5.3 `json_object` requests in 150 failed this way
+  (one with HTTP 500, three at the length limit), and 25 of the 150 got
+  wrong masks on some steps (Hy4: 28 of 150, none failed) without any token
+  outside the grammar being drawn; JSON schema, regular expression and tool
+  call outputs showed no difference.
+
+### Known limitations
+
+- DeepSeek-V4-Pro: under a long load with many long prompts, the server
+  process's memory rises in steps, quickly in the first hours and more and
+  more slowly after. It is memory the allocator keeps for reuse, not a leak.
+  Prompts are tokenized on the server's HTTP threads, and each thread keeps
+  the working memory of the longest prompt it has tokenized, 150 to 290
+  bytes per token; each request also holds about 90 bytes per prompt token
+  while it waits for its prefill. In a 6-hour agentic load at a client
+  concurrency of 256 with prompts up to 950K tokens, the server process
+  held 22 to 30 GiB and the whole server about 60 GiB. We estimate the
+  server process stays under about 40 GiB under this load however long it
+  runs; the GPU worker processes stay flat at about 30 GiB. The cache-aware
+  router's prefix tree adds about 11 MiB per hour until it reaches its
+  limit of 2^26 tokens per GPU. Each GPU's used memory rises in steps as the
+  engine caches temporary buffers and drops by 1.3 to 2.3 GiB when free
+  memory reaches the 8 GiB reserve, so it stays below the GPU's total minus
+  about 9 GiB; no request fails for it.
+- DeepSeek-V4-Pro, 6-hour soak of the 2026.12.21 release build: no request
+  failed, and the probe throughput after the soak was 1.019 of the one
+  before (the gate is 0.95). Memory still grew beyond the soak's limits:
+  the server process by 91.0 MiB per hour (limit 64) and one GPU's used
+  memory by up to 1,518 MiB (GPU 7; limit 768). We take this growth to be
+  bounded, as in the previous item, and will look into it for 2026.12.28.
+- DeepSeek-V4.1-Flash: in the long multi-turn conversation load above, short
+  prompts wait longer for their first token than on SGLang. Prompts under 8K
+  tokens reach p90 at 19 s, against SGLang's 12 s, because they now share
+  prefill steps with long prompts' chunks. The overall p90 is below SGLang's
+  (7.8 s against 11.7 s). Setting `long_prefill_interval = 1` brings their
+  p90 down to about 1.3 s, at the cost of total throughput (measured before
+  the rejection sampling and the prefix-cache fix: 0.89 instead of 1.01 of
+  SGLang's). A fix that keeps both is planned for a later release.
+- GLM-5.3 and DeepSeek-V4-Pro, prefix cache on: under sustained extreme
+  overload, a prompt with a long uncached part can wait until the overload
+  ends. With the prefix cache on, both models prefill the waiting requests
+  with the least uncached prompt first (`shortest_prefill_first`, on by
+  default then). When short requests keep arriving faster than the server
+  takes them, a new prompt of thousands of uncached tokens stays queued: in
+  our robustness test, with 384 concurrent short requests holding the server
+  full, a 10,000-token (GLM-5.3) or 12,000-token (DeepSeek-V4-Pro) prompt was
+  not scheduled within 15 minutes. Workaround: set
+  `shortest_prefill_first = false` under `[scheduler]`; requests are then
+  admitted in arrival order, at the cost of long multi-turn conversation
+  throughput (about half on both models in our 256-session agent replay).
+  SGLang's `--schedule-policy shortest-prefill-first`
+  orders its queue the same way at its default
+  `--shortest-prefill-aging-factor 0`. The prefix cache is off by default,
+  and then shortest prefill first does not apply.
+
 ## [2026.12.14] - 2026-12-14
 
 ### Added
@@ -254,6 +629,19 @@ tagged `v` plus that name.
   (`[scheduler] mega_moe = true`, `ihc_hpc = true`) raises official
   throughput from 4,284.6 to 5,212.5 tok/s (+21.7%) and lowers the context
   limit from 900,086 to 805,366 tokens.
+
+### Known limitations
+
+- DeepSeek-V4-Pro: the server can exit when several requests grow past 9472
+  positions while decoding. When two or more requests with prompts shorter
+  than 9472 tokens pass 9472 positions (prompt plus output) while they
+  decode, and one of them finishes before another request arrives, the
+  server can stop with the error "Pro MTP verify replay requires the same
+  requests at their committed ends, tokens and drafts". To avoid it, set
+  `episode_free_decode = false` under `[scheduler]` in the `--config` file;
+  in the official C256 benchmark this made no measurable difference (8,504
+  against 8,531 output tokens/s, three runs each, ranges overlapping). The
+  next release fixes it.
 
 ## [2026.12.7] - 2026-12-07
 

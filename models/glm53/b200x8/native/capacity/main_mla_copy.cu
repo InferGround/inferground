@@ -29,7 +29,7 @@ __global__ void gather(const int64_t *loc,const T *cache,T *out,const uint32_t *
     for(uint32_t c=threadIdx.x;c<576;c+=blockDim.x)out[t*576+c]=cache[src+c];
 }
 bool shape(void *s,uint32_t rows,uint32_t tokens,uint32_t elem,uint32_t reserved) {
-    return s && rows<=GLM53_CAPACITY_ROWS && tokens && tokens<=1048576 && (elem==1 || elem==2) && !reserved;
+    return s && rows<=GLM53_CAPACITY_ROWS && tokens && tokens<=16*1048576 && (elem==1 || elem==2) && !reserved;
 }
 int launch_check(void *s,Glm53DsaBuffer loc,uint32_t rows,uint32_t tokens,
                  Glm53DsaBuffer status,bool unique) {

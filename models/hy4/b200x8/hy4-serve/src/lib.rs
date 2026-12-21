@@ -127,8 +127,9 @@ pub const POOLED_PREFILL_KEY: &str = "pooled_prefill";
 /// default (`serve_launch::MEGA_MOE_BY_DEFAULT`). On, it runs where it can serve: with `batch_invariant =
 /// false` or a named `chunk_rows` above 3,840 the launch runs without it, and while it is on
 /// speculation off's default chunk rows are capped at 3,840. On, the symmetric buffer and the
-/// kernel's scales come out of the KV pool per rank (94,720 tokens, `serve_launch::with_mega_moe`),
-/// so the served context is that much shorter: 805,366 with the key `true`, 900,086 by default
+/// kernel's scales come out of the KV pool per rank (94,720 tokens, `serve_launch::with_mega_moe`,
+/// and on the default pool 1,280 more by the measured terms, `serve_launch::measured_pool`), so
+/// the served context is that much shorter: 804,086 with the key `true`, 900,086 by default
 /// (below `serve_launch::MIN_SERVED_CONTEXT`, which bounds the step rows' reserve on the pool before
 /// this cut). Outputs are not bitwise equal to off (the kernel quantizes activations per 32
 /// columns). A start without the kernels in the deepgemm group is refused.
@@ -497,6 +498,11 @@ impl ModelBackend for Backend {
         Some(HOST_MEMORY_RESERVE)
     }
 
+    /// The device prefix cache on, the host tier off ([`DEFAULT_CONFIG`]).
+    fn default_config() -> &'static str {
+        DEFAULT_CONFIG
+    }
+
     fn cache_tiers(
         sched: &inferground_backend::ConfigTable,
         _max_model_len: u32,
@@ -544,6 +550,8 @@ impl ModelBackend for Backend {
     }
 
     fn launch(spec: LaunchSpec) -> anyhow::Result<Self> {
+        // Before any worker starts, so they inherit it too.
+        raise_open_file_limit();
         let session = serve_launch::new_session().map_err(anyhow::Error::msg)?;
         let run_dir = std::env::temp_dir().join(format!("inferground-hy4-{session}"));
         let sync = PathBuf::from(format!("/dev/shm/inferground-hy4-{session}"));
@@ -714,7 +722,7 @@ impl ModelBackend for Backend {
                     Err(format!("flushed the host tier; ranks {without:?} run without one (pinning host memory failed)"))
                 }
             }
-            CacheTier::Host => Err("the host tier is off (off by default: --kv-host-cache-size <size>|auto with [scheduler] prefix_cache = true turns it on)".into()),
+            CacheTier::Host => Err("the host tier is off (off by default: --kv-host-cache-size <size>|auto turns it on, with [scheduler] prefix_cache = true, the default; the start-up log says why a given size is off)".into()),
             CacheTier::Storage => Err(match &self.tiers.disk {
                 Some(dir) if self.ranks_without(|t| t.disk).len() < usize::from(RANKS) => {
                     format!("the disk tier is not flushed by the server: stop it and delete the files in {}", dir.display())
@@ -735,30 +743,86 @@ impl ModelBackend for Backend {
 
     /// The cache tiers' counters, per rank.
     fn metrics(&self) -> BackendMetrics {
-        use inferground_backend::{MetricKind, MetricSample};
-        let mut samples = Vec::new();
-        for (rank, c) in self.front.tier_counters().iter().enumerate() {
-            for (name, help, value) in [
-                ("hy4_prefix_host_hit_tokens_total", "Prompt tokens hit on the host tier and loaded back", c.host_hit_tokens),
-                ("hy4_prefix_host_backup_tokens_total", "Tokens backed up to the host tier", c.host_backup_tokens),
-                ("hy4_prefix_disk_prefetched_tokens_total", "Tokens prefetched from the disk tier into the host tier", c.disk_prefetched_tokens),
-                ("hy4_prefix_disk_prefetch_unfulfilled_tokens_total", "Tokens found on the disk tier that a prefetch could not load", c.disk_prefetch_unfulfilled_tokens),
-                ("hy4_prefix_disk_backup_pages_total", "Pages written to the disk tier", c.disk_backup_pages),
-                (
-                    "hy4_prefix_host_load_slot_full_total",
-                    "Admissions that found every load-back slot busy (a host hit there was a device miss)",
-                    c.host_load_slot_full,
-                ),
-            ] {
-                samples.push(MetricSample { name, help, kind: MetricKind::Counter, labels: vec![("rank", rank.to_string())], value: value as f64 });
-            }
-        }
-        BackendMetrics { samples }
+        BackendMetrics { samples: tier_samples(&self.front.tier_counters()) }
     }
 
     fn shutdown(&self, drain: Duration) {
         let _ = self.front.stop(drain);
     }
+}
+
+/// The `/metrics` samples of the ranks' cache-tier counters (`rank` label; the load-backs the
+/// host tier skipped also carry a `reason` label). Each metric's samples come together, as the
+/// text format requires of a family: a scraper meeting a name again after another family reads
+/// it as a new, untyped family, and may keep one rank of each.
+fn tier_samples(counters: &[serve_front::TierCounters]) -> Vec<inferground_backend::MetricSample> {
+    use inferground_backend::{MetricKind, MetricSample};
+    const NS_PER_S: f64 = 1e9;
+    let mut samples = Vec::new();
+    for (rank, c) in counters.iter().enumerate() {
+        let sample = |name, help, kind, value: f64, reason: Option<&'static str>| {
+            let mut labels = vec![("rank", rank.to_string())];
+            labels.extend(reason.map(|r| ("reason", r.to_string())));
+            MetricSample { name, help, kind, labels, value }
+        };
+        for (name, help, value) in [
+            ("hy4_prefix_host_hit_tokens_total", "Prompt tokens hit on the host tier and loaded back", c.host_hit_tokens),
+            ("hy4_prefix_host_backup_tokens_total", "Tokens backed up to the host tier", c.host_backup_tokens),
+            ("hy4_prefix_disk_prefetched_tokens_total", "Tokens prefetched from the disk tier into the host tier", c.disk_prefetched_tokens),
+            ("hy4_prefix_disk_prefetch_unfulfilled_tokens_total", "Tokens found on the disk tier that a prefetch could not load", c.disk_prefetch_unfulfilled_tokens),
+            ("hy4_prefix_disk_backup_pages_total", "Pages written to the disk tier", c.disk_backup_pages),
+            (
+                "hy4_prefix_host_load_slot_full_total",
+                "Admissions that found every load-back slot busy (a host hit there was a device miss)",
+                c.host_load_slot_full,
+            ),
+            (
+                "hy4_prefix_host_load_back_skipped_tokens_total",
+                "Host-hit tokens not loaded back (every slot busy, or no device room): the request recomputed them",
+                c.load_back_skipped_tokens,
+            ),
+            (
+                "hy4_prefix_host_load_back_backup_waits_total",
+                "Load-backs short of device room that waited for backups in flight to land",
+                c.load_back_backup_waits,
+            ),
+            (
+                "hy4_prefix_host_load_back_backup_slow_waits_total",
+                "Load-backs that waited 100 ms or more for backups in flight",
+                c.load_back_backup_slow_waits,
+            ),
+        ] {
+            samples.push(sample(name, help, MetricKind::Counter, value as f64, None));
+        }
+        let skipped = "Admissions whose host hit was not loaded back, by reason (no_slot: every load-back slot busy; no_room: no device room after the backups in flight landed)";
+        for (reason, value) in [("no_slot", c.load_back_no_slot), ("no_room", c.load_back_no_room)] {
+            samples.push(sample("hy4_prefix_host_load_back_skipped_total", skipped, MetricKind::Counter, value as f64, Some(reason)));
+        }
+        samples.push(sample(
+            "hy4_prefix_host_load_back_backup_wait_seconds_total",
+            "Time load-backs waited for backups in flight to land",
+            MetricKind::Counter,
+            c.load_back_backup_wait_ns as f64 / NS_PER_S,
+            None,
+        ));
+        samples.push(sample(
+            "hy4_prefix_host_load_back_backup_wait_max_seconds",
+            "The longest wait of a load-back for backups in flight so far",
+            MetricKind::Gauge,
+            c.load_back_backup_wait_max_ns as f64 / NS_PER_S,
+            None,
+        ));
+        samples.push(sample(
+            "hy4_prefix_host_tier_pinned_bytes",
+            "Host memory the rank pinned for its host tier (0: the tier is off on the rank)",
+            MetricKind::Gauge,
+            c.host_pinned_bytes as f64,
+            None,
+        ));
+    }
+    // Stable: within a metric, by rank, then reason.
+    samples.sort_by_key(|s| s.name);
+    samples
 }
 
 /// The build's defaults with the merged scheduler table applied: every default key may be
@@ -953,7 +1017,8 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
 /// `chunk_rows` (`chunk_rows_source`: `"set"` when the table names
 /// another value than the profile's, else `"default"`, the mode's), the KV pool per rank, the
 /// scratch region pooled prefill takes from it (0 off), the tokens Mega MoE takes from it (0 off),
-/// the context it holds ([`context_limit`])
+/// the tokens the measured terms take beyond those (`measured_cut_tokens`, only when there are
+/// any), the context it holds ([`context_limit`])
 /// and the served length ([`served_length`] of `max_model_len`). Empty for a table `launch` would
 /// refuse.
 pub fn derived(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
@@ -975,7 +1040,12 @@ pub fn derived(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> 
         "context_limit": context_limit(&d),
         "served_length": served_length(max_model_len, &d),
     });
-    value.as_object().cloned().unwrap_or_default()
+    let mut value = value.as_object().cloned().unwrap_or_default();
+    let measured = serve_launch::measured_cut_tokens(&d);
+    if measured > 0 {
+        value.insert("measured_cut_tokens".into(), serde_json::json!(measured));
+    }
+    value
 }
 
 /// What `launch` starts the workers with, before any process exists.
@@ -1020,8 +1090,13 @@ pub fn plan_launch(
     defaults.disk_cache = tiers.disk.clone().map(|dir| (dir, spec.cache.disk_bytes));
     if tiers.host {
         // Where the size came from, for the ranks' HOST_TIER lines.
-        let origin = spec.host_tier_origin();
-        defaults.host_cache_origin = Some((origin.source, origin.available, origin.reserve));
+        let mut origin = spec.host_tier_origin();
+        if origin.source == HOST_TIER_FROM_USER {
+            fit_host_tier(&mut defaults, &mut origin, serve_launch::read_host_memory());
+        }
+        if defaults.host_cache_bytes > 0 {
+            defaults.host_cache_origin = Some((origin.source, origin.available, origin.reserve));
+        }
     }
     let max_model_len = served_length(spec.max_model_len, &defaults);
     check_served_length(max_model_len, &defaults)?;
@@ -1087,7 +1162,7 @@ pub fn cache_tiers(cache: &inferground_backend::CacheSpec, prefix_cache: bool) -
     let host = prefix_cache && cache.host_bytes > 0;
     let host_off_reason = match (prefix_cache, cache.host_bytes > 0) {
         (_, false) => Some("host tier size is 0 (off by default; --kv-host-cache-size <size>|auto turns it on)"),
-        (false, true) => Some("the prefix cache is off (off by default; [scheduler] prefix_cache = true turns it on)"),
+        (false, true) => Some("the prefix cache is off ([scheduler] prefix_cache = false; the host tier needs it)"),
         (true, true) => None,
     };
     let (disk, disk_off_reason) = match &cache.disk_dir {
@@ -1100,6 +1175,36 @@ pub fn cache_tiers(cache: &inferground_backend::CacheSpec, prefix_cache: bool) -
         None => (None, Some("no --kv-disk-cache-dir")),
     };
     Ok(CacheTiers { host, disk, host_off_reason, disk_off_reason })
+}
+
+/// `LaunchSpec::host_tier_origin`'s source of a size the user gave (`--kv-host-cache-size
+/// <size>`, in a `--config` file or an `INFERGROUND_*` variable), the one size a launch fits to
+/// the host's memory: `auto` is computed from it already, and the built-in configuration gives
+/// none (the host tier is off by default).
+pub const HOST_TIER_FROM_USER: &str = "user";
+
+/// The built-in default configuration (`ModelBackend::default_config`): the device prefix cache
+/// on, the host tier off. `--config`, `INFERGROUND_*` variables and the command line override it
+/// key by key.
+pub const DEFAULT_CONFIG: &str = include_str!("../defaults/b200x8.toml");
+
+/// The host tier size the user gave fitted to the host's free `memory`
+/// (`serve_launch::fit_host_tier`, with [`HOST_MEMORY_RESERVE`]): sets the launch's size, logs
+/// the size and why it shrank or is off, and records the free memory and the reserve for the
+/// ranks' HOST_TIER lines. The disk tier needs the host tier: off with it.
+fn fit_host_tier(
+    defaults: &mut Defaults,
+    origin: &mut inferground_backend::HostTierOrigin,
+    memory: std::io::Result<serve_launch::HostMemory>,
+) {
+    let fit = serve_launch::fit_host_tier(defaults.host_cache_bytes, memory, HOST_MEMORY_RESERVE);
+    eprintln!("hy4: {}", fit.note);
+    defaults.host_cache_bytes = fit.bytes;
+    origin.available = fit.available;
+    origin.reserve = Some(HOST_MEMORY_RESERVE);
+    if fit.bytes == 0 && defaults.disk_cache.take().is_some() {
+        eprintln!("hy4: the disk KV tier is off: the disk tier needs the host tier");
+    }
 }
 
 /// Host memory the whole HY4 server uses at full load with the host tier off, for the
@@ -1303,9 +1408,57 @@ fn pooled_off(v: Value) -> inferground_backend::ConfigTable {
     t
 }
 
+/// The open-file soft limit the server raises itself to (SGLang's `set_ulimit` target).
+const OPEN_FILES_TARGET: u64 = 65_535;
+
+/// The soft limit to set: `OPEN_FILES_TARGET`, or the hard limit when that is lower; `None`
+/// when the soft limit already reaches it.
+fn open_file_target(soft: u64, hard: u64) -> Option<u64> {
+    let target = OPEN_FILES_TARGET.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raise the open-file soft limit as SGLang and vLLM do at start-up. Every client connection
+/// holds a descriptor while its request waits or runs: under a login shell's usual soft limit
+/// of 1024 the frontend stops accepting at about a thousand open connections, so a burst past
+/// that gets neither a reply nor a 503 (the backend never fills, the rest wait in the listen
+/// backlog until the clients give up).
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let (soft, hard) = (limit.rlim_cur, limit.rlim_max);
+    let Some(target) = open_file_target(soft, hard) else { return };
+    let raised = libc::rlimit { rlim_cur: target, rlim_max: hard };
+    // SAFETY: setrlimit only reads the struct passed in.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+        eprintln!("inferground: hy4 open-file limit {soft} -> {target}");
+    } else {
+        eprintln!(
+            "inferground: hy4 open-file limit stays {soft} (raising it to {target} failed: {}); \
+             about that many client connections can be open at once",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
+    /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
+        assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(1024, 4096), Some(4096));
+        assert_eq!(open_file_target(1024, u64::MAX), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(OPEN_FILES_TARGET, 1_048_576), None);
+        assert_eq!(open_file_target(1_048_576, 1_048_576), None);
+        assert_eq!(open_file_target(4096, 4096), None);
+    }
 
     #[test]
     fn the_cache_tiers_table_shows_what_launch_builds() {
@@ -1321,11 +1474,14 @@ mod tests {
             }
             t
         };
-        // The default: the prefix cache off, so no host or disk tier whatever their options say.
+        // No key (the engine's launch defaults, as ig-hy4-serve runs; the served default turns
+        // it on, DEFAULT_CONFIG): the prefix cache off, so no host or disk tier whatever their
+        // options say.
+        let off = "the prefix cache is off ([scheduler] prefix_cache = false; the host tier needs it)";
         let t = cache_tiers_table(&sched(None), &spec(512 << 30, Some("/kv")));
         assert_eq!(t["prefix_cache"], false);
         assert_eq!(t["host_bytes_per_rank"], 0);
-        assert_eq!(t["host_off_reason"], "the prefix cache is off (off by default; [scheduler] prefix_cache = true turns it on)");
+        assert_eq!(t["host_off_reason"], off);
         // The prefix cache on: the host tier split over the 8 ranks.
         let t = cache_tiers_table(&sched(Some(true)), &spec(512 << 30, Some("/kv")));
         assert_eq!(t["prefix_cache"], true);
@@ -1336,11 +1492,14 @@ mod tests {
         assert_eq!(t["disk_off_reason"], Value::Null);
         let t = cache_tiers_table(&sched(Some(false)), &spec(512 << 30, Some("/kv")));
         assert_eq!(t["host_bytes_per_rank"], 0);
-        assert_eq!(t["host_off_reason"], "the prefix cache is off (off by default; [scheduler] prefix_cache = true turns it on)");
+        assert_eq!(t["host_off_reason"], off);
         assert_eq!(t["disk_dir"], Value::Null);
         assert_eq!(t["disk_off_reason"], "the disk tier needs the host tier");
         let t = cache_tiers_table(&sched(Some(true)), &spec(0, None));
-        assert_eq!(t["host_off_reason"], "host tier size is 0 (off by default; --kv-host-cache-size <size>|auto turns it on)");
+        assert_eq!(
+            t["host_off_reason"],
+            "host tier size is 0 (off by default; --kv-host-cache-size <size>|auto turns it on)"
+        );
         assert_eq!(t["disk_bytes"], Value::Null);
         assert_eq!(t["disk_off_reason"], "no --kv-disk-cache-dir");
         // The same decision as launch.
@@ -1374,6 +1533,24 @@ mod tests {
     }
 
     #[test]
+    fn prefill_delay_takes_an_unsigned_integer_or_null_and_refuses_other_types() {
+        // Its default is null, so the front end passes any type through; the check is here.
+        assert!(static_profile().sched_defaults["prefill_delay"].is_null());
+        let check = |v: Value| {
+            let mut sched = static_profile().sched_defaults;
+            sched.insert("prefill_delay".into(), v);
+            <Backend as ModelBackend>::validate_config(&sched).map(|_| defaults_with(&sched).unwrap().prefill_delay)
+        };
+        assert_eq!(check(serde_json::json!(30)), Ok(Some(30)));
+        assert_eq!(check(Value::Null), Ok(None));
+        for wrong in [serde_json::json!("30"), serde_json::json!(true), serde_json::json!(1.5), serde_json::json!(-1),
+            serde_json::json!(u64::from(u32::MAX) + 1), serde_json::json!([30]), serde_json::json!({"a": 1})]
+        {
+            assert!(check(wrong.clone()).is_err(), "prefill_delay = {wrong}");
+        }
+    }
+
+    #[test]
     fn scheduler_overrides_apply_and_unknown_keys_are_refused() {
         let table = |v: Value| v.as_object().unwrap().clone();
         let d = defaults_with(&table(serde_json::json!({"chunk_rows": 1024, "mixed_steps": false, "prefill_delay": null}))).unwrap();
@@ -1391,9 +1568,9 @@ mod tests {
         assert!(defaults_with(&table(serde_json::json!({threads: "8"}))).is_err());
         // The profile's own defaults table round-trips to the defaults.
         assert_eq!(defaults_with(&static_profile().sched_defaults).unwrap(), default_launch());
-        // The prefix cache is off by default (the user's rule of 12-04) and `--config` with
-        // prefix_cache = true turns it on; the profile shows the default as `serve
-        // --print-config` prints it.
+        // The engine's launch defaults keep the prefix cache off and the profile shows them; the
+        // built-in default configuration turns it on (DEFAULT_CONFIG, overlaid on the profile as
+        // `serve --print-config` prints it), and `--config` with prefix_cache = false turns it off.
         assert!(!defaults().prefix_cache);
         assert_eq!(static_profile().sched_defaults["prefix_cache"], serde_json::json!(false));
         assert!(defaults_with(&table(serde_json::json!({"prefix_cache": true}))).unwrap().prefix_cache);
@@ -1411,6 +1588,66 @@ mod tests {
         assert!(defaults_with(&table(serde_json::json!({"ihc_hpc": true}))).unwrap().ihc_hpc);
         assert!(!defaults_with(&table(serde_json::json!({"ihc_hpc": false}))).unwrap().ihc_hpc);
         assert!(defaults_with(&table(serde_json::json!({"ihc_hpc": "on"}))).is_err());
+    }
+
+    /// The cache-tier samples: one per counter, rank and reason, the load-back waits in seconds,
+    /// the longest wait a gauge.
+    #[test]
+    fn tier_samples_name_each_counter_once_per_rank_and_reason() {
+        use inferground_backend::MetricKind;
+        let ranks = [
+            serve_front::TierCounters {
+                host: true,
+                load_back_no_slot: 2,
+                load_back_no_room: 3,
+                host_pinned_bytes: 192 << 30,
+                ..Default::default()
+            },
+            serve_front::TierCounters {
+                host: true,
+                load_back_skipped_tokens: 512,
+                load_back_backup_waits: 4,
+                load_back_backup_wait_ns: 250_000_000,
+                load_back_backup_wait_max_ns: 120_000_000,
+                load_back_backup_slow_waits: 1,
+                ..Default::default()
+            },
+        ];
+        let samples = tier_samples(&ranks);
+        assert_eq!(samples.len(), 2 * 14);
+        // Each metric's samples are contiguous (one family each: 13 metrics, the skipped
+        // load-backs by two reasons), rank 0 before rank 1.
+        let mut families: Vec<&str> = samples.iter().map(|s| s.name).collect();
+        families.dedup();
+        let distinct: std::collections::HashSet<&str> = families.iter().copied().collect();
+        assert_eq!((families.len(), distinct.len()), (13, 13), "{families:?}");
+        let ranks_of = |name: &str| samples.iter().filter(|s| s.name == name).map(|s| s.labels[0].1.clone()).collect::<Vec<_>>();
+        assert_eq!(ranks_of("hy4_prefix_host_hit_tokens_total"), ["0", "1"]);
+        assert_eq!(ranks_of("hy4_prefix_host_load_back_skipped_total"), ["0", "0", "1", "1"]);
+        let mut seen = std::collections::HashSet::new();
+        for s in &samples {
+            assert!(seen.insert((s.name, s.labels.clone())), "{} {:?} twice", s.name, s.labels);
+            let gauge = ["hy4_prefix_host_load_back_backup_wait_max_seconds", "hy4_prefix_host_tier_pinned_bytes"].contains(&s.name);
+            assert_eq!(s.kind, if gauge { MetricKind::Gauge } else { MetricKind::Counter }, "{}", s.name);
+            assert!(s.name.ends_with("_total") != gauge, "{}", s.name);
+        }
+        let value = |name: &str, rank: &str, reason: Option<&str>| {
+            let mut labels = vec![("rank", rank.to_string())];
+            labels.extend(reason.map(|r| ("reason", r.to_string())));
+            samples.iter().find(|s| s.name == name && s.labels == labels).map(|s| s.value)
+        };
+        let skipped = "hy4_prefix_host_load_back_skipped_total";
+        assert_eq!(value(skipped, "0", Some("no_slot")), Some(2.0));
+        assert_eq!(value(skipped, "0", Some("no_room")), Some(3.0));
+        assert_eq!(value(skipped, "1", Some("no_room")), Some(0.0));
+        assert_eq!(value("hy4_prefix_host_load_back_skipped_tokens_total", "1", None), Some(512.0));
+        assert_eq!(value("hy4_prefix_host_load_back_backup_waits_total", "1", None), Some(4.0));
+        assert_eq!(value("hy4_prefix_host_tier_pinned_bytes", "0", None), Some((192u64 << 30) as f64));
+        assert_eq!(value("hy4_prefix_host_tier_pinned_bytes", "1", None), Some(0.0));
+        assert_eq!(value("hy4_prefix_host_load_back_backup_wait_seconds_total", "1", None), Some(0.25));
+        assert_eq!(value("hy4_prefix_host_load_back_backup_wait_max_seconds", "1", None), Some(0.12));
+        assert_eq!(value("hy4_prefix_host_load_back_backup_slow_waits_total", "1", None), Some(1.0));
+        assert_eq!(value("hy4_prefix_host_hit_tokens_total", "0", None), Some(0.0));
     }
 
     #[test]
@@ -1710,7 +1947,7 @@ mod wiring_tests {
     /// that names a vit kernel group (both stand-ins, `tests/vision_fixtures.rs`).
     #[test]
     fn a_stage_manifest_launch_is_what_ds_hy4_serve_builds() {
-        let dir = scratch("plan");
+        let dir = scratch("stage-plan");
         let checkpoint = vision_fixtures::vision_checkpoint(&dir.join("checkpoint"));
         let vit = vision_fixtures::vit_group(&dir.join("vit"));
         let manifest = vision_fixtures::stage_manifest(&checkpoint, Some(&vit));
@@ -1762,8 +1999,9 @@ mod wiring_tests {
         assert!(without.sched.remove(BATCH_INVARIANT_KEY).is_some());
         let plan_without = plan_launch(&without, &session, &run, &sync, &inherited).unwrap();
         assert_eq!(plan_without.prepared.configs, reference.configs);
-        // What every rank runs: the stage-a bundle, batch-invariant logits, no prefix cache (off by
-        // default: no key), no MTP, and the vision tower from the manifest's vit group.
+        // What every rank runs: the stage-a bundle, batch-invariant logits, no prefix cache (the
+        // engine's launch defaults, as ig-hy4-serve: no key; the served default turns it on through
+        // DEFAULT_CONFIG), no MTP, and the vision tower from the manifest's vit group.
         for (_, bytes) in &plan.prepared.configs {
             let config: Value = serde_json::from_slice(bytes).unwrap();
             assert_eq!(config["artifacts"]["nn"]["stage_a"], manifest["artifacts"]["nn"]["stage_a"]);
@@ -1817,6 +2055,91 @@ mod wiring_tests {
         }
         assert!(!plan.capabilities.vision);
         assert_eq!(plan.prepared.spec.queue_capacity, spec.max_queued_requests as usize);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The built-in default configuration: the device prefix cache on and nothing else; no host
+    /// tier size, so the host tier stays off unless the user gives one.
+    #[test]
+    fn the_built_in_default_turns_the_device_prefix_cache_on_and_no_host_tier() {
+        assert_eq!(<Backend as ModelBackend>::default_config(), DEFAULT_CONFIG);
+        let (mut top, mut scheduler, mut section) = (Vec::new(), Vec::new(), "");
+        for line in DEFAULT_CONFIG.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if line.starts_with('[') {
+                section = line;
+                continue;
+            }
+            let (key, value) = line.split_once('=').unwrap();
+            let entry = (key.trim().to_string(), value.trim().to_string());
+            if section.is_empty() { top.push(entry) } else { scheduler.push(entry) }
+        }
+        assert_eq!(section, "[scheduler]");
+        assert!(top.is_empty(), "{top:?}");
+        assert_eq!(scheduler, [("prefix_cache".to_string(), "true".to_string())]);
+        assert!(static_profile().sched_defaults.contains_key("prefix_cache"));
+        // The engine's own launch defaults keep the cache off (ig-hy4-serve and the measured
+        // stages); the served default is this file's.
+        const { assert!(!B200X8.prefix_cache) };
+    }
+
+    /// A launch fits a host tier size the user gave to the host's memory: whole on an idle host,
+    /// smaller where memory is short, and off (with the disk tier, which needs it) below 8 GiB;
+    /// as given when the free memory cannot be read. The free memory and the reserve go to the
+    /// ranks' HOST_TIER lines.
+    #[test]
+    fn a_launch_fits_a_given_host_tier_to_the_free_memory() {
+        const GIB: u64 = 1 << 30;
+        let free = |gib: u64| Ok(serve_launch::HostMemory { mem_available: gib * GIB, cgroup_max: None, cgroup_current: None });
+        let origin = || inferground_backend::HostTierOrigin { source: HOST_TIER_FROM_USER.into(), available: None, reserve: None };
+        let start = || {
+            let mut d = B200X8.clone();
+            d.prefix_cache = true;
+            d.host_cache_bytes = 1536 * GIB;
+            d.disk_cache = Some((PathBuf::from("/kv"), 1 << 40));
+            d
+        };
+        for (gib, bytes) in [(1_900, 1536 * GIB), (620, 492 * GIB), (135, 0)] {
+            let (mut d, mut o) = (start(), origin());
+            fit_host_tier(&mut d, &mut o, free(gib));
+            assert_eq!(d.host_cache_bytes, bytes, "{gib} GiB free");
+            assert_eq!((o.available, o.reserve), (Some(gib * GIB), Some(HOST_MEMORY_RESERVE)));
+            assert_eq!(d.disk_cache.is_some(), bytes > 0, "{gib} GiB free");
+        }
+        let (mut d, mut o) = (start(), origin());
+        fit_host_tier(&mut d, &mut o, Err(std::io::Error::other("no /proc")));
+        assert_eq!((d.host_cache_bytes, o.available, d.disk_cache.is_some()), (1536 * GIB, None, true));
+    }
+
+    /// Only a size the user gave is fitted: its launch pins what the fit gives on this host and
+    /// records the free memory; an `auto` size, already computed from the free memory, is
+    /// launched as computed.
+    #[test]
+    fn only_a_given_host_tier_size_is_fitted() {
+        const GIB: u64 = 1 << 30;
+        let dir = scratch("host-fit");
+        let path = write_manifest(&dir, &fixture_dir());
+        let mut spec = launch_spec(&fixture_dir(), json!({STAGE_MANIFEST_KEY: path, "prefix_cache": true, VISION_KEY: false}));
+        spec.cache.host_bytes = 1536 * GIB;
+        let plan = |source: &str| {
+            let mut spec = spec.clone();
+            spec.sched.insert(inferground_backend::HOST_TIER_SOURCE_KEY.into(), source.into());
+            plan_launch(&spec, &"0".repeat(32), &dir.join("run"), Path::new("/dev/shm/x"), &[]).unwrap().defaults
+        };
+        let fitted = plan(HOST_TIER_FROM_USER);
+        // The fit on this host, read again: the free memory moves between the two reads, so a
+        // size that shrank may differ a little (and either read may land on the 8 GiB edge).
+        let expected = serve_launch::fit_host_tier(1536 * GIB, serve_launch::read_host_memory(), HOST_MEMORY_RESERVE);
+        let got = fitted.host_cache_bytes;
+        assert!(got <= 1536 * GIB && (got == 0 || got >= 8 * GIB), "{got}");
+        assert!(got.abs_diff(expected.bytes) <= GIB || got.min(expected.bytes) == 0, "{got} vs {}", expected.bytes);
+        if got > 0 {
+            let (source, available, reserve) = fitted.host_cache_origin.clone().unwrap();
+            assert_eq!((source.as_str(), reserve), (HOST_TIER_FROM_USER, Some(HOST_MEMORY_RESERVE)));
+            assert!(available.is_some());
+        }
+        let auto = plan("auto");
+        assert_eq!(auto.host_cache_bytes, 1536 * GIB);
+        assert_eq!(auto.host_cache_origin.unwrap().0, "auto");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2115,7 +2438,8 @@ mod wiring_tests {
         let narrow = defaults_with(&table(json!({STEP_ROWS_KEY: 8192}))).unwrap();
         assert_eq!((narrow.step_rows, narrow.resident_tokens, context_limit(&narrow)), (8192, 1_005_696, 1_005_686));
         let off_wide = defaults_with(&table(json!({SPECULATIVE_KEY: "off", STEP_ROWS_KEY: 12_288}))).unwrap();
-        assert_eq!((off_wide.step_rows, off_wide.resident_tokens), (12_288, serve_launch::default_pool(false, 12_288)));
+        assert_eq!((off_wide.step_rows, off_wide.resident_tokens), (12_288, serve_launch::launch_default_pool(&off_wide)));
+        assert!(off_wide.resident_tokens <= serve_launch::default_pool(false, 12_288));
         for bad in [json!(24_576), json!(0), json!(40_000), json!("16384")] {
             let e = defaults_with(&table(json!({STEP_ROWS_KEY: bad.clone()}))).unwrap_err().to_string();
             assert!(e.contains("step_rows"), "{bad}: {e}");
@@ -2198,11 +2522,13 @@ mod wiring_tests {
         let off = defaults_with(&table(json!({}))).unwrap();
         assert!(!off.mega_moe && off.pooled_prefill);
         assert_eq!(defaults_with(&table(json!({MEGA_MOE_KEY: false}))).unwrap(), off);
-        assert_eq!((off.resident_tokens - on.resident_tokens, context_limit(&on)), (94_720, 805_366));
+        // The cut and the 1,280 tokens more the measured terms take (`serve_launch::measured_pool`).
+        assert_eq!((off.resident_tokens - on.resident_tokens, context_limit(&on)), (96_000, 804_086));
+        assert_eq!((serve_launch::mega_cut_tokens(&on), serve_launch::measured_cut_tokens(&on)), (94_720, 1_280));
         assert_eq!(context_limit(&off), 900_086);
         // The profile's length is lowered to what the smaller pool holds, and that starts.
         let served = served_length(context_limit(&B200X8), &on);
-        assert_eq!(served, 805_366);
+        assert_eq!(served, 804_086);
         check_served_length(served, &on).unwrap();
         // Without pooled prefill; and with DFly2 off, whose default chunk is capped at its rows.
         let plain = defaults_with(&table(json!({POOLED_PREFILL_KEY: false, MEGA_MOE_KEY: true}))).unwrap();
@@ -2225,9 +2551,11 @@ mod wiring_tests {
         let mut merged = static_profile().sched_defaults;
         let shown = derived(&merged, context_limit(&B200X8));
         assert_eq!((shown["mega_moe_tokens"].clone(), shown["served_length"].clone()), (json!(0), json!(900_086)));
+        assert!(!shown.contains_key("measured_cut_tokens"));
         merged.insert(MEGA_MOE_KEY.into(), json!(true));
         let shown = derived(&merged, context_limit(&B200X8));
-        assert_eq!((shown["mega_moe_tokens"].clone(), shown["served_length"].clone()), (json!(94_720), json!(805_366)));
+        assert_eq!((shown["mega_moe_tokens"].clone(), shown["served_length"].clone()), (json!(94_720), json!(804_086)));
+        assert_eq!(shown["measured_cut_tokens"], json!(1_280));
     }
 
     /// The front end is told the length the launch serves (`served_max_model_len`), so its four
@@ -2248,7 +2576,7 @@ mod wiring_tests {
         assert_eq!(Backend::served_max_model_len(&on, profile_len), 900_086);
         let mut mega = on.clone();
         mega.insert(MEGA_MOE_KEY.into(), json!(true));
-        assert_eq!(Backend::served_max_model_len(&mega, profile_len), 805_366);
+        assert_eq!(Backend::served_max_model_len(&mega, profile_len), 804_086);
         // The lengths below are pooled prefill's: Mega MoE's cut is its own test's.
         on.insert(MEGA_MOE_KEY.into(), json!(false));
         let mut off = on.clone();

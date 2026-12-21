@@ -272,6 +272,16 @@ pub(super) fn write_through_cache_keyed<K: ChildKeyType>(
     capacity: usize,
     host_pages: usize,
 ) -> WriteThrough<K> {
+    host_tier_cache_keyed(page_size, capacity, host_pages, WritePolicy::WriteThrough)
+}
+
+/// A cache with a host tier under `policy`.
+pub(super) fn host_tier_cache_keyed<K: ChildKeyType>(
+    page_size: usize,
+    capacity: usize,
+    host_pages: usize,
+    policy: WritePolicy,
+) -> WriteThrough<K> {
     let backend = Arc::new(FakeBackend::default());
     let alloc = Arc::new(FakeSlotAllocator::new(capacity));
     let host = Arc::new(HostSlotAllocator::new(HostPoolGeometry::from_pages(
@@ -292,11 +302,11 @@ pub(super) fn write_through_cache_keyed<K: ChildKeyType>(
         HostPoolGroup::new(anchor, vec![]),
         page_size,
         2,
-        WritePolicy::WriteThrough,
+        policy,
         false,
     );
     let cache = PrefixCache::new(
-        config(page_size, Some(WritePolicy::WriteThrough)),
+        config(page_size, Some(policy)),
         Arc::clone(&alloc),
         Some(controller),
         LocalOnly,
@@ -484,6 +494,260 @@ fn load_back_waits_for_a_free_event_set() {
     }
     finish(&mut cache, &alloc, fourth, 17, Namespace::default());
     assert_settled(&cache, &alloc);
+}
+
+// ---- Host hits that cannot be loaded back ----
+
+use std::sync::atomic::Ordering::SeqCst;
+
+/// A 32-slot device pool: path A (16 host tokens) backed up and evicted to
+/// host, then path B served over the whole pool with its host copies held in
+/// flight. B's path stays locked until they land, and A's load needs its
+/// pages.
+fn host_hit_behind_held_backups() -> (TokenCache, Arc<FakeSlotAllocator>, Arc<FakeBackend>, Vec<u32>) {
+    let (mut cache, alloc, _host, backend) = write_through_cache(4, 32, 32);
+    let a = toks(0..17);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    cache.check_events().unwrap();
+    cache.evict_for_alloc(32).unwrap();
+    assert_eq!(cache.device_sizes(), (0, 0), "A is on host only");
+    backend.hold.store(true, SeqCst);
+    serve(&mut cache, &alloc, &toks(100..129), &[], Namespace::default());
+    cache.check_events().unwrap();
+    assert!(cache.pending_write_throughs() > 0, "B's copies are in flight");
+    assert_eq!(alloc.available_size(), 4, "A's 16 tokens need B's pages");
+    assert_eq!(cache.evict_for_alloc(16).unwrap(), 0, "B is locked by its backups");
+    (cache, alloc, backend, a)
+}
+
+/// Complete the held copies from another thread after `delay`, as the
+/// device would: nothing the cache thread does afterwards is needed.
+fn land_copies_after(backend: &Arc<FakeBackend>, delay: std::time::Duration) -> std::thread::JoinHandle<()> {
+    backend.block_on_sync.store(true, SeqCst);
+    let backend = Arc::clone(backend);
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        backend.hold.store(false, SeqCst);
+        backend.release_all();
+    })
+}
+
+#[test]
+fn a_load_back_waits_for_the_backups_that_lock_its_room() {
+    let (mut cache, alloc, backend, a) = host_hit_behind_held_backups();
+    let landing = land_copies_after(&backend, std::time::Duration::from_millis(20));
+    let m = cache.match_prefix(&a, Namespace::default()).unwrap();
+    landing.join().unwrap();
+    assert_eq!((m.hit.device_len, m.hit.host_len), (0, 16), "A comes back whole");
+    assert_eq!(m.load_back, LoadBackReport { host_hit_len: 16, outcome: LoadBackOutcome::Loaded });
+    assert_eq!(cache.pending_write_throughs(), 0, "the backups it waited for retired");
+    let c = cache.counters();
+    assert_eq!((c.load_back_backup_waits, c.load_back_backup_slow_waits), (1, 0));
+    assert_eq!((c.load_back_skipped_no_room, c.load_back_skipped_tokens), (0, 0));
+    assert!(c.load_back_backup_wait_ns >= 20_000_000 && c.load_back_backup_wait_max_ns == c.load_back_backup_wait_ns);
+    cache.start_loading().unwrap();
+    cache.check_events().unwrap();
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_slow_backup_delays_the_load_back_but_lets_it_through() {
+    let (mut cache, alloc, backend, a) = host_hit_behind_held_backups();
+    let landing = land_copies_after(&backend, std::time::Duration::from_millis(150));
+    let m = cache.match_prefix(&a, Namespace::default()).unwrap();
+    landing.join().unwrap();
+    assert_eq!(m.hit.host_len, 16);
+    let c = cache.counters();
+    assert_eq!((c.load_back_backup_waits, c.load_back_backup_slow_waits), (1, 1), "a wait of 100 ms or more is counted");
+    assert!(c.load_back_backup_wait_max_ns >= 150_000_000);
+    cache.start_loading().unwrap();
+    cache.check_events().unwrap();
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn without_the_wait_a_load_back_behind_backups_is_skipped_and_counted() {
+    let (mut cache, alloc, backend, a) = host_hit_behind_held_backups();
+    cache.set_load_back_waits_for_backups(false);
+    let m = cache.match_prefix(&a, Namespace::default()).unwrap();
+    assert_eq!((m.hit.device_len, m.hit.host_len), (0, 0), "the host hit is recomputed");
+    assert_eq!(m.load_back, LoadBackReport { host_hit_len: 16, outcome: LoadBackOutcome::NoRoom });
+    let c = cache.counters();
+    assert_eq!((c.load_back_skipped_no_room, c.load_back_skipped_tokens, c.load_back_backup_waits), (1, 16, 0));
+    assert!(cache.pending_write_throughs() > 0, "nothing waited");
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    backend.hold.store(false, SeqCst);
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_load_back_with_no_room_defers_when_asked_and_loads_later() {
+    let (mut cache, alloc, _host, _backend) = write_through_cache(4, 32, 32);
+    let a = toks(0..17);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    cache.check_events().unwrap();
+    cache.evict_for_alloc(32).unwrap();
+    // A running request holds 29 of the 32 slots: no backup to wait for.
+    let running = admit(&mut cache, &alloc, &toks(100..129), &[], Namespace::default());
+    let before = cache.counters().clone();
+    let locks = cache.held_locks();
+    match cache.match_prefix_or_defer(&a, Namespace::default()).unwrap() {
+        Admission::Deferred(r) => {
+            assert_eq!(r, LoadBackReport { host_hit_len: 16, outcome: LoadBackOutcome::NoRoom });
+        }
+        Admission::Admitted(m) => panic!("admitted without its host hit: {:?}", m.hit),
+    }
+    let c = cache.counters();
+    assert_eq!(cache.held_locks(), locks, "a deferred match locks nothing");
+    assert_eq!((c.match_requests, c.load_back_deferrals), (before.match_requests, 1), "and counts no match");
+    assert_eq!((c.load_back_skipped_no_room, c.load_back_skipped_tokens), (0, 0), "nothing was recomputed");
+    // Plain admission takes the device hit only, and says so.
+    let m = cache.match_prefix(&a, Namespace::default()).unwrap();
+    assert_eq!((m.hit.host_len, m.load_back.outcome), (0, LoadBackOutcome::NoRoom));
+    assert_eq!(cache.counters().load_back_skipped_tokens, 16);
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    // Once the running request ends, the same request loads its host hit.
+    finish(&mut cache, &alloc, running, 29, Namespace::default());
+    cache.check_events().unwrap();
+    match cache.match_prefix_or_defer(&a, Namespace::default()).unwrap() {
+        Admission::Admitted(m) => {
+            assert_eq!((m.hit.host_len, m.load_back.outcome), (16, LoadBackOutcome::Loaded));
+            cache.start_loading().unwrap();
+            cache.check_events().unwrap();
+            cache.release(m.hit.lock.unwrap()).unwrap();
+        }
+        Admission::Deferred(r) => panic!("deferred again: {r:?}"),
+    }
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_host_hit_with_no_free_event_set_defers_when_asked() {
+    let (mut cache, alloc, _host, backend) = write_through_cache(4, 256, 64);
+    let prompts: Vec<Vec<u32>> = (0..4u32).map(|i| toks(i * 100..i * 100 + 17)).collect();
+    for p in &prompts {
+        serve(&mut cache, &alloc, p, &[], Namespace::default());
+    }
+    cache.check_events().unwrap();
+    cache.evict_for_alloc(256).unwrap();
+    backend.hold.store(true, SeqCst);
+    let mut held = Vec::new();
+    for p in &prompts[..3] {
+        held.push(admit(&mut cache, &alloc, p, &[], Namespace::default()));
+        cache.start_loading().unwrap();
+    }
+    match cache.match_prefix_or_defer(&prompts[3], Namespace::default()).unwrap() {
+        Admission::Deferred(r) => assert_eq!(r, LoadBackReport { host_hit_len: 16, outcome: LoadBackOutcome::NoSlot }),
+        Admission::Admitted(m) => panic!("admitted without its host hit: {:?}", m.hit),
+    }
+    let m = cache.match_prefix(&prompts[3], Namespace::default()).unwrap();
+    assert_eq!((m.hit.host_len, m.load_back.outcome), (0, LoadBackOutcome::NoSlot));
+    let c = cache.counters();
+    assert_eq!((c.load_back_skipped_no_slot, c.load_back_skipped_tokens, c.load_back_deferrals), (1, 16, 1));
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    backend.hold.store(false, SeqCst);
+    backend.release_all();
+    cache.check_events().unwrap();
+    match cache.match_prefix_or_defer(&prompts[3], Namespace::default()).unwrap() {
+        Admission::Admitted(m) => {
+            assert_eq!(m.hit.host_len, 16);
+            cache.start_loading().unwrap();
+            cache.check_events().unwrap();
+            cache.release(m.hit.lock.unwrap()).unwrap();
+        }
+        Admission::Deferred(r) => panic!("deferred with a free event set: {r:?}"),
+    }
+    for r in held {
+        finish(&mut cache, &alloc, r, 17, Namespace::default());
+    }
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_short_host_hit_or_none_is_admitted_and_not_deferred() {
+    let (mut cache, alloc, _host, _backend) = write_through_cache(4, 128, 32);
+    // 8 host tokens: below the load-back threshold, recomputed as upstream.
+    let short = toks(0..9);
+    serve(&mut cache, &alloc, &short, &[], Namespace::default());
+    cache.check_events().unwrap();
+    cache.evict_for_alloc(128).unwrap();
+    let Admission::Admitted(m) = cache.match_prefix_or_defer(&short, Namespace::default()).unwrap() else {
+        panic!("a short host hit is not deferred");
+    };
+    assert_eq!(m.load_back, LoadBackReport { host_hit_len: 8, outcome: LoadBackOutcome::BelowThreshold });
+    assert_eq!(m.hit.host_len, 0);
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    let Admission::Admitted(m) = cache.match_prefix_or_defer(&toks(500..520), Namespace::default()).unwrap() else {
+        panic!("a miss is not deferred");
+    };
+    assert_eq!(m.load_back, LoadBackReport::default());
+    cache.release(m.hit.lock.unwrap()).unwrap();
+    let c = cache.counters();
+    assert_eq!(
+        (c.load_back_skipped_below_threshold, c.load_back_skipped_tokens, c.load_back_deferrals),
+        (1, 0, 0)
+    );
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn ranks_sharing_a_tree_retire_the_same_backups_for_a_load_back() {
+    struct Pair;
+    impl RankConsensus for Pair {
+        fn group_size(&self) -> usize {
+            2
+        }
+        fn all_reduce_min(&self, _values: &mut [i64]) {}
+    }
+    // Two ranks run the same requests; each one's copies land on its own
+    // schedule, but they wait for the same acks and end in the same state.
+    let run = |delay_ms: u64| {
+        let backend = Arc::new(FakeBackend::default());
+        let alloc = Arc::new(FakeSlotAllocator::new(32));
+        let host = Arc::new(HostSlotAllocator::new(HostPoolGeometry::from_pages(32, 4, 8)));
+        let anchor = HostPoolEntry {
+            name: PoolName::Kv,
+            allocator: Some(host),
+            size_per_token: 8,
+            layer_mapper: None,
+            host_evict: None,
+            device: None,
+            packed_draft_depths: 0,
+        };
+        let controller = HiCacheController::new(
+            Arc::clone(&backend),
+            Arc::clone(&alloc),
+            HostPoolGroup::new(anchor, vec![]),
+            4,
+            2,
+            WritePolicy::WriteThrough,
+            false,
+        );
+        let mut cache: PrefixCache<Vec<i64>, FakeBackend, FakeSlotAllocator, Pair> =
+            PrefixCache::new(config(4, Some(WritePolicy::WriteThrough)), Arc::clone(&alloc), Some(controller), Pair)
+                .unwrap();
+        let a = toks(0..17);
+        serve(&mut cache, &*alloc, &a, &[], Namespace::default());
+        cache.check_events().unwrap();
+        cache.evict_for_alloc(32).unwrap();
+        backend.hold.store(true, SeqCst);
+        serve(&mut cache, &*alloc, &toks(100..113), &[], Namespace::default());
+        serve(&mut cache, &*alloc, &toks(200..217), &[], Namespace::default());
+        cache.check_events().unwrap();
+        let landing = land_copies_after(&backend, std::time::Duration::from_millis(delay_ms));
+        let m = cache.match_prefix(&a, Namespace::default()).unwrap();
+        landing.join().unwrap();
+        let state = (m.hit.host_len, cache.pending_write_throughs(), cache.device_sizes(), alloc.available_size());
+        cache.release(m.hit.lock.unwrap()).unwrap();
+        state
+    };
+    let (fast, slow) = (run(1), run(60));
+    assert_eq!(fast, slow);
+    assert_eq!(fast.0, 16);
 }
 
 // ---- Sliding-window component (device tier) ----
@@ -1388,4 +1652,591 @@ fn checkpointing_into_a_state_tree_is_refused() {
     }
     DeviceKvAllocator::free(&*alloc, &a.slots);
     assert_state_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_peek_reports_the_hit_and_takes_nothing() {
+    let (mut cache, alloc, backend, prompt) = evicted_to_host(4);
+    backend.clear_log();
+    let counters = cache.counters().clone();
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    // A prompt that ends inside the node (the walk splits it), and one that shares nothing.
+    assert_eq!(cache.peek_prefix(&prompt[..10], Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 8 });
+    assert_eq!(cache.peek_prefix(&toks(500..517), Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    assert_eq!(cache.peek_prefix(&[], Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    let other = Namespace { extra_key: None, cache_salt: Some("other") };
+    assert_eq!(cache.peek_prefix(&prompt, other).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    assert_eq!((cache.held_locks(), cache.pending_load_backs()), (0, 0));
+    assert!(backend.log().is_empty(), "no copy starts");
+    assert_eq!(format!("{:?}", cache.counters()), format!("{counters:?}"));
+    // The admission finds what the peek reported, and afterwards the prefix is on the device.
+    let r = admit(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 16));
+    cache.start_loading().unwrap();
+    cache.check_events().unwrap();
+    finish(&mut cache, &alloc, r, prompt.len(), Namespace::default());
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_peeked_prefix_is_evicted_after_the_others() {
+    let (first, second) = (toks(0..17), toks(100..117));
+    // Device tier: the older prefix stays because a waiting request looked at it.
+    let (mut cache, alloc) = device_cache::<Vec<i64>>(4, 256);
+    for p in [&first, &second] {
+        serve(&mut cache, &alloc, p, &[], Namespace::default());
+    }
+    assert_eq!(cache.peek_prefix(&first, Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+    cache.evict_for_alloc(16).unwrap();
+    assert_eq!(cache.peek_prefix(&first, Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+    assert_eq!(cache.peek_prefix(&second, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    assert_settled(&cache, &alloc);
+    // Host tier: the same once the device copies are gone.
+    let (mut cache, alloc, _host, _backend) = write_through_cache(4, 256, 64);
+    for p in [&first, &second] {
+        serve(&mut cache, &alloc, p, &[], Namespace::default());
+    }
+    cache.check_events().unwrap();
+    cache.evict_for_alloc(256).unwrap();
+    assert_eq!(cache.peek_prefix(&first, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    cache.evict_host(16).unwrap();
+    assert_eq!(cache.peek_prefix(&first, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(cache.peek_prefix(&second, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    assert_settled(&cache, &alloc);
+}
+
+
+fn write_back_cache(page_size: usize, capacity: usize, host_pages: usize) -> WriteThrough<Vec<i64>> {
+    host_tier_cache_keyed(page_size, capacity, host_pages, WritePolicy::WriteBack)
+}
+
+#[test]
+fn write_back_takes_a_full_tree_of_one_rank() {
+    let (cache, alloc, _host, _backend) = write_back_cache(4, 128, 16);
+    assert_eq!(cache.held_locks(), 0);
+    drop((cache, alloc));
+    // A group of ranks would have to agree on every blocking ack and on the
+    // duplicate reclaims; not wired.
+    struct Two;
+    impl RankConsensus for Two {
+        fn group_size(&self) -> usize {
+            2
+        }
+        fn all_reduce_min(&self, _values: &mut [i64]) {}
+    }
+    let backend = Arc::new(FakeBackend::default());
+    let alloc = Arc::new(FakeSlotAllocator::new(128));
+    let host = Arc::new(HostSlotAllocator::new(HostPoolGeometry::from_pages(16, 4, 8)));
+    let anchor = HostPoolEntry {
+        name: PoolName::Kv,
+        allocator: Some(host),
+        size_per_token: 8,
+        layer_mapper: None,
+        host_evict: None,
+        device: None,
+        packed_draft_depths: 0,
+    };
+    let controller = HiCacheController::new(
+        backend,
+        Arc::clone(&alloc),
+        HostPoolGroup::new(anchor, vec![]),
+        4,
+        2,
+        WritePolicy::WriteBack,
+        false,
+    );
+    let r = PrefixCache::<Vec<i64>, _, _, _>::new(config(4, Some(WritePolicy::WriteBack)), alloc, Some(controller), Two);
+    assert!(matches!(r, Err(CacheError::Unsupported(_))));
+}
+
+#[test]
+fn write_back_copies_to_host_on_eviction_not_on_insert() {
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 16);
+    let host_free = host.available_size();
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    cache.check_events().unwrap();
+    assert_eq!(cache.pending_write_throughs(), 0, "an insert queues no backup");
+    assert_eq!(cache.counters().backup_tokens, 0);
+    assert_eq!(host.available_size(), host_free);
+    assert_settled(&cache, &alloc);
+
+    // Eviction copies the leaf to host, waits for the copy, then frees the device side.
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 16);
+    assert_eq!(cache.device_sizes(), (0, 0));
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(host.available_size(), host_free - 16);
+    assert_eq!(cache.pending_write_throughs(), 0, "the backup retired before the demote");
+    assert_eq!(cache.counters().backup_tokens, 16);
+    assert_eq!(cache.counters().write_back_backups, 1);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_eq!(cache.counters().write_back_waits, 1);
+    assert_eq!(cache.held_locks(), 0);
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+
+    // The host copy loads back as with write-through.
+    let r = admit(&mut cache, &alloc, &prompt, &toks(70..72), Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 16));
+    cache.start_loading().unwrap();
+    cache.check_events().unwrap();
+    finish(&mut cache, &alloc, r, prompt.len(), Namespace::default());
+    assert_settled(&cache, &alloc);
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+
+    // Evicted again: the host copy is still there, nothing is written twice.
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 16);
+    assert_eq!(cache.counters().backup_tokens, 16);
+    assert_eq!(cache.counters().write_back_backups, 1);
+    assert_eq!(cache.counters().write_back_waits, 1, "no copy, no wait");
+    assert_eq!(host.available_size(), host_free - 16);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_holds_distinct_prefixes_on_device_and_host() {
+    // Device room for two 16-token prompts, host room for two: four survive,
+    // where write-through keeps a host copy of the device ones and holds two.
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 40, 8);
+    let prompts: Vec<Vec<u32>> = (0..4u32).map(|i| toks(i * 100..i * 100 + 17)).collect();
+    for p in &prompts {
+        let need = 17usize.saturating_sub(alloc.available_size());
+        if need > 0 {
+            cache.evict_for_alloc(need).unwrap();
+        }
+        serve(&mut cache, &alloc, p, &[], Namespace::default());
+    }
+    assert_eq!(host.available_size(), 0);
+    let hits: Vec<PrefixPeek> = prompts.iter().map(|p| cache.peek_prefix(p, Namespace::default()).unwrap()).collect();
+    assert_eq!(hits.iter().map(|h| h.device_len + h.host_len).sum::<usize>(), 64, "{hits:?}");
+    assert_eq!(cache.counters().write_back_backups, 2);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_makes_host_room_before_the_copy() {
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 4);
+    let (a, b) = (toks(0..17), toks(100..117));
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    // The older prompt goes to host first, then makes room for the newer one.
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 32);
+    assert_eq!(cache.peek_prefix(&a, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 0 });
+    assert_eq!(cache.peek_prefix(&b, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(host.available_size(), 0);
+    assert_eq!(cache.counters().write_back_backups, 2);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_drops_what_the_host_tier_cannot_hold() {
+    // Eight host slots never fit a 16-token node: the node goes without a copy.
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 2);
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 16);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(host.available_size(), 8);
+    assert_eq!(cache.counters().write_back_backups, 0);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 16);
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek::default());
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_waits_once_per_eviction() {
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 64, 16);
+    let host_free = host.available_size();
+    let prompts = [toks(0..17), toks(100..117), toks(200..217)];
+    for p in &prompts {
+        serve(&mut cache, &alloc, p, &[], Namespace::default());
+    }
+    assert_eq!(alloc.in_use(), 48);
+    // One leaf is enough: only the oldest goes.
+    assert_eq!(cache.evict_for_alloc(16).unwrap(), 16);
+    assert_eq!(cache.counters().write_back_backups, 1);
+    assert_eq!(cache.counters().write_back_waits, 1);
+    assert_eq!(cache.peek_prefix(&prompts[0], Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(cache.peek_prefix(&prompts[1], Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+    // The other two leave together behind one wait.
+    assert_eq!(cache.evict_for_alloc(48).unwrap(), 32);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(cache.counters().write_back_backups, 3);
+    assert_eq!(cache.counters().write_back_waits, 2);
+    assert_eq!(host.available_size(), host_free - 48);
+    assert_eq!(cache.pending_write_throughs(), 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_evicts_a_parent_once_its_children_landed() {
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 16);
+    let host_free = host.available_size();
+    // Three shared pages under two one-page children, nothing on host yet.
+    let mut a = toks(0..12);
+    a.extend(toks(100..105));
+    let mut b = toks(0..12);
+    b.extend(toks(200..205));
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    assert_eq!(alloc.in_use(), 20);
+    // The children land first; the parent, a D-leaf only then, follows in
+    // the same eviction.
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 20);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(cache.counters().write_back_backups, 3);
+    assert_eq!(cache.counters().write_back_waits, 2);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_eq!(host.available_size(), host_free - 20);
+    assert_eq!(cache.peek_prefix(&a, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(cache.peek_prefix(&b, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_lands_the_batch_to_make_host_room() {
+    // Host room for one 16-token node: the queued copy of the first victim
+    // lands so its host copy can make way for the second.
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 4);
+    let a = toks(0..17);
+    let b = toks(100..117);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 32);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(host.available_size(), 0);
+    assert_eq!(cache.counters().write_back_backups, 2);
+    assert_eq!(cache.counters().write_back_waits, 2);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_eq!(cache.peek_prefix(&a, Namespace::default()).unwrap(), PrefixPeek::default());
+    assert_eq!(cache.peek_prefix(&b, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_settled(&cache, &alloc);
+}
+
+fn hold(backend: &FakeBackend) {
+    backend.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Position of the first log line starting with `prefix`.
+fn log_pos(log: &[String], prefix: &str) -> usize {
+    log.iter().position(|l| l.starts_with(prefix)).unwrap_or_else(|| panic!("no `{prefix}` in {log:?}"))
+}
+
+/// The event recorded last on `stream` before `before`.
+fn last_record_on(log: &[String], stream: &str, before: usize) -> String {
+    log[..before]
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("record ").and_then(|r| r.strip_suffix(&format!(" {stream}"))))
+        .unwrap_or_else(|| panic!("no record on {stream} before line {before}: {log:?}"))
+        .to_string()
+}
+
+fn fenced_write_back_cache(
+    page_size: usize,
+    capacity: usize,
+    host_pages: usize,
+) -> WriteThrough<Vec<i64>> {
+    let (mut cache, alloc, host, backend) = write_back_cache(page_size, capacity, host_pages);
+    cache.set_write_back_fence(true).unwrap();
+    (cache, alloc, host, backend)
+}
+
+#[test]
+fn write_back_fence_takes_the_write_back_policy_only() {
+    let (mut cache, _alloc, _host, _backend) = write_through_cache_keyed::<Vec<i64>>(4, 128, 16);
+    assert!(matches!(cache.set_write_back_fence(true), Err(CacheError::Unsupported(_))));
+    cache.set_write_back_fence(false).unwrap();
+}
+
+#[test]
+fn a_fenced_write_back_orders_the_forward_behind_the_copy() {
+    let (mut cache, alloc, host, backend) = fenced_write_back_cache(4, 128, 16);
+    let host_free = host.available_size();
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    backend.clear_log();
+    // Held copies never complete: a host wait would trip the fake's assert.
+    hold(&backend);
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 16);
+    assert_eq!(alloc.in_use(), 0, "the device slots are free at once");
+    assert_eq!(host.available_size(), host_free - 16);
+    assert_eq!(cache.pending_write_throughs(), 0);
+    assert_eq!(cache.counters().write_back_backups, 1);
+    assert_eq!(cache.counters().write_back_fences, 1);
+    assert_eq!(cache.counters().write_back_waits, 0);
+    assert_eq!(cache.fenced_write_backs_in_flight(), 1);
+    let log = backend.log();
+    let copy = log_pos(&log, "d2h ");
+    let finish = last_record_on(&log, "d2h", log.len());
+    let fence = log_pos(&log, &format!("wait fwd {finish}"));
+    assert!(copy < fence, "{log:?}");
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    // Per-step polling never blocks on the copy; it retires once complete.
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 1);
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_load_of_an_in_flight_write_back_waits_behind_its_copy() {
+    let (mut cache, alloc, _host, backend) = fenced_write_back_cache(4, 128, 16);
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    backend.clear_log();
+    hold(&backend);
+    cache.evict_for_alloc(128).unwrap();
+    // The host copy is hit again while its D2H is still running.
+    let r = admit(&mut cache, &alloc, &prompt, &toks(70..72), Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 16));
+    cache.start_loading().unwrap();
+    let log = backend.log();
+    let copy_done = last_record_on(&log, "d2h", log_pos(&log, "wait fwd "));
+    let fwd_fence = log_pos(&log, &format!("wait fwd {copy_done}"));
+    let load = log_pos(&log, "h2d ");
+    let load_fence = log[..load].iter().rposition(|l| l.starts_with("wait h2d ")).expect("loads are fenced");
+    let marker = log[load_fence].trim_start_matches("wait h2d ").to_string();
+    let marker_record = log_pos(&log, &format!("record {marker} fwd"));
+    assert!(fwd_fence < marker_record && marker_record < load_fence, "{log:?}");
+    backend.release_all();
+    cache.check_events().unwrap();
+    finish(&mut cache, &alloc, r, prompt.len(), Namespace::default());
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_host_page_freed_under_an_in_flight_copy_is_rewritten_in_stream_order() {
+    // Host room for one node: the second victim's copy reuses the host slots
+    // of the first, whose copy is still running.
+    let (mut cache, alloc, host, backend) = fenced_write_back_cache(4, 128, 4);
+    let a = toks(0..17);
+    let b = toks(100..117);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    backend.clear_log();
+    hold(&backend);
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 32);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(host.available_size(), 0);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_eq!(cache.counters().write_back_fences, 2);
+    assert_eq!(cache.counters().write_back_waits, 0);
+    assert_eq!(cache.fenced_write_backs_in_flight(), 2);
+    let log = backend.log();
+    let copies: Vec<&String> = log.iter().filter(|l| l.starts_with("d2h ")).collect();
+    assert_eq!(copies.len(), 2);
+    let host_of = |l: &str| l.split(" host=").nth(1).unwrap().split(" dev=").next().unwrap().to_string();
+    assert_eq!(host_of(copies[0]), host_of(copies[1]), "the same host slots, both on the one D2H stream");
+    assert_eq!(cache.peek_prefix(&a, Namespace::default()).unwrap(), PrefixPeek::default());
+    assert_eq!(cache.peek_prefix(&b, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn flushing_backups_with_write_backs_in_flight_does_not_wait() {
+    let (mut cache, alloc, _host, backend) = fenced_write_back_cache(4, 128, 16);
+    let a = toks(0..17);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    hold(&backend);
+    cache.evict_for_alloc(128).unwrap();
+    cache.flush_pending_backups().unwrap();
+    cache.check_events().unwrap();
+    // A second eviction fences behind the first copy's stream order too.
+    let b = toks(100..117);
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    cache.evict_for_alloc(128).unwrap();
+    assert_eq!(cache.counters().write_back_fences, 2);
+    assert_eq!(cache.fenced_write_backs_in_flight(), 2);
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 2);
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_eq!(cache.counters().write_back_waits, 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_request_cancelled_during_a_fenced_copy_leaves_the_tree_settled() {
+    let (mut cache, alloc, _host, backend) = fenced_write_back_cache(4, 128, 16);
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    hold(&backend);
+    cache.evict_for_alloc(128).unwrap();
+    let mut r = admit(&mut cache, &alloc, &prompt, &toks(70..72), Namespace::default());
+    assert_eq!(r.hit.host_len, 16);
+    cache.start_loading().unwrap();
+    // Abort before the forward: release the lock, free what the tree does not own.
+    cache.release(r.state.lock.take().unwrap()).unwrap();
+    let n = r.slots.numel();
+    alloc.free(&r.slots.narrow(0, 16, (n - 16) as i64));
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_eq!(cache.pending_load_backs(), 0);
+    assert_settled(&cache, &alloc);
+    // The loaded copy is a device hit now and evicts without a second copy.
+    assert_eq!(cache.peek_prefix(&prompt, Namespace::default()).unwrap(), PrefixPeek { device_len: 16, host_len: 0 });
+    cache.evict_for_alloc(128).unwrap();
+    assert_eq!(cache.counters().write_back_backups, 1);
+    assert_settled(&cache, &alloc);
+}
+
+fn deferred_write_back_cache(
+    page_size: usize,
+    capacity: usize,
+    host_pages: usize,
+) -> WriteThrough<Vec<i64>> {
+    let (mut cache, alloc, host, backend) = write_back_cache(page_size, capacity, host_pages);
+    cache.set_write_back_deferred(true).unwrap();
+    (cache, alloc, host, backend)
+}
+
+#[test]
+fn write_back_deferral_takes_the_write_back_policy_only() {
+    let (mut cache, _alloc, _host, _backend) = write_through_cache_keyed::<Vec<i64>>(4, 128, 16);
+    assert!(matches!(cache.set_write_back_deferred(true), Err(CacheError::Unsupported(_))));
+    assert!(!cache.await_write_backs());
+}
+
+#[test]
+fn a_deferred_write_back_fences_the_forward_only_when_awaited() {
+    let (mut cache, alloc, host, backend) = deferred_write_back_cache(4, 128, 16);
+    let host_free = host.available_size();
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    backend.clear_log();
+    hold(&backend);
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 16);
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(host.available_size(), host_free - 16);
+    assert_eq!(cache.pending_write_throughs(), 0);
+    assert_eq!((cache.counters().write_back_fences, cache.counters().write_back_waits), (1, 0));
+    assert_eq!(cache.deferred_write_backs_in_flight(), 1);
+    assert!(!backend.log().iter().any(|l| l.starts_with("wait fwd ")), "{:?}", backend.log());
+    // Decode steps run while the copy does; polling never blocks on it.
+    cache.check_events().unwrap();
+    assert_eq!(cache.deferred_write_backs_in_flight(), 1);
+    // Before a step that writes freed slots, the forward orders behind it.
+    assert!(cache.await_write_backs());
+    let log = backend.log();
+    let copy_done = last_record_on(&log, "d2h", log.len());
+    assert!(log.last().unwrap() == &format!("wait fwd {copy_done}"), "{log:?}");
+    assert_eq!(cache.deferred_write_backs_in_flight(), 0);
+    assert_eq!(cache.fenced_write_backs_in_flight(), 1);
+    assert!(!cache.await_write_backs(), "nothing left to fence");
+    assert_eq!(cache.counters().write_back_awaits, 1);
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn a_deferred_copy_that_completed_needs_no_fence() {
+    let (mut cache, alloc, _host, backend) = deferred_write_back_cache(4, 128, 16);
+    serve(&mut cache, &alloc, &toks(0..17), &[], Namespace::default());
+    hold(&backend);
+    cache.evict_for_alloc(128).unwrap();
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    backend.clear_log();
+    assert!(!cache.await_write_backs());
+    assert!(backend.log().is_empty());
+    assert_eq!(cache.counters().write_back_awaits, 0);
+}
+
+#[test]
+fn a_load_of_a_deferred_write_back_waits_for_the_copy_on_its_stream() {
+    let (mut cache, alloc, _host, backend) = deferred_write_back_cache(4, 128, 16);
+    let prompt = toks(0..17);
+    serve(&mut cache, &alloc, &prompt, &[], Namespace::default());
+    backend.clear_log();
+    hold(&backend);
+    cache.evict_for_alloc(128).unwrap();
+    // Hit again before any await: the load itself orders behind the copy.
+    let r = admit(&mut cache, &alloc, &prompt, &toks(70..72), Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 16));
+    cache.start_loading().unwrap();
+    let log = backend.log();
+    let load = log_pos(&log, "h2d ");
+    let copy_done = last_record_on(&log, "d2h", load);
+    let load_wait = log_pos(&log, &format!("wait h2d {copy_done}"));
+    assert!(load_wait < load, "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("wait fwd ")), "{log:?}");
+    assert!(cache.await_write_backs());
+    backend.release_all();
+    cache.check_events().unwrap();
+    finish(&mut cache, &alloc, r, prompt.len(), Namespace::default());
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn deferred_copies_reuse_host_slots_in_stream_order_and_survive_a_cancel() {
+    let (mut cache, alloc, host, backend) = deferred_write_back_cache(4, 128, 4);
+    let a = toks(0..17);
+    let b = toks(100..117);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    serve(&mut cache, &alloc, &b, &[], Namespace::default());
+    backend.clear_log();
+    hold(&backend);
+    assert_eq!(cache.evict_for_alloc(128).unwrap(), 32);
+    assert_eq!(host.available_size(), 0);
+    assert_eq!(cache.counters().write_back_dropped_tokens, 0);
+    assert_eq!(cache.deferred_write_backs_in_flight(), 2);
+    let log = backend.log();
+    let copies: Vec<&String> = log.iter().filter(|l| l.starts_with("d2h ")).collect();
+    let host_of = |l: &str| l.split(" host=").nth(1).unwrap().split(" dev=").next().unwrap().to_string();
+    assert_eq!(host_of(copies[0]), host_of(copies[1]));
+    cache.flush_pending_backups().unwrap();
+    cache.check_events().unwrap();
+    // A request hits `b` on host and is cancelled before its forward.
+    let mut r = admit(&mut cache, &alloc, &b, &toks(70..72), Namespace::default());
+    assert_eq!(r.hit.host_len, 16);
+    cache.start_loading().unwrap();
+    cache.release(r.state.lock.take().unwrap()).unwrap();
+    let n = r.slots.numel();
+    alloc.free(&r.slots.narrow(0, 16, (n - 16) as i64));
+    backend.release_all();
+    cache.check_events().unwrap();
+    assert_eq!(cache.fenced_write_backs_in_flight(), 0);
+    assert_eq!(cache.pending_load_backs(), 0);
+    assert!(!cache.await_write_backs());
+    assert_settled(&cache, &alloc);
+}
+
+#[test]
+fn write_back_splits_a_host_node_on_a_shorter_hit() {
+    let (mut cache, alloc, host, _backend) = write_back_cache(4, 128, 16);
+    let host_free = host.available_size();
+    let a = toks(0..17);
+    serve(&mut cache, &alloc, &a, &[], Namespace::default());
+    cache.evict_for_alloc(128).unwrap();
+    // Shares the first three pages with `a`.
+    let mut b = toks(0..12);
+    b.extend(toks(500..505));
+    let r = admit(&mut cache, &alloc, &b, &[], Namespace::default());
+    assert_eq!((r.hit.device_len, r.hit.host_len), (0, 12));
+    cache.start_loading().unwrap();
+    cache.check_events().unwrap();
+    finish(&mut cache, &alloc, r, b.len(), Namespace::default());
+    assert_settled(&cache, &alloc);
+    // Everything to host: `b`'s own pages are written, the shared ones are not.
+    cache.evict_for_alloc(128).unwrap();
+    assert_eq!(alloc.in_use(), 0);
+    assert_eq!(cache.counters().backup_tokens, 16 + 4);
+    assert_eq!(host.available_size(), host_free - 20);
+    assert_eq!(cache.peek_prefix(&a, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(cache.peek_prefix(&b, Namespace::default()).unwrap(), PrefixPeek { device_len: 0, host_len: 16 });
+    assert_eq!(cache.held_locks(), 0);
+    cache.sanity_check().unwrap();
 }

@@ -16,6 +16,8 @@ const CACHE_BYTES: [usize; 2] = [20_316_368, 20_343_792];
 const METADATA_BYTES: usize = 16_384;
 const CAP: usize = 48 * 1024 * 1024;
 const LOGITS_BYTES: usize = 8 * 129_280 * 4;
+/// The original CA page stride of the main KV pages this observer reads (the index-K pages have
+/// their own stride, `BatchSource::index_stride`).
 const PAGE_STRIDE: usize = 114_048;
 
 struct Target {
@@ -133,10 +135,10 @@ fn ring_pieces(base: usize, pitch: usize, ring: usize, first: usize, count: usiz
 }
 
 fn page_pieces(
-    pages: &[i32], page_rows: usize, count: usize, plane_offset: usize, row_bytes: usize,
+    pages: &[i32], page_rows: usize, stride: usize, count: usize, plane_offset: usize, row_bytes: usize,
 ) -> impl Iterator<Item = Piece> + '_ {
     pages.iter().enumerate().map(move |(logical, &physical)| Piece {
-        source: physical as usize * PAGE_STRIDE + plane_offset,
+        source: physical as usize * stride + plane_offset,
         bytes: (count - logical * page_rows).min(page_rows) * row_bytes,
     })
 }
@@ -215,18 +217,18 @@ fn prepare_plan(
             let valid = context / source.ratio;
             if source.main.ratio != source.ratio || source.main.page != page_rows
                 || source.main.block_stride != PAGE_STRIDE || source.main.num_blocks != 72 * WIDTH
-                || source.index.shape != [source.main.num_blocks, PAGE_STRIDE]
+                || source.index.shape != [source.main.num_blocks, source.index_stride()]
                 || pages.len() != valid.div_ceil(page_rows)
             {
                 return Err("Original CA/index-K owner has a different live page layout".into());
             }
             plan.group(target, prediction, Group {family:"ca",layer,plane:"record",
                 logical_start:0,count:valid,row_bytes:288},
-                &source.main.bytes, page_pieces(&pages, page_rows, valid, 0, 288))?;
+                &source.main.bytes, page_pieces(&pages, page_rows, PAGE_STRIDE, valid, 0, 288))?;
             for (plane, plane_offset, row_bytes) in [("values", 0, 64), ("scales", page_rows * 64, 4)] {
                 plan.group(target, prediction, Group {family:"index_k",layer,plane,
                     logical_start:0,count:valid,row_bytes},
-                    &source.index, page_pieces(&pages, page_rows, valid, plane_offset, row_bytes))?;
+                    &source.index, page_pieces(&pages, page_rows, source.index_stride(), valid, plane_offset, row_bytes))?;
             }
             if source.ratio == 2 {
                 let buffer = source.compressor.as_ref().ok_or("Original C2 persistent state missing")?;
@@ -562,9 +564,11 @@ mod tests {
             let pieces = ring_pieces(68_640,528,129,context-128,128);
             assert_eq!(pieces[0].bytes + pieces[1].bytes, 128 * 528);
             let pages: Vec<i32> = (0..66).map(|n| n * 2).collect();
-            let c2 = page_pieces(&pages,64,context/2,64*64,4).collect::<Vec<_>>();
-            assert_eq!(c2.last().unwrap().source,130 * PAGE_STRIDE + 4096);
-            assert_eq!(c2.last().unwrap().bytes, (context / 2 - 65 * 64) * 4);
+            for stride in [PAGE_STRIDE, crate::model40::index_k_page_stride_of(64, true)] {
+                let c2 = page_pieces(&pages,64,stride,context/2,64*64,4).collect::<Vec<_>>();
+                assert_eq!(c2.last().unwrap().source,130 * stride + 4096);
+                assert_eq!(c2.last().unwrap().bytes, (context / 2 - 65 * 64) * 4);
+            }
         }
     }
 

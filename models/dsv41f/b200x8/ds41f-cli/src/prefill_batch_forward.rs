@@ -1066,7 +1066,7 @@ impl NativeDecodeBatch {
         let mut compressors = BTreeMap::new();
         for (&layer, source) in &self.sources {
             let main = oss_capture(&source.main.bytes, first * source.main.block_stride, pages * source.main.block_stride)?;
-            let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
+            let stride = source.index_stride();
             let index = oss_capture(&source.index, first * stride, pages * stride)?;
             page_copies.insert(layer, (main, index));
             if let Some(compressor) = &source.compressor {
@@ -1125,9 +1125,10 @@ impl NativeDecodeBatch {
         for (&layer, target) in &mut self.sources {
             let (main, index) = &snapshot.pages[&layer];
             let main_offset = first * target.main.block_stride;
-            let index_offset = first * model40::NATIVE_INDEX_K_PAGE_STRIDE;
+            let index_stride = target.index_stride();
+            let index_offset = first * index_stride;
             if main.bytes_len() != pages * target.main.block_stride
-                || index.bytes_len() != pages * model40::NATIVE_INDEX_K_PAGE_STRIDE
+                || index.bytes_len() != pages * index_stride
             {
                 return Err(format!("OSS snapshot pages differ in size at layer {layer}"));
             }
@@ -1208,27 +1209,35 @@ impl NativeDecodeBatch {
     fn prefix_cache_copies(
         &self, slot: usize, cache_pages: &[u32], state_slot: u32, into_slot: bool,
     ) -> Result<Vec<(usize, usize, usize)>, String> {
+        self.prefix_cache_copies_from(slot, cache_pages, 0, state_slot, into_slot)
+    }
+
+    /// `prefix_cache_copies` for the pages from `from` on only (`cache_pages[from..]`, the slot's
+    /// pages at the same places): the pages before `from` are not touched.
+    fn prefix_cache_copies_from(
+        &self, slot: usize, cache_pages: &[u32], from: usize, state_slot: u32, into_slot: bool,
+    ) -> Result<Vec<(usize, usize, usize)>, String> {
         let store = self.prefix_cache.as_ref().ok_or("This engine holds no prefix cache (reserve_prefix_cache)")?;
         let geometry = store.geometry;
         if slot >= self.positions.len() || cache_pages.len() > self.pages_per_slot
             || cache_pages.iter().any(|&page| page as usize >= geometry.pages)
-            || state_slot as usize >= geometry.state_slots
+            || state_slot as usize >= geometry.state_slots || from > cache_pages.len()
         {
             return Err("Prefix cache pages or snapshot slot out of range".into());
         }
         let first = slot * self.pages_per_slot;
-        let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
         let mut copies = Vec::new();
         let mut push = |slot_base: usize, cache_base: usize, len: usize| {
             copies.push(if into_slot { (slot_base, cache_base, len) } else { (cache_base, slot_base, len) });
         };
         for (&layer, source) in &self.sources {
             let (main, stride) = store.main.get(&layer).ok_or("Prefix cache has no pool for a source layer")?;
-            let index = store.index.get(&layer).ok_or("Prefix cache has no pool for a source layer")?;
-            if *stride != source.main.block_stride {
+            let (index, index_stride) = store.index.get(&layer).ok_or("Prefix cache has no pool for a source layer")?;
+            if *stride != source.main.block_stride || *index_stride != source.index_stride() {
                 return Err(format!("Prefix cache page stride differs at layer {layer}"));
             }
-            let mut page = 0;
+            let index_stride = *index_stride;
+            let mut page = from;
             while page < cache_pages.len() {
                 let mut run = 1;
                 while page + run < cache_pages.len() && cache_pages[page + run] == cache_pages[page] + run as u32 {
@@ -1262,7 +1271,15 @@ impl NativeDecodeBatch {
         if stream.is_null() || cudamem::capture_active() {
             return Err("Prefix cache copies run on the installed model stream, outside a capture".into());
         }
-        cudamem::d2d_batch_async(copies, stream)
+        let started = std::time::Instant::now();
+        let submitted = cudamem::d2d_batch_async(copies, stream);
+        let ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        crate::kv_arena::note_host_cost(|cost| {
+            cost.calls += 1;
+            cost.entries += copies.len() as u64;
+            cost.copy_ns += ns;
+        });
+        submitted
     }
 
     /// Prefix cache (hit install): before `request`'s first prefill row on `slot`,
@@ -1331,6 +1348,31 @@ impl NativeDecodeBatch {
         Self::prefix_cache_launch(&copies)
     }
 
+    /// Prefix cache (continued capture): `capture_prefix` on top of a prefix the tree already
+    /// holds up to `from` (128-aligned), the request's own earlier capture or another request's
+    /// of the same tokens: copies only the slot's pages `[from, point)` into `cache_pages[from /
+    /// 128..]` and its rings into `state_slot`, never into the tree's pages before `from`.
+    #[allow(dead_code)] // called by serve_rank (dsv41f-serve), which is on the serving branch
+    pub(in crate::decode40) fn capture_prefix_past(
+        &self,
+        slot: usize,
+        point: usize,
+        from: usize,
+        cache_pages: &[u32],
+        state_slot: u32,
+        progress: &PackedPrefillProgress,
+    ) -> Result<(), String> {
+        if point == 0 || point != cache_pages.len() * layer0::KV_ALLOCATION_PAGE
+            || from == 0 || !from.is_multiple_of(layer0::KV_ALLOCATION_PAGE) || from >= point
+            || progress.pending.get(&slot).is_none_or(|pending| pending.rows != point)
+        {
+            return Err("A continued prefix-cache capture needs a slot whose prefill chunk ended at the point, past \
+                        a page boundary below it".into());
+        }
+        let copies = self.prefix_cache_copies_from(slot, cache_pages, from / layer0::KV_ALLOCATION_PAGE, state_slot, false)?;
+        Self::prefix_cache_launch(&copies)
+    }
+
     /// Prefix cache, generated tokens (interface E2): call right after the verify step that took
     /// `slot`'s request past the 128-aligned `point`, before the next step is launched. Copies the
     /// slot's producer SWA rings into its staged ring on the model stream, so the copy runs after
@@ -1364,20 +1406,24 @@ impl NativeDecodeBatch {
     }
 
     /// Prefix cache, generated tokens (interface E2): when `slot`'s request ends (before the slot
-    /// is released), copy its pages `[0, point)` into `cache_pages` as `capture_prefix` does, and
-    /// the ring staged at `point` (`snapshot_generated`) into `state_slot`. `point` must be the
-    /// slot's staged point and `128 x cache_pages.len()`.
+    /// is released), copy its pages `[from, point)` into `cache_pages[from / 128..]` as
+    /// `capture_prefix_past` does (the pages before `from` are the tree's, which holds those
+    /// tokens already; `from` may be 0), and the ring staged at `point` (`snapshot_generated`)
+    /// into `state_slot`. `point` must be the slot's staged point and `128 x cache_pages.len()`.
     #[allow(dead_code)] // called by serve_rank (dsv41f-serve), which is on the serving branch
     pub(in crate::decode40) fn capture_generated(
-        &self, slot: usize, point: usize, cache_pages: &[u32], state_slot: u32,
+        &self, slot: usize, point: usize, from: usize, cache_pages: &[u32], state_slot: u32,
     ) -> Result<(), String> {
         let store = self.prefix_cache.as_ref().ok_or("This engine holds no prefix cache (reserve_prefix_cache)")?;
         if point != cache_pages.len() * layer0::KV_ALLOCATION_PAGE
             || store.generated_point.get(slot).copied().flatten() != Some(point)
+            || !from.is_multiple_of(layer0::KV_ALLOCATION_PAGE) || from > point
         {
-            return Err("A generated-token capture needs the point the slot's ring was staged at".into());
+            return Err("A generated-token capture needs the point the slot's ring was staged at, from a page \
+                        boundary at or below it".into());
         }
-        let mut copies = self.prefix_cache_copies(slot, cache_pages, state_slot, false)?;
+        let mut copies =
+            self.prefix_cache_copies_from(slot, cache_pages, from / layer0::KV_ALLOCATION_PAGE, state_slot, false)?;
         // prefix_cache_copies puts the ring copies last, one per producer layer; take the staged
         // rings instead of the live ones, which have moved on since `point`.
         let rings = store.rings.len();
@@ -1568,7 +1614,7 @@ impl PackedPrefillCache {
         }
         for cache in self.sources.values() {
             let main = pages_per_slot * cache.main.block_stride;
-            let index = pages_per_slot * model40::NATIVE_INDEX_K_PAGE_STRIDE;
+            let index = pages_per_slot * cache.index_stride();
             clear_device_span(&cache.main.bytes, slot * main, main)?;
             clear_device_span(&cache.index, slot * index, index)?;
             if let Some(state) = &cache.compressor {
@@ -1635,7 +1681,7 @@ impl PackedPrefillCache {
                 return Err(format!("Full packed seed geometry changed at layer {layer}"));
             }
             let main = target.pages_per_slot * dst.main.block_stride;
-            let index = target.pages_per_slot * model40::NATIVE_INDEX_K_PAGE_STRIDE;
+            let index = target.pages_per_slot * dst.index_stride();
             copy(&mut dst.main.bytes, &src.main.bytes, main)?;
             copy(&mut dst.index, &src.index, index)?;
             match (&mut dst.compressor, &src.compressor) {
@@ -1723,7 +1769,7 @@ impl PackedPrefillCache {
             for (&layer, target) in &mut decode.sources {
                 let source = &self.sources[&layer];
                 let page = target.main.page;
-                let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
+                let stride = target.index_stride();
                 if target.ratio != source.ratio
                     || target.main.page != source.main.page
                     || target.main.block_stride != source.main.block_stride
@@ -1750,7 +1796,7 @@ impl PackedPrefillCache {
                         rows * PACKED_KV_BYTES_PER_TOKEN,
                         &mut spans,
                     )?;
-                    for span in index_cache_ranges(first, page, rows) {
+                    for span in index_cache_ranges(first, page, stride, rows) {
                         bytes += copy_cache_span(
                             &mut target.index,
                             &source.index,
@@ -1819,14 +1865,17 @@ pub(in crate::decode40) fn packed_prefill_post_publication_reset_enabled() -> bo
     std::env::var("DS41F_R10_PACKED_PREFILL_POST_PUBLICATION_RESET").as_deref() == Ok("1")
 }
 
+/// The written bytes of the index-K pages from `first_page` on that hold `rows` rows: per page
+/// its live rows' values, then their scales (the page stride is `stride`).
 fn index_cache_ranges(
     first_page: usize,
     page_rows: usize,
+    stride: usize,
     rows: usize,
 ) -> impl Iterator<Item = Range<usize>> {
     (0..rows.div_ceil(page_rows)).flat_map(move |page| {
         let live = (rows - page * page_rows).min(page_rows);
-        let values = (first_page + page) * model40::NATIVE_INDEX_K_PAGE_STRIDE;
+        let values = (first_page + page) * stride;
         let scales = values + page_rows * 64;
         [values..values + live * 64, scales..scales + live * 4]
     })
@@ -4050,51 +4099,58 @@ mod tests {
 
     #[test]
     fn prefill_batch_baseline_copies_only_live_index_planes() {
-        let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
-        let start = 7 * stride;
-        let next = 8 * stride;
-        assert_eq!(
-            index_cache_ranges(7, 64, N16_PROMPT_ROWS / 2).collect::<Vec<_>>(),
-            [start..start + 512, start + 4096..start + 4128]
-        );
-        assert_eq!(
-            index_cache_ranges(7, 128, N16_PROMPT_ROWS).collect::<Vec<_>>(),
-            [start..start + 1024, start + 8192..start + 8256]
-        );
-        assert_eq!(
-            index_cache_ranges(8, 64, N16_PROMPT_ROWS / 2).collect::<Vec<_>>(),
-            [next..next + 512, next + 4096..next + 4128]
-        );
+        for compact in [false, true] {
+            let (c2, c1) = (model40::index_k_page_stride_of(64, compact), model40::index_k_page_stride_of(128, compact));
+            assert_eq!(
+                index_cache_ranges(7, 64, c2, N16_PROMPT_ROWS / 2).collect::<Vec<_>>(),
+                [7 * c2..7 * c2 + 512, 7 * c2 + 4096..7 * c2 + 4128]
+            );
+            assert_eq!(
+                index_cache_ranges(7, 128, c1, N16_PROMPT_ROWS).collect::<Vec<_>>(),
+                [7 * c1..7 * c1 + 1024, 7 * c1 + 8192..7 * c1 + 8256]
+            );
+            assert_eq!(
+                index_cache_ranges(8, 64, c2, N16_PROMPT_ROWS / 2).collect::<Vec<_>>(),
+                [8 * c2..8 * c2 + 512, 8 * c2 + 4096..8 * c2 + 4128]
+            );
+        }
     }
 
     #[test]
     fn prefill_batch_baseline_copies_full_and_partial_index_pages_without_padding() {
-        let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
-        for page_rows in [64, 128] {
-            let spans: Vec<_> = index_cache_ranges(65, page_rows, page_rows + 1).collect();
-            let start = 65 * stride;
-            let next = start + stride;
-            assert_eq!(
-                spans,
-                [
-                    start..start + page_rows * 64,
-                    start + page_rows * 64..start + page_rows * 68,
-                    next..next + 64,
-                    next + page_rows * 64..next + page_rows * 64 + 4,
-                ]
-            );
-        }
-        for prompt in [512, 1024, 8192] {
-            for ratio in [1, 2] {
-                let pages = prompt / layer0::KV_ALLOCATION_PAGE;
-                let stride_slots = pages + 1;
-                let page_rows = layer0::KV_ALLOCATION_PAGE / ratio;
-                let first = 3 * stride_slots;
-                let spans: Vec<_> = index_cache_ranges(first, page_rows, prompt / ratio).collect();
-                assert_eq!(spans.len(), 2 * pages);
-                assert_eq!(spans.iter().map(Range::len).sum::<usize>(), (prompt / ratio) * 68);
-                assert_eq!(spans[0].start, first * stride);
-                assert!(spans.last().unwrap().end <= (first + pages) * stride);
+        for compact in [false, true] {
+            for page_rows in [64, 128] {
+                let stride = model40::index_k_page_stride_of(page_rows, compact);
+                let spans: Vec<_> = index_cache_ranges(65, page_rows, stride, page_rows + 1).collect();
+                let start = 65 * stride;
+                let next = start + stride;
+                assert_eq!(
+                    spans,
+                    [
+                        start..start + page_rows * 64,
+                        start + page_rows * 64..start + page_rows * 68,
+                        next..next + 64,
+                        next + page_rows * 64..next + page_rows * 64 + 4,
+                    ]
+                );
+                // A full page writes all of its compact page.
+                if compact {
+                    assert_eq!(spans[1].end, next, "a full compact page has no gap");
+                }
+            }
+            for prompt in [512, 1024, 8192] {
+                for ratio in [1, 2] {
+                    let pages = prompt / layer0::KV_ALLOCATION_PAGE;
+                    let stride_slots = pages + 1;
+                    let page_rows = layer0::KV_ALLOCATION_PAGE / ratio;
+                    let stride = model40::index_k_page_stride_of(page_rows, compact);
+                    let first = 3 * stride_slots;
+                    let spans: Vec<_> = index_cache_ranges(first, page_rows, stride, prompt / ratio).collect();
+                    assert_eq!(spans.len(), 2 * pages);
+                    assert_eq!(spans.iter().map(Range::len).sum::<usize>(), (prompt / ratio) * 68);
+                    assert_eq!(spans[0].start, first * stride);
+                    assert!(spans.last().unwrap().end <= (first + pages) * stride);
+                }
             }
         }
     }
@@ -4342,6 +4398,13 @@ mod tests {
         assert_eq!(engine.prefix_cache_copies(1, &[3, 2], 1, true).unwrap().len(), 4 * sources + YOCO_BOUNDARY_LAYER);
         assert!(engine.prefix_cache_copies(1, &[4], 0, true).is_err(), "page outside the cache");
         assert!(engine.prefix_cache_copies(1, &[0], 2, true).is_err(), "snapshot slot outside the cache");
+        // Continued capture: the pages before `from` are left alone, the rings still copied.
+        let past = engine.prefix_cache_copies_from(1, &[2, 3], 1, 1, false).unwrap();
+        assert_eq!(past.len(), capture.len(), "page 3 alone: one copy per pool, as the merged pair");
+        let rings = YOCO_BOUNDARY_LAYER;
+        assert_eq!(past[past.len() - rings..], capture[capture.len() - rings..]);
+        assert!(past[..past.len() - rings].iter().zip(&capture).all(|(p, c)| p.2 * 2 == c.2 && p.0 > c.0 && p.1 > c.1));
+        assert!(engine.prefix_cache_copies_from(1, &[2, 3], 3, 1, false).is_err(), "from past the pages");
 
         // Slot 0, cache page 0 and snapshot slot 0: every copy starts at a buffer's base address,
         // which is what the fake device's copy resolves.
@@ -4409,19 +4472,21 @@ mod tests {
             bytes
         };
         let per_slot = engine.pages_per_slot;
-        let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
         // Fill the slot pools up to the end of slot 2 and the cache pools, one pattern per buffer.
         let store = engine.prefix_cache.as_ref().unwrap();
-        let mut buffers = Vec::new(); // (layer, slot main, slot index, cache main, cache index, main stride)
+        // (layer, slot main, slot index, cache main, cache index, main stride, index stride)
+        let mut buffers = Vec::new();
         for (k, (&layer, source)) in engine.sources.iter().enumerate() {
             let stride = source.main.block_stride;
+            let index_stride = source.index_stride();
+            assert_eq!(store.index[&layer].1, index_stride, "the cache pages have the slot pages' stride");
             let (slot_main, slot_index) = (source.main.bytes.address(), source.index.address());
-            let (cache_main, cache_index) = (store.main[&layer].0.address(), store.index[&layer].address());
+            let (cache_main, cache_index) = (store.main[&layer].0.address(), store.index[&layer].0.address());
             crate::cudamem::upload_raw(slot_main as *mut _, &pattern(4 * k, 3 * per_slot * stride)).unwrap();
             crate::cudamem::upload_raw(slot_index as *mut _, &pattern(4 * k + 1, 3 * per_slot * index_stride)).unwrap();
             crate::cudamem::upload_raw(cache_main as *mut _, &pattern(4 * k + 2, 4 * stride)).unwrap();
             crate::cudamem::upload_raw(cache_index as *mut _, &pattern(4 * k + 3, 4 * index_stride)).unwrap();
-            buffers.push((layer, slot_main, slot_index, cache_main, cache_index, stride));
+            buffers.push((layer, slot_main, slot_index, cache_main, cache_index, stride, index_stride));
         }
         let ring_stride = engine.swa_geo.block_stride;
         let state = crate::decode40::resident_graph::swa_seed_state_slot(&engine.swa_geo, 1).unwrap();
@@ -4440,7 +4505,7 @@ mod tests {
         engine.capture_prefix(1, 256, &[3, 1], 0, &progress).unwrap();
         let copies = 4 * buffers.len() + YOCO_BOUNDARY_LAYER; // two runs per pool, one copy per ring
         assert_eq!(crate::cudamem::fake::batch_counts(), (1, copies), "one batch call");
-        for (k, &(layer, slot_main, slot_index, cache_main, cache_index, stride)) in buffers.iter().enumerate() {
+        for (k, &(layer, slot_main, slot_index, cache_main, cache_index, stride, index_stride)) in buffers.iter().enumerate() {
             for (slot_page, cache_page) in [(0, 3), (1, 1)] {
                 assert_eq!(page_of(cache_main, stride, cache_page, 4 * stride),
                            page_of(slot_main, stride, per_slot + slot_page, 3 * per_slot * stride), "layer {layer} main");
@@ -4468,7 +4533,7 @@ mod tests {
         let prompt: Vec<usize> = (0..300).collect();
         engine.install_prefix(2, 9, &prompt, &[3, 1], 0, &mut progress).unwrap();
         assert_eq!(crate::cudamem::fake::batch_counts(), (2, 2 * copies));
-        for &(layer, slot_main, slot_index, _, _, stride) in &buffers {
+        for &(layer, slot_main, slot_index, _, _, stride, index_stride) in &buffers {
             for page in 0..2 {
                 assert_eq!(page_of(slot_main, stride, 2 * per_slot + page, 3 * per_slot * stride),
                            page_of(slot_main, stride, per_slot + page, 3 * per_slot * stride), "layer {layer} main page {page}");

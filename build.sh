@@ -29,7 +29,7 @@ usage() {
   cat <<'USAGE'
 usage: ./build.sh --model MODEL --hw HW [options]
 
-  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | mxh3 | mock (CPU protocol tests only)
+  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | mxh3 | mimo26f | mock (CPU protocol tests only)
   --hw HW           b200x8
   --profile P       release (default; the only profile for timing) | release-fast | dev
   --mirror DIR      look for artifacts in DIR before the network
@@ -109,8 +109,9 @@ case "$MODEL" in
   # crates/inferground, because the video service does not run on the language-model backend.
   mxh3) SERVE_DIR="models/mxh3/b200x8/mxh3-serve" ;;
   mock) SERVE_DIR="" ;;
-  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4, mxh3 or mock)" ;;
-  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, mxh3, mock)" ;;
+  mimo26f) SERVE_DIR="models/mimo26f/b200x8/mimo26f-serve" ;;
+  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4, mxh3, mimo26f or mock)" ;;
+  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, mxh3, mimo26f, mock)" ;;
 esac
 case "$HW" in
   b200x8) ;;

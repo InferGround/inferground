@@ -682,19 +682,10 @@ impl BlockPool {
             }
             seen[p as usize] = true;
         }
+        let holders = self.holder_counts();
         for &p in &set.blocks {
-            for other in 0..self.slots {
-                if other == set.req_slot {
-                    continue;
-                }
-                if self.owned[other as usize].blocks.contains(&p) {
-                    self.refused += 1;
-                    return Err(already_held(
-                        p,
-                        self.owned[other as usize].req_slot,
-                        self.owned[other as usize].epoch,
-                    ));
-                }
+            if holders[p as usize] != 0 {
+                return Err(self.refuse_held(p));
             }
             if self.ref_cnt[p as usize] == 0 {
                 self.refused += 1;
@@ -769,6 +760,32 @@ impl BlockPool {
         Ok(())
     }
 
+    /// Refuse to attach block `p`, naming the first request whose table lists it.
+    fn refuse_held(&mut self, p: u32) -> Error {
+        self.refused += 1;
+        match self.owned.iter().find(|set| set.blocks.contains(&p)) {
+            Some(set) => already_held(p, set.req_slot, set.epoch),
+            None => Error::new(format!("ownership: block {p} has a holder no table names")),
+        }
+    }
+
+    /// How many requests' tables list each block. The checks below look blocks up in it, in one
+    /// pass over the tables and not one for every block: a request of 100,000 tokens has 800
+    /// blocks, and every rank waits for the one that admits or retires it.
+    fn holder_counts(&self) -> Vec<u32> {
+        let mut holders = vec![0u32; self.blocks as usize];
+        // The last table (plus one) that listed a block, so that each table counts once.
+        let mut last = vec![0usize; self.blocks as usize];
+        for (slot, set) in self.owned.iter().enumerate() {
+            for &p in &set.blocks {
+                if std::mem::replace(&mut last[p as usize], slot + 1) != slot + 1 {
+                    holders[p as usize] += 1;
+                }
+            }
+        }
+        holders
+    }
+
     /// Validate one exact, exclusive owned generation before any retirement mutation.
     pub(crate) fn check_retire_owned(&self, set: &BlockSet) -> Result<()> {
         self.check_handle(set.req_slot, set.epoch)?;
@@ -784,18 +801,19 @@ impl BlockPool {
             .checked_add(1)
             .ok_or_else(|| epoch_overflow(set.req_slot))?;
         let borrowed = self.borrowed[set.req_slot as usize] as usize;
-        let mut seen = std::collections::BTreeSet::new();
+        // Blocks on the free chain, then also the blocks of this set seen so far.
+        let mut taken = vec![false; self.blocks as usize];
+        for &p in &self.free {
+            taken[p as usize] = true;
+        }
+        let holders = self.holder_counts();
         for (index, &p) in set.blocks.iter().enumerate() {
-            if p >= self.blocks || !seen.insert(p) || self.free.contains(&p) {
+            if p >= self.blocks || std::mem::replace(&mut taken[p as usize], true) {
                 return Err(Error::new(
                     "ownership: retirement requires exclusive live blocks outside the free chain",
                 ));
             }
-            let holders = self
-                .owned
-                .iter()
-                .filter(|other| other.blocks.contains(&p))
-                .count() as u32;
+            let holders = holders[p as usize];
             let exclusive = holders == 1;
             // A private block has this request as its only holder until the cache takes
             // it; a cache-held block (borrowed, or private and already inserted) may be
@@ -867,6 +885,7 @@ impl BlockPool {
         if !self.owned[set.req_slot as usize].blocks.is_empty() {
             return Err(already_attached(set.req_slot, self.owned[set.req_slot as usize].blocks.len()));
         }
+        let holders = self.holder_counts();
         let mut seen = vec![false; self.blocks as usize];
         for (index, &p) in set.blocks.iter().enumerate() {
             if p >= self.blocks {
@@ -888,13 +907,8 @@ impl BlockPool {
                     if shared { "held by" } else { "outside" }
                 )));
             }
-            if !shared {
-                for other in &self.owned {
-                    if other.req_slot != set.req_slot && other.blocks.contains(&p) {
-                        self.refused += 1;
-                        return Err(already_held(p, other.req_slot, other.epoch));
-                    }
-                }
+            if !shared && holders[p as usize] != 0 {
+                return Err(self.refuse_held(p));
             }
         }
         for &p in &set.blocks[..borrowed] {
@@ -1193,6 +1207,101 @@ mod prefix_cache_tests {
             assert!((0..b.blocks()).all(|p| !b.tree_held(p)));
             assert!((0..b.slots()).all(|s| b.borrowed_len(s) == 0));
         }
+    }
+
+    /// The retirement check block by block against the free chain and every table, as it was first
+    /// written: what [`BlockPool::check_retire_owned`] must decide.
+    fn retirement_allowed_by_scan(p: &BlockPool, set: &BlockSet) -> bool {
+        let slot = set.req_slot as usize;
+        let mut seen = std::collections::BTreeSet::new();
+        p.check_handle(set.req_slot, set.epoch).is_ok()
+            && !set.blocks.is_empty()
+            && p.owned[slot] == *set
+            && set.blocks.iter().enumerate().all(|(index, &b)| {
+                let holders = p.owned.iter().filter(|other| other.blocks.contains(&b)).count() as u32;
+                let cache_held = p.tree_ref[b as usize] != 0;
+                seen.insert(b)
+                    && !p.free.contains(&b)
+                    && p.ref_cnt[b as usize] == p.tree_ref[b as usize] + holders
+                    && (index < p.borrowed[slot] as usize || holders == 1 || cache_held)
+            })
+    }
+
+    /// The same for attaching `set`, whose first `borrowed` blocks the cache holds: the refusal.
+    fn attach_refusal_by_scan(p: &BlockPool, set: &BlockSet, borrowed: usize) -> Option<String> {
+        for (index, &b) in set.blocks.iter().enumerate() {
+            let holder = p.owned.iter().find(|other| other.req_slot != set.req_slot && other.blocks.contains(&b));
+            let (free, cached) = (p.ref_cnt[b as usize] == 0, p.tree_ref[b as usize] != 0);
+            let held = holder.map(|h| already_held(b, h.req_slot, h.epoch));
+            let refusal = if borrowed == 0 {
+                held.or(free.then(|| not_allocated(b)))
+                    .or(cached.then(|| Error::new(format!("ownership: block {b} is held by the prefix cache; borrow it instead"))))
+            } else {
+                let (shared, side) = (index < borrowed, if index < borrowed { "held by" } else { "outside" });
+                free.then(|| not_allocated(b))
+                    .or((shared != cached).then(|| Error::new(format!("ownership: block {b} must be {side} the prefix cache"))))
+                    .or(held.filter(|_| !shared))
+            };
+            if let Some(e) = refusal {
+                return Some(e.to_string());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_retirement_and_attach_checks_decide_as_a_scan_of_every_table_does() {
+        let (mut state, mut allowed, mut refused, mut attached) = (23, 0, 0, 0);
+        for _ in 0..4000 {
+            // A pool of three requests that share a cached prefix, then at most two faults.
+            let mut p = pool(4, 4);
+            let cached = p.tree_alloc(1 + (next(&mut state) % 2) as u32).unwrap();
+            for slot in 0..3 {
+                let borrow = (next(&mut state) % (cached.len() as u64 + 1)) as usize;
+                let mut blocks = cached[..borrow].to_vec();
+                blocks.extend(p.alloc(1 + (next(&mut state) % 2) as u32).unwrap());
+                p.attach_with_borrowed(&BlockSet { req_slot: slot, epoch: p.slot_epoch(slot), blocks }, borrow as u32).unwrap();
+            }
+            for _ in 0..next(&mut state) % 3 {
+                let (block, slot) = ((next(&mut state) % u64::from(p.blocks)) as u32, (next(&mut state) % 3) as usize);
+                match next(&mut state) % 5 {
+                    0 => p.free.push_back(block),
+                    1 => p.ref_cnt[block as usize] += 1,
+                    2 => p.tree_ref[block as usize] ^= 1,
+                    3 => p.owned[slot].blocks.push(block),
+                    _ => p.borrowed[slot] ^= 1,
+                }
+            }
+            for slot in 0..4 {
+                let set = p.owned[slot].clone();
+                let want = retirement_allowed_by_scan(&p, &set);
+                assert_eq!(p.check_retire_owned(&set).is_ok(), want, "slot {slot} of {p:?}");
+                if want { allowed += 1 } else { refused += 1 }
+            }
+            // A fourth request of two blocks: one the cache's or fresh, one fresh, or any two.
+            let first = (next(&mut state) % u64::from(p.blocks)) as u32;
+            let mut blocks = vec![first, (first + 1 + (next(&mut state) % u64::from(p.blocks - 1)) as u32) % p.blocks];
+            for (index, block) in blocks.iter_mut().enumerate() {
+                match next(&mut state) % 4 {
+                    0 if index == 0 => *block = cached[0],
+                    1..=3 => *block = p.alloc(1).map_or(*block, |fresh| fresh[0]),
+                    _ => {}
+                }
+            }
+            if blocks[0] == blocks[1] {
+                continue;
+            }
+            let set = BlockSet { req_slot: 3, epoch: p.slot_epoch(3), blocks };
+            for borrowed in 0..2 {
+                let (want, mut q) = (attach_refusal_by_scan(&p, &set, borrowed), p.clone());
+                let got = q.attach_with_borrowed(&set, borrowed as u32).err().map(|e| e.to_string());
+                assert_eq!(got, want, "borrowed {borrowed} of {p:?}");
+                assert_eq!(q.refused, p.refused + u64::from(want.is_some()));
+                if want.is_none() { attached += 1 }
+            }
+        }
+        assert!(allowed > 2000 && refused > 2000, "{allowed} allowed, {refused} refused");
+        assert!(attached > 1000, "{attached} attached");
     }
 
     #[test]

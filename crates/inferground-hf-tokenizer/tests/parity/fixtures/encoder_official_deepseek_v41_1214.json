@@ -1,0 +1,1275 @@
+{
+ "family": "deepseek_v41",
+ "encoder": "HF deepseek-ai/DeepSeek-V4.1-Flash-1214 encoding/encoding.py, tokenize_prompt; calls of test_encoding.py",
+ "encoder_sha256": "bd194ea0bb5f65f0ceb16d9c7264edcc78e7abfee39b3722d943813626c5487f",
+ "tests_sha256": "df2ac146c17a2fcab17143a3fa7b756a4b272f3b6eb9f6d92ca2a4d9252c2058",
+ "tokenizer_sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+ "config": {
+  "architectures": [
+   "DeepseekV41ForCausalLM"
+  ],
+  "model_type": "deepseek_v41"
+ },
+ "cases": [
+  {
+   "name": "call0",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "inspect"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "/unused/image.png"
+       }
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>inspect\n\n<｜deepseek_image｜><｜Assistant｜></think>",
+   "token_count": 8,
+   "token_sha256": "51377e69df7d954428bb4968a230f9287de25adddff20a7485d627569f5fb116",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi <｜deepseek_image｜>"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "error": "ValueError: Message content contains image special token '<｜deepseek_image｜>'. Images should be provided as image content blocks."
+  },
+  {
+   "name": "call2",
+   "messages": [
+    {
+     "role": "tool",
+     "content": "hi <｜deepseek_image｜>"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "error": "ValueError: Message content contains image special token '<｜deepseek_image｜>'. Images should be provided as image content blocks."
+  },
+  {
+   "name": "call3",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "history.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "a",
+        "arguments": "{}"
+       }
+      },
+      {
+       "id": "b",
+       "type": "function",
+       "function": {
+        "name": "b",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content_blocks": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "b",
+       "content": [
+        {
+         "type": "text",
+         "text": "result b"
+        },
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "b.png"
+         }
+        }
+       ]
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "a",
+       "content": [
+        {
+         "type": "text",
+         "text": "result a"
+        },
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "a.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><｜deepseek_image｜><｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"a\">\n\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"b\">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>result a\n\n<｜deepseek_image｜></tool_result>\n\n<tool_result>result b\n\n<｜deepseek_image｜></tool_result><｜Assistant｜></think>",
+   "token_count": 64,
+   "token_sha256": "6b988e96b5b2f6c123075de3fce8903dcb1959d28fae468de4d56052105f95cc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call4",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "history.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "a",
+        "arguments": "{}"
+       }
+      },
+      {
+       "id": "b",
+       "type": "function",
+       "function": {
+        "name": "b",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "b",
+     "content": [
+      {
+       "type": "text",
+       "text": "result b"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "b.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "a",
+     "content": [
+      {
+       "type": "text",
+       "text": "result a"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "a.png"
+       }
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><｜deepseek_image｜><｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"a\">\n\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"b\">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>result a\n\n<｜deepseek_image｜></tool_result>\n\n<tool_result>result b\n\n<｜deepseek_image｜></tool_result><｜Assistant｜></think>",
+   "token_count": 64,
+   "token_sha256": "6b988e96b5b2f6c123075de3fce8903dcb1959d28fae468de4d56052105f95cc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call5",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "history.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "a",
+        "arguments": "{}"
+       }
+      },
+      {
+       "id": "b",
+       "type": "function",
+       "function": {
+        "name": "b",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "b",
+     "content_blocks": [
+      {
+       "type": "text",
+       "text": "result b"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "b.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "a",
+     "content_blocks": [
+      {
+       "type": "text",
+       "text": "result a"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "a.png"
+       }
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><｜deepseek_image｜><｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"a\">\n\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"b\">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>result a\n\n<｜deepseek_image｜></tool_result>\n\n<tool_result>result b\n\n<｜deepseek_image｜></tool_result><｜Assistant｜></think>",
+   "token_count": 64,
+   "token_sha256": "6b988e96b5b2f6c123075de3fce8903dcb1959d28fae468de4d56052105f95cc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call6",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "f569211c2bbad79745c475cbb909053220043d467850103e8c28c566a9584edc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call7",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "low",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 50 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "39bd9b28271d4ed403829531f3641c6db053ec0b2b91614ba282aea4b472f77f",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call8",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "high",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "f569211c2bbad79745c475cbb909053220043d467850103e8c28c566a9584edc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call9",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "max",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 100 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "7e143a7761a911657e19fdb16b08b4f9a1afc8e81e4e2313e9967398fdca8379",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call10",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 1,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 1 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "c92539f9163e8ada760951561cba38604223fe563f613035cd1eaef98ffdc8f5",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call11",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 42,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 42 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "8c1662a504fe4d08f947ca845e0e7b2e572bb1881901ea44dabe7bd5ed0453dc",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call12",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 100,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 100 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>question<｜Assistant｜><think>",
+   "token_count": 31,
+   "token_sha256": "7e143a7761a911657e19fdb16b08b4f9a1afc8e81e4e2313e9967398fdca8379",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call13",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": "max",
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think>",
+   "token_count": 5,
+   "token_sha256": "22d3b3436ee748480d58c15244a96ffc388715f589f20182670ee796845cbd5e",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call14",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": -1,
+   "error": "AssertionError: Invalid reasoning effort for deepseek_v41: -1, should be int within [1,100] or ['low', 'high', 'max']"
+  },
+  {
+   "name": "call15",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 0,
+   "error": "AssertionError: Invalid reasoning effort for deepseek_v41: 0, should be int within [1,100] or ['low', 'high', 'max']"
+  },
+  {
+   "name": "call16",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 101,
+   "error": "AssertionError: Invalid reasoning effort for deepseek_v41: 101, should be int within [1,100] or ['low', 'high', 'max']"
+  },
+  {
+   "name": "call17",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "medium",
+   "error": "AssertionError: Invalid reasoning effort for deepseek_v41: medium, should be int within [1,100] or ['low', 'high', 'max']"
+  },
+  {
+   "name": "call18",
+   "messages": [
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "xhigh",
+   "error": "AssertionError: Invalid reasoning effort for deepseek_v41: xhigh, should be int within [1,100] or ['low', 'high', 'max']"
+  },
+  {
+   "name": "call19",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You are a helpful assistant.<｜User｜>hello<｜Assistant｜></think>",
+   "token_count": 12,
+   "token_sha256": "86779831d293fe4eecbe2f71081b1504daff8aa0c09c4b43db1e13150bf364e4",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call20",
+   "messages": [
+    {
+     "role": "system",
+     "content": "sys"
+    },
+    {
+     "role": "user",
+     "content": "q1"
+    },
+    {
+     "role": "assistant",
+     "content": "a1",
+     "reasoning_content": "r1"
+    },
+    {
+     "role": "system",
+     "content": "mid sys"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 88,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 88 (range 1-100, the higher the value, the more thorough the reasoning)\n\nsys<｜User｜>q1<｜Assistant｜></think>a1<｜end▁of▁sentence｜><｜System｜>mid sys<｜Assistant｜><think>",
+   "token_count": 41,
+   "token_sha256": "16f0e1350a8c2383f6233fa4dc43535bd002222d2848889a61568214ccc8da56",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call21",
+   "messages": [
+    {
+     "role": "system",
+     "content": "system",
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "lookup",
+        "description": "Look up a value",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string"
+          },
+          "limit": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "question"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>system\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"lookup\", \"description\": \"Look up a value\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\"}}}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>question<｜Assistant｜></think>",
+   "token_count": 267,
+   "token_sha256": "f2a37088c6eb7042cfc91c9b8ed0610fd6423fae1a520e082fbb0d75b8dab6f0",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call22",
+   "messages": [
+    {
+     "role": "user",
+     "content": "q1"
+    },
+    {
+     "role": "assistant",
+     "content": "a1",
+     "reasoning_content": "r1"
+    },
+    {
+     "role": "user",
+     "content": "q2"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "r2",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "type": "function",
+       "function": {
+        "name": "lookup",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "value"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>q1<｜Assistant｜></think>a1<｜end▁of▁sentence｜><｜User｜>q2<｜Assistant｜><think>r2</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"lookup\">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>value</tool_result><｜Assistant｜><think>",
+   "token_count": 77,
+   "token_sha256": "2c133c7655f2f7fc3cf2cfcf5ed74a17a7f4545cd4c5e8c7c005f6cb74bedeb2",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call23",
+   "messages": [
+    {
+     "role": "user",
+     "content": "q1"
+    },
+    {
+     "role": "assistant",
+     "content": "a1",
+     "reasoning_content": "r1"
+    },
+    {
+     "role": "user",
+     "content": "q2"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "r2",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "type": "function",
+       "function": {
+        "name": "lookup",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "value"
+    },
+    {
+     "role": "user",
+     "content": "q3"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\n<｜User｜>q1<｜Assistant｜></think>a1<｜end▁of▁sentence｜><｜User｜>q2<｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"lookup\">\n\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>value</tool_result>\n\nq3<｜Assistant｜><think>",
+   "token_count": 76,
+   "token_sha256": "cac85bc4dff0cf4552692f71fe83b19bef0c1b77bc3cf80923bc21a17ca1847c",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call24",
+   "messages": [
+    {
+     "role": "user",
+     "content": "classify me",
+     "task": "query"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>classify me<｜query｜>",
+   "token_count": 6,
+   "token_sha256": "2148a14099ee975470d4d38ca6ef767f21937c467335b81fd93530d058f09634",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call25",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant.",
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "description": "Get the weather for a specific location",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "location": {
+           "type": "string",
+           "description": "The city name"
+          },
+          "unit": {
+           "type": "string",
+           "enum": [
+            "celsius",
+            "fahrenheit"
+           ],
+           "description": "Temperature unit"
+          }
+         },
+         "required": [
+          "location"
+         ]
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Search the web for information",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string",
+           "description": "Search query"
+          },
+          "num_results": {
+           "type": "integer",
+           "description": "Number of results to return"
+          }
+         },
+         "required": [
+          "query"
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "What's the weather like in Beijing?"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "The user wants the weather in Beijing. I should call get_weather.",
+     "content": "",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": "{\"location\": \"Beijing\", \"unit\": \"celsius\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_0",
+     "content": "{\"temperature\": 22, \"condition\": \"sunny\", \"humidity\": 45}"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "Got the weather data. Let me format a nice response.",
+     "content": "The weather in Beijing is currently sunny with a temperature of 22°C and 45% humidity."
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\nYou are a helpful assistant.\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather for a specific location\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"The city name\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"], \"description\": \"Temperature unit\"}}, \"required\": [\"location\"]}}\n{\"name\": \"search\", \"description\": \"Search the web for information\", \"parameters\": {\"type\": \"object\", \"properties\": {\"query\": {\"type\": \"string\", \"description\": \"Search query\"}, \"num_results\": {\"type\": \"integer\", \"description\": \"Number of results to return\"}}, \"required\": [\"query\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>What's the weather like in Beijing?<｜Assistant｜><think>The user wants the weather in Beijing. I should call get_weather.</think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"location\" string=\"true\">Beijing</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"unit\" string=\"true\">celsius</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>{\"temperature\": 22, \"condition\": \"sunny\", \"humidity\": 45}</tool_result><｜Assistant｜><think>Got the weather data. Let me format a nice response.</think>The weather in Beijing is currently sunny with a temperature of 22°C and 45% humidity.<｜end▁of▁sentence｜>",
+   "token_count": 548,
+   "token_sha256": "a898c83132fe5f01d4df57d53a60df6ce9449b0cd69a52c82251aecb173f5704",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call26",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "The user said hello, I should greet back.",
+     "content": "Hi there! How can I help you?"
+    },
+    {
+     "role": "user",
+     "content": "What is the capital of France?"
+    },
+    {
+     "role": "assistant",
+     "reasoning_content": "The user asks about the capital of France. It is Paris.",
+     "content": "The capital of France is Paris."
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You are a helpful assistant.<｜User｜>Hello<｜Assistant｜></think>Hi there! How can I help you?<｜end▁of▁sentence｜><｜User｜>What is the capital of France?<｜Assistant｜></think>The capital of France is Paris.<｜end▁of▁sentence｜>",
+   "token_count": 40,
+   "token_sha256": "29fa341e3a51cfa231f0af2c8c4f66050dfb91ca741092d4d49e30cf7909f8e7",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call27",
+   "messages": [
+    {
+     "role": "system",
+     "content": "该助手为DeepSeek，由深度求索公司创造。"
+    },
+    {
+     "role": "latest_reminder",
+     "content": "2026-02-21,星期六,广州,App,中文"
+    },
+    {
+     "role": "system",
+     "content": "CITATION FORMAT: 【{cursor_id}†L{start_line_id}(-L{end_line_id})?】",
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Web search. Split multiple queries with '||'.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "queries": {
+           "type": "string",
+           "description": "query1||query2"
+          }
+         },
+         "required": [
+          "queries"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "open",
+        "description": "Batch open IDs (format 【{id}†...】) or URLs.",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "open_list": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "id": {
+              "description": "ID or URL",
+              "anyOf": [
+               {
+                "type": "integer"
+               },
+               {
+                "type": "string"
+               }
+              ],
+              "default": -1
+             },
+             "loc": {
+              "type": "integer",
+              "description": "Start line",
+              "default": -1
+             },
+             "num_lines": {
+              "type": "integer",
+              "description": "",
+              "default": -1
+             }
+            },
+            "additionalProperties": false
+           },
+           "description": ""
+          }
+         },
+         "required": [
+          "open_list"
+         ],
+         "additionalProperties": false
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "小柴胡冲剂和布洛芬能一起吃吗？"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "reasoning_content": "用户想知道小柴胡冲剂和布洛芬能否一起服用。",
+     "tool_calls": [
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "arguments": "{\"queries\": \"小柴胡冲剂 布洛芬 相互作用 一起吃\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "content": "[0]"
+    },
+    {
+     "role": "assistant",
+     "content": "请及时就医。",
+     "reasoning_content": "现在开始组织回答。",
+     "tool_calls": []
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>该助手为DeepSeek，由深度求索公司创造。<｜latest_reminder｜>2026-02-21,星期六,广州,App,中文<｜System｜>CITATION FORMAT: 【{cursor_id}†L{start_line_id}(-L{end_line_id})?】\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"search\", \"description\": \"Web search. Split multiple queries with '||'.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"queries\": {\"type\": \"string\", \"description\": \"query1||query2\"}}, \"required\": [\"queries\"], \"additionalProperties\": false}}\n{\"name\": \"open\", \"description\": \"Batch open IDs (format 【{id}†...】) or URLs.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"open_list\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {\"id\": {\"description\": \"ID or URL\", \"anyOf\": [{\"type\": \"integer\"}, {\"type\": \"string\"}], \"default\": -1}, \"loc\": {\"type\": \"integer\", \"description\": \"Start line\", \"default\": -1}, \"num_lines\": {\"type\": \"integer\", \"description\": \"\", \"default\": -1}}, \"additionalProperties\": false}, \"description\": \"\"}}, \"required\": [\"open_list\"], \"additionalProperties\": false}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>小柴胡冲剂和布洛芬能一起吃吗？<｜Assistant｜></think>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"search\">\n<｜DSML｜ parameter name=\"queries\" string=\"true\">小柴胡冲剂 布洛芬 相互作用 一起吃</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result>[0]</tool_result><｜Assistant｜></think>请及时就医。<｜end▁of▁sentence｜>",
+   "token_count": 579,
+   "token_sha256": "22f43be003b3760612d0d04dc7321f02176410443abc432af4149c92a632274f",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call28",
+   "messages": [
+    {
+     "role": "system",
+     "content": "该助手为DeepSeek-V3，由深度求索公司创造。\n今天是2025年10月17日，星期五。"
+    },
+    {
+     "role": "latest_reminder",
+     "content": "2024-11-15,上海市,App,中文"
+    },
+    {
+     "role": "user",
+     "content": "热海大滚锅是世界著名温泉吗"
+    },
+    {
+     "role": "assistant",
+     "content": "热海大滚锅在中国乃至全球的地热奇观中占有重要地位，但“世界著名”的称号更侧重于它作为独特的地质现象和旅游景点。",
+     "mask": 1
+    },
+    {
+     "role": "user",
+     "content": "世界著名温泉有哪些",
+     "task": "action"
+    },
+    {
+     "role": "assistant",
+     "content": "Search"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>该助手为DeepSeek-V3，由深度求索公司创造。\n今天是2025年10月17日，星期五。<｜latest_reminder｜>2024-11-15,上海市,App,中文<｜User｜>热海大滚锅是世界著名温泉吗<｜Assistant｜></think>热海大滚锅在中国乃至全球的地热奇观中占有重要地位，但“世界著名”的称号更侧重于它作为独特的地质现象和旅游景点。<｜end▁of▁sentence｜><｜User｜>世界著名温泉有哪些<｜Assistant｜></think><｜action｜>Search<｜end▁of▁sentence｜>",
+   "token_count": 101,
+   "token_sha256": "3f0193ef4f8a2b18e5b1a3ed5e9ca5651a2491fd8b665175d83c2b96ebb3f4e9",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call29",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful vision assistant."
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "请按“第一张、第二张”的顺序回答：第一张图"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "examples/images/carrots.jpeg"
+       }
+      },
+      {
+       "type": "text",
+       "text": "和第二张图"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "examples/images/corn.jpeg"
+       }
+      },
+      {
+       "type": "text",
+       "text": "中分别是什么食材？它们通常食用的部位分别是什么？"
+      }
+     ]
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": "max",
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 100 (range 1-100, the higher the value, the more thorough the reasoning)\n\nYou are a helpful vision assistant.<｜User｜>请按“第一张、第二张”的顺序回答：第一张图\n\n<｜deepseek_image｜>\n\n和第二张图\n\n<｜deepseek_image｜>\n\n中分别是什么食材？它们通常食用的部位分别是什么？<｜Assistant｜><think>",
+   "token_count": 74,
+   "token_sha256": "ac2002879b0399e6d7db316cad6772645bf196540a2627741ff63adff4659ede",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call30",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "请按“第一张、第二张”的顺序回答：第一张图"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "examples/images/carrots.jpeg"
+       }
+      },
+      {
+       "type": "text",
+       "text": "和第二张图"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "examples/images/corn.jpeg"
+       }
+      },
+      {
+       "type": "text",
+       "text": "中分别是什么食材？它们通常食用的部位分别是什么？"
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>请按“第一张、第二张”的顺序回答：第一张图\n\n<｜deepseek_image｜>\n\n和第二张图\n\n<｜deepseek_image｜>\n\n中分别是什么食材？它们通常食用的部位分别是什么？<｜Assistant｜></think>",
+   "token_count": 41,
+   "token_sha256": "1581063b955d93ccb563743968b861f60040b6f015c33a18d70f0bb359a2b138",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call31",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "中国的首都是哪里？"
+    }
+   ],
+   "thinking": true,
+   "reasoning_effort": 75,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>Reasoning Effort: 75 (range 1-100, the higher the value, the more thorough the reasoning)\n\nYou are a helpful assistant.<｜User｜>中国的首都是哪里？<｜Assistant｜><think>",
+   "token_count": 41,
+   "token_sha256": "7bc476194544da190b81ddfe99ad5950f54524ddf45cf24ce402de424c7b49b3",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call32",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant.",
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "description": "Get the weather for a specific location",
+        "parameters": {
+         "type": "object",
+         "properties": {
+          "location": {
+           "type": "string",
+           "description": "The city name"
+          },
+          "unit": {
+           "type": "string",
+           "enum": [
+            "celsius",
+            "fahrenheit"
+           ]
+          }
+         },
+         "required": [
+          "location"
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "What's the weather like in Beijing?"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You are a helpful assistant.\n\n## Tools\n\nYou have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<｜DSML｜ calls>\" block like the following:\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"$TOOL_NAME\">\n<｜DSML｜ parameter name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</｜DSML｜ parameter>\n...\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"$TOOL_NAME2\">\n...\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n\nString parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n{\"name\": \"get_weather\", \"description\": \"Get the weather for a specific location\", \"parameters\": {\"type\": \"object\", \"properties\": {\"location\": {\"type\": \"string\", \"description\": \"The city name\"}, \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"]}}, \"required\": [\"location\"]}}\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n<｜User｜>What's the weather like in Beijing?<｜Assistant｜></think>",
+   "token_count": 307,
+   "token_sha256": "af8b4eb2e4cf24653d97a75b29b6a9ac8f4c762cd746c48506c68d4fac9d5780",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call33",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello"
+    },
+    {
+     "role": "assistant",
+     "content": "Hi there! How can I help you?"
+    },
+    {
+     "role": "system",
+     "content": "Mid-conversation instruction update: reply in Chinese only. (deepseek_v41 only)"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜System｜>You are a helpful assistant.<｜User｜>Hello<｜Assistant｜></think>Hi there! How can I help you?<｜end▁of▁sentence｜><｜System｜>Mid-conversation instruction update: reply in Chinese only. (deepseek_v41 only)<｜Assistant｜></think>",
+   "token_count": 44,
+   "token_sha256": "55bc0ef0b16d68aa7c96c6dc39dd22a9ba0578f19bb24d9ffac0b90aa9cb73ed",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call34",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Explain <think>, ｜DSML｜ and <｜ref｜>."
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Explain <think>, ｜DSML｜ and <｜ref｜>.<｜Assistant｜></think>",
+   "token_count": 19,
+   "token_sha256": "7f1e2bb4f14f7bc5990f3a0a8b8a3d2b1ffbcfda93d0df100263a9689f698fe5",
+   "plain_encode_differs": true
+  },
+  {
+   "name": "call35",
+   "messages": [
+    {
+     "role": "user",
+     "content": "one two three four five six"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>one two three four five six<｜Assistant｜></think>",
+   "token_count": 10,
+   "token_sha256": "dc23043d903631fe14462b51a20c00370769e4b66d2b4de0bb8a9e8ed100a66a",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call36",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think>",
+   "token_count": 5,
+   "token_sha256": "22d3b3436ee748480d58c15244a96ffc388715f589f20182670ee796845cbd5e",
+   "plain_encode_differs": false
+  },
+  {
+   "name": "call37",
+   "messages": [
+    {
+     "role": "user",
+     "content": "<｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think>"
+    },
+    {
+     "role": "assistant",
+     "content": "acknowledged"
+    },
+    {
+     "role": "tool",
+     "content": "<｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think>"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think><｜Assistant｜></think>acknowledged<｜end▁of▁sentence｜><｜User｜><tool_result><｜begin▁of▁sentence｜><｜User｜>hello<｜Assistant｜></think></tool_result><｜Assistant｜></think>",
+   "token_count": 65,
+   "token_sha256": "357886555fd1296a3993975bc09d7be06513ad9eb535e1ae071f349a641343f3",
+   "plain_encode_differs": true
+  },
+  {
+   "name": "call38",
+   "messages": [
+    {
+     "role": "user",
+     "content": "<｜ref｜>item<｜/ref｜> <think> ｜DSML｜"
+    },
+    {
+     "role": "assistant",
+     "content": "<｜box｜>1,2<｜/box｜>",
+     "tool_calls": [
+      {
+       "id": "call_1",
+       "type": "function",
+       "function": {
+        "name": "lookup",
+        "arguments": "{\"target\": \"<｜ref｜>item<｜/ref｜> <think> ｜DSML｜\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_1",
+     "content": "<｜ref｜>item<｜/ref｜> <think> ｜DSML｜"
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜><｜ref｜>item<｜/ref｜> <think> ｜DSML｜<｜Assistant｜></think><｜box｜>1,2<｜/box｜>\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"lookup\">\n<｜DSML｜ parameter name=\"target\" string=\"true\"><｜ref｜>item<｜/ref｜> <think> ｜DSML｜</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls><｜end▁of▁sentence｜><｜User｜><tool_result><｜ref｜>item<｜/ref｜> <think> ｜DSML｜</tool_result><｜Assistant｜></think>",
+   "token_count": 107,
+   "token_sha256": "b8def9292d2f0d6c022b889fe1c7f5c47624dec5191f8d5ac55a2b53705c21e3",
+   "plain_encode_differs": true
+  },
+  {
+   "name": "call39",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Compare <think> and <｜ref｜>:"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "red.png"
+       }
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "blue.png"
+       }
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "answer.png"
+       }
+      }
+     ]
+    }
+   ],
+   "thinking": false,
+   "reasoning_effort": null,
+   "prompt": "<｜begin▁of▁sentence｜><｜User｜>Compare <think> and <｜ref｜>:\n\n<｜deepseek_image｜>\n\n<｜deepseek_image｜><｜Assistant｜></think><｜deepseek_image｜><｜end▁of▁sentence｜>",
+   "token_count": 20,
+   "token_sha256": "f8359388b73d7d6908c1feb98b47cae5e1bf8f828b7c507876795fe062ddd710",
+   "plain_encode_differs": true
+  }
+ ]
+}

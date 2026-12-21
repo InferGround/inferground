@@ -1,22 +1,38 @@
 // Static paged FP8 specialization of the pinned installed DeepGEMM core for DSA decode.
 // The launch recipe follows sgl-project/DeepGEMM v0.2.2, the source of the installed
 // wheel: csrc/apis/attention.hpp:412-575 and csrc/jit_kernels/impls/sm100_mqa_logits.hpp
-// (metadata 14-50, logits 294-423), with PDL on as SGLang enables it.
+// (metadata 14-50, logits 294-423), with PDL on as SGLang enables it. The rows of one request
+// share a pass over its keys, as SGLang scores a target-verify step (`next_n` rows a request,
+// python/sglang/kernels/ops/attention/dsa/paged_mqa_logits.py).
 #include "mqa_paged.h"
 #include "mqa_score.h"
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <deep_gemm/impls/sm100_mqa_logits.cuh>
 #include <deep_gemm/scheduler/sm100_paged_mqa_logits.cuh>
+#include <array>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
+#include <utility>
 
 namespace {
 constexpr uint32_t sms=148,split=256,page=64,page_bytes=8448,scale_offset=64*128;
 constexpr uint32_t max_context_tokens=1048576,max_pages=16*1048576/page;
-constexpr auto score_kernel=deep_gemm::sm100_paged_mqa_logits<1,32,128,page,false,true,false,
+template <uint32_t scan_rows>
+constexpr auto score_kernel=deep_gemm::sm100_paged_mqa_logits<scan_rows,32,128,page,false,true,false,
     3,5,split,16,128,256,cutlass::float_e4m3_t,float,float>;
-constexpr auto schedule_kernel=deep_gemm::sched::sm100_paged_mqa_logits_metadata<1,true,false,split,sms>;
+template <uint32_t scan_rows>
+constexpr auto schedule_kernel=deep_gemm::sched::sm100_paged_mqa_logits_metadata<scan_rows,true,false,split,sms>;
+// The kernels of every scan_rows: [scan_rows - 1].
+using Score=decltype(score_kernel<1>);
+using Schedule=decltype(schedule_kernel<1>);
+template <size_t... I>
+constexpr auto score_table(std::index_sequence<I...>){return std::array<std::remove_const_t<Score>,sizeof...(I)>{score_kernel<I+1>...};}
+template <size_t... I>
+constexpr auto schedule_table(std::index_sequence<I...>){return std::array<std::remove_const_t<Schedule>,sizeof...(I)>{schedule_kernel<I+1>...};}
+constexpr auto score_kernels=score_table(std::make_index_sequence<GLM53_MQA_PAGED_SCAN_ROWS>{});
+constexpr auto schedule_kernels=schedule_table(std::make_index_sequence<GLM53_MQA_PAGED_SCAN_ROWS>{});
 using Storage=deep_gemm::layout::MQALogitsSharedStorage<32,128,false,4,split,3,5,3,cutlass::float_e4m3_t,float>;
 static_assert(sizeof(Storage)==220160,"Incorrect paged MQA logits shared-memory size");
 thread_local int owner=-1;
@@ -59,10 +75,15 @@ extern "C" int glm53_capacity_mqa_paged_preload(int rank) {
     if(current!=rank)return fail(GLM53_MQA_WRONG_DEVICE,"cold device differs from rank");
     status=cuda_status(cudaDeviceGetAttribute(&count,cudaDevAttrMultiProcessorCount,rank),"cudaDeviceGetAttribute(SM count)");if(status)return status;
     if(count!=int(sms))return fail(GLM53_MQA_WRONG_DEVICE,"unsupported SM count",count);
-    status=cuda_status(cudaFuncSetAttribute(reinterpret_cast<const void*>(score_kernel),cudaFuncAttributeMaxDynamicSharedMemorySize,sizeof(Storage)),"set paged score shared memory");if(status)return status;
-    cudaFuncAttributes attributes{};
-    status=cuda_status(cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(score_kernel)),"preload paged score function");if(status)return status;
-    status=cuda_status(cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(schedule_kernel)),"preload paged schedule function");if(status)return status;
+    for(const auto kernel:score_kernels){
+        status=cuda_status(cudaFuncSetAttribute(reinterpret_cast<const void*>(kernel),cudaFuncAttributeMaxDynamicSharedMemorySize,sizeof(Storage)),"set paged score shared memory");if(status)return status;
+        cudaFuncAttributes attributes{};
+        status=cuda_status(cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(kernel)),"preload paged score function");if(status)return status;
+    }
+    for(const auto kernel:schedule_kernels){
+        cudaFuncAttributes attributes{};
+        status=cuda_status(cudaFuncGetAttributes(&attributes,reinterpret_cast<const void*>(kernel)),"preload paged schedule function");if(status)return status;
+    }
     owner=rank;diagnostic[0]=0;return 0;
 }
 
@@ -71,12 +92,13 @@ extern "C" int glm53_capacity_mqa_paged(const Glm53MqaPaged* a) {
     if(a->rows==0)return 0;
     const uint32_t logits_stride=glm53_capacity_mqa_paged_logits_stride(a->max_context);
     if(!a->stream||a->rows>sms||logits_stride==0||a->page_stride<(a->max_context+page-1)/page||a->page_stride>16384||
-        a->cache_pages==0||a->cache_pages>max_pages)
+        a->cache_pages==0||a->cache_pages>max_pages||a->scan_rows==0||a->scan_rows>GLM53_MQA_PAGED_SCAN_ROWS||a->rows%a->scan_rows!=0)
         return fail(GLM53_DSA_GEOMETRY,"invalid paged score geometry");
+    const uint32_t requests=a->rows/a->scan_rows;
     const uint64_t rows=a->rows,logits_bytes=rows*logits_stride*4;
     if(a->logits_budget_bytes<logits_bytes)return fail(GLM53_DSA_EXTENT,"paged score exceeds logits budget");
     const Glm53DsaBuffer inputs[]={a->query_fp8,a->head_weights_f32,a->context_lens_i32,a->page_table_i32,a->cache};
-    const uint64_t required[]={rows*32*128,rows*32*4,rows*4,rows*a->page_stride*4,uint64_t(a->cache_pages)*page_bytes};
+    const uint64_t required[]={rows*32*128,rows*32*4,rows*4,uint64_t(requests)*a->page_stride*4,uint64_t(a->cache_pages)*page_bytes};
     const uint64_t alignment[]={16,16,4,4,16};
     if(!glm53_dsa_extent(a->logits_f32,logits_bytes,16)||!glm53_dsa_extent(a->schedule_i32,glm53_capacity_mqa_paged_schedule_bytes(),16))
         return fail(GLM53_DSA_EXTENT,"short paged score output or schedule buffer");
@@ -112,11 +134,11 @@ extern "C" int glm53_capacity_mqa_paged(const Glm53MqaPaged* a) {
     const auto* lengths=static_cast<const uint32_t*>(a->context_lens_i32.data);
     const uint32_t* no_indices=nullptr;
     cudaLaunchAttribute pdl{};pdl.id=cudaLaunchAttributeProgrammaticStreamSerialization;pdl.val.programmaticStreamSerializationAllowed=1;
-    const cudaLaunchConfig_t schedule_config{.gridDim=dim3(1),.blockDim=dim3(1024),.dynamicSmemBytes=size_t((rows+33)*4),.stream=stream,.attrs=&pdl,.numAttrs=1};
-    int status=cuda_status(cudaLaunchKernelEx(&schedule_config,schedule_kernel,a->rows,a->rows,lengths,no_indices,
+    const cudaLaunchConfig_t schedule_config{.gridDim=dim3(1),.blockDim=dim3(1024),.dynamicSmemBytes=size_t((requests+33)*4),.stream=stream,.attrs=&pdl,.numAttrs=1};
+    int status=cuda_status(cudaLaunchKernelEx(&schedule_config,schedule_kernels[a->scan_rows-1],requests,a->rows,lengths,no_indices,
         static_cast<uint32_t*>(a->schedule_i32.data)),"launch paged score schedule");if(status)return status;
     const cudaLaunchConfig_t score_config{.gridDim=dim3(sms),.blockDim=dim3(128+256),.dynamicSmemBytes=sizeof(Storage),.stream=stream,.attrs=&pdl,.numAttrs=1};
-    return cuda_status(cudaLaunchKernelEx(&score_config,score_kernel,a->rows,logits_stride,a->page_stride,lengths,
+    return cuda_status(cudaLaunchKernelEx(&score_config,score_kernels[a->scan_rows-1],a->rows,logits_stride,a->page_stride,lengths,
         static_cast<float*>(a->logits_f32.data),static_cast<const uint32_t*>(a->page_table_i32.data),no_indices,
         static_cast<const uint32_t*>(a->schedule_i32.data),descriptor(q),descriptor(sf),descriptor(kv),descriptor(sf),descriptor(weights)),
         "launch paged FP8 F32 score");

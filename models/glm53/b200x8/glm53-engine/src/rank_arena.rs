@@ -743,7 +743,12 @@ impl ArenaBridge {
                 self.block_owner.remove(block);
             }
         }
-        self.blocks.retain(|block| !globals.contains(block));
+        // `globals` were placed, so they lie in this rank's id window.
+        let (base, mut gone) = (self.base(), vec![false; self.b_max as usize]);
+        for &block in globals {
+            gone[(block - base) as usize] = true;
+        }
+        self.blocks.retain(|&block| !gone[(block - base) as usize]);
         self.next_slot = self.next_slot.min(slot);
     }
 

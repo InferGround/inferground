@@ -1,0 +1,42 @@
+# MiMo-V2.6-Flash-MOPD token-id corpora (the profile's raw path and the decode-heavy draw). The 8K draw is
+# the same file as official-c256-sharegpt-mimo26f in data/MANIFEST, kept under this id because the
+# recorded reference baselines name it.
+
+[[dataset]]
+id = "sharegpt-8k-mimo26f"
+kind = "raw"
+file = "raw/official/mimo26f/official-c256-mimo26f.json"
+source_name = "official-c256-mimo26f.json"
+recipe = "testkit.bench.official_corpus (SGLang bench_serving get_dataset); input 8192, n 512, seed 42; tokenizer HF XiaomiMiMo/MiMo-V2.6-Flash-MOPD rev a4e75e0c97f4"
+sha256 = "2aa9cd15bb05020cfe8c7d550f441dc4b9ced6f440074dd7749a45ee2e2b7db5"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# prompts whose decoded text holds a key id or a named home path (the publish check's own patterns),
+# and e3ed6fb6224cbd72, a prompt whose reference output named a home path (the prompt text holds none).
+exclude = ["0f6d31f69afc1ccf", "0fd713f3f85bfbcd", "4eacb2369a42ce6f", "521db26bfb0da4ec", "76f33f042b45529f", "cf8fd0b32f469488", "e3ed6fb6224cbd72"]
+format = "list of token-id lists"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
+revision = "a4e75e0c97f418be3bca40d6371c3a09638c0b94"
+input_len = 8192
+num_prompts = 512
+seed = 42
+
+[[dataset]]
+id = "sharegpt-1k-mimo26f"
+kind = "raw"
+file = "raw/official/mimo26f/sharegpt-1k-mimo26f.json"
+source_name = "sharegpt-1k-mimo26f.json"
+recipe = "testkit.bench.official_corpus (SGLang bench_serving get_dataset); input 1024, n 512, seed 42; tokenizer HF XiaomiMiMo/MiMo-V2.6-Flash-MOPD rev a4e75e0c97f4"
+sha256 = "eb048bafa69b1b0c7e619456a2604d1cf02c4e01ced31bb5691559e7aee57aca"
+format = "list of token-id lists"
+# Decode-heavy shape (input 1K, output set by the caller): perf only, outputs are not recorded, so no exclude list.
+
+[dataset.generate]   # `python -m testkit data import <id> --tokenizer <weights>`
+from = "sharegpt-v3"
+tokenizer = "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
+revision = "a4e75e0c97f418be3bca40d6371c3a09638c0b94"
+input_len = 1024
+num_prompts = 512
+seed = 42

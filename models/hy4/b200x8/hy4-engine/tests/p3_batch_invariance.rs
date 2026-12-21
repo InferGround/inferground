@@ -415,8 +415,14 @@ fn the_revert_tables_projections_run_at_checkpoint_bf16_through_deepgemms_bf16_g
     assert!(pack_bf16.contains("if !role_is_bf16(layer, role)")
             && pack_bf16.contains("Weight { weight, scales: None, left, right, k }")
             && !pack_bf16.contains("(self.pack)("), "a BF16 bank is the checkpoint's bytes, never requantized");
-    assert!(DENSE.contains("pub(crate) const fn role_is_bf16(layer: u16, role: Role) -> bool {")
-            && DENSE.contains("(Some(_), Some(family)) => crate::weights::reverted(layer, family),"),
+    let top_fn = |signature: &str| {
+        let start = DENSE.find(signature).unwrap_or_else(|| panic!("{signature} not found"));
+        &DENSE[start..start + DENSE[start..].find("\n}\n").expect("the function's end")]
+    };
+    assert!(top_fn("pub(crate) const fn role_is_bf16(layer: u16, role: Role) -> bool {")
+                .contains("role_is_bf16_in(crate::weights::BF16_REVERT, layer, role)")
+            && top_fn("pub(crate) const fn role_is_bf16_in(")
+                .contains("(Some(_), Some(family)) => crate::weights::reverted_in(table, layer, family),"),
             "a role is a BF16 bank exactly where the revert table reverts its family");
     let launch = body(DENSE, "    fn launch_bank(");
     let fp8 = launch.find("if bank.scales.is_some() {").expect("the FP8 pack's branch");

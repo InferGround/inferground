@@ -148,6 +148,10 @@ def cases():
         ("effort_both", {"messages": hi, "reasoning_effort": "none", "chat_template_kwargs": {"reasoning_effort": "high"}}),
         ("image_with_tools", {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": red}}, {"type": "text", "text": "Weather here?"}]}], "tools": [WEATHER]}),
         ("tool_args_string", {"messages": [{"role": "user", "content": "x"}, {"role": "assistant", "content": "", "tool_calls": [call("c4", "get_weather", {"city": "Rome"})]}, {"role": "tool", "tool_call_id": "c4", "content": "ok"}, {"role": "user", "content": "and?"}], "tools": [WEATHER], "chat_template_kwargs": {"reasoning_effort": "no_think"}}),
+        # `parameters` left out (optional), or null.
+        ("tools_no_parameters", {"messages": hi, "tools": [{"type": "function", "function": {"name": "clock", "description": "Current time."}}, WEATHER]}),
+        ("tools_null_parameters", {"messages": hi, "tools": [{"type": "function", "function": {"name": "clock", "parameters": None}}]}),
+        ("tools_no_parameters_required", {"messages": hi, "tools": [{"type": "function", "function": {"name": "clock"}}], "tool_choice": "required"}),
     ]
     return [(name, {"model": "hy4", **req}) for name, req in out]
 

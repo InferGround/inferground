@@ -1458,7 +1458,7 @@ mod tests {
         let served_off = rank_config(&layout, &off);
         assert!(served_off["service"].get("ihc_hpc").is_none(), "off writes no key");
         assert_eq!(Configuration::parse(&served_off).unwrap().artifacts.nn.ihc_hpc, None);
-        assert!(!crate::serve_launch::B200X8.ihc_hpc, "the served default is off");
+        const { assert!(!crate::serve_launch::B200X8.ihc_hpc, "the served default is off") };
         let mut on = crate::serve_launch::B200X8.clone();
         on.ihc_hpc = true;
         let without = rank_config(&layout, &on);

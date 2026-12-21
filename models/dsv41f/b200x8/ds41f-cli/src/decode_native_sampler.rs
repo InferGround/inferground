@@ -2,6 +2,7 @@
 
 use super::batch_decode::decode_batch_graph_profile::{ReplayDurations, since, start_if};
 use super::decode_native_kv::{Handle, Module, args};
+use super::dspark_reject::{reject_sampling, RejectPlan};
 use super::{Buffer, dtype, f32_le, i32_bytes};
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -35,6 +36,13 @@ const GRAMMAR_SHA: &str = "ffd371c04df68fa77e54f2591732f31ffba74a9ba8354e996624a
 const GRAMMAR_THREADS: u32 = 128;
 const GRAMMAR_SHARED_BYTES: u32 = 1024;
 const GRAMMAR_BLOCKS: u32 = 16;
+/// DSpark rejection sampling (`DS41F_DSPARK_REJECT_SAMPLING=1`, [`super::dspark_reject`]):
+/// DeepInfer's `fused_sample_tl(129280, True, True)` (774ce244), its reject-sampling instance,
+/// launched as its TVM host does: both kernels grid (rows), 256 threads; 67584 bytes of dynamic
+/// shared memory for the LSE kernel, 49152 for the sampling kernel.
+const REJECT_ENV: &str = "DS41F_R11_NATIVE_FUSED_SAMPLER_REJECT_DIR";
+const REJECT_SHA: &str = "06a9db6ddc556fd1751655ce66d96595d20d5548285b6750f80a544fffbd4b64";
+const REJECT_SHARED_BYTES: u32 = 49_152;
 /// Structured output: 32-bit words of one vocabulary bitmask row (505 x 8 = 4040); bit `t % 32` of
 /// word `t / 32` set means token `t` is allowed.
 #[allow(dead_code)] // used by serve_rank (dsv41f-serve), which is on the serving branch
@@ -186,6 +194,31 @@ fn diag_sampler_temps() -> bool {
     *ON.get_or_init(|| std::env::var("DS41F_DIAG_SAMPLER_TEMPS").as_deref() == Ok("1"))
 }
 
+/// The draft sampler's per-row parameters (`DS41F_DSPARK_REJECT_SAMPLING=1`): device arrays of
+/// one temperature, top-p and top-k per row, read with stride 1, instead of the greedy row read
+/// with stride 0.
+#[derive(Clone, Copy)]
+pub(super) struct DraftRowParams {
+    pub(super) temperatures: *mut c_void,
+    pub(super) top_ps: *mut c_void,
+    pub(super) top_ks: *mut c_void,
+}
+
+/// The reject-sampling instance's two kernels.
+struct RejectKernels {
+    module: Module,
+    lse: Handle,
+    sample: Handle,
+}
+
+/// What the reject pass of one launch leaves for the host: its tokens and accept results, and
+/// the kernel's other buffers, held until the host has read the results.
+struct RejectOutputs {
+    tokens: Buffer,
+    accept: Buffer,
+    _held: [Buffer; 5],
+}
+
 /// A provider of one target launch's token bitmask ([`NativeSampler::with_late_bitmask`]): the
 /// rows to mask and their words, as [`NativeSampler::set_token_bitmask`] takes them, or `None`.
 pub(super) type LateBitmask<'a> = dyn FnMut() -> Result<Option<(Vec<usize>, Vec<u32>)>, String> + 'a;
@@ -201,8 +234,9 @@ pub(super) struct NativeSampler {
     /// captured graphs keep their addresses).
     rows: RefCell<Vec<RowParams>>,
     /// One greedy row read with stride 0 by the DSpark draft sampler: drafts
-    /// stay deterministic proposals whatever the target rows sample, so the
-    /// verify prefix match is exact rejection sampling.
+    /// stay deterministic proposals whatever the target rows sample, and the
+    /// verify prefix match is exact. With `DS41F_DSPARK_REJECT_SAMPLING=1` the draft
+    /// takes its requests' parameters instead ([`DraftRowParams`]).
     draft_temperature: Buffer,
     draft_top_p: Buffer,
     draft_top_k: Buffer,
@@ -223,6 +257,11 @@ pub(super) struct NativeSampler {
     /// The caller's stage of the next real target launch (taken by it).
     stage: RefCell<Option<Box<dyn LaunchStage>>>,
     grammar: std::cell::OnceCell<(Module, Handle)>,
+    /// `DS41F_DSPARK_REJECT_SAMPLING=1`: the reject-sampling kernels, the reject plan of the next
+    /// real target launch (taken by it), and the accept results of the last launch that ran them.
+    reject: Option<RejectKernels>,
+    reject_plan: RefCell<Option<RejectPlan>>,
+    accept_out: RefCell<Vec<bool>>,
     capacity: usize,
     pinned_io: bool,
     fp32_finiteness: Option<RefCell<Vec<Fp32LogitsBatch>>>,
@@ -246,6 +285,16 @@ impl NativeSampler {
         let lse = module.function(c"_fused_sample_kernel")?;
         let sample = module.function(c"_fused_sample_kernel_1")?;
         module.set_dynamic_shared_memory(lse, LSE_SHARED_BYTES)?;
+        let reject = if reject_sampling() {
+            let module = Module::load(REJECT_ENV, REJECT_SHA)?;
+            let lse = module.function(c"_fused_sample_kernel")?;
+            let sample = module.function(c"_fused_sample_kernel_1")?;
+            module.set_dynamic_shared_memory(lse, LSE_SHARED_BYTES)?;
+            module.set_dynamic_shared_memory(sample, REJECT_SHARED_BYTES)?;
+            Some(RejectKernels { module, lse, sample })
+        } else {
+            None
+        };
         let temperatures = Buffer::from_bytes(
             &[capacity],
             dtype::F32,
@@ -272,6 +321,9 @@ impl NativeSampler {
             late_bitmask: std::cell::Cell::new(None),
             stage: RefCell::new(None),
             grammar: std::cell::OnceCell::new(),
+            reject,
+            reject_plan: RefCell::new(None),
+            accept_out: RefCell::new(Vec::new()),
             capacity,
             pinned_io: std::env::var("DS41F_R10_SAMPLER_PINNED_IO").as_deref() == Ok("1"),
             fp32_finiteness: None,
@@ -432,6 +484,92 @@ impl NativeSampler {
                        logits_rows, logits_stride, num_rows],
             "native token bitmask",
         )
+    }
+
+    /// Verify the drafts of the next real target launch by rejection sampling where `plan` says
+    /// (one launch consumes it; `None` drops a plan a failed launch left behind). The launch
+    /// then runs the reject-sampling kernels over every row, and before them the base kernels
+    /// when the plan asks for a base pass; each row takes its token as [`RejectPlan::merge`]
+    /// says, and [`Self::take_accept_results`] returns the accept results.
+    pub(super) fn set_reject_plan(&self, plan: Option<RejectPlan>) -> Result<(), String> {
+        if plan.is_some() && self.reject.is_none() {
+            return Err("A reject plan needs DS41F_DSPARK_REJECT_SAMPLING=1".into());
+        }
+        *self.reject_plan.borrow_mut() = plan;
+        Ok(())
+    }
+
+    /// The accept results of the last launch that consumed a reject plan, one per launch row
+    /// (padding rows included); empty when that launch had no plan.
+    pub(super) fn take_accept_results(&self) -> Vec<bool> {
+        std::mem::take(&mut *self.accept_out.borrow_mut())
+    }
+
+    /// The reject-sampling kernels over the launch's `n` rows (the plan padded to them): the
+    /// instance's LSE into `lse`, then its sampling kernel against the draft logprobs pool, into
+    /// `logprobs` and its own tokens and accept results. Outside any capture; the caller's
+    /// `lse` and `logprobs` are free to overwrite (the base pass, if any, has consumed them).
+    #[allow(clippy::too_many_arguments)]
+    fn reject_pass(
+        &self,
+        plan: &RejectPlan,
+        logits: &Buffer,
+        n: usize,
+        position_buffer: &Buffer,
+        seed_buffer: &Buffer,
+        lse: &Buffer,
+        logprobs: &Buffer,
+    ) -> Result<RejectOutputs, String> {
+        let kernels = self.reject.as_ref().ok_or("The reject-sampling kernels are not loaded")?;
+        if crate::cudamem::capture_active() {
+            return Err("Rejection sampling runs outside graph capture".into());
+        }
+        if plan.rows() != n || plan.draft_ids.len() != plan.pool.rows() || plan.pool.address == 0 {
+            return Err("The reject plan does not match its launch or its draft pool".into());
+        }
+        let is_verify = Buffer::from_bytes(&[n], dtype::U8, plan.is_verify.clone());
+        let read_rows = Buffer::from_bytes(&[n], dtype::I32, i32_bytes(&plan.read_rows));
+        let draft_ids = Buffer::from_bytes(&[plan.draft_ids.len()], dtype::I32, i32_bytes(&plan.draft_ids));
+        let tokens = Buffer::overwritten(&[n], dtype::I32);
+        let accept = Buffer::zeros(&[n], dtype::U8);
+        let accept_probs = Buffer::overwritten(&[n], dtype::F32);
+        let draft_logprobs = Buffer::overwritten(&[n], dtype::F32);
+        let (mut logits_ptr, mut lse_ptr, mut temperatures) = (logits.tensor.data, lse.tensor.data, self.temperatures.tensor.data);
+        let (mut logits_stride, mut temperature_stride, mut count) = (VOCAB as i32, 1_i32, n as i32);
+        let grid = [n as u32, 1, 1];
+        kernels.module.launch_grid(
+            kernels.lse, grid, THREADS, LSE_SHARED_BYTES,
+            &mut args![logits_ptr, lse_ptr, temperatures, logits_stride, temperature_stride, count],
+            "native fused sampler LSE (reject sampling)",
+        )?;
+        let mut accept_probs_ptr = accept_probs.tensor.data;
+        let mut accept_ptr = accept.tensor.data;
+        let mut token_ptr = tokens.tensor.data;
+        let mut draft_logprobs_ptr = draft_logprobs.tensor.data;
+        let mut is_verify_ptr = is_verify.tensor.data;
+        let mut draft_ids_ptr = draft_ids.tensor.data;
+        let mut pool_ptr = plan.pool.address as *mut c_void;
+        let mut logprobs_ptr = logprobs.tensor.data;
+        let mut read_rows_ptr = read_rows.tensor.data;
+        let (mut position_ptr, mut seed_ptr) = (position_buffer.tensor.data, seed_buffer.tensor.data);
+        let (mut top_k_ptr, mut top_p_ptr) = (self.top_ks.tensor.data, self.top_ps.tensor.data);
+        let mut top_k_stride = 1_i32;
+        let mut pool_stride = VOCAB as i32;
+        let mut logprobs_stride = VOCAB as i32;
+        let mut top_p_stride = 1_i32;
+        let mut pool_rows = i32::try_from(plan.pool.rows()).map_err(|_| "Draft pool rows overflow")?;
+        let mut seed_offset = 0_i32;
+        kernels.module.launch_grid(
+            kernels.sample, grid, THREADS, REJECT_SHARED_BYTES,
+            &mut args![
+                accept_probs_ptr, accept_ptr, token_ptr, draft_logprobs_ptr, is_verify_ptr, draft_ids_ptr,
+                pool_ptr, logits_ptr, logprobs_ptr, lse_ptr, read_rows_ptr, position_ptr, seed_ptr,
+                temperatures, top_k_ptr, top_p_ptr, top_k_stride, pool_stride, logits_stride,
+                logprobs_stride, top_p_stride, pool_rows, seed_offset, temperature_stride, count,
+            ],
+            "native fused sampler reject sampling",
+        )?;
+        Ok(RejectOutputs { tokens, accept, _held: [is_verify, read_rows, draft_ids, accept_probs, draft_logprobs] })
     }
 
     /// Run `stage` around the next real target launch (placeholder launches leave it
@@ -629,6 +767,8 @@ impl NativeSampler {
     /// FP32 logits view (`logits[step::5]`, pitch 5 x vocab), with device RNG positions and
     /// seeds, a seed offset (`_MTP_SEED_OFFSET`), and the caller's device token output. No
     /// host barrier: the next draft step's Markov gather reads the tokens on the stream.
+    /// `params`: per-row parameters (stride 1), else the greedy row (stride 0). The logprobs
+    /// go to rows `logprobs_row..logprobs_row + n` of `logprobs`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn launch_rows_strided(
         &self,
@@ -641,6 +781,8 @@ impl NativeSampler {
         tokens: *mut c_void,
         lse: &Buffer,
         logprobs: &Buffer,
+        logprobs_row: usize,
+        params: Option<DraftRowParams>,
     ) -> Result<(), String> {
         if !(1..=self.capacity).contains(&n)
             || logits.is_null() || tokens.is_null()
@@ -648,16 +790,18 @@ impl NativeSampler {
             || positions.dtype != dtype::I32 || positions.bytes_len() < n * 4 || !positions.is_device()
             || seeds.bytes_len() < n * size_of::<u64>() || !seeds.is_device() || seeds.address() % 8 != 0
             || lse.bytes_len() < n * 2 * 4 || !lse.is_device()
-            || logprobs.bytes_len() < n * VOCAB * 4 || !logprobs.is_device()
+            || logprobs.bytes_len() < (logprobs_row + n) * VOCAB * 4 || !logprobs.is_device()
+            || params.is_some_and(|p| p.temperatures.is_null() || p.top_ps.is_null() || p.top_ks.is_null())
         {
             return Err("Strided native sampler requires device logits, RNG inputs and outputs for every row".into());
         }
         let (mut position_ptr, mut seed_ptr) = (positions.tensor.data, seeds.tensor.data);
         let mut logits_ptr = logits;
         let mut lse_ptr = lse.tensor.data;
-        let mut temperatures = self.draft_temperature.tensor.data;
+        let mut temperatures = params.map_or(self.draft_temperature.tensor.data, |p| p.temperatures);
         let mut logits_stride = i32::try_from(logits_stride).map_err(|_| "Sampler logits stride overflow")?;
-        let mut temperature_stride = 0_i32;
+        let row_stride = i32::from(params.is_some());
+        let mut temperature_stride = row_stride;
         let mut count = n as i32;
         let grid = [n as u32, 1, 1];
         self.module.launch_grid(
@@ -666,11 +810,11 @@ impl NativeSampler {
             "native fused sampler LSE (draft)",
         )?;
         let mut token_ptr = tokens;
-        let mut logprobs_ptr = logprobs.tensor.data;
-        let mut top_k_ptr = self.draft_top_k.tensor.data;
-        let mut top_p_ptr = self.draft_top_p.tensor.data;
-        let mut top_k_stride = 0_i32;
-        let mut top_p_stride = 0_i32;
+        let mut logprobs_ptr = logprobs.tensor.data.cast::<u8>().wrapping_add(logprobs_row * VOCAB * 4).cast::<c_void>();
+        let mut top_k_ptr = params.map_or(self.draft_top_k.tensor.data, |p| p.top_ks);
+        let mut top_p_ptr = params.map_or(self.draft_top_p.tensor.data, |p| p.top_ps);
+        let mut top_k_stride = row_stride;
+        let mut top_p_stride = row_stride;
         let mut logprobs_stride = VOCAB as i32;
         let mut seed_offset = seed_offset;
         self.module.launch_grid(
@@ -796,22 +940,35 @@ impl NativeSampler {
                            host_rows={:?}", &self.rows.borrow()[..take]);
             }
         }
+        // DSpark rejection sampling: a real launch takes the staged reject plan (a placeholder
+        // leaves it for the next real one). Without one, or with a plan that asks for a base
+        // pass, the base kernels run exactly as without the switch.
+        if keep_ids {
+            self.accept_out.borrow_mut().clear();
+        }
+        let reject = match keep_ids.then(|| self.reject_plan.borrow_mut().take()).flatten() {
+            Some(plan) => Some(plan.padded(n)?),
+            None => None,
+        };
+        let base_pass = reject.as_ref().is_none_or(|plan| plan.base_pass);
         let lse_started = start_if(profile.is_some());
-        self.module.launch_grid(
-            self.lse,
-            grid,
-            THREADS,
-            LSE_SHARED_BYTES,
-            &mut args![
-                logits_ptr,
-                lse_ptr,
-                temperatures,
-                logits_stride,
-                temperature_stride,
-                count,
-            ],
-            "native fused sampler LSE",
-        )?;
+        if base_pass {
+            self.module.launch_grid(
+                self.lse,
+                grid,
+                THREADS,
+                LSE_SHARED_BYTES,
+                &mut args![
+                    logits_ptr,
+                    lse_ptr,
+                    temperatures,
+                    logits_stride,
+                    temperature_stride,
+                    count,
+                ],
+                "native fused sampler LSE",
+            )?;
+        }
         if let Some(profile) = profile.as_deref_mut() {
             profile.sampler_lse_enqueue = since(lse_started);
         }
@@ -825,33 +982,45 @@ impl NativeSampler {
         let mut logprobs_stride = VOCAB as i32;
         let mut seed_offset = 0_i32;
         let selection_started = start_if(profile.is_some());
-        self.module.launch_grid(
-            self.sample,
-            grid,
-            THREADS,
-            SAMPLER_SHARED_BYTES,
-            &mut args![
-                token_ptr,
-                logits_ptr,
-                logprobs_ptr,
-                lse_ptr,
-                position_ptr,
-                seed_ptr,
-                temperatures,
-                top_k_ptr,
-                top_p_ptr,
-                top_k_stride,
-                logits_stride,
-                logprobs_stride,
-                top_p_stride,
-                seed_offset,
-                temperature_stride,
-                count,
-            ],
-            "native fused sampler token selection",
-        )?;
+        if base_pass {
+            self.module.launch_grid(
+                self.sample,
+                grid,
+                THREADS,
+                SAMPLER_SHARED_BYTES,
+                &mut args![
+                    token_ptr,
+                    logits_ptr,
+                    logprobs_ptr,
+                    lse_ptr,
+                    position_ptr,
+                    seed_ptr,
+                    temperatures,
+                    top_k_ptr,
+                    top_p_ptr,
+                    top_k_stride,
+                    logits_stride,
+                    logprobs_stride,
+                    top_p_stride,
+                    seed_offset,
+                    temperature_stride,
+                    count,
+                ],
+                "native fused sampler token selection",
+            )?;
+        }
+        let rejected = match &reject {
+            Some(plan) => Some(self.reject_pass(plan, logits, n, position_buffer, seed_buffer, &lse, &logprobs)?),
+            None => None,
+        };
+        // The tokens the host reads first: the base pass's, else the reject pass's. Min-p rows
+        // (never verified by rejection) are re-sampled there.
+        let first = match (&rejected, base_pass) {
+            (Some(out), false) => &out.tokens,
+            _ => &tokens,
+        };
         if let Some(stage) = stage.as_mut() {
-            stage.after_sample(logits.tensor.data, n, tokens.tensor.data, stage_stream)?;
+            stage.after_sample(logits.tensor.data, n, first.tensor.data, stage_stream)?;
         }
 
         if let Some(profile) = profile.as_deref_mut() {
@@ -871,19 +1040,28 @@ impl NativeSampler {
         crate::decode40::generation_sequence_probe::closed_loop_batch_probe::g1024_sample_observer::enqueue_prior_trajectory(
             [logits, position_buffer, seed_buffer, &self.temperatures, &self.top_ps, &self.top_ks],
         );
-        let bytes = tokens.download()?;
+        let bytes = first.download()?;
         if let Some(profile) = profile {
             profile.output_wait = since(waiting);
         }
-        let sampled = bytes.chunks_exact(4)
-            .map(|bytes| {
-                let token = i32::from_le_bytes(bytes.try_into().expect("four-byte sampler word"));
+        let parse = |bytes: Vec<u8>| bytes.as_chunks::<4>().0.iter()
+            .map(|&bytes| {
+                let token = i32::from_le_bytes(bytes);
                 usize::try_from(token)
                     .ok()
                     .filter(|&token| token < VOCAB)
                     .ok_or_else(|| format!("Native sampler returned invalid token {token}"))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>();
+        let mut sampled = parse(bytes)?;
+        if let (Some(plan), Some(out)) = (&reject, &rejected) {
+            sampled = if base_pass {
+                plan.merge(Some(&sampled), &parse(out.tokens.download()?)?)?
+            } else {
+                plan.merge(None, &sampled)?
+            };
+            *self.accept_out.borrow_mut() = out.accept.download()?.iter().map(|&bit| bit != 0).collect();
+        }
         crate::decode40::generation_sequence_probe::closed_loop_batch_probe::g1024_sample_observer::complete_prior_trajectory(&sampled);
         // Nothing at all unless a row of this launch asked for logprobs.
         let ks = std::mem::take(&mut *self.logprob_rows.borrow_mut());

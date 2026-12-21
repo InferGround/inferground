@@ -5477,7 +5477,7 @@ extern "C" int32_t d41f_r10_native_swa_index(
 }
 extern "C" int32_t d41f_r10_native_index_k(
     const char *, const void *, const void *, const void *,
-    const void *, const void *, void *, int32_t, int32_t, int32_t, void *) {
+    const void *, const void *, void *, int32_t, int32_t, int32_t, int32_t, void *) {
     d41f_internal_set_error("native index K: the vendor backend is required");
     return D41F_ERR_UNSUPPORTED;
 }
@@ -5512,14 +5512,19 @@ extern "C" int32_t d41f_r10_prefill_sparse_select(
     return D41F_ERR_UNSUPPORTED;
 }
 extern "C" int32_t d41f_r10_prefill_index_select(
-    const d41f_indexer_args *, int32_t, const char *, const char *, void **, void *) {
+    const d41f_indexer_args *, int32_t, int32_t, const char *, const char *, void **, void *) {
     d41f_internal_set_error("native prefill index select requires DS41F_WITH_NATIVE_PAGED_INDEX=1");
     return D41F_ERR_UNSUPPORTED;
 }
 
 extern "C" int32_t d41f_r10_packed_prefill_index_select(
-    const d41f_indexer_args *, int32_t, const char *, const char *, void **, void *) {
+    const d41f_indexer_args *, int32_t, int32_t, const char *, const char *, void **, void *) {
     d41f_internal_set_error("packed prefill index select requires DS41F_WITH_NATIVE_PAGED_INDEX=1");
+    return D41F_ERR_UNSUPPORTED;
+}
+
+extern "C" int32_t d41f_r10_prefill_candidates_fingerprint(const void *, uint64_t *, void *) {
+    d41f_internal_set_error("native prefill candidates require DS41F_WITH_NATIVE_PAGED_INDEX=1");
     return D41F_ERR_UNSUPPORTED;
 }
 

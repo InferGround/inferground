@@ -8,11 +8,15 @@
 mod dsml;
 mod glm47;
 mod hunyuan;
+mod json_array;
 mod mimo;
+mod partial_json;
 pub(crate) mod pyliteral;
 pub(crate) mod schema_types;
 
 use serde_json::Value;
+
+pub use json_array::{parse_forced_output, JsonArrayDetector};
 
 /// One parsed call: SGLang's `ToolCallItem`. In a streamed argument delta the
 /// name is empty (`None` in Python).

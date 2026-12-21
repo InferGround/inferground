@@ -1,0 +1,64 @@
+[package]
+name = "mimo26f-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "GLM-5.3 (glm_moe_dsa) forward engine over the mimo26f CUDA kernels (Phase 3 skeleton)."
+build = "build.rs"
+repository.workspace = true
+
+[features]
+# Test-only (the sticky-error gate): lets a forward action start the DSA physical-mapping
+# status word set. Never enabled in the production ig-mimo26f-worker build.
+fault-injection = []
+# Debug-only (determinism hunt): per-layer digests of intermediate buffers, read from
+# the native leaf libdigest.so. Never enabled in the production ig-mimo26f-worker build.
+digest = []
+# Debug-only stale-state experiment: fills every SM's shared memory with 0x7f before the
+# second (check) launch of the sparse decode and counts non-finite outputs.
+digest-poison = ["digest"]
+
+[dependencies]
+mimo26f-kernels = { path = "../mimo26f-kernels" }
+# Safetensors header/index JSON parsing (pure host). The kernel crate stays a
+# leaf with no dependencies; JSON belongs to the loader side, not the kernel side.
+#
+# serde_json only -- deliberately *without* serde's derive feature. Deriving would
+# pull serde_derive -> syn/proc-macro2/quote/unicode-ident, and the B200 node has
+# no crates.io access (measured: an FP8 lane run aborted at its first gate with
+# "failed to get `syn` as a dependency of serde_derive"). Everything in this
+# dependency set is already in the node's cargo cache, so the lane builds offline.
+# The two structures that would have been derived are written by hand below.
+serde_json = "1"
+# Prefix cache: the radix tree and tiers, one per rank in the worker process.
+inferground-cache = { path = "../../../../crates/inferground-cache" }
+# Host-tier page copies (SGLang HiCache kernels) between the KV layers and pinned host pages: this
+# line's copy of the device KV-transfer crate.
+mimo26f-kvio-cuda = { path = "../mimo26f-kvio-cuda" }
+# Device sampling (FlashInfer / SGLang kernels): this line's copy of the device sampling crate.
+mimo26f-sampling-cuda = { path = "../mimo26f-sampling-cuda" }
+# Grammar masks in the worker line protocol (base64 of little-endian u32 words).
+base64 = "0.22"
+
+# S0: the load transforms on the real checkpoint against the competitor loader's hashes (host only).
+[[bin]]
+name = "ig-mimo26f-s0"
+path = "src/bin/ig_mimo26f_s0.rs"
+
+# Layer 0 on the oracle's prefill inputs with the P3 dumps (host rehearsal, fake device, or the device through the S1 kit).
+[[bin]]
+name = "ig-mimo26f-layer0"
+path = "src/bin/ig_mimo26f_layer0.rs"
+
+# S2: all layers, the final norm and the logits on 8 ranks (DP 8 attention, EP 8 MoE) with the P3 dumps; one
+# process per rank, fake device or the device through the S2 kit.
+[[bin]]
+name = "ig-mimo26f-s2"
+path = "src/bin/ig_mimo26f_s2.rs"
+
+# The three MTP heads and the sampler shim's entries of one rank, replayed on the competitor's dump and compared
+# byte for byte; fake device or the device through the S5 kit with the MTP shim.
+[[bin]]
+name = "ig-mimo26f-mtp"
+path = "src/bin/ig_mimo26f_mtp.rs"
+

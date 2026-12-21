@@ -14,7 +14,7 @@ import numpy as np
 from testkit.core import InfraError, Skip, case, check
 from testkit.evals import mmmu as mm
 from testkit.evals import simple_evals as se
-from testkit.suites.common import chat_item, failed, run_items, thinking_kwargs
+from testkit.suites.common import always_thinks, chat_item, failed, run_items, thinking_kwargs
 
 
 def _max_tokens(ctx) -> int:
@@ -80,6 +80,14 @@ def _content(text: str | None, ctx=None) -> str:
     return answer_part(text, always_thinks(ctx) if ctx is not None else False)
 
 
+def gsm8k_preds(records: list, *, thinks: bool) -> list:
+    """The scored value of each GSM8K reply (INVALID for a failed request). The rescoring of a
+    reference from its recorded outputs uses this too."""
+    from testkit.client import answer_part
+
+    return [se.gsm8k_answer(answer_part(r.get("text"), thinks)) if r.get("ok") else se.INVALID for r in records]
+
+
 def _looping(text: str, probe: int = 200, window: int = 30000) -> bool:
     """The reply's last `probe` characters occur 3+ times in its last `window` characters."""
     t = (text or "").rstrip("\x00")
@@ -117,7 +125,9 @@ def _truncation(ctx, records: list, *, thinking: bool, chat: bool = True) -> Non
     ctx.rec.metric("truncated_fisher_p_lower", round(fisher_lower(cut, n, k_ref, ref["n"]), 6))
 
 
-def _score_and_gate(ctx, name: str, scores: list[float], ids: list, *, chat: bool = True):
+def _score_and_gate(ctx, name: str, scores: list[float], ids: list, *, chat: bool = True,
+                    scoring: str | None = None):
+    """scoring: the case's scoring rule, recorded with a reference and required of the one compared with."""
     n = len(scores)
     acc = float(np.mean(scores)) if n else 0.0
     stderr = math.sqrt(max(acc * (1 - acc), 1e-12) / n) if n else None
@@ -127,8 +137,12 @@ def _score_and_gate(ctx, name: str, scores: list[float], ids: list, *, chat: boo
     ctx.artifact(f"{name}.scores.json", {str(i): s for i, s in zip(ids, scores)})
     dec = _decoding(ctx) if chat else {"name": "greedy", "temperature": 0.0}
     ctx.rec.metric("decoding", dec)
+    extra = {"decoding": dec["name"]}
+    if scoring:
+        ctx.rec.metric("scoring", scoring)
+        extra["scoring"] = scoring
     ctx.emit_baseline("acc" + _suffix(ctx, chat), acc, stderr=stderr, n=n,
-                      artifact_obj={str(i): s for i, s in zip(ids, scores)}, extra={"decoding": dec["name"]})
+                      artifact_obj={str(i): s for i, s in zip(ids, scores)}, extra=extra)
     if _tier(ctx):
         ctx.rec.metric("max_tokens_tier", _max_tokens(ctx))
     ctx.median(f"{name}.acc", round(acc, 4))
@@ -150,6 +164,10 @@ def _score_and_gate(ctx, name: str, scores: list[float], ids: list, *, chat: boo
                "provenance": {"engine": "public_report", "source": pub["source"]}}
         ctx.rec.metric("baseline", "public_report")
         ctx.rec.metric("public_report_source", pub["source"])
+    elif scoring and ref["provenance"].get("scoring") != scoring:
+        raise InfraError(f"reference {ctx.rec.case_id}/acc ({ref['provenance']['engine']}) was scored "
+                         f"with {ref['provenance'].get('scoring') or 'an earlier rule'!r}, not {scoring!r}: "
+                         "rescore it from its recorded outputs")
     ref_se = ref.get("stderr") or math.sqrt(max(ref["mean"] * (1 - ref["mean"]), 1e-12) / ref["n"])
     combined = math.sqrt(stderr ** 2 + ref_se ** 2)
     z = abs(acc - ref["mean"]) / combined if combined > 0 else float("inf")
@@ -204,11 +222,11 @@ def gsm8k(ctx):
     res = run_items(ctx, items, name="gsm8k", concurrency=int(ctx.model.get("accuracy.concurrency", 128)))
     bad = failed(res)
     check(len(bad) <= 0.01 * len(items), f"{len(bad)} requests failed")
-    preds = [se.get_answer_value(_content(r.get("text"))) if r.get("ok") else se.INVALID for r in res["records"]]
+    preds = gsm8k_preds(res["records"], thinks=False)
     scores = [1.0 if p == lab else 0.0 for p, (_, lab) in zip(preds, prompts)]
     ctx.rec.metric("invalid", round(float(np.mean([p == se.INVALID for p in preds])), 4))
     _truncation(ctx, res["records"], thinking=False, chat=False)
-    _score_and_gate(ctx, "gsm8k", scores, list(range(n)), chat=False)   # 5-shot completion, greedy (SGLang few_shot_gsm8k)
+    _score_and_gate(ctx, "gsm8k", scores, list(range(n)), chat=False, scoring=se.GSM8K_SCORING)   # 5-shot completion, greedy (SGLang few_shot_gsm8k)
 
 
 @case("accuracy.gsm8k_chat", requires=("accuracy.gsm8k_chat",))
@@ -225,11 +243,11 @@ def gsm8k_chat(ctx):
     res = run_items(ctx, items, name="gsm8k_chat", concurrency=int(ctx.model.get("accuracy.concurrency", 128)))
     bad = failed(res)
     check(len(bad) <= 0.01 * len(items), f"{len(bad)} requests failed")
-    preds = [se.get_answer_value(_content(r.get("text"), ctx)) if r.get("ok") else se.INVALID for r in res["records"]]
+    preds = gsm8k_preds(res["records"], thinks=always_thinks(ctx))
     scores = [1.0 if p == lab else 0.0 for p, (_, lab) in zip(preds, prompts)]
     ctx.rec.metric("invalid", round(float(np.mean([p == se.INVALID for p in preds])), 4))
     _truncation(ctx, res["records"], thinking=False, chat=False)
-    _score_and_gate(ctx, "gsm8k_chat", scores, list(range(n)), chat=False)   # greedy: plain metric names
+    _score_and_gate(ctx, "gsm8k_chat", scores, list(range(n)), chat=False, scoring=se.GSM8K_SCORING)   # greedy: plain metric names
 
 
 @case("accuracy.mmlu_pro")

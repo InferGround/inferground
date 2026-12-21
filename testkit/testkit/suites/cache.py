@@ -278,8 +278,10 @@ def long_doc(ctx):
 @case("cache.eviction_pressure")
 def eviction_pressure(ctx):
     """Working set 2x the host tier: no errors while evicting; the server stays healthy. The host tier
-    is off by default: a server testkit launched is relaunched with it on, and restored after."""
-    restore = host_tier_restart(ctx)
+    is off by default: a server testkit launched is relaunched with it on, and restored after. A model
+    with no host tier (features.cache_tiers without "host") that gives cache.device_pool_tokens is not
+    relaunched; its working set is 2x the device pool instead."""
+    restore = None if _device_pool_only(ctx) else host_tier_restart(ctx)
     try:
         _eviction_pressure(ctx)
     finally:
@@ -287,15 +289,29 @@ def eviction_pressure(ctx):
             ctx.restart(*restore)
 
 
+def _device_pool_only(ctx) -> bool:
+    """No host tier in the profile and a device pool size to evict against."""
+    tiers = list(ctx.model.get("features.cache_tiers") or [])
+    return "host" not in tiers and bool(ctx.model.get("cache.device_pool_tokens"))
+
+
 def _eviction_pressure(ctx):
-    bpt = int(ctx.model.get("cache.kv_bytes_per_token", 0) or 0)
-    host = host_tier_bytes(ctx)
     doc_chars = int(ctx.model.get("cache.eviction_doc_chars", 32000))
-    if ctx.quick or not bpt or not host:
-        n_docs = ctx.n(64, 16)
-        ctx.rec.note("quick mode or no kv_bytes_per_token / kv_host_cache: fixed small working set")
+    if _device_pool_only(ctx):
+        pool = int(ctx.model.get("cache.device_pool_tokens"))
+        ctx.rec.metric("host_tier", "none (device pool only)")
+        ctx.rec.metric("device_pool_tokens", pool)
+        tokens = 2 * pool
     else:
-        tokens = 2 * host // bpt
+        bpt = int(ctx.model.get("cache.kv_bytes_per_token", 0) or 0)
+        host = host_tier_bytes(ctx)
+        tokens = 2 * host // bpt if bpt and host else 0
+    if ctx.quick or not tokens:
+        n_docs = ctx.n(64, 16)
+        ctx.rec.note("quick mode or no kv_bytes_per_token / kv_host_cache / device_pool_tokens: "
+                     "fixed small working set")
+    else:
+        ctx.rec.metric("working_set_tokens", tokens)
         n_docs = int(tokens // max(1, doc_chars // 4)) + 1
         # A small per-token footprint makes "2x the host tier" more documents than two passes can
         # send in the suite budget (134218 for 1 KB/token); capped, and the uncapped size reported.

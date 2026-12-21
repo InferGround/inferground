@@ -86,6 +86,11 @@ impl Group {
 /// The token the mock emits at `position` of request `rid` (EOS for every
 /// fifth request at position 6).
 /// The vocabulary the mock checks `logit_bias` against (the DSV4.1-Flash head).
+/// `DS41F_CACHE_BRANCH_SNAPSHOT` as the engine reads it (`[scheduler] cache_branch_snapshot`).
+fn mock_branch_snapshot() -> bool {
+    matches!(std::env::var("DS41F_CACHE_BRANCH_SNAPSHOT").as_deref(), Ok("1") | Ok("true"))
+}
+
 const MOCK_VOCAB: u32 = 129_280;
 
 /// FNV-1a 64 of `bytes`: the image checksum the mock logs (the CPU end-to-end test computes
@@ -288,11 +293,13 @@ impl MockEngine {
         host_bytes: u64,
         disk: Option<(std::path::PathBuf, u64, String)>,
     ) -> Self {
-        let host = crate::host_tier::host_split(host_bytes).map(|(pages, state_slots)| {
+        let page_bytes = crate::prefix_cache::page_bytes();
+        let host = crate::host_tier::host_split(host_bytes, page_bytes).map(|(pages, state_slots)| {
             let memory = std::sync::Arc::new(crate::host_tier::MemoryCopier::default());
             crate::host_tier::HostTier {
                 pages,
                 state_slots,
+                page_bytes,
                 copier: crate::host_tier::AnyCopier::new(std::sync::Arc::clone(&memory)),
                 disk: disk.map(|(dir, bytes, format_tag)| crate::host_tier::DiskTier { dir, bytes, format_tag, host_io: memory }),
             }
@@ -419,12 +426,28 @@ impl RankEngine for MockEngine {
             logprobs: request.logprobs,
             last: None,
         });
-        let admission = self.cache.admit(request.rid.0, &request.input_ids, request.cache_salt.as_deref())?;
-        // The mock's prefill is instant: its capture is reserved and committed at once, as the
-        // engine commits right after queueing the copies.
+        let rid = request.rid.0;
+        let admission = self.cache.admit(rid, &request.input_ids, request.cache_salt.as_deref())?;
+        // The mock's prefill is instant: its captures are reserved and committed at once, as the
+        // engine commits right after queueing the copies. With `DS41F_CACHE_BRANCH_SNAPSHOT` a
+        // text request is captured at its branch point first, then at its own point on top.
+        let branch = admission
+            .branch_point
+            .filter(|&point| mock_branch_snapshot() && request.images.is_empty() && admission.snapshot_point.is_some_and(|end| point < end));
+        let mut continued = None;
+        if let Some(point) = branch {
+            if self.cache.reserve_capture(rid, point)?.is_some() {
+                self.cache.commit_capture(rid)?;
+                continued = Some(point);
+            }
+        }
         if let Some(point) = admission.snapshot_point {
-            if self.cache.reserve_capture(request.rid.0, point)?.is_some() {
-                self.cache.commit_capture(request.rid.0)?;
+            let reserved = match continued {
+                Some(from) => self.cache.reserve_continued(rid, &request.input_ids, from, point)?,
+                None => self.cache.reserve_capture(rid, point)?,
+            };
+            if reserved.is_some() {
+                self.cache.commit_capture(rid)?;
             }
         }
         Ok(admission.hit as u32)

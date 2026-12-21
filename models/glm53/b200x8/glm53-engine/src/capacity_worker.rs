@@ -162,6 +162,18 @@ fn cache_tiers(s: &serde_json::Map<String, Value>, prefix_cache: bool) -> Result
     Ok((host_cache_bytes, disk_cache))
 }
 
+/// The host tier's write policy, and whether steps run on while write-back copies do:
+/// write-through unless the key names write-back, which needs the tier.
+fn host_write_policy(s: &serde_json::Map<String, Value>, host_cache_bytes: u64) -> Result<(inferground_cache::hicache::WritePolicy, bool)> {
+    use inferground_cache::hicache::WritePolicy;
+    match s.get("host_cache_write_policy").map(text).transpose()? {
+        None | Some("write_through") => Ok((WritePolicy::WriteThrough, false)),
+        Some(v @ ("write_back" | "write_back_async")) if host_cache_bytes > 0 => Ok((WritePolicy::WriteBack, v == "write_back_async")),
+        Some("write_back" | "write_back_async") => Err(error("host_cache_write_policy write_back needs the host tier")),
+        Some(_) => Err(error("unknown host_cache_write_policy")),
+    }
+}
+
 fn path(v: &Value) -> Result<PathBuf> {
     let value = PathBuf::from(text(v)?);
     if !value.is_absolute()
@@ -225,13 +237,19 @@ impl Configuration {
                             "hold",
                             "policy",
                             "decode_after",
+                            "prefill_decode_interval",
+                            "prefill_interval_fill",
+                            "prefill_interval_long_prompt",
+                            "prefill_interval_min_decode",
                             "prefill_delay",
                             "mixed_steps",
                             "aligned_prefill",
                             "lookup_drafts",
                             "adaptive_drafts",
+                            "shortest_prefill_first",
                             "prefix_cache",
                             "host_cache_bytes",
+                            "host_cache_write_policy",
                             "disk_cache_dir",
                             "disk_cache_bytes",
                             "host_cache_origin",
@@ -241,13 +259,19 @@ impl Configuration {
                             "hold",
                             "policy",
                             "decode_after",
+                            "prefill_decode_interval",
+                            "prefill_interval_fill",
+                            "prefill_interval_long_prompt",
+                            "prefill_interval_min_decode",
                             "prefill_delay",
                             "mixed_steps",
                             "aligned_prefill",
                             "lookup_drafts",
                             "adaptive_drafts",
+                            "shortest_prefill_first",
                             "prefix_cache",
                             "host_cache_bytes",
+                            "host_cache_write_policy",
                             "disk_cache_dir",
                             "disk_cache_bytes",
                             "host_cache_origin",
@@ -279,6 +303,22 @@ impl Configuration {
                     Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
                     None => None,
                 };
+                let prefill_decode_interval = match s.get("prefill_decode_interval") {
+                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+                    None => None,
+                };
+                let prefill_interval_fill = match s.get("prefill_interval_fill") {
+                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+                    None => None,
+                };
+                let prefill_interval_long_prompt = match s.get("prefill_interval_long_prompt") {
+                    Some(value) => Some(usize::try_from(number(value)?).map_err(error)?),
+                    None => None,
+                };
+                let prefill_interval_min_decode = match s.get("prefill_interval_min_decode") {
+                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+                    None => None,
+                };
                 let prefill_delay = match s.get("prefill_delay") {
                     Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
                     None => None,
@@ -305,7 +345,15 @@ impl Configuration {
                     Some(value) => flag(value)?,
                     None => std::env::var("GLM53_DEBUG_PREFIX_CACHE").as_deref() == Ok("1"),
                 };
+                let shortest_prefill_first = match s.get("shortest_prefill_first") {
+                    Some(value) => flag(value)?,
+                    None => false,
+                };
+                if shortest_prefill_first && !prefix_cache {
+                    return Err(error("shortest_prefill_first needs the prefix cache"));
+                }
                 let (host_cache_bytes, disk_cache) = cache_tiers(s, prefix_cache)?;
+                let (host_cache_write_policy, host_write_back_async) = host_write_policy(s, host_cache_bytes)?;
                 let host_cache_origin = match s.get("host_cache_origin") {
                     None => ("user".to_string(), None, None),
                     Some(o) => {
@@ -322,13 +370,20 @@ impl Configuration {
                     hold,
                     policy,
                     decode_after,
+                    prefill_decode_interval,
+                    prefill_interval_fill,
+                    prefill_interval_long_prompt,
+                    prefill_interval_min_decode,
                     prefill_delay,
                     mixed_steps,
                     aligned_prefill,
                     lookup_drafts,
                     adaptive_drafts,
+                    shortest_prefill_first,
                     prefix_cache,
                     host_cache_bytes,
+                    host_cache_write_policy,
+                    host_write_back_async,
                     disk_cache,
                     host_cache_origin,
                 })
@@ -843,6 +898,8 @@ fn worker_in(config: Configuration, job_root: &Path) -> Result<()> {
     };
     if tier.is_some() {
         startup_mark("host_tier_pinned");
+        // Before the first step, so that a captured step holds the same copies as an eager one.
+        glm53_kernels::host::use_small_copy_kernel();
     }
     let stdout = std::io::stdout();
     let mut writer = stdout.lock();
@@ -1108,6 +1165,19 @@ mod tests {
             (json!({"host_cache_bytes": "1G"}), true),
         ] {
             assert!(cache_tiers(&keys(bad.clone()), prefix_cache).is_err(), "{bad} prefix_cache={prefix_cache}");
+        }
+        // The write policy: write-through without the key; write-back needs the host tier.
+        use inferground_cache::hicache::WritePolicy;
+        let back = keys(json!({"host_cache_write_policy": "write_back"}));
+        assert_eq!(host_write_policy(&keys(json!({})), 0).unwrap(), (WritePolicy::WriteThrough, false));
+        assert_eq!(host_write_policy(&keys(json!({"host_cache_write_policy": "write_through"})), 1024).unwrap(), (WritePolicy::WriteThrough, false));
+        assert_eq!(host_write_policy(&back, 1024).unwrap(), (WritePolicy::WriteBack, false));
+        assert!(host_write_policy(&back, 0).is_err());
+        let back_async = keys(json!({"host_cache_write_policy": "write_back_async"}));
+        assert_eq!(host_write_policy(&back_async, 1024).unwrap(), (WritePolicy::WriteBack, true));
+        assert!(host_write_policy(&back_async, 0).is_err());
+        for bad in [json!("write_through_selective"), json!(true)] {
+            assert!(host_write_policy(&keys(json!({"host_cache_write_policy": bad})), 1024).is_err());
         }
     }
     #[test]

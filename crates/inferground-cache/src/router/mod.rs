@@ -37,11 +37,15 @@
 //! 2. otherwise, if the best prefix match covers more than `cache_threshold`
 //!    of the request, pick the rank owning that match, unless that rank is
 //!    at its capacity (see [`CacheAwareRouter::with_rank_capacity`]) while a
-//!    healthy rank is below it: then pick the least-loaded healthy rank;
+//!    healthy rank is below it: then pick the least-loaded healthy rank
+//!    (`capacity_divert`, on by default; off keeps upstream's rule);
 //! 3. otherwise pick the least-loaded healthy rank (random among ties).
 //!
 //! The selected rank is recorded in the tree, and a background task trims
-//! each rank's share of the tree to `max_tree_size` characters.
+//! each rank's share of the tree to `max_tree_size` tree-key characters.
+//! The serving front ends key by token ids, one character per token, so the
+//! cap is in tokens, plus two characters and the salt's length for each
+//! distinct `cache_salt` namespace.
 //!
 //! A `cache_threshold` of 1.0 or more (or NaN) turns step 2 off: no match
 //! rate exceeds it. The router then neither matches nor records prompts and
@@ -80,9 +84,15 @@ pub struct CacheAwareConfig {
     pub balance_rel_threshold: f32,
     /// Seconds between tree trims; 0 disables the background task.
     pub eviction_interval_secs: u64,
-    /// Characters each rank may keep in the tree; a token key is one
-    /// character per token.
+    /// Tree-key characters each rank may keep in the tree: tokens for a
+    /// token key (one character per token), characters for a text key; a
+    /// `cache_salt` namespace adds the salt's length plus two.
     pub max_tree_size: usize,
+    /// A prefix match does not pick a rank at its capacity while another
+    /// healthy rank is below it (see [`CacheAwareRouter::with_rank_capacity`]);
+    /// off leaves only the imbalance rule, as upstream. A conversation's
+    /// next turn diverted that way starts on a rank without its prefix.
+    pub capacity_divert: bool,
 }
 
 /// Upstream's deployed tree cap: `sgl-model-gateway/src/main.rs:169-171`
@@ -102,6 +112,7 @@ impl Default for CacheAwareConfig {
             balance_rel_threshold: 1.5,
             eviction_interval_secs: 120,
             max_tree_size: DEFAULT_MAX_TREE_SIZE,
+            capacity_divert: true,
         }
     }
 }
@@ -305,7 +316,9 @@ impl CacheAwareRouter {
                 .parse::<usize>()
                 .ok()
                 .filter(|&idx| idx < healthy.len() && healthy[idx]);
-            let full = |i: usize| self.rank_capacity.is_some_and(|cap| counts[i] >= cap);
+            let full = |i: usize| {
+                self.config.capacity_divert && self.rank_capacity.is_some_and(|cap| counts[i] >= cap)
+            };
             match idx {
                 Some(i) if full(i) && healthy_indices.iter().any(|&h| !full(h)) => {
                     (Self::min_load_rank(&counts, &healthy_indices), false)
@@ -487,6 +500,7 @@ mod tests {
             balance_rel_threshold: 1.1,
             eviction_interval_secs: 0,
             max_tree_size: DEFAULT_MAX_TREE_SIZE,
+            capacity_divert: true,
         }
     }
 
@@ -511,6 +525,7 @@ mod tests {
                 balance_rel_threshold: 2.0,
                 eviction_interval_secs: 0,
                 max_tree_size: 10000,
+                capacity_divert: true,
             },
         );
         let ranks = idle(2);
@@ -530,6 +545,7 @@ mod tests {
                 balance_rel_threshold: 2.0,
                 eviction_interval_secs: 0,
                 max_tree_size: 10000,
+                capacity_divert: true,
             },
         );
         let ranks = idle(5);
@@ -726,6 +742,7 @@ mod tests {
                 balance_rel_threshold: 1.5,
                 eviction_interval_secs: 120,
                 max_tree_size: 67_108_864,
+                capacity_divert: true,
             }
         );
     }
@@ -936,6 +953,40 @@ mod tests {
         let _other_full = load(&router, other, 1);
         let third = router.select_rank(RouteKey::Text("shared prefix"), None, &idle(2)).unwrap();
         assert_eq!(third.rank(), owner);
+    }
+
+    /// With the divert off a conversation's next turn stays on the rank that
+    /// holds its prefix even when that rank is full (upstream's rule).
+    #[test]
+    fn a_next_turn_stays_on_its_full_rank_with_the_divert_off() {
+        let router = CacheAwareRouter::new(3, CacheAwareConfig { capacity_divert: false, ..no_eviction() })
+            .with_rank_capacity(2);
+        let ranks = idle(3);
+        let first = router.select_rank(RouteKey::Tokens(&[1, 2, 3, 4, 5, 6, 7, 8]), None, &ranks).unwrap();
+        let owner = first.rank();
+        let _busy = load(&router, owner, 1);
+        let next = router.select_rank(RouteKey::Tokens(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), None, &ranks).unwrap();
+        assert_eq!(next.rank(), owner);
+        assert_eq!(router.in_flight()[usize::from(owner)], 3);
+    }
+
+    /// The divert off leaves the imbalance rule as it is: a global imbalance
+    /// still sends a matched prompt to the least-loaded rank.
+    #[test]
+    fn an_imbalance_still_moves_a_match_with_the_divert_off() {
+        let router = CacheAwareRouter::new(2, CacheAwareConfig { capacity_divert: false, ..no_eviction() })
+            .with_rank_capacity(32);
+        let ranks = idle(2);
+        let first = router.select_rank(RouteKey::Tokens(&[1, 2, 3, 4]), None, &ranks).unwrap();
+        let owner = first.rank();
+        let _busy = load(&router, owner, 40);
+        let next = router.select_rank(RouteKey::Tokens(&[1, 2, 3, 4, 5]), None, &ranks).unwrap();
+        assert_eq!(next.rank(), 1 - owner);
+    }
+
+    #[test]
+    fn the_divert_is_on_by_default() {
+        assert!(CacheAwareConfig::default().capacity_divert);
     }
 
     #[test]

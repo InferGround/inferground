@@ -18,11 +18,33 @@ use std::time::Duration;
 pub struct Defaults {
     pub active_per_rank: u32,
     pub chunk_rows: u32,
+    /// Each rank's KV pool in tokens. This table holds the pool without the prefix cache; with
+    /// it, glm53-serve's `defaults_with` takes a larger pool unless `resident_tokens` is set.
     pub resident_tokens: u32,
     pub score_bytes: u64,
     pub mtp_drafts: u8,
     pub verify_graph: bool,
     pub policy: &'static str,
+    /// The decode starvation bound under the prefill-first policy (`[scheduler] decode_after`):
+    /// after this many extend steps in a row while decode work waits, one decode-only step
+    /// runs. `None` (the default) is strict prefill priority and writes no key.
+    pub decode_after: Option<u32>,
+    /// SGLang's prefill-decode interval under the prefill-first policy
+    /// (`[scheduler] prefill_decode_interval`): after every extend step this many steps decode
+    /// while decode work waits. `None` (the default) is strict prefill priority and writes no key.
+    pub prefill_decode_interval: Option<u32>,
+    /// With the interval (`[scheduler] prefill_interval_fill`): an extend step that the waiting
+    /// prompts fill to at least this percent of all ranks' rows does not wait for the interval.
+    /// `None` (the default) applies the interval to every extend step and writes no key.
+    pub prefill_interval_fill: Option<u32>,
+    /// With the interval (`[scheduler] prefill_interval_long_prompt`): only prompts longer than
+    /// this many tokens, cached prefix included, wait for it; shorter ones prefill at once.
+    /// `None` (the default) holds every prompt and writes no key.
+    pub prefill_interval_long_prompt: Option<u32>,
+    /// With the interval (`[scheduler] prefill_interval_min_decode`): it holds prefill only
+    /// while the ranks decode at least this many requests per rank on average. `None` (the
+    /// default) holds while any rank decodes and writes no key.
+    pub prefill_interval_min_decode: Option<u32>,
     pub prefill_delay: Option<u32>,
     pub mixed_steps: bool,
     /// Aligned prompt phases across the ranks (`[scheduler] aligned_prefill`): on every other
@@ -39,9 +61,25 @@ pub struct Defaults {
     /// Off writes no key, so a rank configuration without one is the measured one: the
     /// official harness stages never carry the key and keep measuring with the cache off.
     pub prefix_cache: bool,
+    /// SGLang's shortest-prefill-first policy (`[scheduler] shortest_prefill_first = true`,
+    /// needs `prefix_cache`): each rank admits the pending requests with the least uncached
+    /// prompt first, each when the next extend step has rows for it. Off in this table, which is
+    /// the configuration without the prefix cache (admission in arrival order as soon as the KV
+    /// fits); glm53-serve's `defaults_with` turns it on with the prefix cache unless the key is
+    /// `false`. Writes no key when off.
+    pub shortest_prefill_first: bool,
     /// The host tier behind the prefix cache: bytes for the whole server (`--kv-host-cache-size`,
     /// split evenly over the ranks); 0 turns it off. Only with `prefix_cache`.
     pub host_cache_bytes: u64,
+    /// When cached pages are copied to the host tier (`[scheduler] host_cache_write_policy`,
+    /// SGLang's `--hicache-write-policy`): `write_through` as a request finishes, `write_back`
+    /// when the device evicts them, `write_back_async` the same with the steps running on while
+    /// the copies do. This table holds `write_through`, the policy without the prefix cache;
+    /// glm53-serve takes `write_back_async` with the prefix cache and the host tier, the disk
+    /// tier off, unless the key is set (with the disk tier it stays `write_through`, so that the
+    /// disk tier holds the pages across a restart).
+    /// Writes no key for `write_through`.
+    pub host_cache_write_policy: &'static str,
     /// The disk tier behind the host tier (`--kv-disk-cache-dir`, `--kv-disk-cache-size`): an
     /// absolute directory shared by every rank, and the size limit of its files.
     pub disk_cache: Option<(std::path::PathBuf, u64)>,
@@ -64,6 +102,12 @@ pub const B200X8: Defaults = Defaults {
     mtp_drafts: 3,
     verify_graph: true,
     policy: "prefill_first",
+    // Strict prefill priority, as SGLang's default (prefill_decode_interval 0).
+    decode_after: None,
+    prefill_decode_interval: None,
+    prefill_interval_fill: None,
+    prefill_interval_long_prompt: None,
+    prefill_interval_min_decode: None,
     // No prefill delay, as SGLang's official recipe runs without its PrefillDelayer. User
     // decision 2026-11-22 on two A/B rounds on 8xB200 (the off arm measured as 1, which delays
     // nothing): against 30, c16 TTFT p50 593 -> 70 ms, c64 274 -> 84 ms, perf.official -0.1 %,
@@ -75,8 +119,10 @@ pub const B200X8: Defaults = Defaults {
     aligned_prefill: true,
     lookup_drafts: true,
     prefix_cache: false,
+    shortest_prefill_first: false,
     // The server's `--kv-host-cache-size` and disk options replace these at launch.
     host_cache_bytes: 0,
+    host_cache_write_policy: "write_through",
     disk_cache: None,
     host_cache_origin: None,
     sync_timeout_ms: 120_000,
@@ -500,6 +546,21 @@ pub fn worker_config(
     service.insert("sync".into(), json!(sync));
     service.insert("sync_timeout_ms".into(), json!(defaults.sync_timeout_ms));
     service.insert("policy".into(), json!(defaults.policy));
+    if let Some(steps) = defaults.decode_after {
+        service.insert("decode_after".into(), json!(steps));
+    }
+    if let Some(steps) = defaults.prefill_decode_interval {
+        service.insert("prefill_decode_interval".into(), json!(steps));
+    }
+    if let Some(percent) = defaults.prefill_interval_fill {
+        service.insert("prefill_interval_fill".into(), json!(percent));
+    }
+    if let Some(tokens) = defaults.prefill_interval_long_prompt {
+        service.insert("prefill_interval_long_prompt".into(), json!(tokens));
+    }
+    if let Some(per_rank) = defaults.prefill_interval_min_decode {
+        service.insert("prefill_interval_min_decode".into(), json!(per_rank));
+    }
     if let Some(delay) = defaults.prefill_delay {
         service.insert("prefill_delay".into(), json!(delay));
     }
@@ -512,11 +573,17 @@ pub fn worker_config(
     if defaults.lookup_drafts {
         service.insert("lookup_drafts".into(), json!(true));
     }
+    if defaults.shortest_prefill_first {
+        service.insert("shortest_prefill_first".into(), json!(true));
+    }
     if defaults.prefix_cache {
         service.insert("prefix_cache".into(), json!(true));
         let host = defaults.host_cache_bytes / RANKS as u64;
         if host > 0 {
             service.insert("host_cache_bytes".into(), json!(host));
+            if defaults.host_cache_write_policy != "write_through" {
+                service.insert("host_cache_write_policy".into(), json!(defaults.host_cache_write_policy));
+            }
             if let Some((source, available, reserve)) = &defaults.host_cache_origin {
                 service.insert(
                     "host_cache_origin".into(),
@@ -856,6 +923,91 @@ mod tests {
         d.prefix_cache = true;
         let on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
         assert_eq!(on["service"]["prefix_cache"], json!(true));
+    }
+
+    #[test]
+    fn the_shortest_prefill_first_key_appears_only_when_it_is_on() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let mut d = B200X8.clone();
+        assert!(!d.shortest_prefill_first);
+        d.prefix_cache = true;
+        let off = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert!(off["service"].get("shortest_prefill_first").is_none());
+        d.shortest_prefill_first = true;
+        let mut on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["shortest_prefill_first"], json!(true));
+        on["service"].as_object_mut().unwrap().remove("shortest_prefill_first");
+        assert_eq!(on, off);
+    }
+
+    #[test]
+    fn the_host_write_policy_key_appears_only_for_write_back_with_a_host_tier() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        assert_eq!(B200X8.host_cache_write_policy, "write_through");
+        let config = |d: &Defaults| worker_config(&layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        let mut d = B200X8.clone();
+        d.prefix_cache = true;
+        d.host_cache_bytes = 8 << 30;
+        let through = config(&d);
+        assert!(through["service"].get("host_cache_write_policy").is_none());
+        d.host_cache_write_policy = "write_back";
+        let mut back = config(&d);
+        assert_eq!(back["service"]["host_cache_write_policy"], json!("write_back"));
+        back["service"].as_object_mut().unwrap().remove("host_cache_write_policy");
+        assert_eq!(back, through);
+        // No host tier: nothing to write back to.
+        d.host_cache_bytes = 0;
+        assert!(config(&d)["service"].get("host_cache_write_policy").is_none());
+    }
+
+    #[test]
+    fn the_decode_starvation_bound_appears_only_when_it_is_set() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        // Unset by default: strict prefill priority, no key.
+        assert_eq!(B200X8.decode_after, None);
+        let off = worker_config(&layout, &B200X8, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert!(off["service"].get("decode_after").is_none());
+        let mut d = B200X8.clone();
+        d.decode_after = Some(4);
+        let on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["decode_after"], json!(4));
+        // Only that key differs.
+        let mut on = on;
+        on["service"].as_object_mut().unwrap().remove("decode_after");
+        assert_eq!(on, off);
+    }
+
+    #[test]
+    fn the_prefill_decode_interval_appears_only_when_it_is_set() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        assert_eq!(B200X8.prefill_decode_interval, None);
+        let off = worker_config(&layout, &B200X8, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert!(off["service"].get("prefill_decode_interval").is_none());
+        let mut d = B200X8.clone();
+        d.prefill_decode_interval = Some(32);
+        let mut on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["prefill_decode_interval"], json!(32));
+        on["service"].as_object_mut().unwrap().remove("prefill_decode_interval");
+        assert_eq!(on, off);
+        // The fill from which an extend step does not wait for the interval: the same.
+        assert_eq!(B200X8.prefill_interval_fill, None);
+        d.prefill_interval_fill = Some(75);
+        let mut on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["prefill_interval_fill"], json!(75));
+        on["service"].as_object_mut().unwrap().remove("prefill_interval_fill");
+        on["service"].as_object_mut().unwrap().remove("prefill_decode_interval");
+        assert_eq!(on, off);
+        // The long-prompt length and the decode floor of the interval: the same.
+        assert_eq!((B200X8.prefill_interval_long_prompt, B200X8.prefill_interval_min_decode), (None, None));
+        d.prefill_interval_long_prompt = Some(16384);
+        d.prefill_interval_min_decode = Some(2);
+        let mut on = worker_config(&layout, &d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        assert_eq!(on["service"]["prefill_interval_long_prompt"], json!(16384));
+        assert_eq!(on["service"]["prefill_interval_min_decode"], json!(2));
+        for key in ["prefill_interval_long_prompt", "prefill_interval_min_decode", "prefill_interval_fill", "prefill_decode_interval"] {
+            on["service"].as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(on, off);
     }
 
     #[test]

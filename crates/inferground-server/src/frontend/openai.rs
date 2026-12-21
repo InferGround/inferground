@@ -350,7 +350,8 @@ pub(crate) fn tool_constraint<B: ModelBackend>(
             let f = t.get("function")?;
             Some(super::ToolFunction {
                 name: f.get("name")?.as_str()?.to_string(),
-                parameters: f.get("parameters").cloned().unwrap_or_else(|| json!({"type": "object"})),
+                // Absent and `null` alike: SGLang's `None`.
+                parameters: f.get("parameters").cloned().unwrap_or(Value::Null),
                 // Request parsing already refused a non-boolean `strict` (400).
                 strict: f.get("strict").and_then(Value::as_bool),
             })
@@ -509,6 +510,47 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, ApiErr>
     serde_json::from_slice(body).map_err(|e| bad(format!("invalid request body: {e}")))
 }
 
+/// The chat request. A function tool may leave out `parameters` (optional in
+/// the OpenAI API; `Function.parameters: Optional[object] = None` in SGLang
+/// 0.5.23 `protocol.py`), which the request type requires: such a tool reads
+/// as `"parameters": null`, the value SGLang holds for it, and the body is
+/// served or refused as it would be with the key written out (the refusal
+/// names no line and column then). Bodies that parse as they are, and bodies
+/// with no key to fill, take the direct path and keep its error.
+fn parse_chat_request(body: &Bytes) -> Result<ChatCompletionRequest, ApiErr> {
+    let err = match serde_json::from_slice(body) {
+        Ok(req) => return Ok(req),
+        Err(e) => e,
+    };
+    let refuse = |e: &dyn std::fmt::Display| bad(format!("invalid request body: {e}"));
+    let Ok(mut raw) = serde_json::from_slice::<Value>(body) else { return Err(refuse(&err)) };
+    if !fill_missing_parameters(&mut raw) {
+        return Err(refuse(&err));
+    }
+    serde_json::from_value(raw).map_err(|e| refuse(&e))
+}
+
+/// Sets `"parameters": null` on each function tool (of the request, and of
+/// its messages) that leaves the key out; true when it set any.
+pub(crate) fn fill_missing_parameters(raw: &mut Value) -> bool {
+    let mut filled = false;
+    let mut fill = |tools: Option<&mut Value>| {
+        for tool in tools.and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(f) = tool.get_mut("function").and_then(Value::as_object_mut) {
+                if !f.contains_key("parameters") {
+                    f.insert("parameters".into(), Value::Null);
+                    filled = true;
+                }
+            }
+        }
+    };
+    fill(raw.get_mut("tools"));
+    for message in raw.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
+        fill(message.get_mut("tools"));
+    }
+    filled
+}
+
 fn check_model<B: ModelBackend>(app: &App<B>, model: &str) -> Result<(), ApiErr> {
     if model.is_empty() || model == app.opts.served_model_name || model == "default" {
         Ok(())
@@ -582,7 +624,7 @@ pub(crate) async fn chat<B: ModelBackend>(State(app): State<Arc<App<B>>>, body: 
 
 async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<Response, ApiErr> {
     app.admit_early()?;
-    let mut req: ChatCompletionRequest = parse_body(&body)?;
+    let mut req = parse_chat_request(&body)?;
     req.validate().map_err(|e| bad(format!("invalid request: {e}")))?;
     check_model(app, &req.model)?;
     if req.n.unwrap_or(1) != 1 {
@@ -623,7 +665,7 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
     let pinned = routed_dp_rank(&body);
     drop(raw);
     drop(body);
-    let cx = ParseCtx { tools: tools.clone(), thinking, force_reasoning: rendered.force_reasoning };
+    let cx = ParseCtx { tools: tools.clone(), thinking, force_reasoning: rendered.force_reasoning, forced, stream: req.stream };
     let (input_ids, mm) = expand_images(app, rendered.token_ids, rendered.images).await?;
     // SGLang 0.5.22: requests with tools keep special tokens in the output so
     // the tool parser sees its markers.
@@ -1077,7 +1119,7 @@ mod logprobs_tests {
         // Two candidates decode to the same text: the first (higher-ranked, larger) one is
         // kept at its rank position; the later one is skipped, not written over it.
         let lp = entry(&[("\u{fffd}", -0.2), ("b", -0.7), ("\u{fffd}", -1.1), ("a", -1.4)]);
-        let v = completion_logprobs(&[lp.clone()], 0);
+        let v = completion_logprobs(std::slice::from_ref(&lp), 0);
         let top = v["top_logprobs"][0].as_object().unwrap();
         assert_eq!(top.len(), 3);
         assert_eq!(top["\u{fffd}"].as_f64().unwrap() as f32, -0.2);

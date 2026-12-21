@@ -186,6 +186,21 @@ def get_answer_value(answer_str):
         return INVALID
 
 
+# How a GSM8K reply is scored. The first "#### N" answer line is the answer: what follows it may be
+# the model writing on past its answer (another question, a re-solved example) and is not scored. A
+# reply without an answer line (a chat reply) is scored by its last number, as before. References
+# carry the rule in their provenance; a run compares only with a reference scored the same way.
+GSM8K_SCORING = "first answer line, else last number (v2)"
+GSM8K_ANSWER_LINE = re.compile(r"#### (\-?[0-9\.\,]+)")
+
+
+def gsm8k_answer(text: Optional[str]):
+    """The scored value of a GSM8K reply (the part after any think block)."""
+    text = text or ""
+    m = GSM8K_ANSWER_LINE.search(text)
+    return get_answer_value(m.group(1) if m else text)
+
+
 def gsm8k_prompts(lines: list[dict], num_questions: int, num_shots: int = 5) -> list[tuple[str, int]]:
     """SGLang few_shot_gsm8k: the first ``num_shots`` test items are the shots (as upstream)."""
     few_shot_examples = get_few_shot_examples(lines, num_shots)

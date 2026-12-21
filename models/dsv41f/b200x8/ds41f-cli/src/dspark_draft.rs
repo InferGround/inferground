@@ -36,9 +36,17 @@
 //! owner and allocation workspace, its second is the capture followed by the replay, and
 //! later ones replay: like the verify graph, each call executes exactly one draft, so the
 //! ranks' three MegaMoE collectives stay in lockstep.
+//!
+//! Sampled drafts (`DS41F_DSPARK_REJECT_SAMPLING=1`, [`crate::decode40::dspark_reject`]): D4
+//! samples each request's rows at its own temperature, top-p and top-k, as DeepInfer's
+//! `sample_drafts` does, from one more input block uploaded with the others; each draft step
+//! keeps its logprobs in its own rows of a `[5 x bucket, vocab]` pool, which the verify
+//! launch's rejection sampling reads. Off: the greedy row and one logprobs block, as before.
 
 use super::*;
 use crate::decode40::decode_native_kv::{args, Handle, Module, NativeDecodeKv};
+use crate::decode40::decode_native_sampler::{DraftRowParams, RowParams};
+use crate::decode40::dspark_reject::{reject_sampling, DraftPool};
 use crate::graphprobe::{ReplayGraph, TorchModelOwner};
 use crate::layer0::{R11_DRAFT_FIRST_LAYER, R11_DRAFT_ROWS};
 use core::ffi::c_void;
@@ -88,10 +96,13 @@ pub(in crate::decode40) struct DraftRequest {
     /// The bonus token, emitted at `position + accepted + 1`.
     pub golden: usize,
     pub seed: u64,
+    /// The request's sampling parameters: the draft samples at them with
+    /// `DS41F_DSPARK_REJECT_SAMPLING=1` (otherwise the draft is greedy and they are unused).
+    pub params: RowParams,
 }
 
 /// The host side of D0, D1 and D4: per-request kernel inputs in DeepInfer's layout.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 struct DraftInputs {
     ftp: Vec<i32>,
     last_valid_offset: Vec<i32>,
@@ -103,6 +114,8 @@ struct DraftInputs {
     seeds: Vec<u64>,
     /// `[REQUESTS * BLOCK]` draft input tokens.
     ids: Vec<usize>,
+    /// The requests' sampling parameters, greedy for padding (read only with sampled drafts).
+    row_params: Vec<RowParams>,
 }
 
 /// `DS41F_R11_DRAFT_BUCKETS=1`: the draft runs the smallest DeepInfer batch-size
@@ -136,6 +149,7 @@ fn draft_inputs(
         sample_positions: vec![1; BLOCK * bucket],
         seeds: vec![0; bucket],
         ids: vec![NOISE_TOKEN; bucket * BLOCK],
+        row_params: vec![RowParams::GREEDY; bucket],
     };
     let mut seen = BTreeSet::new();
     for (r, request) in requests.iter().enumerate() {
@@ -151,6 +165,7 @@ fn draft_inputs(
         inputs.slots[r] = (base(request.slot)? + request.position % ring) as i32;
         inputs.golden[r] = request.golden as i32;
         inputs.seeds[r] = request.seed;
+        inputs.row_params[r] = request.params;
         inputs.ids[r * BLOCK] = request.golden;
         // `arange(1, nextn + 1) + (seqlen_k - seqlen_q + 1) + last_valid_offset`
         // (`dflash.py:259-263`, `prepare_sample.cpp:206`), with seqlen_k - seqlen_q = P.
@@ -232,6 +247,31 @@ const fn input_offsets() -> [usize; INPUTS] {
         index += 1;
     }
     offsets
+}
+
+/// Sampled drafts (`DS41F_DSPARK_REJECT_SAMPLING=1`): the draft sampler's per-request
+/// temperature (F32), top-p (F32) and top-k (I32), each an array of `REQUESTS` at a 256-byte
+/// boundary of one more block, filled by one more staged copy before the walk. The input block
+/// above keeps its layout.
+const ROW_PARAMS: usize = 3;
+const ROW_PARAM_CAPACITY: usize = REQUESTS * 4;
+const ROW_PARAM_OFFSETS: [usize; ROW_PARAMS] = [0, align_input(ROW_PARAM_CAPACITY), 2 * align_input(ROW_PARAM_CAPACITY)];
+const ROW_PARAM_BLOCK_BYTES: usize = align_input(ROW_PARAM_OFFSETS[ROW_PARAMS - 1] + ROW_PARAM_CAPACITY);
+
+/// The host image of the row-parameter block: one entry per request, greedy past them.
+fn row_param_image(params: &[RowParams]) -> Result<Vec<u8>, String> {
+    if params.len() > REQUESTS {
+        return Err("Draft row parameters exceed the draft's requests".into());
+    }
+    let mut image = vec![0u8; ROW_PARAM_BLOCK_BYTES];
+    let rows = params.iter().copied().chain(std::iter::repeat(RowParams::GREEDY)).take(REQUESTS);
+    for (r, row) in rows.enumerate() {
+        let words = [row.temperature.to_le_bytes(), row.top_p.to_le_bytes(), row.top_k.to_le_bytes()];
+        for (offset, word) in ROW_PARAM_OFFSETS.iter().zip(words) {
+            image[offset + r * 4..offset + r * 4 + 4].copy_from_slice(&word);
+        }
+    }
+    Ok(image)
 }
 
 /// One step's input bytes, in `INPUTS` order (`ids`: D1's token IDs, checked by the caller).
@@ -336,6 +376,13 @@ pub(super) struct DsparkDraft {
     logprobs: Buffer,
     /// D1's token IDs (`[golden, noise x 4]` per request), uploaded with the other inputs.
     embed_ids: Buffer,
+    /// Sampled drafts: the row-parameter block (`ROW_PARAM_OFFSETS`); `logprobs` then holds
+    /// `[BLOCK * REQUESTS, vocab]`, draft step `j` of request `r` at row `j * bucket + r`.
+    row_params: Option<Buffer>,
+    /// Draft launches so far (every launch, placeholder ones too), and with sampled drafts
+    /// the logprobs pool of the last one.
+    generation: u64,
+    pool: Option<DraftPool>,
     /// `DS41F_HOSTGAP_DRAFT_ONE_UPLOAD`: the device block the eight input buffers above are views
     /// of (`INPUT_OFFSETS`), and its host image, kept between steps.
     input_block: Option<(Buffer, Vec<u8>)>,
@@ -405,8 +452,11 @@ impl DsparkDraft {
             markov_rows: Buffer::zeros(&[REQUESTS, MARKOV_RANK], dtype::BF16),
             logits: Buffer::zeros(&[ROWS, geo.vocab], dtype::F32),
             lse: Buffer::zeros(&[REQUESTS, 2], dtype::F32),
-            logprobs: Buffer::zeros(&[REQUESTS, geo.vocab], dtype::F32),
+            logprobs: Buffer::zeros(&[if reject_sampling() { BLOCK * REQUESTS } else { REQUESTS }, geo.vocab], dtype::F32),
             embed_ids: input(4, &|| i32s(ROWS)),
+            row_params: reject_sampling().then(|| Buffer::zeros(&[ROW_PARAM_BLOCK_BYTES / 4], dtype::I32)),
+            generation: 0,
+            pool: None,
             // The device block starts zeroed, as the eight buffers do.
             input_block: block.map(|block| (block, vec![0; INPUT_BLOCK_BYTES])),
             graphs: BTreeMap::new(),
@@ -422,6 +472,11 @@ impl DsparkDraft {
     fn upload_inputs(&mut self, inputs: &DraftInputs) -> Result<(), String> {
         let ids = inputs.ids.iter().map(|&id| i32::try_from(id).ok().filter(|_| id < self.geo.vocab))
             .collect::<Option<Vec<i32>>>().ok_or("Draft input token is outside the vocabulary")?;
+        if let Some(block) = self.row_params.as_mut() {
+            let image = row_param_image(&inputs.row_params)?;
+            let _copies = crate::copystage::StepRegion::begin();
+            block.upload_at(0, &image)?;
+        }
         if let Some((block, image)) = self.input_block.as_mut() {
             // One copy of the whole block: each input's bytes, and what the rest held already.
             stage_inputs(image, &input_bytes(inputs, &ids))?;
@@ -562,6 +617,11 @@ impl DsparkDraft {
         let vocab = self.geo.vocab;
         let markov_rows = Buffer::prefix(&self.markov_rows, &[bucket, MARKOV_RANK]);
         let row_bytes = vocab * size_of::<f32>();
+        // Sampled drafts: each request's parameters, and each step's logprobs in its own rows.
+        let params = self.row_params.as_ref().map(|block| {
+            let at = |index: usize| block.tensor.data.cast::<u8>().wrapping_add(ROW_PARAM_OFFSETS[index]).cast::<c_void>();
+            DraftRowParams { temperatures: at(0), top_ps: at(1), top_ks: at(2) }
+        });
         for step in 0..BLOCK {
             // `markov_w1(draft_token_ids)`: the golden token, then the previous step's draft.
             let mut index = if step == 0 {
@@ -586,8 +646,9 @@ impl DsparkDraft {
                 .map_err(|error| format!("DSpark markov step {step}: {error}"))?;
             let positions = Buffer::reinterpreted_at(&self.sample_positions, step * bucket * 4, &[bucket], &[1]);
             let tokens = self.tokens.tensor.data.cast::<u8>().wrapping_add(step * bucket * 4).cast::<c_void>();
+            let logprobs_row = if params.is_some() { step * bucket } else { 0 };
             sampler.launch_rows_strided(logits, BLOCK * vocab, bucket, &positions, &self.seeds,
-                MTP_SEED_OFFSET, tokens, &self.lse, &self.logprobs)
+                MTP_SEED_OFFSET, tokens, &self.lse, &self.logprobs, logprobs_row, params)
                 .map_err(|error| format!("DSpark draft sample step {step}: {error}"))?;
         }
         Ok(())
@@ -737,6 +798,12 @@ impl NativeDecodeBatch {
     pub(in crate::decode40) fn draft_pending(&self) -> bool {
         self.draft_pending.is_some()
     }
+
+    /// Sampled drafts (`DS41F_DSPARK_REJECT_SAMPLING=1`): the logprobs pool of the last draft
+    /// launch; `None` with the switch off or before the first launch.
+    pub(in crate::decode40) fn draft_pool(&self) -> Option<DraftPool> {
+        self.draft.as_ref().and_then(|draft| draft.pool)
+    }
 }
 
 impl DsparkDraft {
@@ -763,6 +830,9 @@ impl DsparkDraft {
             return Err("The DSpark draft index requires the ring-134 SWA geometry".into());
         }
         self.upload_inputs(&inputs)?;
+        // The walk overwrites the logprobs pool: the drafts of earlier launches no longer have theirs.
+        self.generation += 1;
+        self.pool = None;
         let ids = &inputs.ids;
         let replayed = if draft_graph_enabled() {
             let rank = rank.ok_or("DSpark draft graphs require the verify graph's EP rank")?;
@@ -776,6 +846,8 @@ impl DsparkDraft {
             drop(self.walk(main, topo, weights, sampler, ids, rings, native, bucket)?);
             false
         };
+        self.pool = self.row_params.is_some()
+            .then(|| DraftPool { address: self.logprobs.address(), bucket, generation: self.generation });
         Ok(PendingDraft { bucket, requests: requests.len(), replayed, inputs })
     }
 
@@ -930,7 +1002,7 @@ mod tests {
     use super::*;
 
     fn request(slot: usize, position: usize, accepted: usize) -> DraftRequest {
-        DraftRequest { slot, position, accepted, golden: 1000 + slot, seed: 77 + slot as u64 }
+        DraftRequest { slot, position, accepted, golden: 1000 + slot, seed: 77 + slot as u64, params: RowParams::GREEDY }
     }
 
     #[test]
@@ -973,6 +1045,36 @@ mod tests {
         assert!(draft_inputs(&vec![request(0, 1, 0); REQUESTS + 1], ring, base, 100, REQUESTS).is_err());
         let empty = draft_inputs(&[], ring, base, 100, REQUESTS).unwrap();
         assert!(empty.ftp.iter().all(|&ftp| ftp == -1) && empty.ids.iter().step_by(BLOCK).all(|&id| id == 0));
+    }
+
+    /// Sampled drafts: the row parameters are a block of their own, three 256-byte-aligned
+    /// arrays with one entry per request (greedy past the launch's requests), so the input
+    /// block keeps its layout; each request's parameters reach its entry.
+    #[test]
+    fn draft_row_parameter_block_sits_beside_the_unchanged_input_block() {
+        assert_eq!(ROW_PARAM_OFFSETS, [0, 256, 512]);
+        assert_eq!(ROW_PARAM_BLOCK_BYTES, 768);
+        assert!(ROW_PARAM_OFFSETS.iter().all(|offset| offset % INPUT_ALIGN == 0));
+        assert_eq!(INPUT_BLOCK_BYTES, 3072, "the input block's layout");
+        let sampled = RowParams::new(0.7, 0.9, 40).unwrap();
+        let image = row_param_image(&[sampled, RowParams::GREEDY]).unwrap();
+        assert_eq!(image.len(), ROW_PARAM_BLOCK_BYTES);
+        let word = |offset: usize| -> [u8; 4] { image[offset..offset + 4].try_into().unwrap() };
+        let (f, i) = (|offset| f32::from_le_bytes(word(offset)), |offset| i32::from_le_bytes(word(offset)));
+        assert_eq!((f(0), f(256), i(512)), (0.7, 0.9, 40));
+        for r in 1..REQUESTS {
+            let greedy = RowParams::GREEDY;
+            assert_eq!((f(4 * r), f(256 + 4 * r), i(512 + 4 * r)), (greedy.temperature, greedy.top_p, greedy.top_k), "row {r}");
+        }
+        assert!(row_param_image(&vec![sampled; REQUESTS + 1]).is_err());
+        let mut first = request(3, 8200, 2);
+        first.params = sampled;
+        let inputs = draft_inputs(&[first, request(0, 8192, 5)], 134, |slot| Ok(slot * 134), 9300, 4).unwrap();
+        assert_eq!(inputs.row_params, [sampled, RowParams::GREEDY, RowParams::GREEDY, RowParams::GREEDY]);
+        // Each step's logprobs go to the pool rows `step * bucket + r`, where its tokens go.
+        let source = include_str!("dspark_draft.rs");
+        assert!(source.contains("let logprobs_row = if params.is_some() { step * bucket } else { 0 };"));
+        assert!(source.contains("let tokens = self.tokens.tensor.data.cast::<u8>().wrapping_add(step * bucket * 4)"));
     }
 
     /// The one-upload block: every input at a 256-byte boundary, in upload order, with its own

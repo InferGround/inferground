@@ -78,15 +78,26 @@ fn static_profile() -> StaticProfile {
     let mut sched = serde_json::Map::new();
     sched.insert("active_per_rank".into(), d.active_per_rank.into());
     sched.insert("chunk_rows".into(), d.chunk_rows.into());
-    sched.insert("resident_tokens".into(), d.resident_tokens.into());
+    // 0 is auto: the pool follows the prefix cache (`defaults_with`).
+    sched.insert("resident_tokens".into(), 0.into());
     sched.insert("mtp_drafts".into(), d.mtp_drafts.into());
     sched.insert("policy".into(), d.policy.into());
+    // 0 is unset: the generic [scheduler] overlay takes only values of the default's JSON type.
+    sched.insert("decode_after".into(), d.decode_after.unwrap_or(0).into());
+    sched.insert("prefill_decode_interval".into(), d.prefill_decode_interval.unwrap_or(0).into());
+    sched.insert("prefill_interval_fill".into(), d.prefill_interval_fill.unwrap_or(0).into());
+    sched.insert("prefill_interval_long_prompt".into(), d.prefill_interval_long_prompt.unwrap_or(0).into());
+    sched.insert("prefill_interval_min_decode".into(), d.prefill_interval_min_decode.unwrap_or(0).into());
     sched.insert("prefill_delay".into(), d.prefill_delay.into());
     sched.insert("mixed_steps".into(), d.mixed_steps.into());
     sched.insert("aligned_prefill".into(), d.aligned_prefill.into());
     sched.insert("lookup_drafts".into(), d.lookup_drafts.into());
     sched.insert("verify_graph".into(), d.verify_graph.into());
     sched.insert("prefix_cache".into(), d.prefix_cache.into());
+    // On where it applies (with the prefix cache); `false` turns it off.
+    sched.insert("shortest_prefill_first".into(), true.into());
+    // "auto" follows the prefix cache (`defaults_with`).
+    sched.insert("host_cache_write_policy".into(), "auto".into());
     sched.insert(STAGE_MANIFEST_KEY.into(), "".into());
     StaticProfile {
         served_name: "glm-5.3",
@@ -161,6 +172,11 @@ pub fn cache_tiers_table(sched: &ConfigTable, cache: &inferground_backend::Cache
             t.insert("disk_dir".into(), tiers.disk.as_ref().map(|d| d.display().to_string()).into());
             t.insert("disk_bytes".into(), tiers.disk.as_ref().map(|_| cache.disk_bytes).into());
             t.insert("disk_off_reason".into(), tiers.disk_off_reason.into());
+            if let Ok(d) = defaults_with(sched) {
+                let set = sched.get("host_cache_write_policy").is_some_and(|v| v.as_str() != Some("auto"));
+                t.insert("host_cache_write_policy".into(), write_policy_in_effect(sched, &d, &tiers).into());
+                t.insert("host_cache_write_policy_source".into(), (if set { "set" } else { "auto" }).into());
+            }
         }
         Err(e) => {
             t.insert("host_bytes_per_rank".into(), 0u64.into());
@@ -351,6 +367,11 @@ impl ModelBackend for Backend {
         vec![("cuda_arch".into(), glm53_engine::KERNEL_CUDA_ARCHS.into())]
     }
 
+    /// The merged `[scheduler]` table, checked before anything starts as `launch` reads it.
+    fn validate_config(sched: &ConfigTable) -> Result<(), String> {
+        defaults_with(sched).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn host_memory_reserve() -> Option<u64> {
         Some(HOST_MEMORY_RESERVE)
     }
@@ -359,11 +380,18 @@ impl ModelBackend for Backend {
         cache_tiers_table(sched, cache)
     }
 
+    /// Two of the keys whose defaults follow the prefix cache ([`derived_cache_defaults`]).
+    fn derived_config(sched: &ConfigTable, _max_model_len: u32) -> ConfigTable {
+        derived_cache_defaults(sched)
+    }
+
     fn profile(weights: &WeightsInfo) -> anyhow::Result<ModelProfile> {
         hf_profile(weights, &static_profile())
     }
 
     fn launch(spec: LaunchSpec) -> anyhow::Result<Self> {
+        // Before any worker starts, so they inherit it too.
+        raise_open_file_limit();
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         serve_launch::refuse_hidden_gpus(&inherited).map_err(anyhow::Error::msg)?;
         serve_launch::check_mega_moe_verify(&inherited).map_err(anyhow::Error::msg)?;
@@ -379,6 +407,7 @@ impl ModelBackend for Backend {
             eprintln!("glm53: the disk KV tier is off: {why}");
         }
         defaults.host_cache_bytes = if tiers.host { spec.cache.host_bytes } else { 0 };
+        defaults.host_cache_write_policy = write_policy_in_effect(&spec.sched, &defaults, &tiers);
         defaults.disk_cache = tiers.disk.clone().map(|dir| (dir, spec.cache.disk_bytes));
         let origin = spec.host_tier_origin();
         defaults.host_cache_origin = Some((origin.source, origin.available, origin.reserve));
@@ -522,7 +551,7 @@ impl ModelBackend for Backend {
 
     fn load(&self) -> LoadSnapshot {
         let load = self.front.load();
-        let total_pages = u64::from(defaults().resident_tokens / PAGE_TOKENS);
+        let total_pages = self.front.resident_tokens() / u64::from(PAGE_TOKENS);
         LoadSnapshot {
             ranks: (0..serve_front::RANKS)
                 .map(|r| RankLoad {
@@ -574,10 +603,23 @@ impl ModelBackend for Backend {
         }
     }
 
-    /// The cache tiers' counters, per rank.
+    /// The machine's step times, then the cache tiers' counters per rank.
     fn metrics(&self) -> BackendMetrics {
         use inferground_backend::{MetricKind, MetricSample};
         let mut samples = Vec::new();
+        let s = self.front.step_counters();
+        for (name, help, value) in [
+            ("glm53_decode_steps_total", "Steps without prompt rows", s.decode_steps),
+            ("glm53_decode_step_ns_total", "Nanoseconds of steps without prompt rows, each from the end of the step before", s.decode_ns),
+            ("glm53_extend_steps_total", "Steps with prompt rows", s.extend_steps),
+            ("glm53_extend_step_ns_total", "Nanoseconds of steps with prompt rows, each from the end of the step before", s.extend_ns),
+            ("glm53_load_back_steps_total", "Steps that first waited for pages loaded back from the host tier", s.load_back_steps),
+            ("glm53_load_back_wait_ns_total", "Nanoseconds of GPU idle time before those steps, on the rank that waited longest", s.load_back_wait_ns),
+            ("glm53_write_back_steps_total", "Steps before which an eviction waited for its copies to the host tier", s.write_back_steps),
+            ("glm53_write_back_step_wait_ns_total", "Nanoseconds of those waits, on the rank that waited longest", s.write_back_wait_ns),
+        ] {
+            samples.push(MetricSample { name, help, kind: MetricKind::Counter, labels: Vec::new(), value: value as f64 });
+        }
         for (rank, c) in self.front.tier_counters().iter().enumerate() {
             for (name, help, value) in [
                 ("glm53_prefix_host_hit_tokens_total", "Prompt tokens hit on the host tier and loaded back", c.host_hit_tokens),
@@ -589,6 +631,21 @@ impl ModelBackend for Backend {
                     "glm53_prefix_host_load_slot_full_total",
                     "Admissions that found every load-back slot busy (a host hit there was a device miss)",
                     c.host_load_slot_full,
+                ),
+                (
+                    "glm53_prefix_host_write_back_waits_total",
+                    "Waits of a device eviction for its copies to the host tier (write-back)",
+                    c.host_write_back_waits,
+                ),
+                (
+                    "glm53_prefix_host_write_back_wait_ns_total",
+                    "Nanoseconds device evictions waited for their copies to the host tier (write-back)",
+                    c.host_write_back_wait_ns,
+                ),
+                (
+                    "glm53_prefix_host_write_back_dropped_tokens_total",
+                    "Tokens evicted without a host copy because the host tier had no room (write-back)",
+                    c.host_write_back_dropped_tokens,
                 ),
             ] {
                 samples.push(MetricSample { name, help, kind: MetricKind::Counter, labels: vec![("rank", rank.to_string())], value: value as f64 });
@@ -602,12 +659,68 @@ impl ModelBackend for Backend {
     }
 }
 
+/// Each rank's KV pool with the prefix cache on and `resident_tokens` left at 0 (auto): 9.4%
+/// above the pool without the prefix cache, so that more of a long conversation's earlier turns
+/// stay cached. Each GPU has about 3.1 GiB less free memory once the server is ready.
+pub const PREFIX_CACHE_RESIDENT_TOKENS: u32 = 1_146_880;
+
+/// The host tier's write policy with the prefix cache and the host tier on, the disk tier off
+/// and `host_cache_write_policy = "auto"`.
+pub const PREFIX_CACHE_WRITE_POLICY: &str = "write_back_async";
+
+/// The host tier's write policy `launch` uses: as `defaults_with` resolves it, except that
+/// "auto" stays write-through
+/// - without the host tier, which has nothing to write back to (a written write-back policy
+///   without the tier is refused by the workers, as before);
+/// - with the disk tier, which backs up host pages: under write-back a page reaches the host
+///   tier, and so the disk, only once the GPU evicts it, so a restart would find on disk none
+///   of the pages the GPU still held. SGLang's `--hicache-write-policy` defaults to
+///   write-through too. A written write-back policy is kept.
+pub fn write_policy_in_effect(sched: &ConfigTable, d: &Defaults, tiers: &CacheTiers) -> &'static str {
+    let auto = sched.get("host_cache_write_policy").is_none_or(|v| v.as_str() == Some("auto"));
+    if auto && (!tiers.host || tiers.disk.is_some()) {
+        defaults().host_cache_write_policy
+    } else {
+        d.host_cache_write_policy
+    }
+}
+
+/// The values `defaults_with` takes for two of the keys whose defaults follow the prefix cache,
+/// each with `<key>_source` (`auto` when the key is at its default, else `set`) and
+/// `<key>_basis`; the third, the host tier's write policy, is in the `cache_tiers` table.
+/// Empty when the table is refused: the launch reports why.
+pub fn derived_cache_defaults(sched: &ConfigTable) -> ConfigTable {
+    let mut out = ConfigTable::new();
+    let Ok(d) = defaults_with(sched) else { return out };
+    let profile = static_profile().sched_defaults;
+    let basis = if d.prefix_cache { "the prefix cache is on" } else { "the prefix cache is off" };
+    let rows: [(&str, Value); 2] = [
+        ("resident_tokens", d.resident_tokens.into()),
+        ("shortest_prefill_first", d.shortest_prefill_first.into()),
+    ];
+    for (key, value) in rows {
+        let auto = sched.get(key).is_none_or(|v| Some(v) == profile.get(key));
+        out.insert(key.into(), value);
+        out.insert(format!("{key}_source"), (if auto { "auto" } else { "set" }).into());
+        out.insert(format!("{key}_basis"), (if auto { basis } else { "as set" }).into());
+    }
+    out
+}
+
 /// The build's defaults with the merged scheduler table applied: every default key may be
 /// overridden; an unknown key is refused.
+///
+/// Three defaults follow the prefix cache. With it on, `resident_tokens = 0` takes
+/// [`PREFIX_CACHE_RESIDENT_TOKENS`], `host_cache_write_policy = "auto"` takes
+/// [`PREFIX_CACHE_WRITE_POLICY`] (write-through again without the host tier or with the disk
+/// tier, which `launch` knows: [`write_policy_in_effect`]) and `shortest_prefill_first` stays
+/// on; with it off they keep the values of [`defaults`], the configuration the official
+/// benchmark runs. A key missing from `sched` counts as its profile default.
 pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result<Defaults> {
     let mut d = defaults().clone();
     let mut speculative = true;
     let mut aligned_prefill = None;
+    let (mut resident, mut shortest_first, mut write_policy) = (None, true, None);
     let u32_of = |k: &str, v: &Value| {
         v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("{k} must be an unsigned integer"))
     };
@@ -616,14 +729,33 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
         match k.as_str() {
             "active_per_rank" => d.active_per_rank = u32_of(k, v)?,
             "chunk_rows" => d.chunk_rows = u32_of(k, v)?,
-            "resident_tokens" => d.resident_tokens = u32_of(k, v)?,
+            "resident_tokens" => resident = Some(u32_of(k, v)?).filter(|&n| n != 0),
             "mtp_drafts" => d.mtp_drafts = u8::try_from(u32_of(k, v)?)?,
             "verify_graph" => d.verify_graph = bool_of(k, v)?,
             "mixed_steps" => d.mixed_steps = bool_of(k, v)?,
             "aligned_prefill" => aligned_prefill = Some(bool_of(k, v)?),
             "lookup_drafts" => d.lookup_drafts = bool_of(k, v)?,
             "prefix_cache" => d.prefix_cache = bool_of(k, v)?,
+            "shortest_prefill_first" => shortest_first = bool_of(k, v)?,
+            "host_cache_write_policy" => {
+                write_policy = match v.as_str() {
+                    Some("auto") => None,
+                    Some("write_through") => Some("write_through"),
+                    Some("write_back") => Some("write_back"),
+                    Some("write_back_async") => Some("write_back_async"),
+                    _ => anyhow::bail!("host_cache_write_policy must be auto, write_through, write_back or write_back_async"),
+                }
+            }
             "prefill_delay" => d.prefill_delay = if v.is_null() { None } else { Some(u32_of(k, v)?) },
+            "decode_after" => d.decode_after = Some(u32_of(k, v)?).filter(|&steps| steps > 0),
+            "prefill_decode_interval" => d.prefill_decode_interval = Some(u32_of(k, v)?).filter(|&steps| steps > 0),
+            "prefill_interval_fill" => d.prefill_interval_fill = Some(u32_of(k, v)?).filter(|&percent| percent > 0),
+            "prefill_interval_long_prompt" => {
+                d.prefill_interval_long_prompt = Some(u32_of(k, v)?).filter(|&tokens| tokens > 0)
+            }
+            "prefill_interval_min_decode" => {
+                d.prefill_interval_min_decode = Some(u32_of(k, v)?).filter(|&per_rank| per_rank > 0)
+            }
             "policy" => {
                 d.policy = match v.as_str() {
                     Some("prefill_first") => "prefill_first",
@@ -660,6 +792,38 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
         (Some(on), _) => on,
         (None, "compatible") => false,
         (None, _) => d.aligned_prefill,
+    };
+    if let Some(percent) = d.prefill_interval_fill {
+        if percent > 100 {
+            anyhow::bail!("prefill_interval_fill is a percentage, 0 to 100");
+        }
+        if d.prefill_decode_interval.is_none() {
+            anyhow::bail!("prefill_interval_fill needs prefill_decode_interval");
+        }
+    }
+    if d.prefill_interval_long_prompt.is_some() && d.prefill_decode_interval.is_none() {
+        anyhow::bail!("prefill_interval_long_prompt needs prefill_decode_interval");
+    }
+    if d.prefill_interval_min_decode.is_some() && d.prefill_decode_interval.is_none() {
+        anyhow::bail!("prefill_interval_min_decode needs prefill_decode_interval");
+    }
+    let cache = d.prefix_cache;
+    if let Some(tokens) = resident {
+        d.resident_tokens = tokens;
+    } else if cache {
+        d.resident_tokens = PREFIX_CACHE_RESIDENT_TOKENS;
+    }
+    // As SGLang, whose policy of that name is a cache-aware one: without the prefix cache it is
+    // off. The merged table does not say whether `true` was written or is the default, so
+    // `true` without the prefix cache is not refused.
+    d.shortest_prefill_first = shortest_first && cache;
+    d.host_cache_write_policy = match write_policy {
+        Some(policy) if policy != "write_through" && !cache => {
+            anyhow::bail!("host_cache_write_policy = \"{policy}\" needs prefix_cache = true")
+        }
+        Some(policy) => policy,
+        None if cache => PREFIX_CACHE_WRITE_POLICY,
+        None => d.host_cache_write_policy,
     };
     if !speculative {
         // One token per step with the same greedy decoding: no MTP layer, no history
@@ -719,9 +883,57 @@ impl Prepare for Backend {
     }
 }
 
+/// The open-file soft limit the server raises itself to (SGLang's `set_ulimit` target).
+const OPEN_FILES_TARGET: u64 = 65_535;
+
+/// The soft limit to set: `OPEN_FILES_TARGET`, or the hard limit when that is lower; `None`
+/// when the soft limit already reaches it.
+fn open_file_target(soft: u64, hard: u64) -> Option<u64> {
+    let target = OPEN_FILES_TARGET.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raise the open-file soft limit as SGLang and vLLM do at start-up. Every client connection
+/// holds a descriptor while its request waits or runs: under a login shell's usual soft limit
+/// of 1024 the frontend stops accepting at about a thousand open connections, so a burst past
+/// that gets neither a reply nor a 503 (the backend never fills, the rest wait in the listen
+/// backlog until the clients give up).
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let (soft, hard) = (limit.rlim_cur, limit.rlim_max);
+    let Some(target) = open_file_target(soft, hard) else { return };
+    let raised = libc::rlimit { rlim_cur: target, rlim_max: hard };
+    // SAFETY: setrlimit only reads the struct passed in.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+        eprintln!("inferground: glm53 open-file limit {soft} -> {target}");
+    } else {
+        eprintln!(
+            "inferground: glm53 open-file limit stays {soft} (raising it to {target} failed: {}); \
+             about that many client connections can be open at once",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
+    /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
+        assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(1024, 4096), Some(4096));
+        assert_eq!(open_file_target(1024, u64::MAX), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(OPEN_FILES_TARGET, 1_048_576), None);
+        assert_eq!(open_file_target(1_048_576, 1_048_576), None);
+        assert_eq!(open_file_target(4096, 4096), None);
+    }
 
     #[test]
     fn the_cache_tiers_table_shows_what_launch_builds() {
@@ -741,13 +953,52 @@ mod tests {
         assert_eq!(t["host_off_reason"], Value::Null);
         assert_eq!(t["disk_dir"], "/kv");
         assert_eq!(t["disk_bytes"], (1u64 << 40));
+        // The write policy follows the prefix cache and the host and disk tiers ("auto"), or is
+        // as set. With the disk tier it stays write-through, so that the disk tier holds every
+        // page a restart should find.
+        assert_eq!(t["host_cache_write_policy"], "write_through");
+        assert_eq!(t["host_cache_write_policy_source"], "auto");
+        let t = cache_tiers_table(&sched(true), &spec(512 << 30, None));
+        assert_eq!(t["host_cache_write_policy"], "write_back_async");
+        assert_eq!(t["host_cache_write_policy_source"], "auto");
+        let mut async_back = sched(true);
+        async_back.insert("host_cache_write_policy".into(), "write_back_async".into());
+        let t = cache_tiers_table(&async_back, &spec(512 << 30, Some("/kv")));
+        assert_eq!(t["host_cache_write_policy"], "write_back_async");
+        assert_eq!(t["host_cache_write_policy_source"], "set");
+        let mut through = sched(true);
+        through.insert("host_cache_write_policy".into(), "write_through".into());
+        let t = cache_tiers_table(&through, &spec(512 << 30, None));
+        assert_eq!(t["host_cache_write_policy"], "write_through");
+        assert_eq!(t["host_cache_write_policy_source"], "set");
         let t = cache_tiers_table(&sched(false), &spec(512 << 30, Some("/kv")));
+        assert_eq!(t["host_cache_write_policy"], "write_through");
         assert_eq!(t["host_bytes_per_rank"], 0);
         assert_eq!(t["host_off_reason"], "the prefix cache is off (off by default; [scheduler] prefix_cache = true turns it on)");
         assert_eq!(t["disk_dir"], Value::Null);
         assert_eq!(t["disk_off_reason"], "the disk tier needs the host tier");
         let t = cache_tiers_table(&sched(true), &spec(0, None));
         assert_eq!(t["host_off_reason"], "host tier size is 0 (off by default; --kv-host-cache-size <size>|auto turns it on)");
+        // Without the host tier "auto" stays write-through: the workers refuse write-back there.
+        assert_eq!(t["host_cache_write_policy"], "write_through");
+        let d = defaults_with(&sched(true)).unwrap();
+        assert_eq!(d.host_cache_write_policy, "write_back_async");
+        let device = cache_tiers(&spec(0, None), true).unwrap();
+        let host = cache_tiers(&spec(512 << 30, None), true).unwrap();
+        let disk = cache_tiers(&spec(512 << 30, Some("/kv")), true).unwrap();
+        assert!(host.host && host.disk.is_none() && disk.host && disk.disk.is_some());
+        assert_eq!(write_policy_in_effect(&sched(true), &d, &device), "write_through");
+        assert_eq!(write_policy_in_effect(&sched(true), &d, &host), "write_back_async");
+        assert_eq!(write_policy_in_effect(&sched(true), &d, &disk), "write_through");
+        let mut auto = sched(true);
+        auto.insert("host_cache_write_policy".into(), "auto".into());
+        assert_eq!(write_policy_in_effect(&auto, &d, &disk), "write_through");
+        assert_eq!(write_policy_in_effect(&auto, &d, &host), "write_back_async");
+        let mut back = sched(true);
+        back.insert("host_cache_write_policy".into(), "write_back".into());
+        let d = defaults_with(&back).unwrap();
+        assert_eq!(write_policy_in_effect(&back, &d, &device), "write_back");
+        assert_eq!(write_policy_in_effect(&back, &d, &disk), "write_back");
         assert_eq!(t["disk_bytes"], Value::Null);
         // The same decision as launch.
         let tiers = cache_tiers(&spec(512 << 30, Some("/kv")), false).unwrap();
@@ -824,6 +1075,131 @@ mod tests {
         assert_eq!(static_profile().sched_defaults["prefix_cache"], serde_json::json!(false));
         assert!(defaults_with(&table(serde_json::json!({"prefix_cache": true}))).unwrap().prefix_cache);
         assert!(defaults_with(&table(serde_json::json!({"prefix_cache": "no"}))).is_err());
+        // Shortest prefill first: on where it applies, that is with the prefix cache; `false`
+        // turns it off. Without the prefix cache it is off, whatever the key says.
+        assert_eq!(static_profile().sched_defaults["shortest_prefill_first"], serde_json::json!(true));
+        assert!(!defaults().shortest_prefill_first);
+        let spf = |v| defaults_with(&table(v));
+        assert!(spf(serde_json::json!({"prefix_cache": true})).unwrap().shortest_prefill_first);
+        assert!(spf(serde_json::json!({"shortest_prefill_first": true, "prefix_cache": true})).unwrap().shortest_prefill_first);
+        assert!(!spf(serde_json::json!({"shortest_prefill_first": false, "prefix_cache": true})).unwrap().shortest_prefill_first);
+        assert_eq!(spf(serde_json::json!({"shortest_prefill_first": true})).unwrap(), *defaults());
+        assert!(spf(serde_json::json!({"shortest_prefill_first": 1, "prefix_cache": true})).is_err());
+        // The host tier's write policy: "auto" by default, which is write-back with the steps
+        // running on with the prefix cache and write-through without it; a written write-back
+        // policy needs the prefix cache.
+        assert_eq!(static_profile().sched_defaults["host_cache_write_policy"], serde_json::json!("auto"));
+        assert_eq!(defaults().host_cache_write_policy, "write_through");
+        let write = |v, cache| defaults_with(&table(serde_json::json!({"host_cache_write_policy": v, "prefix_cache": cache})));
+        assert_eq!(write(serde_json::json!("auto"), true).unwrap().host_cache_write_policy, PREFIX_CACHE_WRITE_POLICY);
+        assert_eq!(PREFIX_CACHE_WRITE_POLICY, "write_back_async");
+        assert_eq!(write(serde_json::json!("auto"), false).unwrap(), *defaults());
+        assert_eq!(defaults_with(&table(serde_json::json!({"prefix_cache": true}))).unwrap().host_cache_write_policy, "write_back_async");
+        assert_eq!(write(serde_json::json!("write_through"), true).unwrap().host_cache_write_policy, "write_through");
+        assert_eq!(write(serde_json::json!("write_back"), true).unwrap().host_cache_write_policy, "write_back");
+        assert_eq!(write(serde_json::json!("write_back_async"), true).unwrap().host_cache_write_policy, "write_back_async");
+        assert!(write(serde_json::json!("write_back_async"), false).is_err());
+        assert_eq!(write(serde_json::json!("write_through"), false).unwrap(), *defaults());
+        assert!(write(serde_json::json!("write_back"), false).is_err());
+        assert!(write(serde_json::json!("write_through_selective"), true).is_err());
+        assert!(write(serde_json::json!(true), true).is_err());
+        // The KV pool: 0 (auto) by default, the larger pool with the prefix cache, as set otherwise.
+        assert_eq!(static_profile().sched_defaults["resident_tokens"], serde_json::json!(0));
+        assert_eq!(defaults().resident_tokens, 1_048_576);
+        let pool = |v| defaults_with(&table(v)).unwrap().resident_tokens;
+        assert_eq!(pool(serde_json::json!({"prefix_cache": true})), PREFIX_CACHE_RESIDENT_TOKENS);
+        assert_eq!(pool(serde_json::json!({"resident_tokens": 0, "prefix_cache": true})), 1_146_880);
+        assert_eq!(pool(serde_json::json!({"resident_tokens": 0})), 1_048_576);
+        assert_eq!(pool(serde_json::json!({"resident_tokens": 1_000_000, "prefix_cache": true})), 1_000_000);
+        assert_eq!(pool(serde_json::json!({"resident_tokens": 1_000_000})), 1_000_000);
+        // `serve --print-config` shows the three values in effect under "derived".
+        let mut merged = static_profile().sched_defaults;
+        let derived = derived_cache_defaults(&merged);
+        assert_eq!(derived["resident_tokens"], serde_json::json!(1_048_576));
+        assert_eq!(derived["shortest_prefill_first"], serde_json::json!(false));
+        assert!(derived.get("host_cache_write_policy").is_none());
+        assert_eq!(derived["shortest_prefill_first_source"], serde_json::json!("auto"));
+        assert_eq!(derived["shortest_prefill_first_basis"], serde_json::json!("the prefix cache is off"));
+        merged.insert("prefix_cache".into(), true.into());
+        let derived = derived_cache_defaults(&merged);
+        assert_eq!(derived["resident_tokens"], serde_json::json!(1_146_880));
+        assert_eq!(derived["shortest_prefill_first"], serde_json::json!(true));
+        assert_eq!(derived["resident_tokens_basis"], serde_json::json!("the prefix cache is on"));
+        merged.insert("shortest_prefill_first".into(), false.into());
+        let derived = derived_cache_defaults(&merged);
+        assert_eq!(derived["shortest_prefill_first"], serde_json::json!(false));
+        assert_eq!(derived["shortest_prefill_first_source"], serde_json::json!("set"));
+        assert_eq!(derived["resident_tokens_source"], serde_json::json!("auto"));
+        merged.insert("host_cache_write_policy".into(), "write_back".into());
+        merged.insert("prefix_cache".into(), false.into());
+        assert!(derived_cache_defaults(&merged).is_empty());
+        // The decode starvation bound: unset by default (strict prefill priority), shown as 0
+        // (an integer, so that the overlay takes a step count), set to a step count.
+        assert_eq!(defaults().decode_after, None);
+        assert_eq!(static_profile().sched_defaults["decode_after"], serde_json::json!(0));
+        assert_eq!(defaults_with(&table(serde_json::json!({"decode_after": 4}))).unwrap().decode_after, Some(4));
+        assert_eq!(defaults_with(&table(serde_json::json!({"decode_after": 0}))).unwrap(), *defaults());
+        assert!(defaults_with(&table(serde_json::json!({"decode_after": null}))).is_err());
+        assert!(defaults_with(&table(serde_json::json!({"decode_after": "4"}))).is_err());
+        // The prefill-decode interval: the same shape (0 is unset).
+        assert_eq!(defaults().prefill_decode_interval, None);
+        assert_eq!(static_profile().sched_defaults["prefill_decode_interval"], serde_json::json!(0));
+        let pdi = |v| defaults_with(&table(serde_json::json!({"prefill_decode_interval": v})));
+        assert_eq!(pdi(serde_json::json!(32)).unwrap().prefill_decode_interval, Some(32));
+        assert_eq!(pdi(serde_json::json!(0)).unwrap(), *defaults());
+        assert!(pdi(serde_json::json!(null)).is_err());
+        assert!(pdi(serde_json::json!("32")).is_err());
+        // The fill from which an extend step does not wait for the interval: needs the interval.
+        assert_eq!(defaults().prefill_interval_fill, None);
+        assert_eq!(static_profile().sched_defaults["prefill_interval_fill"], serde_json::json!(0));
+        let fill = |interval, percent| {
+            let set = serde_json::json!({"prefill_decode_interval": interval, "prefill_interval_fill": percent});
+            defaults_with(&table(set))
+        };
+        assert_eq!(fill(32, 75).unwrap().prefill_interval_fill, Some(75));
+        assert_eq!(fill(0, 0).unwrap(), *defaults());
+        assert!(fill(0, 75).is_err());
+        assert!(fill(32, 101).is_err());
+        // The long-prompt length and the decode floor of the interval: 0 is unset, and either
+        // needs the interval.
+        for key in ["prefill_interval_long_prompt", "prefill_interval_min_decode"] {
+            assert_eq!(static_profile().sched_defaults[key], serde_json::json!(0));
+            let set = |interval, value| {
+                let mut set = serde_json::json!({"prefill_decode_interval": interval});
+                set[key] = serde_json::json!(value);
+                defaults_with(&table(set))
+            };
+            assert_eq!(set(0, 0).unwrap(), *defaults());
+            assert!(set(0, 2).is_err());
+            assert!(set(32, -1).is_err());
+        }
+        let set = serde_json::json!({
+            "prefill_decode_interval": 32,
+            "prefill_interval_long_prompt": 16384,
+            "prefill_interval_min_decode": 2,
+            "prefill_interval_fill": 75,
+        });
+        let d = defaults_with(&table(set)).unwrap();
+        assert_eq!((d.prefill_interval_long_prompt, d.prefill_interval_min_decode), (Some(16384), Some(2)));
+        assert_eq!((defaults().prefill_interval_long_prompt, defaults().prefill_interval_min_decode), (None, None));
+    }
+
+    #[test]
+    fn prefill_delay_takes_an_unsigned_integer_or_null_and_refuses_other_types() {
+        // Its default is null, so the front end passes any type through; the check is here.
+        assert!(static_profile().sched_defaults["prefill_delay"].is_null());
+        let check = |v: Value| {
+            let mut sched = static_profile().sched_defaults;
+            sched.insert("prefill_delay".into(), v);
+            <Backend as ModelBackend>::validate_config(&sched).map(|_| defaults_with(&sched).unwrap().prefill_delay)
+        };
+        assert_eq!(check(serde_json::json!(30)), Ok(Some(30)));
+        assert_eq!(check(Value::Null), Ok(None));
+        for wrong in [serde_json::json!("30"), serde_json::json!(true), serde_json::json!(1.5), serde_json::json!(-1),
+            serde_json::json!(u64::from(u32::MAX) + 1), serde_json::json!([30]), serde_json::json!({"a": 1})]
+        {
+            assert!(check(wrong.clone()).is_err(), "prefill_delay = {wrong}");
+        }
     }
 
     #[test]

@@ -135,12 +135,15 @@ const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 14] = [
 ];
 
 /// Form B: the prefix-cache counters `/metrics` exports, by batcher key.
-const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 63] = [
+const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 66] = [
     ("prefix_matched_requests", "dsv4pro_prefix_matched_requests_total", "Requests matched against the prefix cache", MetricKind::Counter),
     ("prefix_hits", "dsv4pro_prefix_hits_total", "Requests that started at a cached prefix", MetricKind::Counter),
     ("prefix_cached_tokens", "dsv4pro_prefix_cached_tokens_total", "Prompt tokens served from the prefix cache", MetricKind::Counter),
     ("prefix_prompt_tokens", "dsv4pro_prefix_prompt_tokens_total", "Prompt tokens of matched requests", MetricKind::Counter),
     ("prefix_match_ns", "dsv4pro_prefix_match_ns_total", "Front-end time spent matching prefixes (ns)", MetricKind::Counter),
+    ("prefix_lookup_waves", "dsv4pro_prefix_lookup_waves_total", "Shortest prefill first: passes that looked up the waiting requests' prefixes", MetricKind::Counter),
+    ("prefix_lookup_requests", "dsv4pro_prefix_lookup_requests_total", "Waiting requests looked up over those passes", MetricKind::Counter),
+    ("prefix_lookup_ns", "dsv4pro_prefix_lookup_ns_total", "Front-end time spent in those lookups (ns)", MetricKind::Counter),
     ("prefix_episode_finishes", "dsv4pro_prefix_episode_finishes_total", "Live episodes a prefix match finished", MetricKind::Counter),
     ("prefix_chain_breaks", "dsv4pro_prefix_chain_breaks_total", "Prefill chains ended so waiting arrivals are matched", MetricKind::Counter),
     ("prefix_deferred_arrivals", "dsv4pro_prefix_deferred_arrivals_total", "Arrivals held through a verify continuation so they are matched", MetricKind::Counter),
@@ -165,7 +168,7 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 63] = [
     ("prefix_finish_skip_pages", "dsv4pro_prefix_finish_skip_pages_total", "Finishes freed without an insert: too few pages for the committed tokens", MetricKind::Counter),
     ("prefix_finish_skip_protected", "dsv4pro_prefix_finish_skip_protected_total", "Finishes freed without an insert: borrowed prefix differs from the tree pages held", MetricKind::Counter),
     ("prefix_finish_skip_ahead_rows", "dsv4pro_prefix_finish_skip_ahead_rows_total", "KV rows past the committed tokens over the cursor-ahead finish skips", MetricKind::Counter),
-    ("prefix_finish_ahead_inserts", "dsv4pro_prefix_finish_ahead_inserts_total", "Finishes inserted with the KV cursor one verify step's drafts past the committed tokens", MetricKind::Counter),
+    ("prefix_finish_ahead_inserts", "dsv4pro_prefix_finish_ahead_inserts_total", "Finishes inserted with the KV cursor past the committed tokens by at most an accepted draft and one continued verify step", MetricKind::Counter),
     ("prefix_host_hit_tokens", "dsv4pro_prefix_host_hit_tokens_total", "Prompt tokens hit on the host tier and loaded back", MetricKind::Counter),
     ("prefix_host_backup_tokens", "dsv4pro_prefix_host_backup_tokens_total", "Tokens written through to the host tier", MetricKind::Counter),
     ("prefix_host_backup_bytes", "dsv4pro_prefix_host_backup_bytes_total", "Bytes written through to the host tier", MetricKind::Counter),
@@ -516,6 +519,7 @@ pub fn launch_plan(spec: &LaunchSpec) -> Result<LaunchPlan> {
     // Q2.6 16.77: whole variable spans with the prefix cache off (validate checked the same).
     crate::official::resolve_variable_cuts(&mut sched);
     crate::official::resolve_late_binding(&mut sched);
+    crate::official::resolve_shortest_prefill_first(&mut sched);
     // Long context: the long region the planner admits requests past the short context against,
     // and the long prefix cache in effect (see `official::resolve_long_context`).
     let (long_pages, _, _) = crate::official::resolve_long_context(&mut sched, spec.max_model_len)
@@ -890,12 +894,14 @@ impl ModelBackend for Backend {
         crate::official::validate(sched)
     }
 
-    /// The variable prefill cuts, late binding, the long region, the long prefix cache and the
-    /// whole-prompt wave keys in effect (`official::resolve_variable_cuts`, `resolve_late_binding`,
-    /// `resolve_long_context`, `fill_full_wave_keys`).
+    /// The variable prefill cuts, late binding, shortest prefill first, the long region, the long
+    /// prefix cache and the whole-prompt wave keys in effect (`official::resolve_variable_cuts`,
+    /// `resolve_late_binding`, `resolve_shortest_prefill_first`, `resolve_long_context`,
+    /// `fill_full_wave_keys`).
     fn derived_config(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
         let mut derived = crate::official::derived_cuts(sched);
         derived.extend(crate::official::derived_late_binding(sched));
+        derived.extend(crate::official::derived_shortest_prefill_first(sched));
         derived.extend(crate::official::derived_long_pool(sched, max_model_len));
         derived.extend(crate::official::derived_long_prefix_cache(sched, max_model_len));
         derived.extend(crate::official::derived_full_wave(sched));
@@ -919,6 +925,8 @@ impl ModelBackend for Backend {
     }
 
     fn launch(spec: LaunchSpec) -> Result<Self> {
+        // Before any worker starts, so they inherit it too.
+        raise_open_file_limit();
         let plan = launch_plan(&spec)?;
         #[cfg(target_os = "linux")]
         return crate::launch::launch(spec, plan);
@@ -1373,9 +1381,57 @@ impl<E: StepEngine> Driver<E> {
     }
 }
 
+/// The open-file soft limit the server raises itself to (SGLang's `set_ulimit` target).
+const OPEN_FILES_TARGET: u64 = 65_535;
+
+/// The soft limit to set: `OPEN_FILES_TARGET`, or the hard limit when that is lower; `None`
+/// when the soft limit already reaches it.
+fn open_file_target(soft: u64, hard: u64) -> Option<u64> {
+    let target = OPEN_FILES_TARGET.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raise the open-file soft limit as SGLang and vLLM do at start-up. Every client connection
+/// holds a descriptor while its request waits or runs: under a login shell's usual soft limit
+/// of 1024 the frontend stops accepting at about a thousand open connections, so a burst past
+/// that gets neither a reply nor a 503 (the backend never fills, the rest wait in the listen
+/// backlog until the clients give up).
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit only writes the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let (soft, hard) = (limit.rlim_cur, limit.rlim_max);
+    let Some(target) = open_file_target(soft, hard) else { return };
+    let raised = libc::rlimit { rlim_cur: target, rlim_max: hard };
+    // SAFETY: setrlimit only reads the struct passed in.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+        eprintln!("inferground: dsv4pro open-file limit {soft} -> {target}");
+    } else {
+        eprintln!(
+            "inferground: dsv4pro open-file limit stays {soft} (raising it to {target} failed: {}); \
+             about that many client connections can be open at once",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
+    /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
+        assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(1024, 4096), Some(4096));
+        assert_eq!(open_file_target(1024, u64::MAX), Some(OPEN_FILES_TARGET));
+        assert_eq!(open_file_target(OPEN_FILES_TARGET, 1_048_576), None);
+        assert_eq!(open_file_target(1_048_576, 1_048_576), None);
+        assert_eq!(open_file_target(4096, 4096), None);
+    }
     use crate::stop::Progress;
     use inferground_backend::{event_channel, EventStream};
 

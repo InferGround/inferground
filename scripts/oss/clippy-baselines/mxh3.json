@@ -1,0 +1,1673 @@
+{
+ "format": 2,
+ "warnings": [
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "d9f8f4abf179ff2f"
+  },
+  {
+   "count": 3,
+   "file": "models/mxh3/b200x8/model/tests/encoder_trace.rs",
+   "lint": "clippy::assertions_on_constants",
+   "text_sha256_16": "07922db84f7f7f35"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::bool_assert_comparison",
+   "text_sha256_16": "447f5782d79991ed"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/check_io.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "0aaed5806d6a4e09"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/bin/emit_plan_candidates.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "0a4c0bfdeb5871c3"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a1_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "1d9ce235e81573e1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a1_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5f91905b5291c72b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a1_opgate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "0db21a82330fdcf7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "bdd147f67c37f337"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d6ff968ed69aeb40"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "eae64f9072685dc7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_host.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "bdd147f67c37f337"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_host.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d6ff968ed69aeb40"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_opgate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d292ee91d071400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a3_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "271e0d08a9018440"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a3_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "487977ef02f66006"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a3_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "738b6388ed07d4a0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a3_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d820cb821bae6fc0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_mrope_check.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b51078c682f41518"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_noise_check.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f87445676f05175e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2b_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3e2f3d9a6a1fd0ce"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2b_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "484f75d9648cd92c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2b_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "738b6388ed07d4a0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2b_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_a2v_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4049b0787ea4f900"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_a2v_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "995f3197bb8c7945"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3e2f3d9a6a1fd0ce"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "484f75d9648cd92c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "738b6388ed07d4a0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_host_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_a13_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "04412adf497106ed"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_a13_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5f91905b5291c72b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_a13_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "738b6388ed07d4a0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "d6ff968ed69aeb40"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_a2_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_cb_noise.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f87445676f05175e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a_cb_resample.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8e0dbea94844ed60"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_c2_opgate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "b7032a19624dbacd"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_pe_check.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "954f6b7c7c5869b8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_pe_check.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f270b02ce2cccf82"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_opgate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/run_usp_a2a.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/run_usp_forward.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/run_usp_stack.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s1_kernel_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "98dc11bf70a55de8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s2_block_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "31519a692ede1222"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s2_block_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4fc846728356c739"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s2_block_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "6ae65793ed8c5ad9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_audio_op_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "ccb8351a9c875e5e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_loop_decode_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "33ee127ed52d1b99"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_video_op_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "98dc11bf70a55de8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_video_op_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "ccb8351a9c875e5e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_video_tile_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d292ee91d071400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4a_refiner_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d292ee91d071400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4a_rope_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d292ee91d071400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4a_rope_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "dc721b4b4bf256e0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4c_encoder_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d292ee91d071400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4c_encoder_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8bed8a3f9e5586be"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s4c_encoder_gate.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "8c6e541c759f0203"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/dit/assembly.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/dit/assembly.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/dit/device_tables.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/dit/device_tables.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/encoder/st_weights.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/encoder/st_weights.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/io/wav.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/npy.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "18db1382e34ffb46"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/npy.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/safetensors.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "18db1382e34ffb46"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/safetensors.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/safetensors.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/safetensors_sharded.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "2eaa30c99f1939c9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/safetensors_sharded.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e79baa310838ea39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7f6b268da7749eac"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "aba0b4509ceaed6a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_audio_enc.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7f6b268da7749eac"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_decode.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "636ed955e1a1e67c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_encoder.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "ceeee24d764e2344"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f38a63ac17d82124"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "3636ba763d383f90"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_loop.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "256fb05df55f2785"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_loop.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "6264167bc6c763d4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_loop.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "77c599a0f074018a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_loop.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "7fec8268991cde36"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "9c30e4068bbff027"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "753aa241791a5a4d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "98dc11bf70a55de8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_ref2va.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "da946eea0d08c454"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_ref2va_host.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "580b4d4253074c30"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_resample.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "4314bdeb12a5b2f5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "33ee127ed52d1b99"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "36389acc8e8bd9ac"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "44dc22f7c65c1267"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "e825f3c55b5bace9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "5d990b2e7fa408c3"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::chunks_exact_to_as_chunks",
+   "text_sha256_16": "f6960f04fbff2972"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_audit.rs",
+   "lint": "clippy::collapsible_match",
+   "text_sha256_16": "58ffc8ef670594ad"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_c2_cases.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "147305076ef7c604"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/jobs.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_a2a_plan.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "4ea8614dbb0341f7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/media.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/ref2va.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/ref2va.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "dc12a01f4339b264"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "82ae4d8bd6c6f252"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "8c0381b10c294404"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "9beb651be585f7e8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "c53ebd017785e894"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tv_bicubic.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tv_bicubic.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "c224ebd7cf271da4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tv_bicubic.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "ef2febf665e1dac4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_mrope.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_mrope.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "9ccb28939278a3af"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_mrope.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "b47a232b80a2c318"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_numa.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "92b1a2552dd8627e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_numa.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "c8e14b5957d83585"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_numa.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "f3f7a0d36c86ec18"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_ref2va.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "1c5b4184341b7c9a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_reserve.rs",
+   "lint": "clippy::doc_lazy_continuation",
+   "text_sha256_16": "07722088c741dd0a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::empty_line_after_outer_attr",
+   "text_sha256_16": "f88ff607df2fd6f1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "05268311bb702803"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "12e878a4534c5f3a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "200b1b24de18f43f"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "2d5d856e98b2c857"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "924962943443c1a7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "d016e9e4c936d11a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "d6afe8a11886d03f"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "e0d985726efe0e0c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "1dcf0ad19acf3117"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "6a0eefd572a22891"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "585a43b608c414b3"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::excessive_precision",
+   "text_sha256_16": "f2e732e0eed4f0f1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s3b_video_tile_gate.rs",
+   "lint": "clippy::filter_map_bool_then",
+   "text_sha256_16": "7c8d4b42a702755d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/media.rs",
+   "lint": "clippy::filter_next",
+   "text_sha256_16": "c80b7909c8a5e51d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::if_same_then_else",
+   "text_sha256_16": "860abcb8b74fc774"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/png.rs",
+   "lint": "clippy::if_same_then_else",
+   "text_sha256_16": "9c521b25f27b6a3d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::if_same_then_else",
+   "text_sha256_16": "87bccee4ad5de9f3"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "8dac7330acdac0b5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::int_plus_one",
+   "text_sha256_16": "111d7301a2a57e6e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::large_enum_variant",
+   "text_sha256_16": "c4c045495db4d58d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8a3_host_gate.rs",
+   "lint": "clippy::len_zero",
+   "text_sha256_16": "e25bc80ad0f90c9e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_a2a_plan.rs",
+   "lint": "clippy::manual_contains",
+   "text_sha256_16": "9ebc80754933bbcd"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/exif_write.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "13797bfe8dffe531"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/png.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "42d09d1b4c0a552a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/png.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "aa85db574b2c6be7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/png.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "aee6511f62dcd5b9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/png.rs",
+   "lint": "clippy::manual_div_ceil",
+   "text_sha256_16": "d6a154b113161cd4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/launch.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a96d33c8f0f0fd51"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g1_k0_prep_gate.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "d5e93f54b79eecb6"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_c2_opgate.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "ef227cc505307345"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "9e282b69227d7266"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "1ba4088108b34460"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/zinflate.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a9e0972eccb25223"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_loop.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "8c688b52024d46fc"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_mrope.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "7d733c98b927d377"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "3c2dce8ac3795da5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a8378f0cd5bbec2e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a8db1019e2d6d842"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_prep.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "75b2deae4db94248"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "6d169eb056f73802"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "846af34b42765b31"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_ref2va.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "6d390f3cad5ea400"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_ref2va_host.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "fb4bd5b11e34bb43"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_resample.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "29a31461be639560"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_reserve.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "99c9ff341be8fd1e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "a774781a4da8da98"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "013a71d051678a85"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "49ab2a69a9226334"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "e243d33415937ac1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "77c048ef65ec3061"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::manual_is_multiple_of",
+   "text_sha256_16": "90d96062cc240141"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "aace98425994a818"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "b4cbfdafed622748"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_audio.rs",
+   "lint": "clippy::manual_range_contains",
+   "text_sha256_16": "81cc12b9bef6836e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/tar.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "986465dd5a73f203"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::manual_repeat_n",
+   "text_sha256_16": "070841b3255b8f3b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/http.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "c6b8ff4bfe02b697"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "2077c6524e8d0c1b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "28650ecf151c02b1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "31857f3dc3a72ae0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "373a7b7a2c300c7a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "5a4e767b89e02d3e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "b724763100f225b5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "c4fb7d36dcf2bd21"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "10ee444e24d891c2"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "3d9dd67bbdeaa733"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "5eac0b684383d968"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "9ce319a741d4ae58"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "ba53759793c42c1e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "d2f3b62395a81216"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/webp.rs",
+   "lint": "clippy::missing_transmute_annotations",
+   "text_sha256_16": "df8489b8f1759886"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "0452928badb4d36d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "34b13590e7cb0697"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "558b9ab09dd962df"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "7609dd4a06897119"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "8100947db96914dc"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "8db3dba83c50b281"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "bd1bc046b85a0450"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "de5c141fa47b2892"
+  },
+  {
+   "count": 3,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "dea8f7f0086179b8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "0df5e66deff52405"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "2618ad220cef6901"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "686fcfbd41e49d8d"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "8b61b4335035f1bd"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "9b8d4b90c6b18d80"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "9bb420d1fdba98d6"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "aca634ca5ae198bc"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "ad13f2b857628ad8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "adef54105f6670e4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "b2919cedf2684a39"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "b47537a73972f350"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d3d1c1e726dbcbc6"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d4cdefa456bfb543"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "d6fe87adf7e65543"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae.rs",
+   "lint": "clippy::needless_borrow",
+   "text_sha256_16": "fdbb69748a7487fa"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::needless_borrows_for_generic_args",
+   "text_sha256_16": "d0f664e18a8cf275"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/exif_write.rs",
+   "lint": "clippy::needless_late_init",
+   "text_sha256_16": "fb3af8f3d757f864"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/jpeg.rs",
+   "lint": "clippy::needless_late_init",
+   "text_sha256_16": "d9f63941d15ec0dd"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/zinflate.rs",
+   "lint": "clippy::needless_late_init",
+   "text_sha256_16": "a9d7793f2404d6e2"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_packed_check.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "ac42fb3befc7c3a0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_a2a_plan.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "3b0a0181d563d356"
+  },
+  {
+   "count": 3,
+   "file": "models/mxh3/b200x8/model/src/sgl_a2a_plan.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "7b89eb1a8a9c3bb1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_a2a_plan.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "baad7a0e3d443ad1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_fa8.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "de412ed70f02be55"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "08266472090bef0c"
+  },
+  {
+   "count": 2,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "27ab95fb420b7ade"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "6fc5eadb8cd12a84"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "b2145d5be2c061c2"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tv_bicubic.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "0e528f3fe8b5b739"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tv_bicubic.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "530e2bf043472ed0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/zinflate.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "feba5102057eba0e"
+  },
+  {
+   "count": 3,
+   "file": "models/mxh3/b200x8/model/src/sgl_mrope.rs",
+   "lint": "clippy::needless_range_loop",
+   "text_sha256_16": "832ccf3683605c6c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_prep.rs",
+   "lint": "clippy::redundant_closure",
+   "text_sha256_16": "a12003219347cbe3"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_media.rs",
+   "lint": "clippy::redundant_guards",
+   "text_sha256_16": "4328b876f6d6fbc0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::single_range_in_vec_init",
+   "text_sha256_16": "713aed7f34680976"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/a2a.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "3e6297f5274f50b7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/a2a.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "d0b806037e757bc5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "b362931d84308137"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_encoder.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "40719e01a8c26cd0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_mx.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "5eac6e59a1bce6ce"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "44ad0cb3fc62b782"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "4aecd2fa2843207f"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::too_many_arguments",
+   "text_sha256_16": "c9979dfe436f4879"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/sgl.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "a931d0fd26e70ae1"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a1_opgate.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "2c5e96115c7a52ef"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_opgate.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "2c5e96115c7a52ef"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g8b_n2_ws.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "493d78babe88635e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_audit.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "56d0a9fe64d8d5f8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_audit.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "fbfcb64e2f0ec81e"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_opgate.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "378f3ab47c3c8ee5"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/mod.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "dd2c045654148ff9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "0a881bcf752e8af8"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "74931a96a9d84655"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_image/tiff_tags.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "0ef421cf2955446a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_noise.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "9fb86f87f27927f2"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "000d47e0278b20ac"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "68e844f6266a4d49"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "b8f4764df5997f31"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_serve.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "ca0efbf5b3b8154b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "acb1ee521d9109d0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "b8e49e6e3580485b"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "c286000be1912e3a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vae_enc.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "f7ecf275bf9b4a18"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_video_share.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "c560d3205a3b8db0"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_vision.rs",
+   "lint": "clippy::type_complexity",
+   "text_sha256_16": "6d639d426aafae5a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/g2_a2_gate.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "c9263b4f1ca378ab"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/r3_tile_opgate.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "c9263b4f1ca378ab"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s2_block_gate.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "2042509fe28f25c4"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/bin/s2_block_gate.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "dfb8f059032d017a"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_r1.rs",
+   "lint": "clippy::unnecessary_cast",
+   "text_sha256_16": "484c452ef1b596a9"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::unnecessary_sort_by",
+   "text_sha256_16": "2744ea668677c991"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/serve/rank.rs",
+   "lint": "clippy::unnecessary_unwrap",
+   "text_sha256_16": "4fe069759babfc8c"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/tests/fake_device.rs",
+   "lint": "clippy::useless_vec",
+   "text_sha256_16": "47df2bdd532370c7"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/ig-kernels/src/a2a.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "80988333c6370e9f"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/legacy/src/pipeline/mod.rs",
+   "lint": "dead_code",
+   "text_sha256_16": "0f9690325fd256d6"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/model/src/sgl_front/media.rs",
+   "lint": "unused_imports",
+   "text_sha256_16": "c91984099e3ebbbc"
+  },
+  {
+   "count": 1,
+   "file": "models/mxh3/b200x8/legacy/src/pipeline/mod.rs",
+   "lint": "unused_variables",
+   "text_sha256_16": "61bb800038dad01f"
+  }
+ ]
+}

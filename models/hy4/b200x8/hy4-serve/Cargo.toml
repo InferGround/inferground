@@ -25,6 +25,7 @@ hy4-vit = { path = "../hy4-vit" }
 # The FP8 block size the checkpoint geometry check expects (src/profile.rs, P1).
 hy4-kernels = { path = "../hy4-kernels" }
 anyhow = "1"
+libc = "0.2"
 serde_json = "1"
 smallvec = "1"
 

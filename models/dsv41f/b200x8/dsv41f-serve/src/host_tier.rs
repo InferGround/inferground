@@ -29,7 +29,7 @@ use inferground_cache::spec::PoolName;
 
 use crate::cache_spec::swa_snapshot_bytes;
 use crate::geometry::PAGE_TOKENS;
-use crate::prefix_cache::{PAGES_PER_STATE_SLOT, PAGE_BYTES};
+use crate::prefix_cache::PAGES_PER_STATE_SLOT;
 
 const PAGE: u32 = PAGE_TOKENS;
 
@@ -302,6 +302,8 @@ pub struct HostTier {
     /// Host cache pages (128 tokens each) and snapshot slots.
     pub pages: u32,
     pub state_slots: u32,
+    /// Bytes of one page (`prefix_cache::page_bytes_of`, the engine's index-K layout).
+    pub page_bytes: u64,
     pub copier: AnyCopier,
     /// The disk tier behind it, if any.
     pub disk: Option<DiskTier>,
@@ -310,7 +312,7 @@ pub struct HostTier {
 impl HostTier {
     /// Host memory the tier pinned: its pages and snapshot slots.
     pub fn pinned_bytes(&self) -> u64 {
-        u64::from(self.pages) * PAGE_BYTES + u64::from(self.state_slots) * swa_snapshot_bytes()
+        u64::from(self.pages) * self.page_bytes + u64::from(self.state_slots) * swa_snapshot_bytes()
     }
 }
 
@@ -346,15 +348,16 @@ fn fnv1a64(mut hash: u64, bytes: &[u8]) -> u64 {
 
 /// The disk tier's format tag: the layout version, page and slot sizes, the kernel stamp and a
 /// fingerprint of the weights' config, index and tokenizer. A file missing from the weights
-/// counts as empty.
-pub fn storage_format_tag(kernel_stamp: &str, weights: &std::path::Path) -> String {
+/// counts as empty. The page size tells the index-K layouts apart, so a file written under one
+/// is never read under the other.
+pub fn storage_format_tag(kernel_stamp: &str, weights: &std::path::Path, page_bytes: u64) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for name in TAG_FILES {
         hash = fnv1a64(hash, name.as_bytes());
         hash = fnv1a64(hash, &std::fs::read(weights.join(name)).unwrap_or_default());
     }
     format!(
-        "dsv41f-l{CACHE_LAYOUT_VERSION}-p{PAGE_BYTES}-s{}-k{}-w{hash:016x}",
+        "dsv41f-l{CACHE_LAYOUT_VERSION}-p{page_bytes}-s{}-k{}-w{hash:016x}",
         swa_snapshot_bytes(),
         kernel_stamp.to_ascii_lowercase()
     )
@@ -362,9 +365,10 @@ pub fn storage_format_tag(kernel_stamp: &str, weights: &std::path::Path) -> Stri
 
 /// A rank's host byte budget as host pages and snapshot slots, split as the device
 /// pool is (`PAGES_PER_STATE_SLOT` pages per slot: a host or disk hit must end on a
-/// snapshot, so pages without slots would be unusable). `None` below one unit.
-pub fn host_split(bytes: u64) -> Option<(u32, u32)> {
-    let unit = PAGES_PER_STATE_SLOT * PAGE_BYTES + swa_snapshot_bytes();
+/// snapshot, so pages without slots would be unusable), pages of `page_bytes`. `None` below
+/// one unit.
+pub fn host_split(bytes: u64, page_bytes: u64) -> Option<(u32, u32)> {
+    let unit = PAGES_PER_STATE_SLOT * page_bytes + swa_snapshot_bytes();
     let units = (bytes / unit).min(u64::from(u32::MAX) / (PAGES_PER_STATE_SLOT * u64::from(PAGE)));
     (units > 0).then(|| ((units * PAGES_PER_STATE_SLOT) as u32, units as u32))
 }
@@ -385,13 +389,15 @@ pub struct TierPlan {
 /// over `ranks`), `--kv-disk-cache-dir` / `--kv-disk-cache-size` and `[scheduler]
 /// prefix_cache_mb`. The host and disk tiers sit behind the device tier: with the prefix
 /// cache off they are not in effect (logged, not refused, so the default host size never
-/// stops a start-up). A disk tier needs the host tier and an absolute directory.
+/// stops a start-up). A disk tier needs the host tier and an absolute directory. Host pages are
+/// `page_bytes` each.
 pub fn plan_tiers(
     host_bytes: u64,
     disk_dir: Option<&std::path::Path>,
     disk_bytes: u64,
     prefix_cache_mb: u64,
     ranks: u16,
+    page_bytes: u64,
 ) -> Result<TierPlan, String> {
     let gib = |b: u64| b as f64 / f64::from(1u32 << 30);
     let disk = disk_dir.filter(|_| disk_bytes > 0);
@@ -416,15 +422,15 @@ pub fn plan_tiers(
         }
     }
     let per_rank = host_bytes / u64::from(ranks.max(1));
-    let mut log = vec![match host_split(per_rank) {
+    let mut log = vec![match host_split(per_rank, page_bytes) {
         Some((pages, slots)) => format!(
-            "dsv41f cache tiers: host {:.1} GiB in total, {:.1} GiB per rank ({pages} pages of {PAGE_BYTES} B, {slots} snapshot slots)",
+            "dsv41f cache tiers: host {:.1} GiB in total, {:.1} GiB per rank ({pages} pages of {page_bytes} B, {slots} snapshot slots)",
             gib(host_bytes),
             gib(per_rank)
         ),
         None => "dsv41f cache tiers: no host tier (--kv-host-cache-size 0)".to_string(),
     }];
-    let per_rank = if host_split(per_rank).is_some() { per_rank } else { 0 };
+    let per_rank = if host_split(per_rank, page_bytes).is_some() { per_rank } else { 0 };
     if let Some(dir) = disk {
         log.push(format!("dsv41f cache tiers: disk {} with {:.1} GiB per rank, shared by the {ranks} ranks", dir.display(), gib(disk_bytes)));
     }
@@ -440,6 +446,7 @@ pub fn cache_tiers_table(
     disk_bytes: u64,
     prefix_cache_mb: u64,
     ranks: u16,
+    page_bytes: u64,
 ) -> serde_json::Map<String, serde_json::Value> {
     use serde_json::{json, Value};
     let mut t = serde_json::Map::new();
@@ -447,7 +454,7 @@ pub fn cache_tiers_table(
     t.insert("prefix_cache".into(), json!(prefix_cache));
     t.insert("prefix_cache_source".into(), json!("sched"));
     t.insert("prefix_cache_basis".into(), json!(format!("[scheduler] prefix_cache_mb = {prefix_cache_mb}")));
-    let (host, host_off, disk, disk_off) = match plan_tiers(host_bytes, disk_dir, disk_bytes, prefix_cache_mb, ranks) {
+    let (host, host_off, disk, disk_off) = match plan_tiers(host_bytes, disk_dir, disk_bytes, prefix_cache_mb, ranks, page_bytes) {
         Ok(plan) => {
             let host_off = if plan.host_bytes_per_rank > 0 {
                 None
@@ -491,9 +498,10 @@ pub fn engine_host_tier(
     disk: Option<(std::path::PathBuf, u64, String)>,
 ) -> Result<HostTier, String> {
     let regions = engine.prefix_cache_regions().ok_or("the engine holds no prefix cache")?;
-    if regions.page_bytes as u64 != PAGE_BYTES || regions.state_slot_bytes as u64 != swa_snapshot_bytes() {
+    let page_bytes = crate::prefix_cache::page_bytes();
+    if regions.page_bytes as u64 != page_bytes || regions.state_slot_bytes as u64 != swa_snapshot_bytes() {
         return Err(format!(
-            "the engine's page or snapshot bytes ({}, {}) differ from the cache layout ({PAGE_BYTES}, {})",
+            "the engine's page or snapshot bytes ({}, {}) differ from the cache layout ({page_bytes}, {})",
             regions.page_bytes,
             regions.state_slot_bytes,
             swa_snapshot_bytes()
@@ -501,7 +509,7 @@ pub fn engine_host_tier(
     }
     let mut want = bytes;
     loop {
-        let (pages, state_slots) = host_split(want).ok_or_else(|| format!("{want} B is less than one host page group"))?;
+        let (pages, state_slots) = host_split(want, page_bytes).ok_or_else(|| format!("{want} B is less than one host page group"))?;
         match EngineCopier::new(regions.clone(), pages, state_slots) {
             Ok(copier) => {
                 if want < bytes {
@@ -514,7 +522,7 @@ pub fn engine_host_tier(
                     format_tag,
                     host_io: Arc::clone(&copier) as Arc<dyn inferground_cache::storage::HostPageIo>,
                 });
-                return Ok(HostTier { pages, state_slots, copier: AnyCopier::new(copier), disk });
+                return Ok(HostTier { pages, state_slots, page_bytes, copier: AnyCopier::new(copier), disk });
             }
             Err(reason) => {
                 eprintln!("dsv41f cache tiers: cannot pin {want} B for the host tier ({reason}); trying half");
@@ -713,6 +721,7 @@ pub fn page_slots(pages: &[u32]) -> Tensor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prefix_cache::{PAGE_BYTES_COMPACT, PAGE_BYTES_INTERLEAVED};
 
     fn transfer(pool: PoolName, device: Tensor, host: Tensor) -> L2Transfer {
         L2Transfer { pool, host_indices: host, device_indices: device, layer_mapper: None, draft_depth: None }
@@ -749,58 +758,65 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dsv41f-tag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.json"), b"{\"a\":1}").unwrap();
-        let a = storage_format_tag("aba122781180448a", &dir);
+        let tag = |stamp: &str, page_bytes| storage_format_tag(stamp, &dir, page_bytes);
+        let a = tag("aba122781180448a", PAGE_BYTES_INTERLEAVED);
         assert!(a.starts_with(&format!("dsv41f-l{CACHE_LAYOUT_VERSION}-p548352-s1415040-kaba122781180448a-w")), "{a}");
         assert!(a.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)), "a valid file tag");
-        assert_eq!(storage_format_tag("aba122781180448a", &dir), a, "stable");
-        assert_ne!(storage_format_tag("aba122781180448b", &dir), a, "another kernel stamp");
+        assert_eq!(tag("aba122781180448a", PAGE_BYTES_INTERLEAVED), a, "stable");
+        assert_ne!(tag("aba122781180448b", PAGE_BYTES_INTERLEAVED), a, "another kernel stamp");
+        let compact = tag("aba122781180448a", PAGE_BYTES_COMPACT);
+        assert!(compact.starts_with(&format!("dsv41f-l{CACHE_LAYOUT_VERSION}-p113920-s1415040-")), "another index-K layout: {compact}");
         std::fs::write(dir.join("config.json"), b"{\"a\":2}").unwrap();
-        assert_ne!(storage_format_tag("aba122781180448a", &dir), a, "other weights");
+        assert_ne!(tag("aba122781180448a", PAGE_BYTES_INTERLEAVED), a, "other weights");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn tiers_follow_the_prefix_cache_and_the_disk_needs_the_host_tier() {
         use std::path::Path;
-        let off = plan_tiers(512 << 30, Some(Path::new("/data/kv")), 64 << 30, 0, 8).unwrap();
+        let off = plan_tiers(512 << 30, Some(Path::new("/data/kv")), 64 << 30, 0, 8, PAGE_BYTES_INTERLEAVED).unwrap();
         assert_eq!((off.host_bytes_per_rank, off.disk.is_none()), (0, true));
         assert!(off.log[0].contains("not in effect"), "{:?}", off.log);
-        let on = plan_tiers(512 << 30, Some(Path::new("/data/kv")), 64 << 30, 1024, 8).unwrap();
+        let on = plan_tiers(512 << 30, Some(Path::new("/data/kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap();
         assert_eq!(on.host_bytes_per_rank, 64 << 30);
         assert_eq!(on.disk, Some((Path::new("/data/kv").to_path_buf(), 64 << 30)), "the whole cap per rank");
-        let host_only = plan_tiers(64 << 30, None, 0, 1024, 8).unwrap();
+        let host_only = plan_tiers(64 << 30, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap();
         assert_eq!((host_only.host_bytes_per_rank, host_only.disk), (8 << 30, None));
-        assert!(plan_tiers(0, Some(Path::new("/data/kv")), 64 << 30, 1024, 8).is_err(), "disk without host");
-        assert!(plan_tiers(64 << 30, Some(Path::new("kv")), 64 << 30, 1024, 8).is_err(), "relative directory");
-        assert_eq!(plan_tiers(0, None, 0, 1024, 8).unwrap().host_bytes_per_rank, 0);
+        assert!(plan_tiers(0, Some(Path::new("/data/kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).is_err(), "disk without host");
+        assert!(plan_tiers(64 << 30, Some(Path::new("kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).is_err(), "relative directory");
+        assert_eq!(plan_tiers(0, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap().host_bytes_per_rank, 0);
     }
 
     #[test]
     fn a_host_budget_splits_sixteen_pages_per_snapshot_slot() {
-        assert_eq!(host_split(0), None);
-        let (pages, slots) = host_split(64 << 30).unwrap();
-        assert_eq!(pages, slots * 16);
-        assert_eq!(slots, 6_744, "64 GiB / (16 x 548,352 + 1,415,040) B");
-        let used = u64::from(pages) * PAGE_BYTES + u64::from(slots) * swa_snapshot_bytes();
-        assert!(used <= 64 << 30);
+        for page_bytes in [PAGE_BYTES_INTERLEAVED, PAGE_BYTES_COMPACT] {
+            assert_eq!(host_split(0, page_bytes), None);
+            let (pages, slots) = host_split(64 << 30, page_bytes).unwrap();
+            assert_eq!(pages, slots * 16);
+            let used = u64::from(pages) * page_bytes + u64::from(slots) * swa_snapshot_bytes();
+            assert!(used <= 64 << 30);
+        }
+        // 64 GiB per rank: 107,904 pages (13.8M tokens) interleaved, 339,584 (43.5M) compact.
+        assert_eq!(host_split(64 << 30, PAGE_BYTES_INTERLEAVED), Some((107_904, 6_744)), "64 GiB / (16 x 548,352 + 1,415,040) B");
+        assert_eq!(host_split(64 << 30, PAGE_BYTES_COMPACT), Some((339_584, 21_224)), "64 GiB / (16 x 113,920 + 1,415,040) B");
     }
 
     #[test]
     fn cache_tiers_report_what_launch_builds_and_why_a_tier_is_off() {
         let dir = std::path::Path::new("/kv");
-        let on = cache_tiers_table(64 << 30, Some(dir), 2 << 30, 1024, 8);
+        let on = cache_tiers_table(64 << 30, Some(dir), 2 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED);
         assert_eq!(on["prefix_cache"], true);
         assert_eq!(on["host_bytes_per_rank"], 8u64 << 30);
         assert_eq!(on["host_off_reason"], serde_json::Value::Null);
         assert_eq!((on["disk_dir"].as_str(), on["disk_bytes"].as_u64()), (Some("/kv"), Some(2 << 30)));
-        let off = cache_tiers_table(64 << 30, Some(dir), 2 << 30, 0, 8);
+        let off = cache_tiers_table(64 << 30, Some(dir), 2 << 30, 0, 8, PAGE_BYTES_INTERLEAVED);
         assert_eq!((off["prefix_cache"].as_bool(), off["host_bytes_per_rank"].as_u64()), (Some(false), Some(0)));
         assert_eq!(off["host_off_reason"], "prefix_cache is off");
         assert_eq!((off["disk_dir"].is_null(), off["disk_off_reason"].as_str()), (true, Some("prefix_cache is off")));
-        let no_host = cache_tiers_table(0, Some(dir), 2 << 30, 1024, 8);
+        let no_host = cache_tiers_table(0, Some(dir), 2 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED);
         assert_eq!(no_host["host_bytes_per_rank"], 0);
         assert!(no_host["disk_off_reason"].as_str().unwrap().contains("needs the host tier"));
-        let no_disk = cache_tiers_table(64 << 30, None, 0, 1024, 8);
+        let no_disk = cache_tiers_table(64 << 30, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED);
         assert_eq!(no_disk["disk_off_reason"], "no --kv-disk-cache-dir");
     }
 }

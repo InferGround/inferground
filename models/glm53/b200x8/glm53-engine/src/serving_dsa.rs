@@ -25,8 +25,17 @@ pub(crate) const MAX_DSA_SEQUENCES_PER_STEP: usize = 32;
 const MAX_DSA_UNITS_PER_STEP: usize = crate::serving_batch::MAX_DECODE_ROWS;
 const _: () = assert!(MAX_DSA_UNITS_PER_STEP >= 4 * MAX_DSA_SEQUENCES_PER_STEP);
 const TOPK: usize = 2048;
-/// Metadata staging: two page tables (scored units and request sequences) at most.
-const STAGE_BYTES: usize = 8 << 20;
+/// Page-table entries a scored unit or a request sequence has at most: 64-token pages of a
+/// 1,048,576-token context.
+const MAX_CONTEXT_PAGES: usize = 16_384;
+/// Metadata staging: every upload of a step at its largest (`Workspace`), each 16-byte aligned.
+/// The two page tables (scored units and request sequences) share the stride of the rank's
+/// longest context, so one very long request beside many short ones fills both.
+pub(crate) const STAGE_BYTES: usize = (MAX_DSA_UNITS_PER_STEP + MAX_DSA_SEQUENCES_PER_STEP) * MAX_CONTEXT_PAGES * 4
+    + (MAX_DSA_UNITS_PER_STEP + 1) * 4
+    + MAX_ROWS * (2 * 8 + 6 * 4)
+    + 4
+    + 12 * 16;
 /// Test-only (the sticky-error gate): the next DSA step of this process starts with its sticky
 /// physical-mapping status already set, as a failing mapping kernel would leave it.
 #[cfg(feature = "fault-injection")]
@@ -152,6 +161,8 @@ struct PagedArgs {
     max_context: u32,
     page_stride: u32,
     cache_pages: u32,
+    scan_rows: u32,
+    reserved: u32,
     budget: u64,
     query: Buffer,
     weights: Buffer,
@@ -512,8 +523,8 @@ impl Runtime {
             zero: alloc(MAX_ROWS * 4)?,
             owners: alloc(MAX_ROWS * 4)?,
             sequence_of_row: alloc(MAX_ROWS * 4)?,
-            sequence_pages: alloc(MAX_DSA_SEQUENCES_PER_STEP * 16384 * 4)?,
-            pages: alloc(MAX_DSA_UNITS_PER_STEP * 16384 * 4)?,
+            sequence_pages: alloc(MAX_DSA_SEQUENCES_PER_STEP * MAX_CONTEXT_PAGES * 4)?,
+            pages: alloc(MAX_DSA_UNITS_PER_STEP * MAX_CONTEXT_PAGES * 4)?,
             query: alloc(MAX_ROWS * 32 * 128)?,
             weights: alloc(MAX_ROWS * 32 * 4)?,
             keys: alloc(cache_tokens as usize * 128)?,
@@ -650,7 +661,7 @@ impl Runtime {
                 "actual arena and owned indexer cache have different physical extents",
             ));
         }
-        let metadata = DsaMetadata::build(plan, self.rank, self.budget)?;
+        let metadata = DsaMetadata::build_for(plan, self.rank, self.budget, self.paged.is_some())?;
         if metadata.cu_key().len() > MAX_DSA_UNITS_PER_STEP + 1 {
             return Err(error("step exceeds the qualified DSA sequence limit"));
         }
@@ -660,7 +671,7 @@ impl Runtime {
         // so its rows' histories only add up to the offsets (128 rows of an
         // 8K context exceed the pool's extent).
         let bound = if plan.mode() == CollectiveMode::Decode {
-            (MAX_DSA_UNITS_PER_STEP as u64) * u64::from(crate::serving_batch::DECODE_CONTEXT_BOUND)
+            (MAX_DSA_UNITS_PER_STEP * MAX_CONTEXT_PAGES * 64) as u64
         } else {
             u64::from(self.cache_tokens)
         };
@@ -681,13 +692,16 @@ impl Runtime {
             .iter()
             .flat_map(|r| i64::from(r.position).to_le_bytes())
             .collect();
-        // Row bounds are uploaded relative to their score chunk's key window (`DsaMetadata`).
+        // Row bounds are uploaded relative to their score chunk's key window (`DsaMetadata`). Only
+        // the gathered keys need them: a paged decode score reads lengths and page tables.
+        let paged = self.paged.is_some() && plan.mode() == CollectiveMode::Decode;
+        let gathered = |array| if paged { &[][..] } else { array };
         let arrays = [
-            metadata.cu_key(),
-            metadata.window_starts(),
-            metadata.window_ends(),
+            gathered(metadata.cu_key()),
+            gathered(metadata.window_starts()),
+            gathered(metadata.window_ends()),
             metadata.causal_lengths(),
-            metadata.token_to_sequence(),
+            gathered(metadata.token_to_sequence()),
             metadata.page_table_64(),
             metadata.sequence_of_row(),
             metadata.sequence_pages_64(),
@@ -944,6 +958,9 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
             keys: buffer(&w.keys),
             scales: buffer(&w.scales),
         };
+        if observer.is_some() && r.paged.is_some() && self.plan.mode() == CollectiveMode::Decode {
+            return Err(error("a paged decode step has no gathered scores to observe"));
+        }
         // When every sequence has exactly one row and that row sees its whole history
         // (a decode step), score straight from the paged cache without gathering keys.
         let paged = match (&r.paged, observer.is_none()) {
@@ -958,7 +975,14 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                             && m.row_ends()[i] == cu[i + 1]
                             && m.causal_lengths()[i] == cu[i + 1] - cu[i]
                     });
-                let context = decode_context(self.plan.mode(), max_length);
+                // The step's context bound; if the rows do not fit the buffer at that stride (a
+                // smaller configured one), the longest context, which no graph has captured.
+                let fits = |context| {
+                    let stride = unsafe { (ops.stride)(context) };
+                    rows as u64 * u64::from(stride) * 4 <= r.budget
+                };
+                let bound = decode_context(self.plan.mode(), max_length);
+                let context = if fits(bound) { bound } else { max_length };
                 let stride = unsafe { (ops.stride)(context) };
                 let bytes = rows as u64 * u64::from(stride) * 4;
                 if one_row_each && stride != 0 && bytes <= r.budget {
@@ -968,11 +992,13 @@ impl<D: ArenaDevice> Step<'_, '_, '_, D> {
                         max_context: context,
                         page_stride: self.metadata.page_table_stride() as u32,
                         cache_pages: r.cache_tokens / 64,
+                        scan_rows: m.scan_rows() as u32,
+                        reserved: 0,
                         budget: r.budget,
                         query: buffer(&w.query),
                         weights: buffer(&w.weights),
                         context_lens: buffer(&w.lengths),
-                        pages: buffer(&w.pages),
+                        pages: buffer(if m.page_table_64().is_empty() { &w.sequence_pages } else { &w.pages }),
                         cache: buffer(&r.layers[index].cache),
                         schedule: buffer(&w.paged_schedule),
                         logits: buffer(&w.logits),
@@ -1195,8 +1221,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<GatherArgs>(), 112);
         assert_eq!(std::mem::size_of::<ScoreArgs>(), 152);
         assert_eq!(std::mem::size_of::<SelectArgs>(), 176);
-        assert_eq!(std::mem::size_of::<PagedArgs>(), 144);
-        assert_eq!(std::mem::offset_of!(PagedArgs, query), 32);
+        assert_eq!(std::mem::size_of::<PagedArgs>(), 152);
+        assert_eq!(std::mem::offset_of!(PagedArgs, query), 40);
         assert_eq!(std::mem::offset_of!(SelectArgs, scores), 32);
         assert_eq!(std::mem::offset_of!(KArgs, projection), 24);
         assert_eq!(std::mem::offset_of!(ScoreArgs, query), 24);

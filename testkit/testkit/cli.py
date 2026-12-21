@@ -7,6 +7,7 @@ import datetime as _dt
 import json
 import os
 import re
+import shlex
 import signal
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ from testkit import core, profiles
 from testkit.baselines import Baselines, write_entries
 from testkit.client import DIALECTS, Client
 
-SUITE_ORDER = list(core.SUITES)
+SUITE_ORDER = list(core.ROUND_SUITES["language"])
 
 
 def _suites(spec: str) -> list[str]:
@@ -83,7 +84,7 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
 
     model = profiles.load_model(args.model)
     hw = profiles.load_hw(args.hw)
-    out = Path(args.out)
+    out = Path(args.out).resolve()   # the load harness runs in the artifact directory: no relative paths
     out.mkdir(parents=True, exist_ok=True)
     suites = _suites(args.suite)
     if args.only:
@@ -137,7 +138,8 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                 raise SystemExit(f"testkit: profile {model.id} has no [perf.mix_cache_off] config "
                                  "(how to start the server with the prefix cache off for perf.mix)")
             serve_cfg = deep_merge(dict(serve_cfg or {}), off)
-    # The prefix cache is off by default on every model (so are the host and disk tiers). A InferGround
+    # The device prefix cache is off by default unless the profile says [cache] default_on = true (the host
+    # and disk tiers are off by default on every model). A InferGround
     # binary testkit launches gets the profile's [cache.on] config for every run but a perf-only one and
     # a stability one: perf.official measures the default launch, perf.mix the cache off (above); the
     # cache-on arm of perf.mix (--set perf.mix_prefix_cache=on) gets it too. stability (soak and the rest)
@@ -148,10 +150,10 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
     mix_on_arm = str(sets.get("perf.mix_prefix_cache", "off")).lower() == "on"
     stab_cache = str(sets.get("stability.cache", "default")).lower()
     if stab_cache not in ("default", "on"):
-        raise SystemExit(f"testkit: stability.cache {stab_cache!r}: default (the release launch, cache off) or on")
+        raise SystemExit(f"testkit: stability.cache {stab_cache!r}: default (the release launch) or on")
     default_suites = {"perf"} | ({"stability"} if stab_cache == "default" else set()) \
-        | ({"robust"} if robust_how is not None and not robust_how["cache_on"] else set())
-    plain = {"smoke"}   # runs on either launch
+        | ({"robust"} if robust_how is not None and (robust_launch == "default" or not robust_how["cache_on"]) else set())
+    plain = {"smoke", "video"}   # run on either launch
     cache_on = None
     wants_on = bool(set(suites) - default_suites - plain) or mix_on_arm or agent_only or (
         stab_cache == "on" and "stability" in suites)
@@ -162,16 +164,16 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
         if built_model(args.launch) != "mock":   # the mock build has no prefix cache, nor its switches
             if "perf" in suites and suites != ["perf"]:
                 raise SystemExit("testkit: run perf on its own: the other suites launch the server with the prefix "
-                                 "cache on ([cache.on]), perf.official measures the default launch (cache off)")
+                                 "cache on ([cache.on]), perf.official measures the default launch")
             if "robust" in suites and suites != ["robust"]:
                 raise SystemExit("testkit: run robust on its own: it runs on its own launch (robust.launch)")
             if "stability" in suites and stab_cache == "default":
-                raise SystemExit("testkit: run stability on its own: it runs on the default launch (cache off), the "
+                raise SystemExit("testkit: run stability on its own: it runs on the default launch, the "
                                  "other suites on [cache.on]; --set stability.cache=on runs it with the cache on")
             cache_on = model.get("cache.on.config")
             if not cache_on:
                 raise SystemExit(f"testkit: profile {model.id} has no [cache.on] config (how to start the server "
-                                 "with the prefix cache on; it is off by default)")
+                                 "with the prefix cache on)")
             serve_cfg = deep_merge(dict(serve_cfg or {}), cache_on)
             if robust_how is not None and robust_how["config"]:
                 serve_cfg = deep_merge(serve_cfg, robust_how["config"])
@@ -199,7 +201,11 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                 "weights_sha256": model.get("model.weights_sha256") or None, **nvidia_env()}
     if args.launch and args.launch != "fake":
         env_info.update(binary_info(args.launch))
-        env_info["serve_config"] = serve_config(args.launch, args.model_path, args.serve_args)
+        from testkit.launch import launched_serve_args
+
+        # the configuration of the start itself: the merged --config file when the run merges one
+        launched = args.serve_args if getattr(args, "launch_cmd", None) else launched_serve_args(server, args.serve_args)
+        env_info["serve_config"] = serve_config(args.launch, args.model_path, launched)
         env_info["prefix_cache_launch"] = {"cache.on": cache_on} if cache_on else "default"
     if robust_how is not None:
         env_info["robust_launch"] = {"name": robust_launch, **robust_how}
@@ -246,6 +252,7 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                       baselines=Baselines(model.id, hw.id), mode="prewarm" if getattr(args, "prewarm", False) else mode,
                       quick=args.quick, dialect=args.dialect,
                       options=_parse_sets(args.set), data=store)
+            ctx.shared["agent_only"] = agent_only
             if robust_how is not None:
                 ctx.shared["robust_launch"] = robust_launch
                 ctx.shared["robust_cache_on"] = robust_how["cache_on"] if args.launch != "fake" else \
@@ -253,7 +260,7 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
             res = run_suite(suite, ctx, job_id=job_id, env_info=env_info, only=args.only or None,
                             guard_gpu=guard_gpu)
             client = ctx.client
-            crashed = bool(res.get("server_crash"))
+            crashed = ctx.server_crash is not None   # a crash the suite did not recover from
             results.append(res)
             collected["entries"][suite] = ctx.baseline_out
             collected["artifacts"][suite] = ctx.baseline_artifacts
@@ -263,6 +270,7 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                 rc = 1
     finally:
         leftovers: list = []
+        first_seen: list = []
         if server and server.alive():
             server.stop()
         if server:
@@ -271,10 +279,15 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
             leftovers = server.kill_group()
             seen = {x["pid"] for x in leftovers}
             leftovers += [g for g in server.gpu_leftovers() if g["pid"] not in seen]
+            first_seen = leftovers
+            if first_seen:
+                # logged before the second look, so a real leak is never hidden by it
+                print("testkit: LEFTOVER_FIRST_SEEN " + " ".join(str(x["pid"]) for x in first_seen), flush=True)
+                leftovers = server.recheck_leftovers(first_seen)
             server.release_reaper()
         client.close()
     if server:
-        _record_leftovers(out, results, suites, leftovers, server.run_id)
+        _record_leftovers(out, results, suites, leftovers, server.run_id, first_seen)
         if leftovers:
             rc = 1
     if len(results) > 1:
@@ -382,10 +395,13 @@ def warmup_sweep(base_url: str, max_len: int, served: str, api_key, out: Path, r
     return summary
 
 
-def _record_leftovers(out, results, suites, leftovers, run_id) -> None:
-    """Write leftover_processes into every suite result; any leftover makes the suite ERROR."""
+def _record_leftovers(out, results, suites, leftovers, run_id, first_seen=None) -> None:
+    """Write leftover_processes into every suite result; any leftover makes the suite ERROR.
+    first_seen: what the first look after clean-up found (kept even when the second look found none)."""
     for res in results:
         res["leftover_processes"] = leftovers
+        if first_seen:
+            res["leftover_first_seen"] = first_seen
         res.setdefault("env", {})["run_id"] = run_id
         if leftovers:
             res["verdict"] = core.ERROR
@@ -478,7 +494,8 @@ def cmd_baseline(args) -> int:
                     continue
                 # A rate the system under test is compared with: kept, marked non-compliant.
                 e = {**e, "reference_verdict": verdicts[e["case"]]}
-            e = {**e, "provenance": dict(prov)}
+            scoring = e.pop("scoring", None)   # a scored case's rule belongs with its provenance
+            e = {**e, "provenance": dict(prov, **({"scoring": scoring} if scoring else {}))}
             if e.get("artifact"):  # per-engine artifact path: engines never overwrite each other
                 e["artifact"] = dict(e["artifact"], path=e["artifact"]["path"].replace(
                     "artifacts/", f"artifacts/{args.engine}/", 1))
@@ -699,8 +716,11 @@ def cmd_preflight(args) -> int:
               f"({len(need)} dataset(s), {len(problems)} missing)")
         return 1 if problems else 0
     bl = Baselines(model.id, hw.id)
+    only = set(getattr(args, "only", None) or [])
     for s in suites:
         for case_id, metric in SUITE_BASELINES.get(s, []):
+            if only and case_id not in only:
+                continue   # a case this stage does not run (--only) needs no baseline
             if (case_id == "correctness.cache_equiv.device_logprobs"
                     and "device" not in list(model.get("features.cache_tiers") or [])):
                 continue
@@ -839,7 +859,6 @@ def cmd_round_summary(args) -> int:
         if not inside:
             entry["from"] = str(uses[stage])
         suites.setdefault(res["suite"], []).append(entry)
-    missing = [s for s in core.SUITES if s not in suites]
     per_suite = {}
     for suite, entries in suites.items():
         vs = [e["verdict"] for e in entries]
@@ -884,6 +903,8 @@ def cmd_round_summary(args) -> int:
     models = {json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text()).get("config", {}).get("model")
               for es in suites.values() for e in es}
     models.discard(None)
+    kind = profiles.load_model(next(iter(models))).get("model.kind", "language") if len(models) == 1 else "language"
+    missing = [s for s in core.ROUND_SUITES[kind] if s not in suites]
     if len(models) == 1:
         from testkit.suites.robust import collect_runs, coverage, missing_parts
 
@@ -892,6 +913,14 @@ def cmd_round_summary(args) -> int:
             # one robust run must not stand for the others (default and agent launch, soak, pressure)
             robust_missing = missing_parts(pm, [json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text())
                                                 for e in suites["robust"]])
+        if kind == "video" and "video" in suites:
+            from testkit.runner import load_suites
+
+            load_suites(["video"])
+            ran_cases = {c["id"] for e in suites["video"]
+                         for c in json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text())["cases"]
+                         if c["verdict"] != core.SKIP}
+            robust_missing = [c.id for c in core.cases_for("video") if c.id not in ran_cases]
         if pm.get("paths"):
             dirs = {((root / e["path"]) if "from" not in e else Path(e["path"])).parent for es in suites.values() for e in es}
             paths = coverage(pm, collect_runs(sorted(dirs)))
@@ -902,6 +931,15 @@ def cmd_round_summary(args) -> int:
     if getattr(args, "partial", False):
         ran = _overall([v["verdict"] for v in per_suite.values()])
         overall = "PARTIAL"
+    esc = None
+    if getattr(args, "escapes", None):
+        from testkit import escapes
+
+        if not args.release:
+            raise SystemExit("testkit: round-summary --escapes needs --release VERSION")
+        esc = escapes.for_release(escapes.load(Path(args.escapes)), args.release)
+        if esc["no_proof"] and overall == core.PASS:
+            overall = core.FAIL
     binaries = sorted({json.dumps(e["binary"], sort_keys=True) for es in suites.values() for e in es})
     summary = {"round": root.name, "verdict": overall, "missing_suites": missing,
                "missing_robust_runs": robust_missing, "ran_verdict": ran, "job_ids": sorted({e["job_id"] for es in suites.values() for e in es if e["job_id"]}),
@@ -913,8 +951,10 @@ def cmd_round_summary(args) -> int:
                  for s, es in suites.items() for e in es if e.get("promise_overrides")]
     summary["promise_overrides"] = overrides
     summary["release_evidence"] = not overrides and ran is None
+    if esc is not None:
+        summary["escapes"] = esc
     (root / "round.json").write_text(json.dumps(summary, indent=1) + "\n")
-    for suite in core.SUITES:
+    for suite in core.ROUND_SUITES[kind]:
         v = per_suite.get(suite)
         print(f"{suite:<12} {v['verdict'] if v else 'MISSING':<10} "
               f"{', '.join(str(e['job_id']) + ' @' + str(e['binary']['git_sha']) for e in v['parts']) if v else ''}")
@@ -926,6 +966,9 @@ def cmd_round_summary(args) -> int:
         print(f"PARTIAL      what ran: {ran}; not run: {', '.join([*missing, *robust_missing]) or 'nothing'}")
     if paths:
         _print_coverage(paths)
+    if esc is not None:
+        for r in esc["records"]:
+            print(f"ESCAPE       {r['id']:<32} {'proof ' + str(r['proof']) if r.get('proof') else 'NO PROOF'}")
     adv = (per_suite.get("perf") or {}).get("advice")
     if adv:
         print(f"perf advice: {adv['note']}; readings "
@@ -1071,6 +1114,8 @@ def main(argv=None) -> int:
     pf.add_argument("--data-dir", default=None)
     pf.add_argument("--expect-git-sha", default=None, help="binary identity: git_sha prefix `info --json` must report")
     pf.add_argument("--expect-kernel-stamp", default=None, help="binary identity: exact kernel_stamp")
+    pf.add_argument("--only", action="append", default=[], metavar="CASE",
+                    help="check only the baselines of these cases (repeatable; the cases a stage runs)")
     pf.add_argument("--data-only", action="store_true",
                     help="check only the datasets the suites read (a plan line's DRY_RUN)")
     pf.set_defaults(fn=cmd_preflight)
@@ -1084,6 +1129,9 @@ def main(argv=None) -> int:
     rs.add_argument("--partial", action="store_true",
                     help="development rounds: the verdict is PARTIAL (never PASS; exit 3), with the list of what "
                          "was not run; without it a missing suite or robust run is an ERROR")
+    rs.add_argument("--escapes", metavar="FILE", help="the escapes file: list the records caught from --release, "
+                    "and fail the round when one has no proof run")
+    rs.add_argument("--release", metavar="VERSION", help="the release this round is for (with --escapes)")
     rs.set_defaults(fn=cmd_round_summary)
 
     pcv = sub.add_parser("path-coverage", help="fail when a required path of the model profile was never reached "
@@ -1120,6 +1168,14 @@ def main(argv=None) -> int:
     wid.set_defaults(fn=cmd_weights_id)
 
     args = ap.parse_args(argv)
+    if os.environ.get("TESTKIT_PARSE_ONLY") == "1":
+        # a job script's dry run: the command line parses (and so does its serve argument string); nothing runs
+        shlex.split(getattr(args, "serve_args", None) or "")
+        if getattr(args, "model", None) and getattr(args, "suite", None):
+            # a launch the run would refuse at start (robust.launch NAME the profile does not have)
+            robust_launch_of(profiles.load_model(args.model), _suites(args.suite), args)
+        print(f"PARSE_OK {args.cmd}")
+        return 0
     # SIGTERM / SIGHUP end testkit through the same `finally` as Ctrl-C, which stops the server's
     # process group; by default they would end it on the spot and leave the server running.
     old = {}
@@ -1145,7 +1201,8 @@ if __name__ == "__main__":
 
 def robust_launch_of(model, suites, args) -> tuple[str | None, dict | None]:
     """The launch of a robust run: (name, {"config", "env", "cache_on"}); (None, None) without robust.
-    - "default": the release launch (cache off): robust.lifecycle's first lease;
+    - "default": the release launch (the device prefix cache as the profile's [cache] default_on says, off
+      unless set): robust.lifecycle's first lease;
     - "agent": the C256 agent load's launch, perf.agent's ([cache.on] + [perf.agent_launch] config and env
       + the c256 point's own config): the soak always, and robust.lifecycle's cache-on lease;
     - any other name: the profile's [robust.launches.NAME] (config, env, cache_on), e.g. a switch that is off
@@ -1157,7 +1214,7 @@ def robust_launch_of(model, suites, args) -> tuple[str | None, dict | None]:
                                                                  for p in args.only)
     name = str(sets.get("robust.launch") or ("agent" if soak_only else "default"))
     if name == "default":
-        return name, {"config": {}, "env": {}, "cache_on": False}
+        return name, {"config": {}, "env": {}, "cache_on": bool(model.get("cache.default_on", False))}
     if name == "agent":
         cfg = agent_launch_config(model, {**sets, "perf.agent_point": sets.get("robust.soak_point", "c256")})
         env = {str(k): str(v) for k, v in (model.get("perf.agent_launch.env") or {}).items()}
@@ -1166,7 +1223,7 @@ def robust_launch_of(model, suites, args) -> tuple[str | None, dict | None]:
     if not spec:
         raise SystemExit(f"testkit: robust.launch {name!r}: default, agent, or a [robust.launches.NAME] of the profile")
     return name, {"config": dict(spec.get("config") or {}), "env": {str(k): str(v) for k, v in (spec.get("env") or {}).items()},
-                  "cache_on": bool(spec.get("cache_on", False))}
+                  "cache_on": bool(spec.get("cache_on", model.get("cache.default_on", False)))}
 
 
 def agent_launch_config(model, sets: dict) -> dict:

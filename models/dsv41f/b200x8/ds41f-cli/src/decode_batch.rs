@@ -178,7 +178,8 @@ pub(in crate::decode40) struct PrefixCacheGeometry {
 struct PrefixCacheStore {
     geometry: PrefixCacheGeometry,
     main: BTreeMap<usize, (Buffer, usize)>,
-    index: BTreeMap<usize, Buffer>,
+    /// Per source layer the index-K pages and their stride.
+    index: BTreeMap<usize, (Buffer, usize)>,
     rings: Vec<Buffer>,
     ring_stride: usize,
     /// Generated tokens (interface E2): per producer layer, one staged ring per engine slot
@@ -280,6 +281,38 @@ fn short_prefill_reserve_bytes() -> Result<usize, String> {
     Ok(mb << 20)
 }
 
+/// The KV arena's chunks for `slots` slots under the account `sizing`. Dual geometry (`short`, the
+/// short tier's length): every slot at the short tier's full length plus `long_requests` requests
+/// at the process tier's (as DeepSeek-V4-Pro's long region holds one full request by default).
+/// Sized for the whole free memory instead, the arena left the short dispatches' prefill too
+/// little room: its allocations stalled them (+0.5 s on full dispatches, 8.6 % of the official
+/// throughput, measured 12-04), while a 32K-tier-sized arena matched the 32K tier. One geometry:
+/// every slot at full length.
+fn kv_arena_wanted_chunks(
+    sizing: &super::decode_scheduler::KvBudget, slots: usize, short: Option<usize>, long_requests: usize,
+) -> usize {
+    let full = sizing.need(sizing.max_context);
+    match short {
+        Some(short) => slots * sizing.need(short) + long_requests * full,
+        None => slots * full,
+    }
+}
+
+/// Bytes of one 128-token allocation page of every paged KV buffer, in the order the KV arena
+/// reserves them: per KV source layer its main-KV pages (the packed 288 B rows, or the original
+/// CA page), then its index-K pages (`compact_index_k`: [`model40::index_k_page_stride_of`]). The
+/// scheduler's KV account (`KvBudget::page_bytes`) and the arena's size use them; a prefix cache
+/// page is their sum.
+fn kv_page_bytes(geo: &Geo, topo: &Topology, original_ca: bool, compact_index_k: bool) -> Result<Vec<usize>, String> {
+    let mut page_bytes = Vec::new();
+    for &source in &topo.kv_sources {
+        let rows = model40::native_index_k_page_rows(geo.ratio(source))?;
+        let main = if original_ca { layer0::ORIGINAL_CA_BLOCK_STRIDE } else { rows * PACKED_KV_BYTES_PER_TOKEN };
+        page_bytes.extend([main, model40::index_k_page_stride_of(rows, compact_index_k)]);
+    }
+    Ok(page_bytes)
+}
+
 fn original_batch_index_rope(
     geo: &Geo,
     max_context: usize,
@@ -338,13 +371,13 @@ impl NativeDecodeBatch {
         let reservation = *PREFIX_CACHE_RESERVATION.lock().unwrap_or_else(|e| e.into_inner());
         let prefix_cache = match reservation.filter(|_| slots > 1) {
             Some((cache_pages, state_slots)) => {
-                let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
                 let mut main = BTreeMap::new();
                 let mut index = BTreeMap::new();
                 let mut page_bytes = 0;
                 for &source in &topo.kv_sources {
                     let ratio = geo.ratio(source);
                     let rows = model40::native_index_k_page_rows(ratio)?;
+                    let index_stride = model40::native_index_k_page_stride(rows);
                     let probe = if original_ca {
                         PackedCache::for_rows_original_ca(geo, ratio, rows)?
                     } else {
@@ -353,7 +386,7 @@ impl NativeDecodeBatch {
                     let stride = probe.block_stride;
                     page_bytes += stride + index_stride;
                     main.insert(source, (crate::allocpool::outside_slots(|| Buffer::zeros(&[cache_pages.max(1) * stride], dtype::U8)), stride));
-                    index.insert(source, crate::allocpool::outside_slots(|| Buffer::zeros(&[cache_pages.max(1) * index_stride], dtype::U8)));
+                    index.insert(source, (crate::allocpool::outside_slots(|| Buffer::zeros(&[cache_pages.max(1) * index_stride], dtype::U8)), index_stride));
                 }
                 let producers = super::decode_scheduler::YOCO_BOUNDARY_LAYER;
                 let ring_stride = swa_geo.block_stride;
@@ -367,8 +400,9 @@ impl NativeDecodeBatch {
                     .map(|_| crate::allocpool::outside_slots(|| Buffer::zeros(&[slots * ring_stride], dtype::U8)))
                     .collect();
                 eprintln!("DS41F-PREFIX-CACHE pages={cache_pages} state_slots={state_slots} page_bytes={page_bytes} \
-                           state_slot_bytes={} total_gib={:.2}", geometry.state_slot_bytes,
-                          (cache_pages * page_bytes + state_slots * geometry.state_slot_bytes) as f64 / f64::from(1u32 << 30));
+                           state_slot_bytes={} total_gib={:.2} index_k_compact={}", geometry.state_slot_bytes,
+                          (cache_pages * page_bytes + state_slots * geometry.state_slot_bytes) as f64 / f64::from(1u32 << 30),
+                          u8::from(model40::native_index_k_compact()));
                 Some(PrefixCacheStore { geometry, main, index, rings, ring_stride, generated, generated_point: vec![None; slots] })
             }
             None => None,
@@ -376,18 +410,8 @@ impl NativeDecodeBatch {
         // The engine that serves the requests (not a one-slot copy or placeholder)
         // maps its paged buffers through the arena on a long-context tier.
         let mut kv_arena = if slots > 1 && crate::cudamem::device_mode() && kv_arena_requested(max_context) {
-            let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
-            let mut page_bytes = Vec::new();
-            for &source in &topo.kv_sources {
-                let ratio = geo.ratio(source);
-                let rows = model40::native_index_k_page_rows(ratio)?;
-                let probe = if original_ca {
-                    PackedCache::for_rows_original_ca(geo, ratio, rows)?
-                } else {
-                    PackedCache::for_rows(geo, ratio, rows)?
-                };
-                page_bytes.extend([probe.block_stride, index_stride]);
-            }
+            let compact = model40::native_index_k_compact();
+            let page_bytes = kv_page_bytes(geo, topo, original_ca, compact)?;
             let page_sum: usize = page_bytes.iter().sum();
             let chunk = crate::kv_arena::KvArena::granularity()?;
             let static_bytes = pages * page_sum;
@@ -396,21 +420,22 @@ impl NativeDecodeBatch {
                 chunk_bytes: chunk, page_bytes, chunks: 0, lookahead: KV_LOOKAHEAD, max_context,
             };
             let full = account.need(max_context);
-            // Dual geometry: every slot at the short tier's full length plus `long_kv_requests` requests
-            // at the process tier's (as DeepSeek-V4-Pro's long region holds one full request by
-            // default). Sized for the whole free memory instead, the arena left the short dispatches'
-            // prefill too little room: its allocations stalled them (+0.5 s on full dispatches, 8.6 %
-            // of the official throughput, measured 12-04), while a 32K-tier-sized arena matched the 32K tier.
-            let wanted = if layer0::dual_geometry() {
-                slots * account.need(layer0::Geometry::Short.tier().max_model_len) + long_kv_requests()? * full
-            } else {
-                slots * full
+            // The arena's size is the interleaved layout's account of these requests, so compact
+            // index-K pages keep the arena's memory and hold more tokens in it.
+            let sizing = super::decode_scheduler::KvBudget {
+                page_bytes: kv_page_bytes(geo, topo, original_ca, false)?, ..account
             };
+            let wanted = kv_arena_wanted_chunks(
+                &sizing, slots, layer0::dual_geometry().then(|| layer0::Geometry::Short.tier().max_model_len),
+                long_kv_requests()?,
+            );
             let chunks = kv_arena_bytes(wanted * chunk)? / chunk;
             let arena = crate::kv_arena::KvArena::new(chunk, chunks, slots, pages_per_slot)?;
             eprintln!("DS41F-KV-ARENA chunk_bytes={chunk} chunks={chunks} arena_gib={:.2} static_gib={:.2} \
-                       slots={slots} pages_per_slot={pages_per_slot} page_bytes={page_sum} full_request_chunks={full}",
-                      (chunks * chunk) as f64 / f64::from(1u32 << 30), static_bytes as f64 / f64::from(1u32 << 30));
+                       slots={slots} pages_per_slot={pages_per_slot} page_bytes={page_sum} full_request_chunks={full} \
+                       index_k_compact={}",
+                      (chunks * chunk) as f64 / f64::from(1u32 << 30), static_bytes as f64 / f64::from(1u32 << 30),
+                      u8::from(model40::native_index_k_compact()));
             if kv_arena_eager_reclaim() {
                 eprintln!("DS41F-KV-ARENA eager_reclaim=1 (diagnostic: idle chunks are unmapped before every decode dispatch)");
             }
@@ -430,7 +455,7 @@ impl NativeDecodeBatch {
                 };
                 let stride = probe.block_stride;
                 let bytes = arena.reserve(stride, &[pages * stride], dtype::U8)?;
-                let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
+                let index_stride = model40::native_index_k_page_stride(page_rows);
                 let index = arena.reserve(index_stride, &[pages, index_stride], dtype::U8)?;
                 (PackedCache { bytes, num_blocks: pages, page: probe.page, block_stride: stride, ratio: probe.ratio }, index)
             } else {
@@ -439,7 +464,7 @@ impl NativeDecodeBatch {
                 } else {
                     PackedCache::for_rows(geo, ratio, pages * page_rows)?
                 };
-                (main, Buffer::zeros(&[pages, model40::NATIVE_INDEX_K_PAGE_STRIDE], dtype::U8))
+                (main, Buffer::zeros(&[pages, model40::native_index_k_page_stride(page_rows)], dtype::U8))
             };
             // A complete prefill window leaves no pending row in the ratio-2 ring.
             let compressor = (ratio == 2).then(|| {
@@ -532,12 +557,11 @@ impl NativeDecodeBatch {
     pub(in crate::decode40) fn prefix_cache_regions(&self) -> Option<super::host_tier_io::PrefixCacheRegions> {
         use super::host_tier_io::{CachePoolKind, CacheRegion, CudaStream, PrefixCacheRegions};
         let store = self.prefix_cache.as_ref()?;
-        let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
         let mut page_regions = Vec::new();
         for (&layer, (main, stride)) in &store.main {
             page_regions.push(CacheRegion { pool: CachePoolKind::MainKv, layer: layer as u32, base: main.address() as u64, stride: *stride });
-            let index = store.index.get(&layer)?;
-            page_regions.push(CacheRegion { pool: CachePoolKind::IndexK, layer: layer as u32, base: index.address() as u64, stride: index_stride });
+            let (index, index_stride) = store.index.get(&layer)?;
+            page_regions.push(CacheRegion { pool: CachePoolKind::IndexK, layer: layer as u32, base: index.address() as u64, stride: *index_stride });
         }
         let ring_regions: Vec<CacheRegion> = store.rings.iter().enumerate()
             .map(|(layer, ring)| CacheRegion { pool: CachePoolKind::Ring, layer: layer as u32, base: ring.address() as u64, stride: store.ring_stride })
@@ -795,9 +819,9 @@ impl NativeDecodeBatch {
         self.grow_kv_slot(slot, capacity)?;
         let mut targets = BTreeMap::new();
         if direct_index_k {
-            let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
-            let offset = slot * self.pages_per_slot * stride;
             for (&layer, source) in &self.sources {
+                let stride = source.index_stride();
+                let offset = slot * self.pages_per_slot * stride;
                 let blocks = (capacity / source.ratio).div_ceil(source.main.page);
                 // The pool owns this view throughout prefill and install. The
                 // prefill writer addresses logical pages inside the slot.
@@ -933,7 +957,7 @@ impl NativeDecodeBatch {
                 page_start * cache.main.block_stride,
                 main_len,
             )?;
-            let stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
+            let stride = cache.index_stride();
             let offset = page_start * stride;
             if direct_index_k {
                 let blocks = index.capacity.div_ceil(index.page_rows);
@@ -1141,6 +1165,12 @@ impl NativeDecodeBatch {
     /// Rows of the verify graph the last step replayed.
     pub(super) fn verify_graph_rows(&self) -> Option<usize> {
         self.graph_rows
+    }
+
+    /// The host segments of the last profiled replay of the current graph
+    /// (`DS41F_R10_BATCH_GRAPH_PROFILE=1`), once.
+    pub(super) fn take_last_replay(&mut self) -> Option<ReplayDurations> {
+        self.graph.as_mut()?.take_last_replay()
     }
 
     /// One DSpark verify step. Each row is one request's committed prefix plus its drafts up
@@ -1383,9 +1413,9 @@ impl NativeDecodeBatch {
                 .copy_from(&src.bytes, slot * swa_stride, 0, swa_stride)?;
         }
         let first = slot * self.pages_per_slot;
-        let index_stride = model40::NATIVE_INDEX_K_PAGE_STRIDE;
         for (&layer, dest) in &mut single.sources {
             let src = &self.sources[&layer];
+            let index_stride = src.index_stride();
             let rows = position / src.ratio;
             if src.main.block_stride != dest.main.block_stride {
                 return Err("Packed prompt slot changed the CA block stride".into());
@@ -2689,6 +2719,11 @@ fn historical_store_swa(
 }
 
 impl BatchSource {
+    /// Bytes of one index-K page of this source layer (its pages hold `main.page` rows).
+    fn index_stride(&self) -> usize {
+        model40::native_index_k_page_stride(self.main.page)
+    }
+
     fn append(
         &mut self,
         geo: &Geo,
@@ -3070,6 +3105,10 @@ fn production_batch_index_rope_keeps_the_selected_owned_table() {
     ));
 }
 
+/// The receipt of a full engine in the process' index-K layout, the default compact pages
+/// (`DS41F_INDEX_K_COMPACT` unset): 40 pages per source of 8,704 B (ratio 1) and 3 x 4,352 B
+/// (ratio 2), 870,400 B; the interleaved stride would give 18,247,680 B of index K and a payload
+/// of 49,586,688 B.
 #[cfg(test)]
 #[test]
 fn long_resource_receipt_uses_the_live_packed_kv_geometry() {
@@ -3082,10 +3121,10 @@ fn long_resource_receipt_uses_the_live_packed_kv_geometry() {
     engine.positions.fill(Some(639));
     let receipt = engine.long_resource_receipt(639, false).unwrap();
     let kv = &receipt["kv"];
-    assert_eq!(kv["payload_bytes"], 49_586_688);
+    assert_eq!(kv["payload_bytes"], 32_209_408);
     assert_eq!(kv["swa_bytes"], 27_456_000);
     assert_eq!(kv["main_k_bytes"], 3_686_400);
-    assert_eq!(kv["index_k_bytes"], 18_247_680);
+    assert_eq!(kv["index_k_bytes"], 870_400);
     assert_eq!(kv["compressor_state_bytes"], 196_608);
     assert_eq!(kv["indexer_rope_metadata_bytes"], 163_840);
     assert_eq!(kv["request_slots"], 8);
@@ -3103,6 +3142,69 @@ fn long_resource_receipt_uses_the_live_packed_kv_geometry() {
     assert_eq!(receipt, eager_receipt);
     engine.positions[7] = Some(638);
     assert!(engine.long_resource_receipt(639, false).is_err());
+}
+
+/// The KV page account of both index-K layouts on the checkpoint's four KV source layers (one
+/// ratio 1, three ratio 2): a 128-token page is 548,352 B interleaved and 113,920 B compact (the
+/// prefix cache's page), and the main-KV pages are the same in both.
+#[cfg(test)]
+#[test]
+fn kv_page_bytes_follow_the_index_k_layout() {
+    let _device = crate::cudamem::fake::enter_device();
+    let config = include_str!("../../ds41f-model/tests/fixtures/config.json");
+    let geo = Geo::from_json(config).unwrap();
+    let topo = Topology::from_json(config).unwrap();
+    let mut ratios: Vec<usize> = topo.kv_sources.iter().map(|&source| geo.ratio(source)).collect();
+    ratios.sort_unstable();
+    assert_eq!(ratios, [1, 2, 2, 2]);
+    let interleaved = kv_page_bytes(&geo, &topo, false, false).unwrap();
+    let compact = kv_page_bytes(&geo, &topo, false, true).unwrap();
+    for (i, &source) in topo.kv_sources.iter().enumerate() {
+        let rows = 128 / geo.ratio(source);
+        assert_eq!([interleaved[2 * i], interleaved[2 * i + 1]], [rows * 288, 114_048]);
+        assert_eq!([compact[2 * i], compact[2 * i + 1]], [rows * 288, rows * 68]);
+        // The main-KV pages the engine allocates have these strides.
+        let ratio = geo.ratio(source);
+        assert_eq!(PackedCache::for_rows(&geo, ratio, rows).unwrap().block_stride, interleaved[2 * i]);
+        assert_eq!(PackedCache::for_rows_original_ca(&geo, ratio, rows).unwrap().block_stride,
+                   layer0::ORIGINAL_CA_BLOCK_STRIDE);
+    }
+    assert_eq!(interleaved.iter().sum::<usize>(), 548_352);
+    assert_eq!(compact.iter().sum::<usize>(), 113_920);
+    // Original CA main pages keep their stride; the index-K pages follow the layout alone.
+    let original = kv_page_bytes(&geo, &topo, true, true).unwrap();
+    assert!(original.iter().step_by(2).all(|&main| main == layer0::ORIGINAL_CA_BLOCK_STRIDE));
+    assert_eq!(original.iter().skip(1).step_by(2).copied().collect::<Vec<_>>(),
+               compact.iter().skip(1).step_by(2).copied().collect::<Vec<_>>());
+}
+
+/// The KV arena of a 1M-tier rank with dual geometry (32 slots, 2 MiB chunks, one full-length
+/// request): the interleaved account gives 4,648 chunks (78 per 32K request, 2,152 per 1M
+/// request, as served). Compact index-K pages keep those chunks and need 27 and 453 of them.
+#[cfg(test)]
+#[test]
+fn kv_arena_keeps_its_bytes_and_holds_more_with_compact_index_k() {
+    use super::decode_scheduler::KvBudget;
+    let config = include_str!("../../ds41f-model/tests/fixtures/config.json");
+    let geo = Geo::from_json(config).unwrap();
+    let topo = Topology::from_json(config).unwrap();
+    let budget = |compact: bool| KvBudget {
+        chunk_bytes: 2 << 20, page_bytes: kv_page_bytes(&geo, &topo, false, compact).unwrap(), chunks: 0,
+        lookahead: KV_LOOKAHEAD, max_context: 1 << 20,
+    };
+    let (interleaved, compact) = (budget(false), budget(true));
+    assert_eq!((interleaved.need(32_768), interleaved.need(1 << 20)), (78, 2152));
+    assert_eq!((compact.need(32_768), compact.need(1 << 20)), (27, 453));
+    let chunks = kv_arena_wanted_chunks(&interleaved, 32, Some(32_768), 1);
+    assert_eq!(chunks, 4648);
+    assert_eq!(kv_arena_wanted_chunks(&interleaved, 32, None, 1), 32 * 2152);
+    // The same 4,648 chunks: 2 requests of the whole context against 10, 59 of 32K against 172.
+    assert_eq!((chunks / interleaved.need(1 << 20), chunks / compact.need(1 << 20)), (2, 10));
+    assert_eq!((chunks / interleaved.need(32_768), chunks / compact.need(32_768)), (59, 172));
+    let account = |b: &KvBudget| KvBudget { chunks, ..b.clone() };
+    assert_eq!(account(&interleaved).tokens_for(chunks), (1 << 20) - KV_LOOKAHEAD, "a whole-context request fits either way");
+    assert_eq!(account(&compact).tokens_for(453), (1 << 20) - KV_LOOKAHEAD);
+    assert_eq!(account(&interleaved).tokens_for(453), 216_432, "the compact need admits a fifth of it interleaved");
 }
 
 #[cfg(test)]

@@ -691,10 +691,11 @@ const FILE_FIELDS: [&str; 7] = [
 ];
 
 /// The four buckets the cover line must name, presence only.
-const COVER_BUCKETS: [&str; 4] = ["device:1-77", "device:78", "host:1-77", "host:78"];
+const COVER_BUCKETS: [&str; 4] = ["device:0-77", "device:78", "host:0-77", "host:78"];
 
-/// The K values `G-P6-1.3` pins, each asserted `% 128 == 0`.
-const K_SET: [u32; 3] = [6144, 2048, 512];
+/// The K values `G-P6-1.3` pins, each asserted `% 128 == 0`: the in_dim of every FP8
+/// projection the w8a8 arm quantizes for (the fixture names the config field of each).
+const K_SET: [u32; 5] = [6144, 2048, 512, 16384, 18432];
 
 /// One `key=value` record of the contract fixture.
 type Record = Vec<(String, String)>;
@@ -840,9 +841,9 @@ fn check_contract(text: &str) -> Result<usize, String> {
         seen.push(key);
     }
     for (leg, layer) in [
-        ("device", "1-77"),
+        ("device", "0-77"),
         ("device", "78"),
-        ("host", "1-77"),
+        ("host", "0-77"),
         ("host", "78"),
     ] {
         if !seen
@@ -908,6 +909,22 @@ fn check_doc_marker(docs_dir: &Path) -> Result<PathBuf, String> {
 #[cfg(hy4_internal)]
 mod p6w1_internal;
 
+/// The internal tree switches the internal tests on. The public snapshot leaves out both
+/// INTERNAL-ONLY.txt and scripts/oss/internal/, so the internal tree is recognised by the
+/// latter; without this, a missing list file only switches the internal tests off, and the
+/// crate's own cfg test still passes. (It lives here, not in src/lib.rs: that file is a
+/// refrozen copy of the source line's crate root and takes no hy4-only additions.)
+#[test]
+fn the_internal_tree_builds_the_internal_tests() {
+    let root = crate_root().join("../../../..");
+    if root.join("scripts/oss/internal").is_dir() && !cfg!(hy4_internal) {
+        panic!(
+            "this is the internal tree, but hy4_internal is off: models/hy4/b200x8/INTERNAL-ONLY.txt \
+             is missing, so the internal tests are not compiled"
+        );
+    }
+}
+
 #[test]
 fn a_contract_row_missing_a_field_is_red_by_name() {
     let text = fs::read_to_string(CONTRACT_PATH).expect("the contract fixture is in the tree");
@@ -927,12 +944,12 @@ fn a_cover_line_without_the_host_leg_is_red_by_name() {
         .find(|line| line.starts_with("w8a8_cover="))
         .expect("the fixture has a cover line")
         .to_string();
-    let mutated = text.replace(&header_cover, "w8a8_cover=device:1-77=covered");
+    let mutated = text.replace(&header_cover, "w8a8_cover=device:0-77=covered");
     assert_ne!(mutated, text, "the mutation must change the fixture");
     let err = check_contract(&mutated).expect_err("a cover line without the host leg must be red");
     println!("p6w1-contract NEG-cover-host red: {err}");
     assert!(
-        err.contains("host:1-77") || err.contains("device:78"),
+        err.contains("host:0-77") || err.contains("device:78"),
         "the refusal names the dropped bucket: {err}"
     );
 }
@@ -940,7 +957,7 @@ fn a_cover_line_without_the_host_leg_is_red_by_name() {
 #[test]
 fn a_k_that_is_not_a_multiple_of_128_is_red_by_name() {
     let text = fs::read_to_string(CONTRACT_PATH).expect("the contract fixture is in the tree");
-    let mutated = text.replace("k_set=6144,2048,512", "k_set=6144,2048,1600");
+    let mutated = text.replace("k_set=6144,2048,512,", "k_set=6144,2048,1600,");
     assert_ne!(mutated, text, "the mutation must change the fixture");
     let err = check_contract(&mutated).expect_err("a K that is not 128-aligned must be red");
     println!("p6w1-contract NEG-k-set red: {err}");

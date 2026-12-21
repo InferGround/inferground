@@ -39,6 +39,8 @@ struct Prepared {
     request: Value,
     tools: Vec<Value>,
     thinking: bool,
+    /// tool_choice `any` or a named tool.
+    forced: bool,
     /// Tool-call constraint (Anthropic requests carry no response_format).
     constraint: Option<super::Constraint>,
 }
@@ -162,7 +164,7 @@ fn convert<B: ModelBackend>(app: &App<B>, req: &CreateMessageRequest) -> Result<
         request["tool_choice"] = tool_choice;
     }
     let constraint = super::openai::tool_constraint(app, &tools, forced, named.as_deref(), parallel, thinking)?;
-    Ok(Prepared { request, tools, thinking, constraint })
+    Ok(Prepared { request, tools, thinking, forced, constraint })
 }
 
 /// Hy4 (reasoning parser `hunyuan`): its template reads `reasoning_effort`,
@@ -254,7 +256,13 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
     p.request = Value::Null;
     let salt = super::openai::cache_salt(&body);
     drop(body);
-    let cx = ParseCtx { tools: p.tools.clone(), thinking: p.thinking, force_reasoning: rendered.force_reasoning };
+    let cx = ParseCtx {
+        tools: p.tools.clone(),
+        thinking: p.thinking,
+        force_reasoning: rendered.force_reasoning,
+        forced: p.forced,
+        stream: req.stream.unwrap_or(false),
+    };
     let (input_ids, mm) = super::openai::expand_images(app, rendered.token_ids, rendered.images).await?;
     let knobs = Knobs {
         temperature: req.temperature.map(|t| t as f32),

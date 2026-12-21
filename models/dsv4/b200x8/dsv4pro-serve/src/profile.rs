@@ -120,6 +120,10 @@ pub fn sched_defaults() -> ConfigTable {
     // H7: waiting requests bind to owners at admission by prompt length, on by default after its
     // GPU comparison; the prefix cache on turns it off (`official::resolve_late_binding`).
     set("late_binding", true.into());
+    // SGLang's shortest-prefill-first admission and prefill order: on by default where it
+    // applies, with the prefix cache; the prefix cache off turns it off
+    // (`official::resolve_shortest_prefill_first`).
+    set("shortest_prefill_first", true.into());
     // H6: the device block cache's size classes and its every-slot-step scope, on by default after
     // their GPU comparison.
     set("pool_size_classes", true.into());
@@ -166,6 +170,10 @@ pub fn sched_defaults() -> ConfigTable {
     // request is matched again. On by default where it applies: the prefix cache off, or no long
     // region, turns it off (`official::resolve_long_context`); `false` turns it off.
     set("long_prefix_cache", true.into());
+    // The long region's sparse attention selects its C4 rows with SGLang 1.0.0's exact top-k
+    // (the selected scores are the true top 1024) instead of 297e54f's, which keeps an arbitrary
+    // part of a score bin with too many entries. On by default; `false` keeps 297e54f's.
+    set("long_exact_topk", true.into());
     table
 }
 

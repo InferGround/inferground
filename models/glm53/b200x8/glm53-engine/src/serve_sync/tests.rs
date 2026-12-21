@@ -16,7 +16,7 @@ fn region() -> PathBuf {
 }
 
 fn word(g: u64, rank: usize) -> StepWord {
-    StepWord { epoch: g, flags: (g % 16) as u32, rows: rank as u32, reserved: [rank as u32; 4] }
+    StepWord { epoch: g, flags: (g % 16) as u32, decoding: rank as u32, reserved: [rank as u32; 4] }
 }
 
 fn run_rank(path: &Path, rank: usize, rounds: u64) -> Result<(), String> {

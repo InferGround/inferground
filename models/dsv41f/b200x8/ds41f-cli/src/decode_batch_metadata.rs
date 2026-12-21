@@ -55,13 +55,84 @@ pub(super) fn original_graph_metadata_enabled() -> Result<bool, String> {
 
 struct MetadataUpload {
     destination: usize,
-    bytes: Vec<u8>,
+    len: usize,
+    source: UploadSource,
 }
+
+/// What one input page receives at a refill.
+enum UploadSource {
+    /// These bytes, copied whole.
+    Copy(Vec<u8>),
+    /// The block table of these row slots (one row per slot, `width` pages: the slot's first
+    /// `listed` page ids from `slot * pages_per_slot`, then -1), as `block_table` builds it.
+    /// A refill rewrites only the rows whose slot differs from the one the page already holds,
+    /// so a step over the same rows writes nothing: a long-geometry row is 8,192 entries, and
+    /// a verify step has one row per verified token.
+    BlockTable { slots: Vec<usize>, pages_per_slot: usize, listed: usize, width: usize },
+}
+
+impl MetadataUpload {
+    fn copy(destination: usize, bytes: Vec<u8>) -> Self {
+        Self { destination, len: bytes.len(), source: UploadSource::Copy(bytes) }
+    }
+
+    /// Checks a block-table upload against its own length before any page is written: the rows
+    /// fill `len` exactly and every page id fits an i32.
+    fn validate(&self) -> Result<(), String> {
+        let UploadSource::BlockTable { slots, pages_per_slot, listed, width } = &self.source else {
+            return Ok(());
+        };
+        let fits = slots.len().checked_mul(*width).and_then(|n| n.checked_mul(size_of::<i32>())) == Some(self.len)
+            && listed <= width
+            && slots.iter().all(|&slot| {
+                *listed == 0 || slot.checked_mul(*pages_per_slot).and_then(|first| first.checked_add(listed - 1))
+                    .is_some_and(|last| last <= i32::MAX as usize)
+            });
+        if fits { Ok(()) } else { Err("Original graph metadata block table does not fit its page".into()) }
+    }
+}
+
+/// A block-table page's record: the shape it was written with (pages per slot, listed pages,
+/// table width) and the slot each row holds (`None` until the row is written).
+type HeldTable = ((usize, usize, usize), Vec<Option<usize>>);
+
+/// The original graph metadata's shared block table: stages the table of `rows` into the buffer.
+type SharedTableSink<'a> = &'a mut dyn FnMut(&mut Buffer, &[BatchPosition]) -> Result<(), String>;
 
 struct MetadataPage {
     host: std::ptr::NonNull<core::ffi::c_void>,
     destination: usize,
     bytes: usize,
+    /// For a block-table page: its [`HeldTable`].
+    table: Option<HeldTable>,
+}
+
+impl MetadataPage {
+    /// Writes the rows of `slots` whose slot this page does not already hold.
+    fn write_table(&mut self, slots: &[usize], pages_per_slot: usize, listed: usize, width: usize) {
+        let shape = (pages_per_slot, listed, width);
+        let held = match &mut self.table {
+            Some((written, held)) if *written == shape && held.len() == slots.len() => held,
+            table => &mut table.insert((shape, vec![None; slots.len()])).1,
+        };
+        // SAFETY: the page is this owner's pinned allocation of `bytes` bytes, which
+        // `MetadataUpload::validate` checked equal `slots.len() * width` i32 values; host_alloc
+        // returns page-aligned memory, and no GPU copy reads it (the refill's barrier check).
+        let host = unsafe {
+            std::slice::from_raw_parts_mut(self.host.as_ptr().cast::<i32>(), slots.len() * width)
+        };
+        for ((&slot, held), values) in slots.iter().zip(held.iter_mut()).zip(host.chunks_exact_mut(width)) {
+            if *held == Some(slot) {
+                continue;
+            }
+            let first = slot * pages_per_slot;
+            for (offset, item) in values[..listed].iter_mut().enumerate() {
+                *item = ((first + offset) as i32).to_le();
+            }
+            values[listed..].fill((-1_i32).to_le());
+            *held = Some(slot);
+        }
+    }
 }
 
 impl Drop for MetadataPage {
@@ -90,14 +161,14 @@ impl GraphMetadataInputs {
         let mut pages = Vec::with_capacity(uploads.len());
         let mut destinations = BTreeSet::new();
         for upload in uploads {
-            if upload.destination == 0 || upload.bytes.is_empty()
+            if upload.destination == 0 || upload.len == 0
                 || !destinations.insert(upload.destination)
             {
                 return Err("Original graph metadata has empty or aliased destinations".into());
             }
-            let host = std::ptr::NonNull::new(crate::cudamem::host_alloc(upload.bytes.len())?)
+            let host = std::ptr::NonNull::new(crate::cudamem::host_alloc(upload.len)?)
                 .ok_or("Original graph metadata requires a pinned source tensor")?;
-            pages.push(MetadataPage { host, destination: upload.destination, bytes: upload.bytes.len() });
+            pages.push(MetadataPage { host, destination: upload.destination, bytes: upload.len, table: None });
         }
         Ok(Self {
             pages, stream: crate::cudamem::copy_stream(), pending: false,
@@ -110,17 +181,28 @@ impl GraphMetadataInputs {
             || crate::cudamem::capture_active()
             || self.pages.len() != uploads.len()
             || self.pages.iter().zip(uploads).any(|(page, upload)|
-                page.destination != upload.destination || page.bytes != upload.bytes.len())
+                page.destination != upload.destination || page.bytes != upload.len)
         {
             return Err("Original graph metadata changed or its previous step has not reached the output barrier".into());
         }
         // Validate every input before writing any page, so a rejected batch
         // cannot partially overwrite a future replay's source tensors.
-        for (page, upload) in self.pages.iter().zip(uploads) {
-            // SAFETY: these pinned allocations are exclusive to this metadata
-            // owner, have exact sizes, and have no outstanding GPU readers.
-            unsafe {
-                std::ptr::copy_nonoverlapping(upload.bytes.as_ptr(), page.host.as_ptr().cast(), page.bytes);
+        for upload in uploads {
+            upload.validate()?;
+        }
+        for (page, upload) in self.pages.iter_mut().zip(uploads) {
+            match &upload.source {
+                UploadSource::Copy(bytes) => {
+                    // SAFETY: these pinned allocations are exclusive to this metadata
+                    // owner, have exact sizes, and have no outstanding GPU readers.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), page.host.as_ptr().cast(), page.bytes);
+                    }
+                    page.table = None;
+                }
+                &UploadSource::BlockTable { ref slots, pages_per_slot, listed, width } => {
+                    page.write_table(slots, pages_per_slot, listed, width);
+                }
             }
         }
         Ok(())
@@ -271,14 +353,34 @@ impl BatchMetadata {
         if self.graph_inputs.as_ref().is_some_and(|inputs| inputs.pending) {
             return Err("Original graph input refill precedes the output barrier".into());
         }
-        let mut uploads = Vec::new();
+        let uploads = std::cell::RefCell::new(Vec::new());
+        let (pages_per_slot, geometry) = (self.pages_per_slot, self.geometry);
         self.stage_with(rows, swa_geo, None, true, &mut |buffer, bytes| {
             if buffer.bytes_len() != bytes.len() || !buffer.is_device() {
                 return Err("Original graph metadata destination size or memory class changed".into());
             }
-            uploads.push(MetadataUpload { destination: buffer.address(), bytes: bytes.to_vec() });
+            uploads.borrow_mut().push(MetadataUpload::copy(buffer.address(), bytes.to_vec()));
             Ok(())
-        })?;
+        }, Some(&mut |buffer: &mut Buffer, rows: &[BatchPosition]| {
+            let width = geometry.table_width();
+            if buffer.shape != [rows.len(), width] || buffer.bytes_len() != rows.len() * width * size_of::<i32>()
+                || !buffer.is_device()
+            {
+                return Err("Original graph metadata destination size or memory class changed".into());
+            }
+            uploads.borrow_mut().push(MetadataUpload {
+                destination: buffer.address(),
+                len: buffer.bytes_len(),
+                source: UploadSource::BlockTable {
+                    slots: rows.iter().map(|row| row.slot).collect(),
+                    pages_per_slot,
+                    listed: row_pages(geometry, pages_per_slot),
+                    width,
+                },
+            });
+            Ok(())
+        }))?;
+        let uploads = uploads.into_inner();
         if self.graph_inputs.is_none() {
             self.graph_inputs = Some(GraphMetadataInputs::new(&uploads)?);
         }
@@ -332,9 +434,11 @@ impl BatchMetadata {
         swa_geo: &SwaGeometry,
         residual: Option<&[u8]>,
     ) -> Result<(), String> {
-        self.stage_with(rows, swa_geo, residual, false, &mut |buffer, bytes| buffer.upload(bytes))
+        self.stage_with(rows, swa_geo, residual, false, &mut |buffer, bytes| buffer.upload(bytes), None)
     }
 
+    /// `shared_table`, when given, receives the shared block table's buffer and the rows in place
+    /// of the built table's bytes (the graph inputs' incremental table page).
     fn stage_with(
         &mut self,
         rows: &[BatchPosition],
@@ -342,6 +446,7 @@ impl BatchMetadata {
         residual: Option<&[u8]>,
         graph_inputs: bool,
         upload: &mut dyn FnMut(&mut Buffer, &[u8]) -> Result<(), String>,
+        shared_table: Option<SharedTableSink<'_>>,
     ) -> Result<(), String> {
         if rows.len() != self.row_slots.len()
             || residual.is_some_and(|bytes| bytes.len() != self.residual.bytes_len())
@@ -388,11 +493,14 @@ impl BatchMetadata {
         } else {
             upload(&mut self.swa_index.offset_lengths, &i32_bytes(&NativeSwaDecodeIndex::offset_rows(&offsets, swa_geo)?))?;
         }
-        let table = (reordered || graph_inputs).then(|| block_table(rows, self.pages_per_slot, self.geometry));
         let shared = self.shared_table.is_some();
-        if let Some(shared_table) = &mut self.shared_table {
-            if let Some(table) = &table {
-                upload(shared_table, &i32_bytes(table))?;
+        let mut table = None;
+        if let (Some(buffer), Some(sink)) = (self.shared_table.as_mut(), shared_table) {
+            sink(buffer, rows)?;
+        } else {
+            table = (reordered || graph_inputs).then(|| block_table(rows, self.pages_per_slot, self.geometry));
+            if let (Some(buffer), Some(table)) = (self.shared_table.as_mut(), &table) {
+                upload(buffer, &i32_bytes(table))?;
             }
         }
         if graph_inputs || self.placeholder {
@@ -550,8 +658,8 @@ mod tests {
         let device_a = Buffer::zeros(&[8], dtype::I32);
         let device_b = Buffer::zeros(&[16], dtype::I32);
         let uploads = vec![
-            MetadataUpload { destination: device_a.address(), bytes: vec![0x37; 32] },
-            MetadataUpload { destination: device_b.address(), bytes: vec![0x53; 64] },
+            MetadataUpload::copy(device_a.address(), vec![0x37; 32]),
+            MetadataUpload::copy(device_b.address(), vec![0x53; 64]),
         ];
         let before = crate::cudamem::fake::counters();
         let mut inputs = GraphMetadataInputs::new(&uploads).unwrap();
@@ -564,31 +672,94 @@ mod tests {
         assert!(inputs.refill(&uploads).is_err());
         let mut output = vec![0; 32];
         crate::cudamem::download_raw(&mut output, device_a.tensor.data).unwrap();
-        assert_eq!(output, uploads[0].bytes);
+        assert_eq!(output, copied(&uploads[0]));
         inputs.pending = false;
         let changed = vec![
-            MetadataUpload { destination: device_a.address(), bytes: vec![0x99; 32] },
-            MetadataUpload { destination: device_b.address(), bytes: vec![0x88; 63] },
+            MetadataUpload::copy(device_a.address(), vec![0x99; 32]),
+            MetadataUpload::copy(device_b.address(), vec![0x88; 63]),
         ];
         assert!(inputs.refill(&changed).is_err());
         // A malformed later tensor must leave the first source tensor intact.
         inputs.copy_inputs().unwrap();
         crate::cudamem::download_raw(&mut output, device_a.tensor.data).unwrap();
-        assert_eq!(output, uploads[0].bytes);
+        assert_eq!(output, copied(&uploads[0]));
         inputs.pending = false;
         let changed = vec![
-            MetadataUpload { destination: device_a.address(), bytes: vec![0x99; 32] },
-            MetadataUpload { destination: device_b.address(), bytes: vec![0x88; 64] },
+            MetadataUpload::copy(device_a.address(), vec![0x99; 32]),
+            MetadataUpload::copy(device_b.address(), vec![0x88; 64]),
         ];
         inputs.refill(&changed).unwrap();
         assert_eq!(inputs.binding(), signature);
         inputs.copy_inputs().unwrap();
         crate::cudamem::download_raw(&mut output, device_a.tensor.data).unwrap();
-        assert_eq!(output, changed[0].bytes);
+        assert_eq!(output, copied(&changed[0]));
         inputs.pending = false;
         drop(inputs);
         drop(device_b);
         drop(device_a);
+        crate::cudamem::fake::leave_device_mode();
+    }
+
+    fn copied(upload: &MetadataUpload) -> Vec<u8> {
+        match &upload.source {
+            UploadSource::Copy(bytes) => bytes.clone(),
+            UploadSource::BlockTable { .. } => panic!("not a copied upload"),
+        }
+    }
+
+    fn page_bytes(inputs: &GraphMetadataInputs, index: usize) -> Vec<u8> {
+        let page = &inputs.pages[index];
+        // SAFETY: a test reads its own pinned page of `bytes` bytes with no copy in flight.
+        unsafe { std::slice::from_raw_parts(page.host.as_ptr().cast::<u8>(), page.bytes).to_vec() }
+    }
+
+    #[test]
+    fn original_metadata_block_table_page_rewrites_changed_rows_to_the_full_table() {
+        let _guard = crate::cudamem::fake::enter_device();
+        let _stream = ds41f_shim::stream::install(0x7712 as *mut _).unwrap();
+        let pages_per_slot = 40;
+        for geometry in [layer0::Geometry::Long, layer0::Geometry::Short] {
+            let width = geometry.table_width();
+            let listed = row_pages(geometry, pages_per_slot);
+            let n = 6;
+            let small = Buffer::zeros(&[4], dtype::I32);
+            let table = Buffer::zeros(&[n, width], dtype::I32);
+            let uploads_for = |slots: &[usize], small_bytes: u8| vec![
+                MetadataUpload::copy(small.address(), vec![small_bytes; 16]),
+                MetadataUpload {
+                    destination: table.address(),
+                    len: table.bytes_len(),
+                    source: UploadSource::BlockTable { slots: slots.to_vec(), pages_per_slot, listed, width },
+                },
+            ];
+            let mut inputs = GraphMetadataInputs::new(&uploads_for(&[0; 6], 0)).unwrap();
+            // The same rows, a permutation, padding copies of row 0, new slots, a partial change.
+            for (step, slots) in [
+                [3, 3, 3, 7, 7, 7], [3, 3, 3, 7, 7, 7], [7, 7, 7, 3, 3, 3], [9, 9, 9, 9, 9, 9],
+                [1, 2, 3, 4, 5, 6], [1, 2, 8, 4, 5, 0],
+            ].iter().enumerate() {
+                inputs.refill(&uploads_for(slots, step as u8)).unwrap();
+                let rows: Vec<_> = slots.iter().map(|&slot| BatchPosition { slot, position: 5 }).collect();
+                assert_eq!(page_bytes(&inputs, 1), i32_bytes(&block_table(&rows, pages_per_slot, geometry)),
+                    "{geometry:?} step {step}");
+                assert_eq!(page_bytes(&inputs, 0), vec![step as u8; 16]);
+            }
+            // A table that does not fit its page is refused before any page changes.
+            let before = page_bytes(&inputs, 0);
+            let mut bad = uploads_for(&[1; 6], 0x77);
+            if let UploadSource::BlockTable { listed, .. } = &mut bad[1].source {
+                *listed = width + 1;
+            }
+            assert!(inputs.refill(&bad).is_err());
+            assert_eq!(page_bytes(&inputs, 0), before);
+            let mut huge = uploads_for(&[1; 6], 0x77);
+            if let UploadSource::BlockTable { slots, .. } = &mut huge[1].source {
+                slots[2] = i32::MAX as usize;
+            }
+            assert!(inputs.refill(&huge).is_err());
+            assert_eq!(page_bytes(&inputs, 0), before);
+            drop(inputs);
+        }
         crate::cudamem::fake::leave_device_mode();
     }
 

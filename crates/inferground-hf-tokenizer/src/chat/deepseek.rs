@@ -6,8 +6,16 @@
 //!
 //! Messages are handled as the Python dicts are: `serde_json` maps with the
 //! same keys, so each function below follows its Python counterpart line by
-//! line. The prompt is tokenized as SGLang does, with the tokenizer's added
-//! vocabulary over the whole text.
+//! line.
+//!
+//! The rendered [`Prompt`] keeps the byte ranges of the control tokens the
+//! template itself writes, as the encoder of HF
+//! deepseek-ai/DeepSeek-V4.1-Flash-1214 does (`_Prompt`, `_special`,
+//! `_assistant_content`). Prompts are tokenized from those ranges
+//! (`tokenize_prompt`): the control tokens by id, everything between them as
+//! ordinary text, so a special-token spelling a client writes stays text. V4
+//! follows the token-first encoder of SGLang's deepseek-recipe (spec `dsv4`),
+//! which keeps the grounding markers as text in tool-call arguments.
 
 use std::collections::HashMap;
 
@@ -28,6 +36,130 @@ const SYSTEM: &str = "<\u{ff5c}System\u{ff5c}>";
 const LATEST_REMINDER: &str = "<\u{ff5c}latest_reminder\u{ff5c}>";
 /// The V4.1 encoder's image placeholder.
 pub(crate) const IMAGE_PLACEHOLDER: &str = "<\u{ff5c}deepseek_image\u{ff5c}>";
+
+/// `_GROUNDING_TOKENS`: the markers the assistant writes and gets back, which
+/// keep their ids in assistant content, reasoning and tool-call arguments.
+const GROUNDING: [&str; 8] = [
+    "<\u{ff5c}/polygon\u{ff5c}>",
+    "<\u{ff5c}polygon\u{ff5c}>",
+    "<\u{ff5c}/point\u{ff5c}>",
+    "<\u{ff5c}point\u{ff5c}>",
+    "<\u{ff5c}/box\u{ff5c}>",
+    "<\u{ff5c}box\u{ff5c}>",
+    "<\u{ff5c}/ref\u{ff5c}>",
+    "<\u{ff5c}ref\u{ff5c}>",
+];
+
+/// Prompt text with the byte ranges of its control tokens, in order (the
+/// V4.1-Flash-1214 encoder's `_Prompt`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Prompt {
+    pub text: String,
+    pub controls: Vec<std::ops::Range<usize>>,
+}
+
+impl Prompt {
+    /// `_special`: a control token the template writes.
+    fn control(&mut self, token: &str) {
+        if !token.is_empty() {
+            let start = self.text.len();
+            self.text.push_str(token);
+            self.controls.push(start..self.text.len());
+        }
+    }
+
+    /// Ordinary text.
+    fn text(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+
+    fn append(&mut self, other: Prompt) {
+        let base = self.text.len();
+        self.text.push_str(&other.text);
+        self.controls.extend(other.controls.into_iter().map(|r| r.start + base..r.end + base));
+    }
+
+    /// Message content: text in which every image placeholder is a real
+    /// image. Clients cannot write one there: a placeholder in `content`,
+    /// `reasoning_content` or a text block is rejected before rendering, so
+    /// the placeholders left are those image blocks became.
+    fn content(&mut self, text: &str) {
+        let base = self.text.len();
+        self.text.push_str(text);
+        self.controls
+            .extend(text.match_indices(IMAGE_PLACEHOLDER).map(|(at, m)| base + at..base + at + m.len()));
+    }
+
+    /// `_assistant_content`: assistant text (content, reasoning, tool-call
+    /// arguments) in which the grounding markers are control tokens too.
+    fn assistant(&mut self, text: Prompt) {
+        let base = self.text.len();
+        let mut found: Vec<std::ops::Range<usize>> = text.controls.iter().map(|r| r.start + base..r.end + base).collect();
+        let mut at = 0;
+        while at < text.text.len() {
+            match GROUNDING.iter().find(|m| text.text[at..].starts_with(*m)) {
+                Some(marker) => {
+                    found.push(base + at..base + at + marker.len());
+                    at += marker.len();
+                }
+                None => at += text.text[at..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+        found.sort_by_key(|r| r.start);
+        found.dedup();
+        self.text.push_str(&text.text);
+        self.controls.extend(found);
+    }
+
+    /// A prompt of assistant text alone.
+    pub(crate) fn assistant_text(text: &str) -> Prompt {
+        let mut prompt = Prompt::default();
+        let mut inner = Prompt::default();
+        inner.text(text);
+        prompt.assistant(inner);
+        prompt
+    }
+
+    /// The prompt with the control tokens equal to `token` made ordinary text.
+    fn without_control(mut self, token: &str) -> Prompt {
+        let text = &self.text;
+        self.controls.retain(|range| &text[range.clone()] != token);
+        self
+    }
+
+    /// The prompt with the control tokens equal to `from` written as `to`;
+    /// the same spelling outside a control token stays as it is.
+    fn replace_control(self, from: &str, to: &str) -> Prompt {
+        let mut out = Prompt::default();
+        let mut at = 0;
+        for range in &self.controls {
+            out.text(&self.text[at..range.start]);
+            let token = &self.text[range.clone()];
+            out.control(if token == from { to } else { token });
+            at = range.end;
+        }
+        out.text(&self.text[at..]);
+        out
+    }
+
+    /// The text and control tokens in order: `(text, false)` for a run of
+    /// ordinary text (never empty), `(token, true)` for a control token.
+    pub(crate) fn pieces(&self) -> Vec<(&str, bool)> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for range in &self.controls {
+            if range.start > at {
+                out.push((&self.text[at..range.start], false));
+            }
+            out.push((&self.text[range.clone()], true));
+            at = range.end;
+        }
+        if at < self.text.len() {
+            out.push((&self.text[at..], false));
+        }
+        out
+    }
+}
 
 const TASKS: [(&str, &str); 6] = [
     ("action", "<\u{ff5c}action\u{ff5c}>"),
@@ -143,7 +275,7 @@ enum Effort {
 /// The rendered prompt and what SGLang tokenizes and parses with it.
 #[derive(Debug, Clone)]
 pub(crate) struct Rendered {
-    pub prompt: String,
+    pub prompt: Prompt,
     /// `continue_final_message` prefix, tokenized separately.
     pub prefix: String,
     pub thinking: bool,
@@ -191,29 +323,45 @@ fn role(message: &Map<String, Value>) -> &str {
     message.get("role").and_then(Value::as_str).unwrap_or("")
 }
 
-fn render_tools(tools: &[Value], v: &Variant) -> String {
+fn render_tools(tools: &[Value], v: &Variant) -> Prompt {
     let schemas: Vec<String> = tools.iter().map(to_json).collect();
     let (block, invoke, parameter) = (v.block(), v.invoke(), v.parameter());
-    format!(
+    // `{D}`, `{S}` and `{E}` mark where the DSML token and the thinking start
+    // and end tokens go, as control tokens.
+    let template = format!(
         "## Tools\n\n\
-You have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<{DSML}{block}>\" block like the following:\n\n\
-<{DSML}{block}>\n\
-<{DSML}{invoke} name=\"$TOOL_NAME\">\n\
-<{DSML}{parameter} name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</{DSML}{parameter}>\n\
+You have access to a set of tools to help answer the user's question. You can invoke tools by writing a \"<{{D}}{block}>\" block like the following:\n\n\
+<{{D}}{block}>\n\
+<{{D}}{invoke} name=\"$TOOL_NAME\">\n\
+<{{D}}{parameter} name=\"$PARAMETER_NAME\" string=\"true|false\">$PARAMETER_VALUE</{{D}}{parameter}>\n\
 ...\n\
-</{DSML}{invoke}>\n\
-<{DSML}{invoke} name=\"$TOOL_NAME2\">\n\
+</{{D}}{invoke}>\n\
+<{{D}}{invoke} name=\"$TOOL_NAME2\">\n\
 ...\n\
-</{DSML}{invoke}>\n\
-</{DSML}{block}>\n\n\
+</{{D}}{invoke}>\n\
+</{{D}}{block}>\n\n\
 String parameters should be specified as is and set `string=\"true\"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string=\"false\"`.\n\n\
-If thinking_mode is enabled (triggered by {THINK_START}), you MUST output your complete reasoning inside {THINK_START}...{THINK_END} BEFORE any tool calls or final response.\n\n\
-Otherwise, output directly after {THINK_END} with tool calls or final response.\n\n\
+If thinking_mode is enabled (triggered by {{S}}), you MUST output your complete reasoning inside {{S}}...{{E}} BEFORE any tool calls or final response.\n\n\
+Otherwise, output directly after {{E}} with tool calls or final response.\n\n\
 ### Available Tool Schemas\n\n\
-{}\n\n\
-You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n",
-        schemas.join("\n")
-    )
+{{T}}\n\n\
+You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n"
+    );
+    let mut prompt = Prompt::default();
+    let mut rest = template.as_str();
+    while let Some(at) = rest.find('{') {
+        prompt.text(&rest[..at]);
+        match &rest[at..at + 3] {
+            "{D}" => prompt.control(DSML),
+            "{S}" => prompt.control(THINK_START),
+            "{E}" => prompt.control(THINK_END),
+            "{T}" => prompt.text(&schemas.join("\n")),
+            other => unreachable!("template field {other}"),
+        }
+        rest = &rest[at + 3..];
+    }
+    prompt.text(rest);
+    prompt
 }
 
 /// The V4 system text for `response_format: {"type": "json_object"}` (the
@@ -239,7 +387,7 @@ fn response_format_prompt(response_format: &Value, v: &Variant) -> String {
 }
 
 /// `encode_arguments_to_dsml`.
-fn encode_arguments_to_dsml(arguments: &Value, v: &Variant) -> Result<String, String> {
+fn encode_arguments_to_dsml(arguments: &Value, v: &Variant) -> Result<Prompt, String> {
     let parsed;
     let arguments = match arguments {
         Value::String(text) => {
@@ -252,17 +400,35 @@ fn encode_arguments_to_dsml(arguments: &Value, v: &Variant) -> Result<String, St
         return Err("Assistant tool call function.arguments must be a JSON object.".into());
     };
     let parameter = v.parameter();
-    Ok(arguments
-        .iter()
-        .map(|(key, value)| {
-            let (is_str, text) = match value {
-                Value::String(s) => ("true", s.clone()),
-                other => ("false", to_json(other)),
-            };
-            format!("<{DSML}{parameter} name=\"{key}\" string=\"{is_str}\">{text}</{DSML}{parameter}>")
-        })
-        .collect::<Vec<_>>()
-        .join("\n"))
+    let mut prompt = Prompt::default();
+    for (i, (key, value)) in arguments.iter().enumerate() {
+        let (is_str, text) = match value {
+            Value::String(s) => ("true", s.clone()),
+            other => ("false", to_json(other)),
+        };
+        if i > 0 {
+            prompt.text("\n");
+        }
+        prompt.text("<");
+        prompt.control(DSML);
+        prompt.text(&format!("{parameter} name=\""));
+        // The -1214 encoder keeps the grounding markers in tool-call
+        // arguments; deepseek-recipe's `dsv4` encodes them as text.
+        let argument = |prompt: &mut Prompt, text: &str| {
+            if v.v41 {
+                prompt.assistant(Prompt { text: text.to_owned(), controls: Vec::new() });
+            } else {
+                prompt.text(text);
+            }
+        };
+        argument(&mut prompt, key);
+        prompt.text(&format!("\" string=\"{is_str}\">"));
+        argument(&mut prompt, &text);
+        prompt.text("</");
+        prompt.control(DSML);
+        prompt.text(&format!("{parameter}>"));
+    }
+    Ok(prompt)
 }
 
 /// `find_last_user_index`; V4.1 also counts a mid-conversation system message,
@@ -311,30 +477,39 @@ fn v41_effort_prompt(index: usize, thinking: bool, effort: &Effort) -> String {
     }
 }
 
-fn user_blocks(message: &Map<String, Value>) -> Option<String> {
+fn user_blocks(message: &Map<String, Value>) -> Option<Prompt> {
     let blocks = message.get("content_blocks").and_then(Value::as_array).filter(|b| !b.is_empty())?;
-    let parts: Vec<String> = blocks
-        .iter()
-        .map(|block| match block.get("type").and_then(Value::as_str) {
-            Some("text") => block.get("text").map_or(String::new(), |t| py_str(Some(t))),
+    let mut prompt = Prompt::default();
+    for (i, block) in blocks.iter().enumerate() {
+        if i > 0 {
+            prompt.text("\n\n");
+        }
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => prompt.content(&block.get("text").map_or(String::new(), |t| py_str(Some(t)))),
             Some("tool_result") => {
-                let content = match block.get("content") {
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .map(|b| match b.get("type").and_then(Value::as_str) {
-                            Some("text") => b.get("text").map_or(String::new(), |t| py_str(Some(t))),
-                            other => format!("[Unsupported {}]", other.unwrap_or("None")),
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n\n"),
-                    other => other.map_or(String::new(), |c| py_str(Some(c))),
-                };
-                format!("<tool_result>{content}</tool_result>")
+                prompt.text("<tool_result>");
+                match block.get("content") {
+                    Some(Value::Array(items)) => {
+                        for (j, b) in items.iter().enumerate() {
+                            if j > 0 {
+                                prompt.text("\n\n");
+                            }
+                            match b.get("type").and_then(Value::as_str) {
+                                Some("text") => prompt.content(&b.get("text").map_or(String::new(), |t| py_str(Some(t)))),
+                                other => prompt.text(&format!("[Unsupported {}]", other.unwrap_or("None"))),
+                            }
+                        }
+                    }
+                    // A string result is never checked for image placeholders:
+                    // one in it stays text.
+                    other => prompt.text(&other.map_or(String::new(), |c| py_str(Some(c)))),
+                }
+                prompt.text("</tool_result>");
             }
-            other => format!("[Unsupported {}]", other.unwrap_or("None")),
-        })
-        .collect();
-    Some(parts.join("\n\n"))
+            other => prompt.text(&format!("[Unsupported {}]", other.unwrap_or("None"))),
+        }
+    }
+    Some(prompt)
 }
 
 /// `render_message`.
@@ -345,7 +520,7 @@ fn render_message(
     drop_thinking: bool,
     effort: &Effort,
     v: &Variant,
-) -> Result<String, String> {
+) -> Result<Prompt, String> {
     let msg = &messages[index];
     let last_user_idx = find_last_user_index(messages, v);
     let r = role(msg);
@@ -360,13 +535,13 @@ fn render_message(
     let reasoning_content = msg.get("reasoning_content");
     let wo_eos = truthy(msg.get("wo_eos"));
 
-    let mut prompt = String::new();
+    let mut prompt = Prompt::default();
     if v.v41 {
         let effort_prompt = v41_effort_prompt(index, thinking, effort);
         if index == 0 && (!effort_prompt.is_empty() || r == "system") {
-            prompt.push_str(SYSTEM);
+            prompt.control(SYSTEM);
         }
-        prompt.push_str(&effort_prompt);
+        prompt.text(&effort_prompt);
     } else {
         let tier = match effort {
             Effort::V4(Some(tier)) => tier.as_str(),
@@ -377,79 +552,91 @@ fn render_message(
             .prompt(tier)
             .ok_or_else(|| format!("Invalid reasoning effort {tier:?}"))?;
         if index == 0 && thinking {
-            prompt.push_str(effort_prompt);
+            prompt.text(effort_prompt);
         }
     }
 
     match r {
         "system" => {
             if v.v41 && index > 0 {
-                prompt.push_str(SYSTEM);
+                prompt.control(SYSTEM);
             }
-            prompt.push_str(&content_or_empty(content));
+            prompt.content(&content_or_empty(content));
             if let Some(tools) = &tools {
-                prompt.push_str("\n\n");
-                prompt.push_str(&render_tools(tools, v));
+                prompt.text("\n\n");
+                prompt.append(render_tools(tools, v));
             }
             if let Some(format) = response_format {
-                prompt.push_str("\n\n");
-                prompt.push_str(&response_format_prompt(format, v));
+                prompt.text("\n\n");
+                prompt.text(&response_format_prompt(format, v));
             }
         }
         "developer" => {
             if !truthy(content) {
                 return Err("Invalid message for role `developer`: empty content".into());
             }
-            prompt.push_str(USER);
-            prompt.push_str(&py_str(content));
+            prompt.control(USER);
+            prompt.content(&py_str(content));
             if let Some(tools) = &tools {
-                prompt.push_str("\n\n");
-                prompt.push_str(&render_tools(tools, v));
+                prompt.text("\n\n");
+                prompt.append(render_tools(tools, v));
             }
             if let Some(format) = response_format {
-                prompt.push_str("\n\n");
-                prompt.push_str(&response_format_prompt(format, v));
+                prompt.text("\n\n");
+                prompt.text(&response_format_prompt(format, v));
             }
         }
         "user" => {
-            prompt.push_str(USER);
+            prompt.control(USER);
             match user_blocks(msg) {
-                Some(text) => prompt.push_str(&text),
-                None => prompt.push_str(&content_or_empty(content)),
+                Some(blocks) => prompt.append(blocks),
+                None => prompt.content(&content_or_empty(content)),
             }
         }
         "latest_reminder" => {
-            prompt.push_str(LATEST_REMINDER);
-            prompt.push_str(&py_str(content));
+            prompt.control(LATEST_REMINDER);
+            prompt.content(&py_str(content));
         }
         "tool" => return Err("tool messages must be merged into user messages".into()),
         "assistant" => {
-            let mut tc_content = String::new();
+            let mut tc_content = Prompt::default();
             if let Some(calls) = tool_calls {
                 let invoke = v.invoke();
                 let block = v.block();
-                let list = calls
-                    .iter()
-                    .map(|call| {
-                        let name = py_str(call["function"].get("name"));
-                        let arguments = encode_arguments_to_dsml(&call["function"]["arguments"], v)?;
-                        Ok(format!("<{DSML}{invoke} name=\"{name}\">\n{arguments}\n</{DSML}{invoke}>"))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                tc_content = format!("\n\n<{DSML}{block}>\n{}\n</{DSML}{block}>", list.join("\n"));
+                tc_content.text("\n\n<");
+                tc_content.control(DSML);
+                tc_content.text(&format!("{block}>\n"));
+                for (i, call) in calls.iter().enumerate() {
+                    let name = py_str(call["function"].get("name"));
+                    let arguments = encode_arguments_to_dsml(&call["function"]["arguments"], v)?;
+                    if i > 0 {
+                        tc_content.text("\n");
+                    }
+                    tc_content.text("<");
+                    tc_content.control(DSML);
+                    tc_content.text(&format!("{invoke} name=\"{name}\">\n"));
+                    tc_content.append(arguments);
+                    tc_content.text("\n</");
+                    tc_content.control(DSML);
+                    tc_content.text(&format!("{invoke}>"));
+                }
+                tc_content.text("\n</");
+                tc_content.control(DSML);
+                tc_content.text(&format!("{block}>"));
             }
-            let summary = content_or_empty(content);
-            let rc = content_or_empty(reasoning_content);
+            let mut summary = Prompt::default();
+            summary.content(&content_or_empty(content));
+            let mut rc = Prompt::default();
+            rc.text(&content_or_empty(reasoning_content));
             let prev_has_task = index >= 1 && messages[index - 1].get("task").is_some_and(|t| !t.is_null());
-            let mut thinking_part = String::new();
             if thinking && !prev_has_task && (!drop_thinking || index as isize > last_user_idx) {
-                thinking_part = rc + THINK_END;
+                prompt.assistant(rc);
+                prompt.control(THINK_END);
             }
-            prompt.push_str(&thinking_part);
-            prompt.push_str(&summary);
-            prompt.push_str(&tc_content);
+            prompt.assistant(summary);
+            prompt.append(tc_content);
             if !wo_eos {
-                prompt.push_str(EOS);
+                prompt.control(EOS);
             }
         }
         other => return Err(format!("Unknown role: {other}")),
@@ -467,18 +654,18 @@ fn render_message(
             .map(|(_, token)| *token)
             .ok_or_else(|| format!("Invalid task: '{task}'"))?;
         if task != "action" {
-            prompt.push_str(token);
+            prompt.control(token);
         } else {
-            prompt.push_str(ASSISTANT);
-            prompt.push_str(if thinking { THINK_START } else { THINK_END });
-            prompt.push_str(token);
+            prompt.control(ASSISTANT);
+            prompt.control(if thinking { THINK_START } else { THINK_END });
+            prompt.control(token);
         }
     } else if r == "user" || r == "developer" || (v.v41 && r == "system" && index > 0) {
-        prompt.push_str(ASSISTANT);
+        prompt.control(ASSISTANT);
         if (!drop_thinking && thinking) || (drop_thinking && thinking && index as isize >= last_user_idx) {
-            prompt.push_str(THINK_START);
+            prompt.control(THINK_START);
         } else {
-            prompt.push_str(THINK_END);
+            prompt.control(THINK_END);
         }
     }
     Ok(prompt)
@@ -496,8 +683,10 @@ fn merge_tool_messages(messages: Vec<Map<String, Value>>, v: &Variant) -> Vec<Ma
                 .is_some_and(|last| role(last) == "user" && last.contains_key("content_blocks"))
         };
         if r == "tool" {
+            // `msg.get("content", "")`, but the check sees a missing
+            // `content` as not a string.
             let mut content = msg.get("content").cloned().unwrap_or_else(|| "".into());
-            if v.v41 && truthy(msg.get("content_blocks")) && !content.is_string() {
+            if v.v41 && truthy(msg.get("content_blocks")) && !msg.get("content").is_some_and(Value::is_string) {
                 content = msg.get("content_blocks").cloned().expect("checked");
             }
             let block = json!({
@@ -624,7 +813,7 @@ fn drop_thinking_messages(messages: Vec<Map<String, Value>>, v: &Variant) -> Vec
 }
 
 /// `encode_messages` without context: tool messages merged, results sorted.
-fn encode_messages(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<String, String> {
+fn encode_messages(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<Prompt, String> {
     let mut messages = merge_tool_messages(messages, v);
     sort_tool_results_by_call_order(&mut messages);
     encode_merged(messages, thinking, effort, v)
@@ -633,7 +822,7 @@ fn encode_messages(messages: Vec<Map<String, Value>>, thinking: bool, effort: &E
 /// V4.1 `encode_messages` (encoder of the DeepSeek-V4.1-Flash-1017
 /// checkpoint): validate, merge tool messages and sort their results, and only
 /// then collect images, so the image list follows the prompt's order.
-fn encode_v41(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<(String, Vec<String>), String> {
+fn encode_v41(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<(Prompt, Vec<String>), String> {
     for msg in &messages {
         validate_no_image_token(msg)?;
     }
@@ -644,8 +833,9 @@ fn encode_v41(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort
 }
 
 /// `_encode_messages_text`: render messages already merged and sorted.
-fn encode_merged(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<String, String> {
-    let mut prompt = BOS.to_owned();
+fn encode_merged(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Effort, v: &Variant) -> Result<Prompt, String> {
+    let mut prompt = Prompt::default();
+    prompt.control(BOS);
     let drop_thinking = !messages.iter().any(|m| truthy(m.get("tools")));
     let full = if thinking && drop_thinking {
         drop_thinking_messages(messages, v)
@@ -653,7 +843,7 @@ fn encode_merged(messages: Vec<Map<String, Value>>, thinking: bool, effort: &Eff
         messages
     };
     for idx in 0..full.len() {
-        prompt.push_str(&render_message(idx, &full, thinking, drop_thinking, effort, v)?);
+        prompt.append(render_message(idx, &full, thinking, drop_thinking, effort, v)?);
     }
     Ok(prompt)
 }
@@ -1014,7 +1204,7 @@ pub(crate) fn render(
         let (mut prompt, images) = encode_v41(messages, thinking, &effort, &v)?;
         if !images.is_empty() {
             let token = image_token.ok_or("image input is not supported for this model")?;
-            prompt = prompt.replace(IMAGE_PLACEHOLDER, token);
+            prompt = prompt.replace_control(IMAGE_PLACEHOLDER, token);
         }
         (prompt, images)
     } else {
@@ -1023,7 +1213,10 @@ pub(crate) fn render(
             .and_then(Value::as_str)
             .filter(|tier| v.profile.prompt(tier).is_some())
             .map(str::to_owned);
-        (encode_messages(messages, thinking, &Effort::V4(tier), &v)?, Vec::new())
+        // V4 has no image input (nor the image token): a placeholder
+        // spelling in content is text.
+        let prompt = encode_messages(messages, thinking, &Effort::V4(tier), &v)?.without_control(IMAGE_PLACEHOLDER);
+        (prompt, Vec::new())
     };
     Ok(Rendered {
         prompt,
@@ -1057,6 +1250,7 @@ mod tests {
             v41: true,
             profile: EffortProfile::Preview,
         };
+        let tokenizer = crate::HfTokenizer::from_dir(&dir).expect("tokenizer loads");
         let mut failures = Vec::new();
         let mut total = 0;
         for i in 1.. {
@@ -1089,9 +1283,18 @@ mod tests {
                 Value::Number(n) => Effort::V41Budget(n.as_u64().expect("integer budget") as u32),
                 _ => Effort::V41Tier("high".into()),
             };
-            match encode_v41(messages, thinking, &effort, &v).map(|(prompt, _)| prompt) {
-                Ok(got) if got == want => {}
-                Ok(got) => {
+            match encode_v41(messages, thinking, &effort, &v) {
+                // Their tokens are unchanged by `tokenize_prompt`, as on the
+                // -1214 encoder: no special-token spelling outside the template's.
+                Ok((prompt, _)) if prompt.text == want => {
+                    let split = super::super::tokenize_controlled(&tokenizer, &prompt).expect("tokenizes");
+                    let whole = tokenizer.encode(&prompt.text, false).expect("tokenizes");
+                    if split != whole {
+                        failures.push(format!("case {i}: tokens differ from the whole-text encode"));
+                    }
+                }
+                Ok((prompt, _)) => {
+                    let got = prompt.text;
                     let at = got.chars().zip(want.chars()).position(|(a, b)| a != b).unwrap_or(0);
                     let tail = |s: &str| s.chars().skip(at.saturating_sub(30)).take(90).collect::<String>();
                     failures.push(format!("case {i} at char {at}:\n    got  {:?}\n    want {:?}", tail(&got), tail(&want)));
@@ -1104,6 +1307,75 @@ mod tests {
             eprintln!("  MISMATCH {failure}");
         }
         assert!(total > 0 && failures.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod official_1214_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// The fixtures' digest of token ids: SHA-256 of the little-endian u32s.
+    fn ids_sha256(ids: &[u32]) -> String {
+        let mut hasher = Sha256::new();
+        for id in ids {
+            hasher.update(id.to_le_bytes());
+        }
+        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The `encode_messages` calls of the -1214 encoder's `test_encoding.py`
+    /// (`gen_encoder_official_v41_1214.py`): prompt text and `tokenize_prompt`
+    /// ids, or a rejection. Needs the tokenizer under
+    /// `IG_PARITY_DEEPSEEK_V41_DIR`; skipped when that is unset. The encoder's
+    /// own effort check is left out: the serving layer resolves the effort
+    /// before the encoder sees it.
+    #[test]
+    fn v41_1214_test_encoding_calls() {
+        let Ok(dir) = std::env::var("IG_PARITY_DEEPSEEK_V41_DIR") else {
+            eprintln!("SKIP: IG_PARITY_DEEPSEEK_V41_DIR is unset");
+            return;
+        };
+        let tokenizer = crate::HfTokenizer::from_dir(&dir).expect("tokenizer loads");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/fixtures/encoder_official_deepseek_v41_1214.json");
+        let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("JSON");
+        let v = Variant { v41: true, profile: EffortProfile::Preview };
+        let (mut checked, mut failures) = (0, Vec::new());
+        for case in fixture["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().unwrap();
+            if case["error"].as_str().is_some_and(|e| e.contains("reasoning effort")) {
+                continue;
+            }
+            checked += 1;
+            let messages: Vec<Map<String, Value>> =
+                case["messages"].as_array().unwrap().iter().map(|m| m.as_object().cloned().unwrap()).collect();
+            let effort = match &case["reasoning_effort"] {
+                Value::String(tier) => Effort::V41Tier(tier.clone()),
+                Value::Number(n) => Effort::V41Budget(n.as_u64().unwrap() as u32),
+                _ => Effort::V41Tier("high".into()),
+            };
+            let thinking = case["thinking"].as_bool().unwrap();
+            match (encode_v41(messages, thinking, &effort, &v), case.get("error")) {
+                (Err(_), Some(_)) => {}
+                (Ok(_), Some(error)) => failures.push(format!("{name}: the encoder rejects it ({error})")),
+                (Err(error), None) => failures.push(format!("{name}: {error}")),
+                (Ok((prompt, _)), None) => {
+                    let ids = super::super::tokenize_controlled(&tokenizer, &prompt).expect("tokenizes");
+                    if prompt.text != case["prompt"].as_str().unwrap() {
+                        failures.push(format!("{name}: text\n    got  {:?}\n    want {:?}", prompt.text, case["prompt"]));
+                    } else if ids.len() as u64 != case["token_count"].as_u64().unwrap()
+                        || ids_sha256(&ids) != case["token_sha256"].as_str().unwrap()
+                    {
+                        failures.push(format!("{name}: token ids differ"));
+                    }
+                }
+            }
+        }
+        eprintln!("V4.1-1214 test_encoding calls: {} of {checked} match", checked - failures.len());
+        for failure in &failures {
+            eprintln!("  MISMATCH {failure}");
+        }
+        assert!(checked > 0 && failures.is_empty());
     }
 }
 
@@ -1139,7 +1411,7 @@ mod image_move_tests {
         let mut out = String::new();
         for request in cases() {
             let line = match render(v, &request, &HashMap::new(), Some("<img>")) {
-                Ok(r) => format!("ok {} | {} | {} | {}", r.prompt, r.prefix, r.thinking, r.images.join(" ")),
+                Ok(r) => format!("ok {} | {} | {} | {}", r.prompt.text, r.prefix, r.thinking, r.images.join(" ")),
                 Err(e) => format!("err {e}"),
             };
             out.push_str(&line);

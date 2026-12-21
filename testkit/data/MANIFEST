@@ -143,6 +143,28 @@ input_len = 8192
 num_prompts = 512
 seed = 42
 
+[[dataset]]
+id = "official-c256-sharegpt-mimo26f"
+kind = "raw"
+file = "raw/official/mimo26f/official-c256-mimo26f.json"
+source_name = "official-c256-mimo26f.json"
+sha256 = "2aa9cd15bb05020cfe8c7d550f441dc4b9ced6f440074dd7749a45ee2e2b7db5"
+# Left out of the cases that record outputs (prompt keys: sha256 of the token-id list, 16 hex):
+# prompts whose decoded text holds a key id or a named home path, and e3ed6fb6224cbd72, a prompt whose
+# reference output named a home path (the prompt text holds none).
+exclude = ["0f6d31f69afc1ccf", "0fd713f3f85bfbcd", "4eacb2369a42ce6f", "521db26bfb0da4ec", "76f33f042b45529f", "cf8fd0b32f469488", "e3ed6fb6224cbd72"]
+recipe = "testkit.bench.official_corpus (SGLang bench_serving get_dataset); input 8192, output 1024, n 512, seed 42; tokenizer HF XiaomiMiMo/MiMo-V2.6-Flash-MOPD rev a4e75e0c97f4"
+format = "list of token-id lists"
+note = "the same file as sharegpt-8k-mimo26f (data/MANIFEST.d), the id the reference baselines name"
+
+[dataset.generate]   # with no local copy: `python -m testkit data import <id> --allow-network` (corpus extra)
+from = "sharegpt-v3"
+tokenizer = "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
+revision = "a4e75e0c97f418be3bca40d6371c3a09638c0b94"
+input_len = 8192
+num_prompts = 512
+seed = 42
+
 # MMMU validation (vision models only): one raw entry per subject, HF revision pinned.
 # Not redistributed: imported locally or from the pinned URL at test time; public baselines
 # carry scores and sample ids only (no question text, no images).

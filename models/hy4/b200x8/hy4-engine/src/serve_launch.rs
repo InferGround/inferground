@@ -47,10 +47,11 @@ pub struct Defaults {
     pub prefill_delay: Option<u32>,
     pub mixed_steps: bool,
     pub lookup_drafts: bool,
-    /// The device-tier prefix cache. Off by default (the user's rule of 12-04 for all four
-    /// models: `[scheduler] prefix_cache = true` turns it on where requests share prefixes).
-    /// Off writes no key, so a rank configuration without one is the measured one: the
-    /// official harness stages never carry the key and keep measuring with the cache off.
+    /// The device-tier prefix cache. Off in these launch defaults (ig-hy4-serve and the measured
+    /// stages); `inferground serve` turns it on through hy4-serve's built-in default configuration
+    /// (`[scheduler] prefix_cache = true`, with the host tier behind it). Off writes no key, so a
+    /// rank configuration without one is the measured one: the official harness stages never
+    /// carry the key and keep measuring with the cache off.
     pub prefix_cache: bool,
     /// The host tier behind the prefix cache: bytes for the whole server (`--kv-host-cache-size`,
     /// split evenly over the ranks); 0 turns it off. Only with `prefix_cache`.
@@ -195,6 +196,59 @@ pub const COMBINE_SOURCE_SAVING: u64 = 855_638_016;
 /// counts it with [`WORKSPACE_SAVINGS`].
 pub const EMPTY_CACHE_RETURNED: u64 = 3_472_883_712;
 
+// What the default pools below were checked against: startups measured on the shipped revert
+// table. A rank's slack is its ready event's `free_before_cache` less its `cache_upper_bound`
+// (for a refused start, the retire line's `free_before_retire` less its bound). Each term is the
+// change in slack between two starts that differ in one switch, net of the pool's change; with
+// vision and batch_invariant on throughout:
+//
+// | DFly2 | pooled | Mega | pool      | slack (B)     |
+// |-------|--------|------|-----------|---------------|
+// | off   | off    | off  | 1,048,576 | 1,936,822,268 |
+// | on    | off    | off  |   917,120 | 1,011,193,852 |
+// | off   | on     | off  | 1,031,552 | 1,323,609,084 |
+// | on    | on     | off  |   900,096 |   397,980,668 |
+// | off   | on     | on   |   936,832 | 1,120,087,036 |
+// | on    | on     | on   |   805,376 |    77,915,132 |
+//
+// The first row sets the base ([`MEASURED_BASE_SHORTFALL`]); rows two and three set DFly2's and
+// pooled prefill's costs; with those, the fourth row is predicted to the byte. The last two set Mega
+// MoE's cost in each speculative mode. The last row is below [`KV_POOL_MARGIN`]: the cut tokens of
+// pooled prefill and Mega MoE ([`pooled_cut_tokens`], [`mega_cut_tokens`]) take fewer bytes than
+// those features hold, which DFly2's charge ([`DFLY_ADDED_BYTES`], more than it holds) had covered
+// with DFly2 on, and the 1,048,576 cap with DFly2 off; a larger revert table uncovered it.
+// [`measured_pool`] counts every term as measured, and a default pool is the smaller of the two.
+
+/// The measured slack of the first row of the table above, below what [`resident_tokens_for`]
+/// predicts at the full pool: 5,865,472 B.
+pub const MEASURED_BASE_SHORTFALL: u64 = 5_865_472;
+/// What DFly2 takes from the slack at its default step rows, less the overflow block those rows add
+/// (`serve_scheduler::overflow_reserve_bytes`, counted apart): its weights, its verify rows and its
+/// workspace's reserve as they are allocated, 2,975,546,368 B ([`DFLY_ADDED_BYTES`] charges
+/// 862,180,096 B more).
+pub const DFLY_MEASURED_BYTES: u64 = 2_975_546_368;
+/// What pooled prefill takes from the slack: the scratch region in the startup bound, the
+/// exchange's buffer and communicator (`HY4_POOLED_PREFILL_EXCHANGE`: 25,083,904 B and 440,483,836
+/// B), and 178,257,924 B more, not attributed yet (retiring the exchange returns 417,333,248 B):
+/// 1,427,505,152 B in all ([`pooled_cut_tokens`] gives up 814,291,968 B).
+pub const POOLED_MEASURED_BYTES: u64 = 1_427_505_152;
+/// What Mega MoE takes from the slack with DFly2 off (4,734,169,088 B) and on (4,850,712,576 B):
+/// [`MEGA_MOE_ADDED_BYTES`] (4,527,808,896 B) is 206,360,192 B and 322,903,680 B short. Which
+/// allocations hold the difference, and why it differs between the modes, is not known yet; it is
+/// counted as measured.
+pub const MEGA_MEASURED_BYTES: [u64; 2] = [4_734_169_088, 4_850_712_576];
+/// The revert table the startups above ran with: the shared experts of layers 1 to 77.
+pub const MEASURED_TABLE: &[crate::weights::Bf16Revert] =
+    &[crate::weights::Bf16Revert { first: 1, last: 77, families: &[crate::weights::Bf16Family::SharedExperts] }];
+/// Per BF16 bank beyond [`MEASURED_TABLE`]'s, what a table's banks take from the slack beyond their
+/// bytes (`r5_native_dense::bf16_bank_extra_bytes`), rounded up to 64 KiB: 512 KiB. Measured with
+/// 162 more banks (every layer's QkvA and QueryB, all of layer 0's), with Mega MoE and pooled
+/// prefill on: 79,390,720 B with DFly2 on and 81,487,872 B with it off, 503,012 B a bank at most.
+/// The allocations' 2 MiB rounding accounts for at most 51,118,080 B of it, and the torch cache's
+/// return at the end of loading falls with these tables (679,477,248 B with DFly2 on); where the
+/// rest goes is not known yet.
+pub const BF16_BANK_MEASURED_EXTRA: u64 = 512 << 10;
+
 /// The step the default pool is rounded down to, in tokens: a multiple of the 128-token page that
 /// divides 1,048,576. 128 keeps [`resident_tokens_for`]'s value itself; 65,536 makes the default a
 /// round tier (1,048,576 when the full pool keeps the margin, else 983,040, 917,504, ...), which keeps
@@ -324,9 +378,14 @@ pub const fn dfly_resident_tokens_formula() -> u32 {
 /// [`KV_POOL_TIER`]. The startup bound (`capacity::cache_upper_bound`) counts the same block, so
 /// the block's allocation fits any round.
 pub const fn default_pool(dfly: bool, step_rows: u32) -> u32 {
+    default_pool_in(crate::weights::BF16_REVERT, dfly, step_rows)
+}
+
+/// [`default_pool`] for another revert `table`.
+pub const fn default_pool_in(table: &[crate::weights::Bf16Revert], dfly: bool, step_rows: u32) -> u32 {
     round_to_tier(
         resident_tokens_for(
-            crate::r5_native_dense::bf16_bank_extra_bytes() as u64
+            crate::r5_native_dense::bf16_bank_extra_bytes_in(table) as u64
                 + if dfly { DFLY_ADDED_BYTES } else { 0 }
                 + crate::serve_scheduler::overflow_reserve_bytes(step_rows as usize),
             WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED,
@@ -377,7 +436,7 @@ fn dfly_pool_from(formula: u32) -> Result<u32, String> {
 /// stays), and the default pool of the mode `defaults` had becomes the new mode's at its step rows
 /// ([`default_pool`]). The verify graph and lookup drafts stay off (DFly2 refuses both).
 pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Option<u32>) -> Result<Defaults, String> {
-    let default_pool_before = defaults.resident_tokens == default_pool(defaults.dfly, defaults.step_rows);
+    let default_pool_before = is_default_pool(&defaults);
     if defaults.chunk_rows == default_chunk_rows(defaults.dfly) {
         defaults.chunk_rows = default_chunk_rows(on);
     }
@@ -392,7 +451,7 @@ pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Opt
         dfly_default_pool()?;
         defaults.dfly = true;
         defaults.mtp_drafts = drafts;
-        let dfly_pool = default_pool(true, defaults.step_rows);
+        let dfly_pool = launch_default_pool(&defaults);
         defaults.resident_tokens = match pool {
             Some(pool) => pool,
             None if default_pool_before => dfly_pool,
@@ -406,7 +465,7 @@ pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Opt
         defaults.mtp_drafts = 0;
         defaults.resident_tokens = match pool {
             Some(pool) => pool,
-            None if default_pool_before => default_pool(false, defaults.step_rows),
+            None if default_pool_before => launch_default_pool(&defaults),
             None => defaults.resident_tokens,
         };
     }
@@ -428,10 +487,10 @@ pub fn with_step_rows(mut defaults: Defaults, step_rows: Option<u32>) -> Result<
             range.end()
         ));
     }
-    let default_pool_before = defaults.resident_tokens == default_pool(defaults.dfly, defaults.step_rows);
+    let default_pool_before = is_default_pool(&defaults);
     defaults.step_rows = rows;
     if default_pool_before {
-        defaults.resident_tokens = default_pool(defaults.dfly, rows);
+        defaults.resident_tokens = launch_default_pool(&defaults);
     }
     check_served_context(&defaults)?;
     Ok(defaults)
@@ -477,19 +536,106 @@ const _: () = assert!(MEGA_MOE_ADDED_BYTES == 4_527_808_896);
 /// Tokens the pool gives up with Mega MoE on ([`MEGA_MOE_ADDED_BYTES`] in whole pool tiers,
 /// 94,720; 0 off).
 pub const fn mega_cut_tokens(defaults: &Defaults) -> u32 {
-    if defaults.mega_moe {
-        (MEGA_MOE_ADDED_BYTES.div_ceil(KV_BYTES_PER_TOKEN) as u32).div_ceil(KV_POOL_TIER) * KV_POOL_TIER
-    } else {
-        0
-    }
+    if defaults.mega_moe { mega_cut_for() } else { 0 }
 }
 
-/// Whether `defaults` has its speculative mode's default pool at its step rows ([`default_pool`]),
-/// less what pooled prefill and Mega MoE take with them on ([`pooled_cut_tokens`],
-/// [`mega_cut_tokens`]).
+/// [`mega_cut_tokens`] with Mega MoE on.
+const fn mega_cut_for() -> u32 {
+    (MEGA_MOE_ADDED_BYTES.div_ceil(KV_BYTES_PER_TOKEN) as u32).div_ceil(KV_POOL_TIER) * KV_POOL_TIER
+}
+
+/// Whether `defaults` has the default pool of its switches ([`launch_default_pool`]).
 pub const fn is_default_pool(defaults: &Defaults) -> bool {
-    defaults.resident_tokens + pooled_cut_tokens(defaults) + mega_cut_tokens(defaults)
-        == default_pool(defaults.dfly, defaults.step_rows)
+    defaults.resident_tokens == launch_default_pool(defaults)
+}
+
+/// The default KV pool per rank of a launch with `defaults`' speculative mode, step rows, pooled
+/// prefill and Mega MoE ([`launch_default_pool_for`]).
+pub const fn launch_default_pool(defaults: &Defaults) -> u32 {
+    launch_default_pool_for(defaults.dfly, defaults.step_rows, defaults.pooled_prefill, defaults.mega_moe)
+}
+
+/// The default KV pool per rank of a launch with these switches: the released pool (the mode's
+/// [`default_pool`] less the cut tokens of pooled prefill and Mega MoE, [`pooled_cut_tokens`],
+/// [`mega_cut_tokens`]) or [`measured_pool`], whichever is smaller. The measured terms only ever
+/// lower a released pool: the shipped default launch (DFly2 and pooled prefill on, Mega MoE off)
+/// keeps 900,096 (the measured terms leave 905,600), and with Mega MoE on as well the pool is
+/// 804,096, not 805,376.
+pub const fn launch_default_pool_for(dfly: bool, step_rows: u32, pooled: bool, mega: bool) -> u32 {
+    launch_default_pool_in(crate::weights::BF16_REVERT, dfly, step_rows, pooled, mega)
+}
+
+/// [`launch_default_pool_for`] for another revert `table`.
+pub const fn launch_default_pool_in(
+    table: &[crate::weights::Bf16Revert],
+    dfly: bool,
+    step_rows: u32,
+    pooled: bool,
+    mega: bool,
+) -> u32 {
+    let mut released = default_pool_in(table, dfly, step_rows);
+    if pooled {
+        released -= (crate::cp_plan::CP_SCRATCH_TOKENS + crate::cp_plan::CP_EXCHANGE_TOKENS) as u32;
+    }
+    if mega {
+        released -= mega_cut_for();
+    }
+    let measured = measured_pool_in(table, dfly, step_rows, pooled, mega);
+    if measured < released { measured } else { released }
+}
+
+/// What [`measured_pool`] takes from a launch's released pool (0 when the released pool keeps
+/// [`KV_POOL_MARGIN`] by the measured terms), with its switches; 0 for a named pool.
+pub const fn measured_cut_tokens(defaults: &Defaults) -> u32 {
+    if !is_default_pool(defaults) {
+        return 0;
+    }
+    let mut released = default_pool(defaults.dfly, defaults.step_rows);
+    released -= pooled_cut_tokens(defaults) + mega_cut_tokens(defaults);
+    released - defaults.resident_tokens
+}
+
+/// The largest KV pool per rank, in whole tiers ([`KV_POOL_TIER`]), that keeps [`KV_POOL_MARGIN`]
+/// of slack by the measured terms (the table above [`MEASURED_BASE_SHORTFALL`]) for the shipped
+/// revert table (`weights::BF16_REVERT`). Not capped by the cut tokens: [`launch_default_pool_for`]
+/// takes the smaller of this and the released pool.
+pub const fn measured_pool(dfly: bool, step_rows: u32, pooled: bool, mega: bool) -> u32 {
+    measured_pool_in(crate::weights::BF16_REVERT, dfly, step_rows, pooled, mega)
+}
+
+/// [`measured_pool`] for another revert `table`: its banks' bytes beyond the FP8 packs
+/// (`r5_native_dense::bf16_bank_extra_bytes_in`) and [`BF16_BANK_MEASURED_EXTRA`] for every bank
+/// beyond [`MEASURED_TABLE`]'s, with the measured base, DFly2, overflow, pooled prefill and Mega MoE
+/// terms.
+pub const fn measured_pool_in(
+    table: &[crate::weights::Bf16Revert],
+    dfly: bool,
+    step_rows: u32,
+    pooled: bool,
+    mega: bool,
+) -> u32 {
+    let added = measured_added_in(table, dfly, step_rows, pooled, mega);
+    round_to_tier(resident_tokens_for(added, WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED), KV_POOL_TIER)
+}
+
+/// The bytes [`measured_pool_in`] adds to [`VISION_ON_BOUND_AT_1M`] (beside [`KV_POOL_MARGIN`]):
+/// the table's banks and their measured extra, the measured base, and each switch's measured term.
+pub const fn measured_added_in(
+    table: &[crate::weights::Bf16Revert],
+    dfly: bool,
+    step_rows: u32,
+    pooled: bool,
+    mega: bool,
+) -> u64 {
+    use crate::r5_native_dense::{bf16_bank_count_in, bf16_bank_extra_bytes_in};
+    let extra_banks = bf16_bank_count_in(table).saturating_sub(bf16_bank_count_in(MEASURED_TABLE)) as u64;
+    bf16_bank_extra_bytes_in(table) as u64
+        + extra_banks * BF16_BANK_MEASURED_EXTRA
+        + MEASURED_BASE_SHORTFALL
+        + if dfly { DFLY_MEASURED_BYTES } else { 0 }
+        + crate::serve_scheduler::overflow_reserve_bytes(step_rows as usize)
+        + if pooled { POOLED_MEASURED_BYTES } else { 0 }
+        + if mega { MEGA_MEASURED_BYTES[dfly as usize] } else { 0 }
 }
 
 /// `defaults` with Mega MoE on or off ([`Defaults::mega_moe`]), applied last, after the
@@ -498,7 +644,9 @@ pub const fn is_default_pool(defaults: &Defaults) -> bool {
 /// nothing. On needs every step in the extend mode (`batch_invariant`), no verify graph and at
 /// most [`MEGA_MOE_ROWS`] rows per rank and step. The default pool was held to
 /// [`MIN_SERVED_CONTEXT`] before this cut; with Mega MoE on the served context is lower by the
-/// cut (805,366 on the default pool with pooled prefill on), which this switch accepts.
+/// cut, which this switch accepts. A default pool becomes the default pool with Mega MoE on
+/// ([`launch_default_pool`]): the cut, and what the measured terms take beyond it (804,086 tokens
+/// served with pooled prefill on); a named pool loses the cut alone.
 pub fn with_mega_moe(mut defaults: Defaults, on: bool) -> Result<Defaults, String> {
     if !on || defaults.mega_moe {
         return Ok(defaults);
@@ -514,6 +662,7 @@ pub fn with_mega_moe(mut defaults: Defaults, on: bool) -> Result<Defaults, Strin
             defaults.chunk_rows
         ));
     }
+    let default_pool_before = is_default_pool(&defaults);
     defaults.mega_moe = true;
     let cut = mega_cut_tokens(&defaults);
     if defaults.resident_tokens <= cut {
@@ -523,7 +672,8 @@ pub fn with_mega_moe(mut defaults: Defaults, on: bool) -> Result<Defaults, Strin
             defaults.resident_tokens
         ));
     }
-    defaults.resident_tokens -= cut;
+    defaults.resident_tokens =
+        if default_pool_before { launch_default_pool(&defaults) } else { defaults.resident_tokens - cut };
     Ok(defaults)
 }
 
@@ -544,9 +694,10 @@ pub fn with_pooled_prefill(mut defaults: Defaults, on: bool) -> Result<Defaults,
             defaults.resident_tokens
         ));
     }
-    let pool = defaults.resident_tokens - cut;
-    defaults.resident_tokens = pool;
+    let default_pool_before = is_default_pool(&defaults);
     defaults.pooled_prefill = true;
+    defaults.resident_tokens =
+        if default_pool_before { launch_default_pool(&defaults) } else { defaults.resident_tokens - cut };
     check_served_context(&defaults)?;
     Ok(defaults)
 }
@@ -627,6 +778,10 @@ pub fn pool_line(defaults: &Defaults, context: u32) -> String {
         line["mega_moe"] = json!(true);
         line["mega_moe_tokens"] = json!(mega_cut_tokens(defaults));
     }
+    let measured = measured_cut_tokens(defaults);
+    if measured > 0 {
+        line["measured_cut_tokens"] = json!(measured);
+    }
     format!("HY4_KV_POOL {line}")
 }
 
@@ -692,18 +847,89 @@ pub const POOLED_PREFILL_BY_DEFAULT: bool = true;
 /// Mega MoE's default: off ([`Defaults::mega_moe`]), so the default launch serves 900,086 tokens per
 /// request and its outputs are bitwise those of the 2026.12.7 configuration together with
 /// `ihc_hpc` off. [`B200X8`] keeps `mega_moe: false`, the pool before the cut; with the key `true`
-/// the launch takes the cut ([`with_mega_moe`]) and serves 805,366 tokens. The key on runs Mega MoE where it can
+/// the launch takes the cut ([`with_mega_moe`]) and serves 804,086 tokens. The key on runs Mega MoE where it can
 /// serve: with `batch_invariant = false`, or with a named `chunk_rows` above [`MEGA_MOE_ROWS`], the
 /// launch runs without it. Speculation off's larger default chunk (4,096 rows) is capped at
 /// [`MEGA_MOE_ROWS`] while Mega MoE is on.
 pub const MEGA_MOE_BY_DEFAULT: bool = false;
+
+pub use inferground_cache::host_size::{read_host_memory, HostMemory};
+
+/// A host tier size the user gave, as a launch pins it ([`fit_host_tier`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FittedHostTier {
+    /// Bytes for the whole server (split evenly over the ranks); 0: the tier is off.
+    pub bytes: u64,
+    /// The host's free memory it was fitted to (`HostMemory::available`); `None` when unreadable.
+    pub available: Option<u64>,
+    /// The start-up line: the size and, when it shrank or is off, why.
+    pub note: String,
+}
+
+/// A host tier size the user gave (`--kv-host-cache-size <size>`, `requested` bytes for the
+/// whole server) fitted to the host's free memory `memory`: the size, or what is left after the
+/// server's own `reserve` (hy4-serve's `HOST_MEMORY_RESERVE`) and the floor the rest of the host
+/// keeps (`host_size::FLOOR`, 64 GiB), whichever is smaller; off below `host_size::MIN_TOTAL`
+/// (8 GiB). So a size larger than the host can spare (1536G, the size measured for long
+/// conversations, on a host where another job holds memory) shrinks instead of pinning the
+/// host's last memory. Unlike `auto` (`host_size::auto_host_tier`: at most 512 GiB, and half of
+/// what is left) it may take all of what is left, up to the size. When the free memory cannot
+/// be read the size is pinned as given. A size that then fails to pin is retried at half and a
+/// quarter on its rank, and the rank runs without the tier after that
+/// (`capacity_service::pin_first`).
+pub fn fit_host_tier(requested: u64, memory: std::io::Result<HostMemory>, reserve: u64) -> FittedHostTier {
+    use inferground_cache::host_size::{FLOOR, MIN_TOTAL};
+    let gib = |b: u64| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64);
+    let ranks = RANKS as u64;
+    let memory = match memory {
+        Ok(memory) => memory,
+        Err(e) => {
+            return FittedHostTier {
+                bytes: requested,
+                available: None,
+                note: format!(
+                    "the host KV tier: {} ({} per rank) as given; the host's free memory cannot be read: {e}",
+                    gib(requested),
+                    gib(requested / ranks)
+                ),
+            }
+        }
+    };
+    let available = memory.available();
+    let left = available.saturating_sub(reserve).saturating_sub(FLOOR);
+    let bytes = requested.min(left);
+    let budget = format!("{} free, less {} for the server and {} for the rest of the host", gib(available), gib(reserve), gib(FLOOR));
+    if bytes < MIN_TOTAL {
+        return FittedHostTier {
+            bytes: 0,
+            available: Some(available),
+            note: format!(
+                "the host KV tier ({}) is off: {} would fit ({budget}), below {}",
+                gib(requested),
+                gib(bytes),
+                gib(MIN_TOTAL)
+            ),
+        };
+    }
+    let note = if bytes < requested {
+        format!(
+            "the host KV tier shrinks from {} to {} ({} per rank) to fit the host's memory ({budget})",
+            gib(requested),
+            gib(bytes),
+            gib(bytes / ranks)
+        )
+    } else {
+        format!("the host KV tier: {} ({} per rank; {budget})", gib(bytes), gib(bytes / ranks))
+    };
+    FittedHostTier { bytes, available: Some(available), note }
+}
 
 pub const B200X8: Defaults = Defaults {
     active_per_rank: 32,
     // The default speculative mode's rows per step ([`default_chunk_rows`]).
     chunk_rows: default_chunk_rows(DFLY_BY_DEFAULT),
     // The default speculative mode's pool at its machine step rows ([`default_pool`]).
-    resident_tokens: default_pool(DFLY_BY_DEFAULT, default_step_rows(DFLY_BY_DEFAULT)),
+    resident_tokens: launch_default_pool_for(DFLY_BY_DEFAULT, default_step_rows(DFLY_BY_DEFAULT), false, false),
     score_bytes: 536_870_912,
     // Hy4 has no MTP layer, so the MTP drafts, verify graphs and history-lookup drafts (which
     // ride MTP verify steps) inherited from GLM-5.3 cannot run; with DFly2 on, `mtp_drafts` is
@@ -724,7 +950,8 @@ pub const B200X8: Defaults = Defaults {
     prefill_delay: None,
     mixed_steps: true,
     lookup_drafts: false,
-    // Off by default from 2026-12-04 (the user's rule for all four models).
+    // Off for ig-hy4-serve and the measured stages; hy4-serve's built-in default configuration
+    // turns it on for `inferground serve`.
     prefix_cache: false,
     // The server's `--kv-host-cache-size` and disk options replace these at launch.
     host_cache_bytes: 0,
@@ -1604,7 +1831,7 @@ mod tests {
                 "prefill_delay":30,"mixed_steps":true,"lookup_drafts":true}});
         // The intended differences: there is no prefill delay since 2026-11-22 (no key) where
         // the official stage ran 30, and the batch-invariant logits are on by default (hy4). The
-        // prefix cache is off by default (2026-12-04), as the official stage measured it: no key.
+        // prefix cache is off in the launch defaults, as the official stage measured it: no key.
         assert!(config["service"].get("prefix_cache").is_none());
         assert!(official["service"].get("prefix_cache").is_none());
         assert!(config["service"].get("prefill_delay").is_none());
@@ -1670,10 +1897,59 @@ mod tests {
         assert_eq!(off["service"]["batch_invariant"], json!(false));
     }
 
+    /// A host tier size the user gave, fitted to the host's free memory: whole on an idle node,
+    /// smaller where another job holds memory, off below 8 GiB; as given when the memory cannot
+    /// be read. The cgroup limit counts like `auto`'s.
+    #[test]
+    fn a_given_host_tier_size_fits_the_free_memory() {
+        const GIB: u64 = 1 << 30;
+        const RESERVE: u64 = 64 * GIB;
+        // The size measured for long conversations.
+        const LONG: u64 = 1536 * GIB;
+        let free = |gib: u64| Ok(HostMemory { mem_available: gib * GIB, cgroup_max: None, cgroup_current: None });
+        // An idle 2 TiB node: the whole 1536 GiB, 192 GiB per rank.
+        let idle = fit_host_tier(LONG, free(1_900), RESERVE);
+        assert_eq!((idle.bytes, idle.available), (LONG, Some(1_900 * GIB)));
+        assert_eq!(
+            idle.note,
+            "the host KV tier: 1536.0 GiB (192.0 GiB per rank; 1900.0 GiB free, less 64.0 GiB for the server and 64.0 GiB for the rest of the host)"
+        );
+        // Exactly the size and its margins: still whole; a smaller size is not grown.
+        assert_eq!(fit_host_tier(LONG, free(1_664), RESERVE).bytes, LONG);
+        assert_eq!(fit_host_tier(64 * GIB, free(1_900), RESERVE).bytes, 64 * GIB);
+        // Another job holds memory: 620 GiB free leaves 492 GiB, 61.5 GiB per rank.
+        let tight = fit_host_tier(LONG, free(620), RESERVE);
+        assert_eq!(tight.bytes, 492 * GIB);
+        assert_eq!(
+            tight.note,
+            "the host KV tier shrinks from 1536.0 GiB to 492.0 GiB (61.5 GiB per rank) to fit the host's memory (620.0 GiB free, less 64.0 GiB for the server and 64.0 GiB for the rest of the host)"
+        );
+        // A cgroup limit below MemAvailable bounds it the same way.
+        let limited = HostMemory { mem_available: 1_900 * GIB, cgroup_max: Some(700 * GIB), cgroup_current: Some(80 * GIB) };
+        assert_eq!(fit_host_tier(LONG, Ok(limited), RESERVE).bytes, 492 * GIB);
+        // Under 8 GiB left: off, and the server starts without it.
+        let off = fit_host_tier(LONG, free(135), RESERVE);
+        assert_eq!((off.bytes, off.available), (0, Some(135 * GIB)));
+        assert_eq!(
+            off.note,
+            "the host KV tier (1536.0 GiB) is off: 7.0 GiB would fit (135.0 GiB free, less 64.0 GiB for the server and 64.0 GiB for the rest of the host), below 8.0 GiB"
+        );
+        assert_eq!(fit_host_tier(LONG, free(100), RESERVE).bytes, 0);
+        assert_eq!(fit_host_tier(LONG, free(136), RESERVE).bytes, 8 * GIB);
+        // The free memory unreadable: as given (a pin that fails is still retried smaller).
+        let unread = fit_host_tier(LONG, Err(std::io::Error::other("no /proc")), RESERVE);
+        assert_eq!((unread.bytes, unread.available), (LONG, None));
+        assert!(unread.note.ends_with("as given; the host's free memory cannot be read: no /proc"), "{}", unread.note);
+        // A fitted size a rank cannot pin is retried at half and a quarter (capacity_service's
+        // `a_failed_pin_is_retried_smaller_then_turned_off` runs the retries).
+        let per_rank = idle.bytes / RANKS as u64;
+        assert_eq!(inferground_cache::host_size::pin_attempts(per_rank, 0), vec![192 * GIB, 96 * GIB, 48 * GIB]);
+    }
+
     #[test]
     fn the_prefix_cache_key_appears_only_when_it_is_on() {
         let layout = Layout::from_stage_manifest(&stage()).unwrap();
-        // Off by default (2026-12-04).
+        // Off in the launch defaults (hy4-serve's built-in default configuration turns it on).
         const { assert!(!B200X8.prefix_cache) };
         let off = worker_config(&layout, &B200X8, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
         assert!(off["service"].get("prefix_cache").is_none());
@@ -2746,8 +3022,11 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         let e = with_step_rows(B200X8.clone(), Some(24_576)).unwrap_err();
         assert!(e.starts_with("[scheduler] step_rows = 24576") && e.contains("below 900000"), "{e}");
         // Off, the same reserve takes the full pool down less (its formula had more to spare).
+        // There the formula, not the 1M cap, sets the pool, and the measured base shortfall takes
+        // one tier more (`measured_pool`).
         let off_wide = with_step_rows(off.clone(), Some(16_384)).unwrap();
-        assert_eq!(off_wide.resident_tokens, default_pool(false, 16_384));
+        assert_eq!(off_wide.resident_tokens, default_pool(false, 16_384) - KV_POOL_TIER);
+        assert_eq!(off_wide.resident_tokens, measured_pool(false, 16_384, false, false));
         assert!(off_wide.resident_tokens < 1_048_576 && context_limit(&off_wide) >= MIN_SERVED_CONTEXT);
         // A named pool stays.
         let named = with_dfly(B200X8.clone(), true, None, Some(786_432)).unwrap();
@@ -2880,10 +3159,18 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         assert_eq!((MEGA_MOE_ADDED_BYTES, cut, MEGA_MOE_ROWS), (4_527_808_896, 94_720, 3840));
         assert!(u64::from(cut) * KV_BYTES_PER_TOKEN >= MEGA_MOE_ADDED_BYTES && cut.is_multiple_of(KV_POOL_TIER));
         assert!(d.mega_moe && is_default_pool(&d));
-        assert_eq!(d.resident_tokens, pooled.resident_tokens - cut);
-        assert_eq!((context_limit(&d), context_limit(&pooled) - context_limit(&d)), (805_366, cut));
+        // On the default pool the measured terms take 1,280 tokens more than the cut
+        // (`measured_pool`): 804,096, a served context of 804,086.
+        assert_eq!(measured_cut_tokens(&d), 1_280);
+        assert_eq!(d.resident_tokens, pooled.resident_tokens - cut - 1_280);
+        assert_eq!((context_limit(&d), context_limit(&pooled) - context_limit(&d)), (804_086, cut + 1_280));
         assert_eq!(switch(&launch(&d, &[])), vec![Some("1".to_owned()); RANKS]);
         assert!(pool_line(&d, 0).contains("\"mega_moe\":true") && pool_line(&d, 0).contains("\"mega_moe_tokens\":94720"));
+        assert!(pool_line(&d, 0).contains("\"measured_cut_tokens\":1280") && !pool_line(&pooled, 0).contains("measured"));
+        // A named pool takes the cut alone.
+        let named = with_mega_moe(Defaults { resident_tokens: 899_968, ..pooled.clone() }, true).unwrap();
+        assert_eq!(named.resident_tokens, 899_968 - cut);
+        assert_eq!(measured_cut_tokens(&named), 0);
         // Applying it twice takes the bytes once.
         assert_eq!(with_mega_moe(d.clone(), true).unwrap().resident_tokens, d.resident_tokens);
         // The launch decides: a listed variable of the launching process never reaches a worker.
@@ -2908,6 +3195,69 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         assert_eq!(with_mega_moe(Defaults { resident_tokens: 94_848, ..B200X8.clone() }, true).unwrap().resident_tokens, 128);
     }
 
+    /// The measured startups behind [`measured_pool`] (the table above [`MEASURED_BASE_SHORTFALL`])
+    /// and two on a larger revert table (every layer's QkvA and QueryB, all of layer 0's), each
+    /// replayed at the pool this build gives its switches: every one keeps [`KV_POOL_MARGIN`].
+    /// The released pools these starts ran on stay where the measured terms allow them (the
+    /// shipped default among them); the larger table's two starts, which refused (DFly2 off) or
+    /// fell back from pooled prefill (DFly2 on), get smaller pools.
+    #[test]
+    fn measured_pool_replays_every_measured_start_with_the_margin() {
+        use crate::weights::{Bf16Family, Bf16Revert};
+        const LARGER: &[Bf16Revert] = &[
+            Bf16Revert { first: 0, last: 0, families: &Bf16Family::ALL },
+            Bf16Revert { first: 1, last: 77, families: &[Bf16Family::QkvA, Bf16Family::QueryB, Bf16Family::SharedExperts] },
+        ];
+        assert_eq!(crate::weights::BF16_REVERT.len(), MEASURED_TABLE.len());
+        assert_eq!(
+            crate::r5_native_dense::bf16_bank_extra_bytes_in(MEASURED_TABLE),
+            crate::r5_native_dense::bf16_bank_extra_bytes()
+        );
+        let banks = crate::r5_native_dense::bf16_bank_count_in;
+        assert_eq!((banks(MEASURED_TABLE), banks(LARGER)), (154, 316));
+        // (table, DFly2, pooled prefill, Mega MoE, pool the start ran on, its slack in bytes, the pool now)
+        type Start = (&'static [Bf16Revert], bool, bool, bool, u32, i64, u32);
+        let starts: [Start; 8] = [
+            (MEASURED_TABLE, false, false, false, 1_048_576, 1_936_822_268, 1_048_576),
+            (MEASURED_TABLE, true, false, false, 917_120, 1_011_193_852, 917_120),
+            (MEASURED_TABLE, false, true, false, 1_031_552, 1_323_609_084, 1_031_552),
+            (MEASURED_TABLE, true, true, false, 900_096, 397_980_668, 900_096),
+            (MEASURED_TABLE, false, true, true, 936_832, 1_120_087_036, 936_832),
+            (MEASURED_TABLE, true, true, true, 805_376, 77_915_132, 804_096),
+            (LARGER, true, true, true, 713_600, -1_286_148, 710_528),
+            (LARGER, false, true, true, 882_816, -767_347_716, 863_872),
+        ];
+        let per = KV_BYTES_PER_TOKEN as i64;
+        let available = (MEASURED_FREE_BEFORE_CACHE + WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED) as i64;
+        for (i, &(table, dfly, pooled, mega, ran, slack, expect)) in starts.iter().enumerate() {
+            let rows = default_step_rows(dfly);
+            // The start ran on its released pool.
+            let mut released = default_pool_in(table, dfly, rows);
+            released -= if pooled { 17_024 } else { 0 } + if mega { 94_720 } else { 0 };
+            assert_eq!(released, ran, "start {i}");
+            let pool = launch_default_pool_in(table, dfly, rows, pooled, mega);
+            assert_eq!(pool, expect, "start {i}");
+            let at_pool = slack + i64::from(ran) * per - i64::from(pool) * per;
+            assert!(at_pool >= KV_POOL_MARGIN as i64, "start {i}: {at_pool} B of slack at {pool}");
+            // The measured terms predict the shipped table's starts to the byte (the first, second,
+            // third, fifth and sixth set them; the fourth is predicted) and the larger table's with
+            // no more slack than it had.
+            let need = (VISION_ON_BOUND_AT_1M + measured_added_in(table, dfly, rows, pooled, mega)) as i64;
+            let predicted = available - need + (1_048_576 - i64::from(ran)) * per;
+            if table.len() == MEASURED_TABLE.len() {
+                assert_eq!(predicted, slack, "start {i}");
+            } else {
+                assert!(predicted <= slack && slack - predicted < 6 << 20, "start {i}: {predicted} vs {slack}");
+            }
+        }
+        // The shipped default launch: 900,096 tokens, a served context of 900,086, no measured cut.
+        let shipped = with_pooled_prefill(B200X8.clone(), POOLED_PREFILL_BY_DEFAULT).unwrap();
+        let shipped = with_mega_moe(shipped, MEGA_MOE_BY_DEFAULT).unwrap();
+        assert_eq!((shipped.resident_tokens, context_limit(&shipped), measured_cut_tokens(&shipped)), (900_096, 900_086, 0));
+        assert!(!pool_line(&shipped, context_limit(&shipped)).contains("measured"));
+        assert_eq!(measured_pool(true, default_step_rows(true), true, false), 905_600);
+    }
+
     #[test]
     fn pooled_prefill_takes_the_scratch_out_of_the_pool_and_writes_its_key_only_when_on() {
         let layout = Layout::from_stage_manifest(&stage()).unwrap();
@@ -2915,7 +3265,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         let scratch = crate::cp_plan::CP_SCRATCH_TOKENS as u32;
         let cut = scratch + crate::cp_plan::CP_EXCHANGE_TOKENS as u32;
         // Off (the default) changes nothing.
-        assert!(!B200X8.pooled_prefill);
+        const { assert!(!B200X8.pooled_prefill) };
         assert_eq!(with_pooled_prefill(B200X8.clone(), false).unwrap().resident_tokens, B200X8.resident_tokens);
         let off = write(&B200X8);
         assert!(off.get("pooled_prefill").is_none());

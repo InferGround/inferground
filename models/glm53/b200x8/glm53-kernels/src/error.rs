@@ -83,7 +83,7 @@ fn failure_message(op: &str, code: i32, prefix: &str) -> String {
     }
 }
 
-fn leak(msg: String) -> Error {
+pub(crate) fn leak(msg: String) -> Error {
     Error(Box::leak(msg.into_boxed_str()))
 }
 

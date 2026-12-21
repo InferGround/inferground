@@ -119,6 +119,9 @@ impl HfTokenizer {
             .map_err(|e| HfError(format!("invalid tokenizer.json: {e}")))?;
         let mut plain = full.clone();
         plain.with_added_vocabulary(AddedVocabulary::new());
+        // A slice of a prompt is never padded or truncated on its own.
+        plain.with_padding(None);
+        plain.with_truncation(None).map_err(|e| HfError(format!("invalid tokenizer.json: {e}")))?;
         let config = match tokenizer_config {
             Some(text) => TokenizerConfig::from_json(text)?,
             None => TokenizerConfig::default(),

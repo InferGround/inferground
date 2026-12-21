@@ -281,7 +281,10 @@ pub(super) fn note_long_room(
 /// Prepare the next step of a graph or verify episode: with the long prefix cache, first evict
 /// until the long free list holds the long pages it takes (SGLang evicts for an allocation as it
 /// allocates). A retirement inside the episode hands its pages to the tree, not to the free
-/// lists, so pages the planner counts free may be the tree's.
+/// lists, so pages the planner counts free may be the tree's. With the prefix cache the step is
+/// marked as leaving page-scoped state rows ([`PagedKv::set_page_scoped`]): every step of an
+/// episode is a B32 graph replay, which writes them for each position, and an unmarked page could
+/// not be hit, so a reply decoded inside an episode would never enter the tree.
 pub(super) fn prepare_continuation(
     pages: &mut PagedKv, cache: Option<&mut crate::pro_prefix_cache::ProPrefixCache>, plan: &RankLocalStepPlan,
 ) -> Result<()> {
@@ -289,7 +292,11 @@ pub(super) fn prepare_continuation(
         let spans = &plan.ranks[pages.config().owner].sequences;
         cache.long_room(pages, &|pages: &PagedKv| pages.long_step_need(spans, |_| 0))?;
     }
-    Ok(pages.prepare(plan)?)
+    pages.prepare(plan)?;
+    if pages.prefix_cache() {
+        pages.set_page_scoped(plan.id)?;
+    }
+    Ok(())
 }
 
 /// A long-room flag that reports room until a check says otherwise.

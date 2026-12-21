@@ -38,6 +38,13 @@ const TUNABLES: &[Tunable] = &[
     Tunable { key: "verify_buckets", official: Official::Bool(true), env: "DS41F_R11_VERIFY_BUCKETS" },
     Tunable { key: "draft_buckets", official: Official::Bool(true), env: "DS41F_R11_DRAFT_BUCKETS" },
     Tunable { key: "draft_graph", official: Official::Bool(true), env: "DS41F_R11_DRAFT_GRAPH" },
+    // DSpark drafts sampled at each request's temperature, top-p and top-k and verified by
+    // DeepInfer's rejection sampling (its reject-sampling sampler instance); greedy requests,
+    // and every launch without a sampled request, keep greedy drafts verified by equality.
+    // Off: greedy drafts and equality for every request. On by default: under the
+    // long-conversation load at 256 concurrent the tokens per verify step went from 2.86 to 3.27
+    // and the total from 1.05 to 1.12 of SGLang's; greedy launches run exactly as with it off.
+    Tunable { key: "dspark_reject_sampling", official: Official::Bool(true), env: "DS41F_DSPARK_REJECT_SAMPLING" },
     // The non-deterministic backend by default (DeepInfer's
     // default, ~4% faster); `true` gives bit-identical results across batch
     // compositions and chunk boundaries.
@@ -72,9 +79,34 @@ const TUNABLES: &[Tunable] = &[
     // context stays admissible), as DeepSeek-V4-Pro's `long_kv_requests`.
     Tunable { key: "long_kv_requests", official: Official::Int(1), env: "DS41F_LONG_KV_REQUESTS" },
     // Above the 32K tier: decode steps per 2,048 rows of a long prompt's prefill while requests
-    // decode (0: no wait), in DeepSeek-V4-Pro's `long_prefill_interval` unit; 1 is Pro's pace of
-    // 4 decode passes after each 8,192-row long block.
-    Tunable { key: "long_prefill_interval", official: Official::Int(1), env: "DS41F_LONG_PREFILL_INTERVAL" },
+    // decode, in DeepSeek-V4-Pro's `long_prefill_interval` unit (1 is Pro's pace of 4 decode
+    // passes after each 8,192-row long block). 0: no wait, the long prompt's chunks take the
+    // ordinary prefill votes; each rank counting its own pace held the group's prefill back
+    // under the long-conversation load (1, 8 and 16 gave 0.89, 0.78 and 0.50 of the reference).
+    Tunable { key: "long_prefill_interval", official: Official::Int(0), env: "DS41F_LONG_PREFILL_INTERVAL" },
+    // Above the 32K tier: rows of one long prefill dispatch (0: the tier's index plane bound,
+    // 2048 rows on the 1M tier; else a multiple of 1024 in 2048..=16384), the index selection
+    // chunked by query rows within the plane. The interval keeps its per-2,048-row unit. 16384 by
+    // default: with the two packing keys below and the compact index-K pages, the long-conversation
+    // load at 256 concurrent ran at 1.05 of SGLang's total, against 0.26 with all four off.
+    Tunable { key: "long_dispatch_rows", official: Official::Int(16_384), env: "DS41F_LONG_DISPATCH_ROWS" },
+    // Above the 32K tier: a long dispatch takes the waiting long prompts in order, within its rows
+    // and DS41F_LONG_PREFILL_MAX_SUM_K prompt tokens (off: one long prompt per dispatch).
+    Tunable { key: "long_pack", official: Official::Bool(true), env: "DS41F_LONG_PACK" },
+    // Above the 32K tier: one tail dispatch takes every ready long tail (off: one at a time).
+    Tunable { key: "long_tails_packed", official: Official::Bool(true), env: "DS41F_LONG_TAILS_PACKED" },
+    // Lazy long reservations: a long request is admitted while the free KV chunks cover it and
+    // every waiting upgrade (off: one spare chunk, the waiting upgrades not counted).
+    Tunable { key: "upgrade_headroom", official: Official::Bool(false), env: "DS41F_UPGRADE_HEADROOM" },
+    // Above the 32K tier: a rank with short prompts' rows ready dispatches them ahead of its long
+    // prompts' chunks (off: a long prompt that has waited its pace runs first, always at
+    // long_prefill_interval 0, and short prompts wait for each of its chunks).
+    Tunable { key: "short_prefill_first", official: Official::Bool(false), env: "DS41F_SHORT_PREFILL_FIRST" },
+    // Prefix cache: a prompt whose prefix the cache holds without a snapshot at its end (another
+    // conversation's prompt that shares it) is also captured there, at the branch point, before
+    // its own last page boundary before the tail. Off: only the latter. Nothing without a prefix
+    // cache.
+    Tunable { key: "cache_branch_snapshot", official: Official::Bool(true), env: "DS41F_CACHE_BRANCH_SNAPSHOT" },
 ];
 
 /// `[scheduler] prefix_cache_mb`: device memory per rank for the prefix cache's pages and
@@ -84,8 +116,10 @@ pub const PREFIX_CACHE_MB_KEY: &str = "prefix_cache_mb";
 /// Off by default: with 1024 MiB the official benchmark read 9,495 tok/s against 19,753 with
 /// the cache off (testkit perf.official), far beyond the 2% gate; off until the cause is fixed.
 pub const PREFIX_CACHE_MB_DEFAULT: u64 = 0;
-/// Upper bound of `prefix_cache_mb` (the headroom left beside the official configuration).
-const PREFIX_CACHE_MB_MAX: u64 = 16_384;
+/// Upper bound of `prefix_cache_mb`. The official configuration and testkit's cache-on launch use
+/// at most 16,384; a larger cache is for long-conversation launches that move device memory from the
+/// allocation pool (`alloc_pool_mb`) to cached prefixes, and only fits beside a matching pool.
+const PREFIX_CACHE_MB_MAX: u64 = 65_536;
 
 /// The merged table's `prefix_cache_mb` (validated).
 pub fn prefix_cache_mb(sched: &ConfigTable) -> u64 {
@@ -352,8 +386,13 @@ const SHORT_PROMPT_MAX_LIMIT: u64 = 8192;
 const REFILL_SLOTS_LIMIT: u64 = 192;
 
 /// Engine variables that only make sense with DSpark on.
-const DSPARK_ENV: [&str; 4] =
-    ["DS41F_R11_DSPARK_DRAFT", "DS41F_R11_VERIFY_BUCKETS", "DS41F_R11_DRAFT_BUCKETS", "DS41F_R11_DRAFT_GRAPH"];
+const DSPARK_ENV: [&str; 5] = [
+    "DS41F_R11_DSPARK_DRAFT",
+    "DS41F_R11_VERIFY_BUCKETS",
+    "DS41F_R11_DRAFT_BUCKETS",
+    "DS41F_R11_DRAFT_GRAPH",
+    "DS41F_DSPARK_REJECT_SAMPLING",
+];
 
 /// The tunables with their official values, for `ModelProfile.sched_defaults`.
 pub fn defaults() -> ConfigTable {
@@ -433,6 +472,11 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
         return Err("[scheduler] long_kv_requests must be at least 1 (full-length requests of the served tier)".into());
     }
     int("long_prefill_interval")?;
+    if let Some(rows) = int("long_dispatch_rows")? {
+        if rows != 0 && (rows % 1024 != 0 || !(2048..=16_384).contains(&rows)) {
+            return Err("[scheduler] long_dispatch_rows must be 0 (the index plane's bound) or a multiple of 1024 in 2048..=16384".into());
+        }
+    }
     if let Some(b) = int("prefill_budget_tokens")? {
         if b < 1024 || b % 1024 != 0 || b > 65_536 {
             return Err("[scheduler] prefill_budget_tokens must be a multiple of 1024 in 1024..=65536".into());
@@ -695,7 +739,8 @@ mod tests {
         assert!(validate(&table(r#"{"verify_buckets": 1}"#)).is_err());
         assert!(validate(&table(r#"{"yoco_keep": 256, "prefill_budget_tokens": 8192}"#)).is_ok());
         assert!(validate(&table(r#"{"prefix_cache_mb": 0}"#)).is_ok());
-        assert!(validate(&table(r#"{"prefix_cache_mb": 16385}"#)).is_err());
+        assert!(validate(&table(r#"{"prefix_cache_mb": 40960}"#)).is_ok());
+        assert!(validate(&table(r#"{"prefix_cache_mb": 65537}"#)).is_err());
         assert!(validate(&table(r#"{"prefix_cache_mb": -1}"#)).is_err());
         assert_eq!(prefix_cache_mb(&defaults()), PREFIX_CACHE_MB_DEFAULT);
         assert!(validate(&table(r#"{"persistent_jit": 1}"#)).is_err());
@@ -776,14 +821,65 @@ mod tests {
     fn long_geometry_keys_default_and_override() {
         let env = |sched: &ConfigTable| -> std::collections::BTreeMap<&str, String> { engine_env(sched, true, DEFAULT_LEN).into_iter().collect() };
         let d = env(&defaults());
-        assert_eq!((d["DS41F_LONG_KV_REQUESTS"].as_str(), d["DS41F_LONG_PREFILL_INTERVAL"].as_str()), ("1", "1"));
-        let set = env(&table(r#"{"long_kv_requests": 3, "long_prefill_interval": 0}"#));
-        assert_eq!((set["DS41F_LONG_KV_REQUESTS"].as_str(), set["DS41F_LONG_PREFILL_INTERVAL"].as_str()), ("3", "0"));
+        assert_eq!((d["DS41F_LONG_KV_REQUESTS"].as_str(), d["DS41F_LONG_PREFILL_INTERVAL"].as_str()), ("1", "0"));
+        let set = env(&table(r#"{"long_kv_requests": 3, "long_prefill_interval": 1}"#));
+        assert_eq!((set["DS41F_LONG_KV_REQUESTS"].as_str(), set["DS41F_LONG_PREFILL_INTERVAL"].as_str()), ("3", "1"));
         assert!(validate(&table(r#"{"long_kv_requests": 0}"#)).is_err());
         assert!(validate(&table(r#"{"long_kv_requests": 2}"#)).is_ok());
         assert!(validate(&table(r#"{"long_prefill_interval": -1}"#)).is_err());
         assert!(validate(&table(r#"{"long_prefill_interval": true}"#)).is_err());
         assert!(validate(&table(r#"{"long_prefill_interval": 0}"#)).is_ok());
+    }
+
+    /// Rejection sampling of sampled DSpark drafts: off by default, on when set, a boolean only,
+    /// and off whenever speculation is.
+    #[test]
+    fn dspark_reject_sampling_defaults_on_and_follows_speculation() {
+        let env = |sched: &ConfigTable, speculative: bool| -> std::collections::BTreeMap<&str, String> {
+            engine_env(sched, speculative, DEFAULT_LEN).into_iter().collect()
+        };
+        let key = "DS41F_DSPARK_REJECT_SAMPLING";
+        assert_eq!(env(&defaults(), true)[key], "1");
+        assert_eq!(env(&defaults(), false)[key], "0", "no speculation, no drafts to verify");
+        assert_eq!(env(&table(r#"{"dspark_reject_sampling": false}"#), true)[key], "0");
+        let on = table(r#"{"dspark_reject_sampling": true}"#);
+        assert!(validate(&on).is_ok());
+        assert_eq!(env(&on, true)[key], "1");
+        assert_eq!(env(&on, false)[key], "0", "no speculation, no drafts to verify");
+        assert_eq!(env(&table(r#"{"dspark_reject_sampling": true, "speculative_nextn": 0}"#), true)[key], "0");
+        assert!(validate(&table(r#"{"dspark_reject_sampling": 1}"#)).is_err());
+        assert_eq!(defaults().get("dspark_reject_sampling").and_then(Value::as_bool), Some(true));
+    }
+
+    /// The long-dispatch keys: 16384-row dispatches packing the waiting long prompts and the ready
+    /// tails by default, no upgrade headroom, short prompts not first; each settable alone.
+    #[test]
+    fn long_dispatch_keys_defaults_and_override() {
+        let env = |sched: &ConfigTable| -> std::collections::BTreeMap<&str, String> { engine_env(sched, true, DEFAULT_LEN).into_iter().collect() };
+        let names = ["DS41F_LONG_DISPATCH_ROWS", "DS41F_LONG_PACK", "DS41F_LONG_TAILS_PACKED", "DS41F_UPGRADE_HEADROOM",
+            "DS41F_SHORT_PREFILL_FIRST"];
+        let d = env(&defaults());
+        assert_eq!(names.map(|n| d[n].as_str()), ["16384", "1", "1", "0", "0"]);
+        let set = env(&table(r#"{"long_dispatch_rows": 0, "long_pack": false, "long_tails_packed": false, "upgrade_headroom": true, "short_prefill_first": true}"#));
+        assert_eq!(names.map(|n| set[n].as_str()), ["0", "0", "0", "1", "1"]);
+        assert!(validate(&table(r#"{"short_prefill_first": 1}"#)).is_err());
+        for ok in [0, 2048, 8192, 16384] {
+            assert!(validate(&table(&format!(r#"{{"long_dispatch_rows": {ok}}}"#))).is_ok(), "{ok}");
+        }
+        for bad in ["1024", "3000", "17408", "-2048", "true"] {
+            assert!(validate(&table(&format!(r#"{{"long_dispatch_rows": {bad}}}"#))).is_err(), "{bad}");
+        }
+        assert!(validate(&table(r#"{"long_pack": 1}"#)).is_err());
+        assert!(validate(&table(r#"{"upgrade_headroom": false}"#)).is_ok());
+    }
+
+    /// The branch-point capture: on by default, off with the key.
+    #[test]
+    fn cache_branch_snapshot_defaults_on_and_turns_off() {
+        let env = |sched: &ConfigTable| -> std::collections::BTreeMap<&str, String> { engine_env(sched, true, DEFAULT_LEN).into_iter().collect() };
+        assert_eq!(env(&defaults())["DS41F_CACHE_BRANCH_SNAPSHOT"], "1");
+        assert_eq!(env(&table(r#"{"cache_branch_snapshot": false}"#))["DS41F_CACHE_BRANCH_SNAPSHOT"], "0");
+        assert!(validate(&table(r#"{"cache_branch_snapshot": 1}"#)).is_err());
     }
 
     #[cfg(feature = "hw-b200x8")]

@@ -12,6 +12,7 @@ release first shipped it and which release last changed it.
 | DeepSeek-V4.1-Flash | 8x B200 | Active | 2026.12.7 | 2026.12.7 | 2026.12.7 ([PERFORMANCE-v2026.12.7.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md)) | - |
 | Hy4 | 8x B200 | Active | 2026.12.7 | 2026.12.7 | 2026.12.7 ([PERFORMANCE-v2026.12.7.md](models/hy4/b200x8/PERFORMANCE-v2026.12.7.md)) | - |
 | MiniMax-H3 (video) | 8x B200 | Active | 2026.12.14 | 2026.12.14 | 2026.12.14 ([PERFORMANCE-v2026.12.14.md](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md)) | - |
+| MiMo-V2.6-Flash | 8x B200 | Active | 2026.12.21 | 2026.12.21 | 2026.12.21 ([PERFORMANCE-v2026.12.21.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.21.md)) | - |
 
 ## Status
 

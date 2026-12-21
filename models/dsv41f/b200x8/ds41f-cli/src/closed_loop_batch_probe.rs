@@ -9,7 +9,7 @@ use crate::decode40::{
     batch_decode::{g1024_persistent_cache_observer, packed_prefill_baseline_enabled, set_r11_yoco_election, yoco_producer_only, DraftRequest, OssInstall, OssSnapshot, PackedPrefillProgress, PackedPrefillRequest, DSPARK_BLOCK, DSPARK_PLACEHOLDER_DRAFT, R11_PLACEHOLDER_REQUEST},
     decode_batch_trace,
     decode_group_votes::{DecodeRows, GroupVotes, Vote},
-    decode_native_sampler::{NativeSampler, SamplingRow},
+    decode_native_sampler::{NativeSampler, RowParams, SamplingRow},
     decode_scheduler::{r11_continuous, r11_nextn, r11_yoco_keep, DecodeRow, DecodeScheduler, Phase, PrefillEager, PrefillVote, Work, EAGER_FULL},
 };
 #[path = "closed_loop_dispatch_ledger.rs"]
@@ -2156,6 +2156,8 @@ impl CycleRuntime {
                                     accepted: count - 1,
                                     golden: *request.ids.last().ok_or("Verified request has no token")?,
                                     seed: plan.requests[row.request].sample_seed.ok_or("Missing native sampler seed")?,
+                                    // The probe decodes greedily and verifies by equality.
+                                    params: RowParams::GREEDY,
                                 });
                                 owners.push(row.request);
                             }

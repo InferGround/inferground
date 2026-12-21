@@ -1,0 +1,12 @@
+# HY4 on 8x B200: the built-in default configuration, compiled into the binary
+# (hy4-serve's ModelBackend::default_config). `--config`, INFERGROUND_* variables and
+# the command line override it key by key.
+
+# The host-memory KV tier stays off by default (no kv-host-cache-size here). For long
+# multi-turn conversations, --kv-host-cache-size 1536G keeps evicted pages in 1536 GiB of
+# host memory (192 GiB pinned per rank, about 2 minutes more at start); a size given
+# like this is fitted to the host's free memory at start (see docs/en/quickstart-hy4.md).
+
+[scheduler]
+# The device prefix cache. prefix_cache = false turns it off (and any host tier with it).
+prefix_cache = true

@@ -25,7 +25,11 @@ resolve to a system library, a runtime wheel or a file of the same group.
 
 Staged copies are fixed up for publication: an ELF's RUNPATH is rewritten in
 place to $ORIGIN-relative directories of inferground-kernels/runtime/ (only the
-wheels its NEEDED list names), and the first two components of every internal
+wheels its NEEDED list names) and published as a DT_RPATH (the tag flipped in
+place, as `patchelf --force-rpath` would), so the loader takes those directories
+before LD_LIBRARY_PATH and for the libraries they load too; a search path that
+names only system directories (/usr/...) is cleared instead, as it would come
+before the runtime directories. The first two components of every internal
 absolute path (/home/<user>/, /data/<dir>/, ...) plus every path component
 containing a name of the layout's mask_components are masked with same-length
 underscores in every file, so offsets and sizes do not change and no host path
@@ -49,6 +53,15 @@ Usage:
                       [--specs models/dsv4/b200x8/dsv4pro-serve/assets] [--lock models/dsv4/b200x8/dsv4pro-serve/kernels.toml]
                       [--summary-only]
   collect-k-assets.py --check inferground-kernels/dsv4pro/<group> ...
+  collect-k-assets.py --force-rpath UNPACKED_ASSET_DIR ... --stage DIR --specs DIR
+
+--force-rpath applies the DT_RPATH step to groups published before it existed,
+without the run they were collected from: each unpacked asset (its top
+directory) is copied to <stage>/assets/<group> without the MANIFEST.json and
+LICENSES/ that packing adds, its DT_RUNPATH entries become DT_RPATH, the nested
+manifests follow the new hashes, the group's RELOCATION.json keeps the hashes
+the files had before (previous_sha256) and COLLECT.json is rewritten, and a new
+spec with the new pin is written. Pack each group from the stage as usual.
 
 Nested manifests: producer manifests and receipts inside a group record hashes
 from before staging; they are rewritten to the published hashes (see "nested
@@ -337,6 +350,54 @@ def rewrite_runpath(data: bytearray, old: str, new: str, path: str) -> dict | No
     return {"kind": "runpath", "offset": at, "length": len(raw_old)}
 
 
+DT_NULL, DT_RPATH, DT_RUNPATH = 0, 15, 29
+
+
+def force_rpath(data: bytearray, path: str) -> list[dict]:
+    """Turn the DT_RUNPATH entry of an ELF64 little-endian file into DT_RPATH in
+    place (same entry, same string); a value naming only system directories is
+    cleared. Returns the edits (offset, length), empty when there is no RUNPATH."""
+    import struct
+    if data[:4] != b"\x7fELF" or len(data) < 64 or data[4] != 2 or data[5] != 1:
+        return []
+    shoff, = struct.unpack_from("<Q", data, 40)
+    shentsize, shnum = struct.unpack_from("<HH", data, 58)
+    # (sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, ...)
+    sections = [struct.unpack_from("<IIQQQQII", data, shoff + i * shentsize) for i in range(shnum)]
+    dynamic = [s for s in sections if s[1] == 6]
+    if not dynamic:
+        return []
+    if len(dynamic) > 1:
+        raise SystemExit(f"DYNAMIC_NOT_UNIQUE {path}")
+    dyn = dynamic[0]
+    strtab_offset = sections[dyn[6]][4]
+    entries = []
+    for offset in range(dyn[4], dyn[4] + dyn[5], 16):
+        tag, value = struct.unpack_from("<qQ", data, offset)
+        if tag == DT_NULL:
+            break
+        entries.append((offset, tag, value))
+    runpaths = [e for e in entries if e[1] == DT_RUNPATH]
+    if not runpaths:
+        return []
+    if len(runpaths) > 1 or any(e[1] == DT_RPATH for e in entries):
+        raise SystemExit(f"RPATH_AMBIGUOUS {path}")
+    offset, _, value = runpaths[0]
+    struct.pack_into("<q", data, offset, DT_RPATH)
+    edits = [{"kind": "rpath-tag", "offset": offset, "length": 8}]
+    at = strtab_offset + value
+    end = data.index(b"\0", at)
+    text = data[at:end].decode()
+    if text and all(entry.startswith("/usr/") for entry in text.split(":") if entry):
+        # Any other dynamic string inside this one would change with it.
+        string_tags = (1, 14, 15, 29)  # NEEDED, SONAME, RPATH, RUNPATH
+        if any(t in string_tags and at <= strtab_offset + v < end for o, t, v in entries if o != offset):
+            raise SystemExit(f"RPATH_STRING_SHARED {path}")
+        data[at:end] = b"\0" * (end - at)
+        edits.append({"kind": "rpath-system-dirs-cleared", "offset": at, "length": end - at})
+    return edits
+
+
 def mask_internal_paths(data: bytearray) -> list[dict]:
     """Mask in place; returns the masked byte ranges (offset, length), never the masked text."""
     edits = []
@@ -480,7 +541,8 @@ def relocate_manifests(root: Path, records: dict[str, dict], verbatim: set[str])
     path inside the group -> relocation record, updated). Returns the rewritten paths."""
     # Every hash a file has had -> its byte count then; rewriting a manifest
     # changes its own hash, which other manifests may record, so iterate.
-    history = {inner: {r["source_sha256"]: r["source_bytes"], r["sha256"]: r["bytes"]} for inner, r in records.items()}
+    history = {inner: {**r.get("previous", {}), r["source_sha256"]: r["source_bytes"], r["sha256"]: r["bytes"]}
+               for inner, r in records.items()}
     rewritten: list[str] = []
     for _ in range(16):
         stale: dict[str, list[tuple[str, int]]] = {}
@@ -542,11 +604,12 @@ def write_group_tables(root: Path, records: dict[str, dict], rewritten: list[str
     """RELOCATION.json and COLLECT.json of one group, then the self-check."""
     table = {"relocated_by": REGENERATE, "files": {
         inner: {"source_sha256": r["source_sha256"], "sha256": r["sha256"], "source_bytes": r["source_bytes"],
-                "bytes": r["bytes"], "edits": r.get("edits", [])}
+                "bytes": r["bytes"], "edits": r.get("edits", []),
+                **({"previous_sha256": sorted(r["previous"])} if r.get("previous") else {})}
         for inner, r in sorted(records.items()) if r["source_sha256"] != r["sha256"] or r.get("edits")}}
     (root / RELOCATION_TABLE).write_bytes(dump_json(table))
     current = {inner: r["sha256"] for inner, r in records.items()}
-    stale = {r["source_sha256"] for r in records.values()}
+    stale = {r["source_sha256"] for r in records.values()} | {sha for r in records.values() for sha in r.get("previous", {})}
     problems, external = check_group(root, current, stale, set())
     collect = {"collector": REGENERATE, "relocation_table": RELOCATION_TABLE,
                "rewritten_manifests": rewritten, "external_refs": external}
@@ -559,8 +622,58 @@ def check_installed(root: Path) -> list[str]:
     current = {str(p.relative_to(root)): sha256(str(p)) for p in root.rglob("*") if p.is_file()}
     table = load_json((root / RELOCATION_TABLE).read_bytes()) if (root / RELOCATION_TABLE).is_file() else None
     stale = {r["source_sha256"] for r in (table or {}).get("files", {}).values()}
+    stale |= {sha for r in (table or {}).get("files", {}).values() for sha in r.get("previous_sha256", [])}
     problems, _ = check_group(root, current, stale, set())
     return problems
+
+
+def force_rpath_group(unpacked: Path, stage_assets: Path, specs: Path | None) -> tuple[str, list[str]]:
+    """--force-rpath on one unpacked published asset. Returns the group and the problems."""
+    manifest = json.loads((unpacked / "MANIFEST.json").read_text())
+    group = manifest["name"]
+    if group not in GROUP_META:
+        raise SystemExit(f"NO_LICENSE_META {group}")
+    root = stage_assets / group
+    if root.exists():
+        raise SystemExit(f"STAGE_EXISTS {root}")
+    shutil.copytree(unpacked, root, symlinks=True, ignore=lambda d, names: (
+        {"MANIFEST.json", "LICENSES"} if Path(d) == unpacked else set()))
+    problems = check_installed(root)
+    if problems:
+        return group, problems
+    table = load_json((root / RELOCATION_TABLE).read_bytes()) or {}
+    collect = load_json((root / COLLECT_FILE).read_bytes()) or {}
+    old = table.get("files", {})
+    records: dict[str, dict] = {}
+    needed: set[str] = set()
+    for p in sorted(root.rglob("*")):
+        inner = str(p.relative_to(root))
+        if not p.is_file() or inner in OWN_FILES:
+            continue
+        data = bytearray(p.read_bytes())
+        digest, size = hashlib.sha256(data).hexdigest(), len(data)
+        r = old.get(inner, {"source_sha256": digest, "source_bytes": size, "edits": []})
+        r = {"source_sha256": r["source_sha256"], "source_bytes": r["source_bytes"], "sha256": digest, "bytes": size,
+             "edits": list(r.get("edits", [])),
+             "previous": {sha: size for sha in r.get("previous_sha256", [])}}
+        if data[:4] == b"\x7fELF":
+            needed.update(elf_dynamic(str(p))[0])
+            edits = force_rpath(data, str(p))
+            if edits:
+                p.write_bytes(bytes(data))
+                r["previous"][digest] = size
+                r["sha256"] = hashlib.sha256(data).hexdigest()
+                r["edits"] += edits
+        records[inner] = r
+    # Only the manifests the collector rewrote may change: any other names
+    # bytes a consumer pins (a verbatim tree), which must not be rewritten.
+    before = set(collect.get("rewritten_manifests", []))
+    others = {inner for inner in records if inner.endswith(".json") and inner not in before}
+    rewritten = relocate_manifests(root, records, others)
+    problems = write_group_tables(root, records, sorted(before | set(rewritten)), others)
+    if not problems and specs is not None:
+        write_spec(specs, group, root, needed)
+    return group, problems
 
 
 # --- release-asset specs ----------------------------------------------------
@@ -754,7 +867,20 @@ def main() -> int:
     ap.add_argument("--lock", type=Path, help="kernels.toml whose `# asset-lib:` header lines follow the stage")
     ap.add_argument("--check", type=Path, nargs="+", metavar="GROUP_DIR",
                     help="only check the nested manifests of installed groups (inferground-kernels/dsv4pro/<group>)")
+    ap.add_argument("--force-rpath", type=Path, nargs="+", metavar="UNPACKED_ASSET_DIR",
+                    help="turn the DT_RUNPATH of published groups into DT_RPATH (needs --stage)")
     args = ap.parse_args()
+    if args.force_rpath:
+        if args.stage is None:
+            ap.error("--force-rpath needs --stage")
+        problems = []
+        for unpacked in args.force_rpath:
+            group, lines = force_rpath_group(unpacked, args.stage / "assets", args.specs)
+            problems += [f"{group}: {line}" for line in lines]
+        for line in problems:
+            print(line, file=sys.stderr)
+        print(f"FORCE_RPATH_{'FAIL' if problems else 'OK'} groups={len(args.force_rpath)} problems={len(problems)}")
+        return 1 if problems else 0
     if args.check:
         problems = [line for root in args.check for line in check_installed(root)]
         for line in problems:
@@ -874,6 +1000,7 @@ def main() -> int:
                     local = {os.path.basename(p) for p, i, _ in items if Path(i).parent == Path(inner).parent}
                     edit = rewrite_runpath(data, runpath, new_runpath(str(Path(inner).parent), name, needed, local), path)
                     edits += [edit] if edit else []
+                    edits += force_rpath(data, path)
             if inner not in verbatim_inner:
                 edits += mask_internal_paths(data)
             target.write_bytes(bytes(data))

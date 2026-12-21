@@ -2,7 +2,7 @@
 #   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/megamoe ...
 [[asset]]
 name = "megamoe"
-version = "4e80ffab9450154a"
+version = "d547a55f165d7461"
 license = "Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["**/*"]
 licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]

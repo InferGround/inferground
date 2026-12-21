@@ -191,6 +191,15 @@ pub fn r11_prefill_capacity() -> usize {
     })
 }
 
+/// Rows of one packed prefill dispatch at context `limit` whose index logits plane (rows x the
+/// context limit, bf16) is no larger than the 32K tier's at the full 65536-row budget (4.3 GB), in
+/// 1024-row units: 131072 at 16K, 65536 at 32K, 16384 at 128K, 2048 at 1M. The packed budget of a
+/// tier is at most this many rows, and the packed index selection runs such a dispatch in one call.
+pub(crate) fn index_plane_rows(limit: usize) -> usize {
+    const PLANE_ELEMENTS: usize = 65536 * (32768 + 16);
+    (PLANE_ELEMENTS / limit.max(1)) / ENGINE_MAX_TOKENS * ENGINE_MAX_TOKENS
+}
+
 // ---------------------------------------------------------------------------
 // Prefill buffer-cache roles added by the batch after the 542-allocation run
 // ---------------------------------------------------------------------------

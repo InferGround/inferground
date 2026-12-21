@@ -383,6 +383,14 @@ impl ProPrefillDelayer {
         Ok(PassOutcome::Planned(decision, plan?))
     }
 
+    /// Shortest prefill first: the requests the pass [`Self::prepare_step_or_match`] stopped
+    /// would admit now that the owners' lookups ordered their queues
+    /// ([`ProScheduler::set_waiting_prefixes`]). Match these, then resume.
+    pub fn admissions_after_lookup(&self, scheduler: &ProScheduler) -> Result<Vec<(usize, RequestId)>> {
+        let decision = self.held_for_match.ok_or(ScheduleError::WrongStep)?;
+        Ok(scheduler.pending_admissions(decision.allow_new_prefill))
+    }
+
     /// Plan the pass [`Self::prepare_step_or_match`] stopped, with its decision, once every
     /// request it returned has its match ([`ProScheduler::set_cached_prefix`]).
     pub fn resume_after_match(

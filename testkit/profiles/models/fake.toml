@@ -52,6 +52,30 @@ at_once = 8
 prompt_tokens = 100
 within_s = 0.2
 
+# robust.thresholds: inputs on both sides of each length or batch threshold. The fake has no real path
+# switches; these exercise the case (a prompt length, a batch size, and the context limit with 16 new tokens).
+[[robust.thresholds]]
+name = "long_prompt"
+kind = "tokens"
+at = 8192
+where = "fake fault long_prompt_wrong switches above 8192 tokens"
+n = 3
+
+[[robust.thresholds]]
+name = "batch8"
+kind = "batch"
+at = 8
+where = "a batch of eight"
+
+[[robust.thresholds]]
+name = "context_limit"
+kind = "limit"
+at = 32767
+where = "max_model_len 32768: the longest accepted prompt"
+
+[robust.pairs]
+launches = ["default"]
+
 [gates]
 greedy_agreement_min = 0.96
 perf_regression_max = 0.5         # self-test only: CPU fake throughput is timing noise, not a product gate

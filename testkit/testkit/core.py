@@ -11,18 +11,30 @@ defaults second; the gate source is always recorded in the result.
 from __future__ import annotations
 
 import operator
+import os
+import shutil
 import time
 import traceback
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+
+def nvidia_smi() -> str | None:
+    """The nvidia-smi to run, or None: not installed, or TESTKIT_NO_NVIDIA_SMI=1 (the CPU self-tests set it,
+    so they never query the driver of a machine whose GPUs other jobs are using)."""
+    if os.environ.get("TESTKIT_NO_NVIDIA_SMI") == "1":
+        return None
+    return shutil.which("nvidia-smi")
+
 PASS, FAIL, ERROR, SKIP, TEST_BOUND = "PASS", "FAIL", "ERROR", "SKIP", "TEST_BOUND"
 VERDICTS = (PASS, FAIL, ERROR, SKIP, TEST_BOUND)
-SUITES = ("smoke", "api", "correctness", "accuracy", "cache", "stability", "perf", "robust")
+SUITES = ("smoke", "api", "correctness", "accuracy", "cache", "stability", "perf", "robust", "video")
+# The suites of a release round, by the model profile's kind (model.kind).
+ROUND_SUITES = {"language": SUITES[:-1], "video": ("video",)}
 # --set keys that override a release promise the profile states. A run that uses one records it in
 # result.json (config.promise_overrides) and round-summary marks the round: such a run is not
 # release evidence for that promise.
-PROMISE_OVERRIDES = ("long_context.required_max",)
+PROMISE_OVERRIDES = ("long_context.required_max", "correctness.stop_token_counted")
 
 # Generic thresholds. Model profiles override by key in [gates].
 # Every value here is a draft; changing one to a looser value needs user approval.
@@ -54,10 +66,11 @@ GENERIC_GATES: dict[str, tuple[str, float]] = {
     "agent_pvalue_min": (">=", 0.001),          # perf.agent vs every competitor, one-sided, Bonferroni
     "shutdown_seconds_max": ("<=", 60.0),
     # robust.soak (release robustness gates, 2026-12-10): failure share of the agent load's own requests (the
-    # injected ones excluded), the last hour's output rate over the first's, a gauge's hourly minimum above
-    # 1.05 x the first hour's + 2
+    # injected ones excluded), the fixed probe's output rate after the load over before it, a gauge's hourly
+    # minimum above 1.05 x the first hour's + 2
     "robust_fail_share_max": ("<=", 0.001),
-    "robust_tput_last_first_min": (">=", 0.95),
+    "robust_probe_after_before_min": (">=", 0.95),
+    "robust_tput_last_first_min": (">=", 0.95),   # video.soak: its last hour over its first
     "robust_gauge_excess_max": ("<=", 0.0),
 }
 
@@ -97,6 +110,9 @@ class CaseDef:
     destructive: bool = False
     order: int = 0
     doc: str = ""
+    # seconds this case needs in this run (a function of the run's Ctx) on top of the suite's budget:
+    # for a case whose length the run's own settings decide
+    budget: Callable | None = None
 
 
 @dataclass
@@ -131,7 +147,7 @@ REGISTRY: dict[str, CaseDef] = {}
 
 
 def case(case_id: str, *, requires: tuple[str, ...] | list[str] = (), managed_only: bool = False,
-         destructive: bool = False, order: int = 0):
+         destructive: bool = False, order: int = 0, budget: Callable | None = None):
     """Register a case. ``requires`` lists profile feature flags (dotted)."""
     suite = case_id.split(".", 1)[0]
     if suite not in SUITES:
@@ -141,7 +157,7 @@ def case(case_id: str, *, requires: tuple[str, ...] | list[str] = (), managed_on
         if case_id in REGISTRY:
             raise ValueError(f"duplicate case id {case_id}")
         REGISTRY[case_id] = CaseDef(case_id, suite, fn, tuple(requires), managed_only, destructive,
-                                    order, (fn.__doc__ or "").strip().splitlines()[0] if fn.__doc__ else "")
+                                    order, (fn.__doc__ or "").strip().splitlines()[0] if fn.__doc__ else "", budget)
         return fn
 
     return deco

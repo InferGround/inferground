@@ -3,6 +3,7 @@
 //! This bring-up profile is independent from the frozen short-request entry.
 pub use super::capacity_nn::{Bundle, Bundles};
 use super::capacity_requests::Commit;
+use super::capacity_torch_cache::TorchCache;
 pub use super::capacity_requests::{Chunk, PlacementRows, Requests};
 use super::{
     ComputeMode, EagerForwardDevice, ForwardDeviceConfig, HostBytes, ShapeIndex, capacity_nn,
@@ -27,9 +28,6 @@ use std::thread::{self, ThreadId};
 fn error(value: impl std::fmt::Display) -> Error {
     Error::new(format!("capacity-forward: {value}"))
 }
-/// Verify graph: the context bound within which every kernel bound of a verify step is fixed
-/// (`serving_batch::decode_context`).
-const GRAPH_CONTEXT: u32 = 32_768;
 #[derive(Clone, Copy)]
 pub struct Options {
     pub rank: u8,
@@ -69,7 +67,7 @@ impl Options {
         if self.rank >= 8
             || self.resident_tokens == 0
             || !self.resident_tokens.is_multiple_of(128)
-            || self.resident_tokens > 1_048_576
+            || self.resident_tokens > crate::serving_batch::MAX_RESIDENT_TOKENS
             || !(1..=crate::serving_batch::MAX_STEP_ROWS).contains(&self.chunk_rows)
             || !(1..=MAX_ACTIVE_PER_RANK).contains(&self.active_per_rank)
             || self.active_per_rank as usize > self.chunk_rows
@@ -607,15 +605,36 @@ enum GraphMode {
     Replayed = 2,
 }
 /// Eager steps of one exact local shape before it is captured (its first-use loads
-/// are done after the first; the rest keep rare shapes eager), and the graphs per step kind.
+/// are done after the first; the rest keep rare shapes eager).
 const GRAPH_WARMUP: u32 = 8;
-const GRAPH_SHAPES: usize = 8;
-/// The verify graphs, one per exact local shape (`(mtp_only, local rows)`: the full
-/// 96 / 32 rows, and the few small shapes of the tail, 0, 3, 6 / 0, 1, 2), all in the first
-/// graph's private pool. Exact shapes need no padding, so every replay is the eager step.
+/// The graphs per step kind and context bound. With short contexts a rank is full or in its
+/// tail; with long ones the pool decides how many requests it holds, so it meets more shapes.
+const fn graph_shapes(context: u32) -> usize {
+    if context <= crate::serving_batch::DECODE_CONTEXTS[0] { 8 } else { 16 }
+}
+/// The shape of a captured step: its kind, its local rows (the full 96 / 32, and the few small
+/// shapes of the tail, 0, 3, 6 / 0, 1, 2), the rows of one request, and the context bound its
+/// kernels were launched with (`serving_batch::decode_context`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct GraphKey {
+    mtp_only: bool,
+    rows: usize,
+    request_rows: usize,
+    context: u32,
+}
+impl GraphKey {
+    /// The key of a decode step whose longest local context is `longest`; none if the paged
+    /// score's rows at that bound exceed its buffer (the step then bounds them by `longest`).
+    fn new(mtp_only: bool, rows: usize, request_rows: usize, longest: u32, score_bytes: u64) -> Option<Self> {
+        let context = crate::serving_batch::decode_context(crate::serving_batch::CollectiveMode::Decode, longest);
+        (rows as u64 * u64::from(context) * 4 <= score_bytes).then_some(Self { mtp_only, rows, request_rows, context })
+    }
+}
+/// The verify graphs, one per exact local shape, all in the first graph's private pool. Exact
+/// shapes need no padding, so every replay is the eager step.
 #[derive(Default)]
 struct VerifyGraphs {
-    slots: std::collections::BTreeMap<(bool, usize), GraphSlot>,
+    slots: std::collections::BTreeMap<GraphKey, GraphSlot>,
 }
 #[derive(Default)]
 struct GraphSlot {
@@ -624,12 +643,13 @@ struct GraphSlot {
 }
 impl VerifyGraphs {
     /// How a step of `key`'s shape runs; counts its eager steps.
-    fn mode(&mut self, key: (bool, usize)) -> GraphMode {
-        let graphs = self.slots.iter().filter(|(k, s)| k.0 == key.0 && s.captured.is_some()).count();
+    fn mode(&mut self, key: GraphKey) -> GraphMode {
+        let same = |k: &GraphKey| (k.mtp_only, k.context) == (key.mtp_only, key.context);
+        let graphs = self.slots.iter().filter(|(k, s)| same(k) && s.captured.is_some()).count();
         let slot = self.slots.entry(key).or_default();
         if slot.captured.is_some() {
             GraphMode::Replayed
-        } else if slot.eager >= GRAPH_WARMUP && graphs < GRAPH_SHAPES {
+        } else if slot.eager >= GRAPH_WARMUP && graphs < graph_shapes(key.context) {
             GraphMode::Captured
         } else {
             slot.eager += 1;
@@ -640,10 +660,10 @@ impl VerifyGraphs {
     fn pool(&self) -> Option<&crate::verify_graph::Graph> {
         self.slots.values().find_map(|slot| slot.captured.as_ref().map(|c| &c.graph))
     }
-    fn captured(&self, key: (bool, usize)) -> Option<&Captured> {
+    fn captured(&self, key: GraphKey) -> Option<&Captured> {
         self.slots.get(&key).and_then(|slot| slot.captured.as_ref())
     }
-    fn store(&mut self, key: (bool, usize), captured: Captured) {
+    fn store(&mut self, key: GraphKey, captured: Captured) {
         self.slots.entry(key).or_default().captured = Some(captured);
     }
 }
@@ -783,6 +803,7 @@ pub struct Runtime {
     /// and gap they measured in the current step.
     phase_b: Option<[Event; 2]>,
     phase_b_ms: Option<(f32, f32)>,
+    _torch_cache: TorchCache,
 }
 impl Runtime {
     /// The rank's KV layers for the host tier: the MLA rows and the indexer keys, every layer
@@ -929,6 +950,14 @@ impl Runtime {
                 options.output_rows()
             );
         }
+        // Every weight is packed and retired here, and free memory is read right after.
+        let torch_cache = {
+            let stream = owner.lock().map_err(error)?;
+            sync_kernel_writes(&stream, "weight packing before the allocator's cache is returned")?;
+            let shas = ["751c5ce1dcc13f91b90610fdf4d44f2ccc3c6364fb9af949c51ae7506e5d52bb"];
+            TorchCache::open(&leaf(&artifacts.leaves, "libtorch_cache.so", &shas)?, &stream, options.rank)?
+        };
+        super::capacity_worker::startup_mark("torch_cache_returned");
         let main_bytes = serving_mla::required_bytes_fp8_layers(
             options.resident_tokens,
             options.chunk_rows,
@@ -936,7 +965,8 @@ impl Runtime {
         )?;
         // Conservative own-allocation bound: 21 index caches (22 with the MTP layer) plus
         // gathered keys, fixed DSA scratch <64 MiB, one full RoPE, SDK scratch, and 1 GiB
-        // headroom. The MTP layer's weights and experts are already allocated here.
+        // headroom (the decode graphs' private pool, 430 MiB, is taken from it at the first
+        // capture). The MTP layer's weights and experts are already allocated here.
         let cache_upper_bound = main_bytes as u64
             + u64::from(options.resident_tokens) * 132 * (22 + u64::from(options.mtp))
             + options.score_bytes
@@ -971,7 +1001,7 @@ impl Runtime {
                     exact: leaf(
                         &artifacts.leaves,
                         "libdsa_exact.so",
-                        &["17063a064c16f0447857b6489b3df0458182172f068c0de51e3dbd59d1733494"],
+                        &["4d235aa8b387a5d70c9755a74b177cf3b95edb6e2460a6036c95c14210254fc8"],
                     )?,
                     paged: if PAGED_DECODE {
                         Some(leaf(
@@ -981,7 +1011,7 @@ impl Runtime {
                             // SASS, function by function (glm53-serve/tools/compare-elf.py).
                             &[
                                 "92860a0a3c5c3f98e2a5522e152378ba7876206ffe33325313e566882507f8e7",
-                                "4c9388086ec6ec24b9a4656b19e04aedd8fa35d7fcabc4adaa1596ca1fa80de1",
+                                "041763d053e08e9e21a09f49953723133c0ea30994dea47ccbd9107a1a499369",
                             ],
                         )?)
                     } else {
@@ -1005,7 +1035,7 @@ impl Runtime {
             // The second is its 4,096-row build, with identical kernel SASS.
             &[
                 "7f782af6541a885e029c3a31a1d1119a07ba4fc2e27683937df3dd977178b61b",
-                "353c5ebf8b3baa51b5aa1bba2d7980195b087934f69e91cd4d1dee7dd20ebacb",
+                "7e122f652c24f7bcf96d5853e70e663a5bd8b17b9f44cd96b87496da843655c0",
             ],
         )?;
         let main = unsafe {
@@ -1080,6 +1110,7 @@ impl Runtime {
                 None
             },
             phase_b_ms: None,
+            _torch_cache: torch_cache,
         })
     }
     pub fn cold_retirement(&self) -> (u64, u64) {
@@ -1317,14 +1348,16 @@ impl Runtime {
         let stream = self.owner.lock().map_err(error)?;
         let extend = plan.mode() == crate::serving_batch::CollectiveMode::Extend;
         // Verify graph: an MTP-only decode step whose local rows are draft rows of one row each
-        // (or none) replays the graph of its exact row count.
-        let graph_key = (true, local.len());
+        // (or none) replays the graph of its exact row count and context bound.
+        let longest = plan.rows()[local.clone()].iter().map(|r| r.causal_len).max().unwrap_or(0);
         let graph_shape = self.options.verify_graph
             && !extend
             && every_row
-            && sequences.iter().all(|s| s.phase == RequestPhase::Draft && s.rows.len() == 1)
-            && plan.rows()[local.clone()].iter().all(|r| r.causal_len <= GRAPH_CONTEXT);
-        let graph_mode = if graph_shape { self.graphs.mode(graph_key) } else { GraphMode::Eager };
+            && sequences.iter().all(|s| s.phase == RequestPhase::Draft && s.rows.len() == 1);
+        let graph_key = graph_shape
+            .then(|| GraphKey::new(true, local.len(), 1, longest, self.options.score_bytes))
+            .flatten();
+        let graph_mode = graph_key.map_or(GraphMode::Eager, |key| self.graphs.mode(key));
         let step_owners = Owners {
             nn: &mut self.nn,
             bank: &mut self.bank,
@@ -1356,9 +1389,10 @@ impl Runtime {
                     })?;
                 layout.sort_unstable_by_key(|r| (r.dst, r.stage, r.bytes));
                 eprintln!(
-                    "GLM53_R10B_VERIFY_GRAPH rank={} captured=1 phase=mtp_only rows={} nodes={} h2d={} bytes={}",
+                    "GLM53_R10B_VERIFY_GRAPH rank={} captured=1 phase=mtp_only rows={} context={} nodes={} h2d={} bytes={}",
                     self.rank,
                     local.len(),
+                    graph_key.map_or(0, |key| key.context),
                     graph.nodes(),
                     layout.len(),
                     layout.iter().map(|r| r.bytes).sum::<usize>()
@@ -1369,11 +1403,11 @@ impl Runtime {
                 graph.launch()?;
                 main.mark_replayed()?;
                 dsa.mark_replayed()?;
-                self.graphs.store(graph_key, Captured { graph, layout, end: self.nn.host_state() });
+                self.graphs.store(graph_key.expect("a captured shape"), Captured { graph, layout, end: self.nn.host_state() });
                 (main, dsa)
             }
             GraphMode::Replayed => {
-                let captured = self.graphs.captured(graph_key).ok_or_else(|| error("no captured graph"))?;
+                let captured = graph_key.and_then(|key| self.graphs.captured(key)).ok_or_else(|| error("no captured graph"))?;
                 let end_state = captured.end;
                 let Owners { nn, main: main_runtime, dsa: dsa_runtime, .. } = step_owners;
                 main_runtime.settle_staged();
@@ -1549,21 +1583,22 @@ impl Runtime {
             last: &head_rows,
         };
         // Verify graph: a decode step whose local rows are all verify rows of the bonus row and
-        // every draft (or none), every row an output row, every context within the fixed 32K
-        // kernel bounds, replays the graph of its exact row count.
-        // The key also carries the rows of one request (above bit 16): 32 requests of four
-        // rows and 16 requests of eight are different shapes of 128 rows (adaptive depth).
+        // every draft (or none), every row an output row, replays the graph of its exact row
+        // count and context bound. The key also carries the rows of one request: 32 requests of
+        // four rows and 16 requests of eight are different shapes of 128 rows (adaptive depth).
         let verify_span = sequences.first().map_or(0, |s| s.rows.len());
-        let graph_key = (false, local.len() | (verify_span << 16));
+        let longest = plan.rows()[local.clone()].iter().map(|r| r.causal_len).max().unwrap_or(0);
         let step_sampling = std::mem::take(&mut self.step_sampling);
         let graph_shape = self.options.verify_graph
             && step_sampling.is_empty()
             && plan.mode() == crate::serving_batch::CollectiveMode::Decode
             && (sequences.is_empty() || (2..=1 + usize::from(self.options.mtp_drafts)).contains(&verify_span))
             && sequences.iter().all(|s| s.phase == RequestPhase::Verify && s.rows.len() == verify_span)
-            && every_row
-            && plan.rows()[local.clone()].iter().all(|r| r.causal_len <= GRAPH_CONTEXT);
-        let graph_mode = if graph_shape { self.graphs.mode(graph_key) } else { GraphMode::Eager };
+            && every_row;
+        let graph_key = graph_shape
+            .then(|| GraphKey::new(false, local.len(), verify_span, longest, self.options.score_bytes))
+            .flatten();
+        let graph_mode = graph_key.map_or(GraphMode::Eager, |key| self.graphs.mode(key));
         let step_owners = Owners {
             nn: &mut self.nn,
             bank: &mut self.bank,
@@ -1592,9 +1627,10 @@ impl Runtime {
                     })?;
                 layout.sort_unstable_by_key(|r| (r.dst, r.stage, r.bytes));
                 eprintln!(
-                    "GLM53_R10B_VERIFY_GRAPH rank={} captured=1 rows={} nodes={} h2d={} bytes={}",
+                    "GLM53_R10B_VERIFY_GRAPH rank={} captured=1 rows={} context={} nodes={} h2d={} bytes={}",
                     self.rank,
                     local.len(),
+                    graph_key.map_or(0, |key| key.context),
                     graph.nodes(),
                     layout.len(),
                     layout.iter().map(|r| r.bytes).sum::<usize>()
@@ -1603,11 +1639,11 @@ impl Runtime {
                 graph.launch()?;
                 main.mark_replayed()?;
                 dsa.mark_replayed()?;
-                self.graphs.store(graph_key, Captured { graph, layout, end: self.nn.host_state() });
+                self.graphs.store(graph_key.expect("a captured shape"), Captured { graph, layout, end: self.nn.host_state() });
                 (main, dsa, logits)
             }
             GraphMode::Replayed => {
-                let captured = self.graphs.captured(graph_key).ok_or_else(|| error("no captured graph"))?;
+                let captured = graph_key.and_then(|key| self.graphs.captured(key)).ok_or_else(|| error("no captured graph"))?;
                 let end_state = captured.end;
                 let Owners { nn, main: main_runtime, dsa: dsa_runtime, .. } = step_owners;
                 main_runtime.settle_staged();
@@ -1973,6 +2009,28 @@ mod tests {
     /// The fault injection hits every row of the sampled requests with the seed, nothing
     /// else, and nothing at all when off; it only turns tokens into non-finite reductions.
     #[test]
+    fn a_decode_graph_belongs_to_one_shape_and_one_context_bound() {
+        const SCORE: u64 = 512 << 20;
+        let key = |rows, longest| GraphKey::new(false, rows, 4, longest, SCORE);
+        assert_eq!(key(32, 1).map(|k| k.context), Some(32_768));
+        assert_eq!(key(32, 32_768), key(32, 20));
+        assert_ne!(key(32, 32_768), key(32, 32_769));
+        assert_eq!(key(32, 131_073).map(|k| k.context), Some(1_048_576));
+        // The full decode step fits the default score buffer at every bound, not a smaller one.
+        assert!(key(crate::serving_batch::MAX_DECODE_ROWS, 1_048_576).is_some());
+        assert_eq!(GraphKey::new(false, 128, 4, 1_048_576, SCORE / 2), None);
+        // A shape runs eagerly through its warm-up at every bound of its own.
+        let mut graphs = VerifyGraphs::default();
+        for longest in [100, 40_000] {
+            let key = key(32, longest).unwrap();
+            for _ in 0..GRAPH_WARMUP {
+                assert_eq!(graphs.mode(key), GraphMode::Eager);
+            }
+            assert_eq!(graphs.mode(key), GraphMode::Captured);
+        }
+    }
+
+    #[test]
     fn injected_nonfinite_rows_are_the_rows_of_the_seeded_requests() {
         use super::super::capacity_sampler::{RequestSampling, StepRequest};
         let sampled = |seed: u64| StepRequest {
@@ -2051,7 +2109,7 @@ mod tests {
                 ..base
             },
             Options {
-                resident_tokens: 1048704,
+                resident_tokens: crate::serving_batch::MAX_RESIDENT_TOKENS + 128,
                 ..base
             },
             Options {

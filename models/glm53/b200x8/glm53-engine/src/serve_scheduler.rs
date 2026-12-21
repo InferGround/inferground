@@ -51,12 +51,24 @@ impl Readiness {
 }
 
 /// Every rank's prefill state at a step boundary: how many ranks there are, how
-/// many have prefill work, and whether any of them is in the middle of a prompt.
+/// many have prefill work, whether any of them is in the middle of a prompt, how many
+/// prompt rows wait, how many requests decode, and whether the waiting prompts are long or
+/// short.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Census {
     pub ranks: usize,
     pub extend_ranks: usize,
     pub partial: bool,
+    /// Prompt rows the ranks could run in an extend step now, each rank's at most its chunk
+    /// budget (`RankScheduler::waiting_rows`).
+    pub waiting_rows: u64,
+    /// Requests the ranks decode (`RankScheduler::decoding_len`).
+    pub decoding: u64,
+    /// Some rank has a ready prompt longer than the interval's long-prompt length (any ready
+    /// prompt, without that length), and some rank has one no longer than it
+    /// (`RankScheduler::extend_lengths`).
+    pub long_extend: bool,
+    pub short_extend: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,12 +84,18 @@ impl Limits {
             || self.chunk_rows > crate::serving_batch::MAX_STEP_ROWS
             || self.resident_tokens < 128
             || !self.resident_tokens.is_multiple_of(128)
-            || self.resident_tokens > MODEL_CONTEXT
+            || self.resident_tokens > u64::from(crate::serving_batch::MAX_RESIDENT_TOKENS)
         {
             return Err("Invalid native row or activity budget");
         }
         Ok(())
     }
+}
+
+/// The most positions one request may reserve on a rank with a pool of `resident_tokens`: the pool,
+/// and the model's context where the pool holds more.
+pub fn request_limit(resident_tokens: u64) -> u64 {
+    resident_tokens.min(MODEL_CONTEXT)
 }
 
 /// Positions a request reserves past `prompt + count` with `drafts` MTP drafts and
@@ -170,7 +188,13 @@ pub struct TokenLogprob {
 #[derive(Clone, Debug)]
 struct Pending {
     key: u64,
+    /// Submission order, the tie-break of [`RankScheduler::order_pending`].
+    arrival: u64,
     prompt: Vec<u32>,
+    /// Prompt tokens left to compute when [`RankScheduler::order_pending`] last looked it up;
+    /// the whole prompt before that.
+    work: usize,
+    looked_up: bool,
     count: u32,
     reservation: u64,
     stops: Stops,
@@ -377,9 +401,15 @@ pub enum Cancelled {
 pub struct RankScheduler {
     limits: Limits,
     pending: VecDeque<Pending>,
+    /// [`Self::order_pending`]'s pass over the queue: the requests still to look up (the next
+    /// one last), the prompt tokens one call looks up, and those the calls so far have left.
+    lookups: Vec<u64>,
+    lookup_share: usize,
+    lookup_credit: i64,
     active: Vec<Active>,
     reserved: u64,
     next_order: u64,
+    next_arrival: u64,
     rotation: usize,
     decode_rotation: usize,
     contended: Phase,
@@ -392,6 +422,41 @@ pub struct RankScheduler {
     decode_after: Option<u32>,
     /// Extend steps in a row so far while decode work waited.
     starved: u32,
+    /// With `PrefillFirst`: SGLang's `prefill_decode_interval`. After every extend step the next
+    /// this many steps decode while any rank has decode work, so a prefill runs at most once per
+    /// that many decode steps; `None` keeps strict prefill priority.
+    prefill_decode_interval: Option<u32>,
+    /// With `prefill_decode_interval`: an extend step that the waiting prompts fill to at least
+    /// this percent of all ranks' chunk budgets does not wait for the interval. `None` applies
+    /// the interval to every extend step, as SGLang's does.
+    ///
+    /// The rule is that of the queue trigger of SGLang's `PrefillDelayer`
+    /// (`prefill_delayer_queue_min_ratio`): prefill waits until enough work has queued, and no
+    /// longer than a bound, here the interval's steps (there `max_delay_passes`). Two things
+    /// differ. SGLang counts requests against min(running requests * ratio, the largest recent
+    /// prefill batch); this counts prompt rows against the rows the step can take, because a
+    /// step's fill is what decides whether waiting pays (an extend step costs almost the same
+    /// however few rows it has) and, with the prefix cache, requests bring anything from a few
+    /// rows to more than a whole step. And SGLang evaluates its trigger only when every rank
+    /// has prompts waiting; the sum over the ranks covers the uneven case as well.
+    interval_fill: Option<u32>,
+    /// With `prefill_decode_interval`: only prompts longer than this many tokens (the whole
+    /// prompt, its cached prefix included) wait for the interval, and only an extend step that
+    /// runs them starts it; shorter prompts prefill at once. `None`: every prompt waits, as in
+    /// SGLang. A load of long conversations brings mostly long prompts with a small uncached
+    /// part, whose extend steps cost almost the same however few rows they hold; a load of
+    /// short prompts (the official C256 method's 8,192 tokens) then never waits.
+    interval_long_prompt: Option<usize>,
+    /// With `prefill_decode_interval`: the interval holds prefill only while the ranks decode
+    /// at least this many requests per rank on average, so a long prompt that arrives while
+    /// few requests decode is not held for them. SGLang's `prefill_decode_interval_min_bs`
+    /// counts a rank's own running batch; the average keeps the decision the same on every
+    /// rank. `None`: it holds while any rank decodes.
+    interval_min_decode: Option<u32>,
+    /// Set by `decide_with` for an extend step that the interval holds the long prompts out of.
+    hold_long: bool,
+    /// Decode steps still owed after the last extend step.
+    deferred: u32,
     /// With `PrefillFirst`: SGLang's `PrefillDelayer` `max_delay_passes`. While only
     /// some ranks have new prompts, none is mid-prompt and decode work waits, run decode
     /// instead, at most this many passes minus one in a row, so the ranks prefill together.
@@ -426,6 +491,8 @@ pub struct RankScheduler {
     aligned: bool,
     /// Extend steps planned so far: the same count on every rank, as the step phase is collective.
     extend_steps: u64,
+    /// Admit a request only when the next extend step has rows for it (`set_admit_to_prefill`).
+    admit_to_prefill: bool,
 }
 
 impl RankScheduler {
@@ -444,9 +511,13 @@ impl RankScheduler {
         Ok(Self {
             limits,
             pending: VecDeque::new(),
+            lookups: Vec::new(),
+            lookup_share: 0,
+            lookup_credit: 0,
             active: Vec::new(),
             reserved: 0,
             next_order: 0,
+            next_arrival: 0,
             rotation: 0,
             decode_rotation: 0,
             contended: Phase::Decode,
@@ -455,6 +526,12 @@ impl RankScheduler {
             policy,
             decode_after: None,
             starved: 0,
+            prefill_decode_interval: None,
+            interval_fill: None,
+            interval_long_prompt: None,
+            interval_min_decode: None,
+            hold_long: false,
+            deferred: 0,
             prefill_delay: None,
             delayed: 0,
             mixed: false,
@@ -467,6 +544,7 @@ impl RankScheduler {
             first_chunk: None,
             aligned: false,
             extend_steps: 0,
+            admit_to_prefill: false,
         })
     }
 
@@ -502,7 +580,16 @@ impl RankScheduler {
         Ok(())
     }
 
-    /// Whether this rank holds a prompt that is partly prefilled.
+    /// Admission as in SGLang, whose prefill adder takes a request out of the waiting queue only
+    /// for the pass that prefills it: a request is admitted while the prompts admitted before it
+    /// leave rows in the next extend step, and the first one whose reservation does not fit stops
+    /// admission instead of being passed over. An admitted request holds the KV of its whole
+    /// prompt; without this, requests that only wait for their prefill fill the rank's KV while
+    /// shorter work stays queued, and a long prompt is overtaken for as long as shorter ones fit.
+    pub fn set_admit_to_prefill(&mut self, on: bool) {
+        self.admit_to_prefill = on;
+    }
+
     /// Mixed steps: decoding requests ride extend steps (`PrefillFirst` only).
     pub fn set_mixed(&mut self, mixed: bool) -> Result<(), &'static str> {
         if mixed && self.policy != Policy::PrefillFirst {
@@ -512,6 +599,7 @@ impl RankScheduler {
         Ok(())
     }
 
+    /// Whether this rank holds a prompt that is partly prefilled.
     pub fn partial(&self) -> bool {
         self.active.iter().any(|a| a.ready() && a.prefix > 0 && !a.decoding())
     }
@@ -527,6 +615,88 @@ impl RankScheduler {
             .map(|a| 1 + a.drafts.len())
             .sum();
         rows > crate::serving_batch::MAX_DECODE_ROWS
+    }
+
+    /// Decode steps after every extend step under `PrefillFirst` (see `prefill_decode_interval`).
+    pub fn set_prefill_decode_interval(&mut self, steps: Option<u32>) -> Result<(), &'static str> {
+        if steps.is_some() && self.policy != Policy::PrefillFirst {
+            return Err("A prefill-decode interval needs the prefill-first policy");
+        }
+        if steps == Some(0) {
+            return Err("A prefill-decode interval must be at least one step");
+        }
+        self.prefill_decode_interval = steps;
+        self.deferred = 0;
+        Ok(())
+    }
+
+    /// The fill, in percent of all ranks' chunk budgets, from which an extend step does not wait
+    /// for the prefill-decode interval (see `interval_fill`).
+    pub fn set_interval_fill(&mut self, percent: Option<u32>) -> Result<(), &'static str> {
+        if percent.is_some_and(|p| !(1..=100).contains(&p)) {
+            return Err("A prefill interval fill must be 1 to 100 percent");
+        }
+        if percent.is_some() && self.prefill_decode_interval.is_none() {
+            return Err("A prefill interval fill needs a prefill-decode interval");
+        }
+        self.interval_fill = percent;
+        Ok(())
+    }
+
+    /// The prompt length above which a prompt waits for the prefill-decode interval (see
+    /// `interval_long_prompt`).
+    pub fn set_interval_long_prompt(&mut self, tokens: Option<usize>) -> Result<(), &'static str> {
+        if tokens == Some(0) {
+            return Err("A long-prompt length for the prefill interval must be at least one token");
+        }
+        if tokens.is_some() && self.prefill_decode_interval.is_none() {
+            return Err("A long-prompt length for the prefill interval needs a prefill-decode interval");
+        }
+        self.interval_long_prompt = tokens;
+        Ok(())
+    }
+
+    /// The decoding requests per rank below which the prefill-decode interval holds nothing
+    /// (see `interval_min_decode`).
+    pub fn set_interval_min_decode(&mut self, per_rank: Option<u32>) -> Result<(), &'static str> {
+        if per_rank == Some(0) {
+            return Err("A decode floor for the prefill interval must be at least one request");
+        }
+        if per_rank.is_some() && self.prefill_decode_interval.is_none() {
+            return Err("A decode floor for the prefill interval needs a prefill-decode interval");
+        }
+        self.interval_min_decode = per_rank;
+        Ok(())
+    }
+
+    /// Requests of this rank that the next decode step runs.
+    pub fn decoding_len(&self) -> u32 {
+        self.active.iter().filter(|a| a.ready() && a.decoding()).count() as u32
+    }
+
+    /// Whether this rank has a ready prompt no longer than the interval's long-prompt length,
+    /// and whether it has a longer one (without that length every prompt is long).
+    pub fn extend_lengths(&self) -> (bool, bool) {
+        let mut lengths = (false, false);
+        for a in self.active.iter().filter(|a| a.ready() && !a.decoding()) {
+            if self.long(a.prompt.len()) {
+                lengths.1 = true;
+            } else {
+                lengths.0 = true;
+            }
+        }
+        lengths
+    }
+
+    fn long(&self, prompt: usize) -> bool {
+        self.interval_long_prompt.is_none_or(|tokens| prompt > tokens)
+    }
+
+    /// Prompt rows this rank could run in an extend step now, at most its chunk budget.
+    pub fn waiting_rows(&self) -> u32 {
+        let rows: usize =
+            self.active.iter().filter(|a| a.ready() && !a.decoding()).map(|a| a.prompt.len() - a.prefix).sum();
+        rows.min(self.limits.chunk_rows) as u32
     }
 
     /// Bound decode starvation under `PrefillFirst` (see `decode_after`).
@@ -672,7 +842,19 @@ impl RankScheduler {
     /// [`Self::submit_with`] for a request that samples (`None`: greedy).
     pub fn submit_sampled(&mut self, key: u64, prompt: Vec<u32>, count: u32, stops: Stops, sampling: Option<RequestSampling>) {
         let reservation = self.reservation_for(prompt.len(), count);
-        self.pending.push_back(Pending { key, prompt, count, reservation, stops, sampling });
+        let work = prompt.len();
+        self.pending.push_back(Pending {
+            key,
+            arrival: self.next_arrival,
+            prompt,
+            work,
+            looked_up: false,
+            count,
+            reservation,
+            stops,
+            sampling,
+        });
+        self.next_arrival += 1;
     }
 
     /// Hold an active request out of the plans (`true`) or release it: a constrained request
@@ -785,22 +967,74 @@ impl RankScheduler {
         }
     }
 
+    /// Shortest prefill first, as SGLang's schedule policy of that name: order the pending
+    /// requests by the prompt tokens they still have to compute, `prompt - cached(key, prompt)`
+    /// and at least 1, then by arrival.
+    ///
+    /// A lookup reads the whole prompt, so a call runs it for the requests it has not seen yet
+    /// and for a share of the others: `calls` calls take one pass over the queue (0: this call
+    /// takes no share). The last of the queue goes first: a lookup that marks the prefix as used
+    /// then leaves the head's the most recent, so a cache eviction takes the prefixes of the
+    /// queue's tail before the head's.
+    pub fn order_pending<E>(&mut self, calls: usize, mut cached: impl FnMut(u64, &[u32]) -> Result<usize, E>) -> Result<(), E> {
+        let mut look_up = |p: &mut Pending| -> Result<(), E> {
+            p.work = p.prompt.len().saturating_sub(cached(p.key, &p.prompt)?).max(1);
+            p.looked_up = true;
+            Ok(())
+        };
+        let mut changed = false;
+        if calls > 0 {
+            if self.lookups.is_empty() {
+                self.lookups = self.pending.iter().map(|p| p.key).collect();
+                self.lookup_share = self.pending.iter().map(|p| p.prompt.len()).sum::<usize>().div_ceil(calls);
+                self.lookup_credit = self.lookup_credit.min(0);
+            }
+            self.lookup_credit += self.lookup_share as i64;
+            while self.lookup_credit > 0 {
+                let Some(key) = self.lookups.pop() else { break };
+                // Admitted or cancelled since the pass began.
+                let Some(p) = self.pending.iter_mut().find(|p| p.key == key) else { continue };
+                look_up(p)?;
+                self.lookup_credit -= p.prompt.len() as i64;
+                changed = true;
+            }
+        }
+        for p in self.pending.iter_mut().rev().filter(|p| !p.looked_up) {
+            look_up(p)?;
+            changed = true;
+        }
+        if changed {
+            self.pending.make_contiguous().sort_by_key(|p| (p.work, p.arrival));
+        }
+        Ok(())
+    }
+
     /// [`Self::admit`] with a placement step: `place(key, prompt)` runs, in admission
     /// order, for each request that fits the reservation budget, and the request is admitted
     /// only on `Ok(true)`. On `Ok(false)` the worker has no room for it yet (pages the prefix
     /// cache holds locked, such as those of a host write-through still in flight, are
     /// neither free nor evictable): it and every later request stay pending, in order, for
     /// a later step boundary, as upstream's prefill adder stops on NO_TOKEN and leaves the
-    /// rest of the waiting queue. An error stops admission and is returned as is.
+    /// rest of the waiting queue. An error stops admission and is returned as is. See
+    /// [`Self::set_admit_to_prefill`] for the admission that also stops there for a reservation.
     pub fn admit_placed<E>(
         &mut self,
         mut place: impl FnMut(u64, &[u32]) -> Result<bool, E>,
     ) -> Result<Vec<u64>, E> {
         let mut admitted = Vec::new();
         let mut i = 0;
+        // Prompt tokens the admitted requests still have to compute.
+        let mut queued: usize =
+            self.active.iter().filter(|a| a.ready() && !a.decoding()).map(|a| a.prompt.len() - a.prefix).sum();
         while i < self.pending.len() && self.active.len() < self.limits.active_per_rank {
+            if self.admit_to_prefill && queued >= self.limits.chunk_rows {
+                break;
+            }
             let fits = self.reserved + self.pending[i].reservation <= self.limits.resident_tokens;
             if !fits {
+                if self.admit_to_prefill {
+                    break;
+                }
                 i += 1;
                 continue;
             }
@@ -809,6 +1043,7 @@ impl RankScheduler {
             }
             let p = self.pending.remove(i).expect("indexed pending request");
             self.reserved += p.reservation;
+            queued += p.work;
             self.active.push(Active {
                 key: p.key,
                 order: self.next_order,
@@ -853,8 +1088,16 @@ impl RankScheduler {
     /// with the same union, so every rank keeps the same alternation state. `None`
     /// means no rank has work and no step runs.
     pub fn decide(&mut self, all: Readiness) -> Option<Phase> {
+        self.hold_long = false;
         if self.policy == Policy::PrefillFirst {
-            return match (all.decode, all.extend) {
+            // The interval holds prefill back only while there is decode work to protect;
+            // with none, waiting would only idle the machine.
+            if all.decode && all.extend && self.deferred > 0 {
+                self.deferred -= 1;
+                self.starved = 0;
+                return Some(Phase::Decode);
+            }
+            let phase = match (all.decode, all.extend) {
                 (true, true) if self.decode_after.is_some_and(|n| self.starved >= n) => {
                     self.starved = 0;
                     Some(Phase::Decode)
@@ -873,6 +1116,11 @@ impl RankScheduler {
                 }
                 (false, false) => None,
             };
+            self.deferred = match phase {
+                Some(Phase::Extend) => self.prefill_decode_interval.unwrap_or(0),
+                _ => self.deferred.saturating_sub(1),
+            };
+            return phase;
         }
         match (all.decode, all.extend) {
             (true, true) => {
@@ -895,6 +1143,7 @@ impl RankScheduler {
     /// prefills regardless, as in SGLang; unlike SGLang, the ranks with new prompts join
     /// that step instead of idling through it. Every rank calls this with the same inputs.
     pub fn decide_with(&mut self, all: Readiness, census: Census) -> Option<Phase> {
+        self.hold_long = false;
         let mixed = census.extend_ranks > 0 && census.extend_ranks < census.ranks;
         if let Some(passes) = self.prefill_delay {
             if all.decode && all.extend && mixed && !census.partial && self.delayed + 1 < passes {
@@ -904,7 +1153,47 @@ impl RankScheduler {
             }
         }
         self.delayed = 0;
+        if let Some(percent) = self.interval_fill {
+            let full = (census.ranks * self.limits.chunk_rows) as u64;
+            if census.waiting_rows * 100 >= u64::from(percent) * full {
+                self.deferred = 0;
+            }
+        }
+        if let Some(per_rank) = self.interval_min_decode {
+            if census.decoding < u64::from(per_rank) * census.ranks as u64 {
+                self.deferred = 0;
+            }
+        }
+        if self.interval_long_prompt.is_some() && self.policy == Policy::PrefillFirst {
+            return self.decide_long(all, census);
+        }
         self.decide(all)
+    }
+
+    /// `decide` with a long-prompt length (`interval_long_prompt`): the interval holds only the
+    /// long prompts, and only an extend step that runs them starts it again.
+    fn decide_long(&mut self, all: Readiness, census: Census) -> Option<Phase> {
+        if all.decode && census.long_extend && self.deferred > 0 {
+            self.deferred -= 1;
+            // The short prompts prefill meanwhile, without the long ones (`plan`), as an extend
+            // step would beside waiting decode work under `decide`, decode margin included.
+            if census.short_extend && !self.decode_after.is_some_and(|n| self.starved >= n) {
+                self.starved += 1;
+                self.hold_long = true;
+                return Some(Phase::Extend);
+            }
+            self.starved = 0;
+            self.hold_long = false;
+            return Some(Phase::Decode);
+        }
+        let owed = self.deferred;
+        self.deferred = 0;
+        let phase = self.decide(all);
+        self.deferred = match phase {
+            Some(Phase::Extend) if census.long_extend => self.prefill_decode_interval.unwrap_or(0),
+            _ => owed.saturating_sub(1),
+        };
+        phase
     }
 
     /// This rank's part of a step in `phase` (possibly empty: the rank still joins
@@ -920,7 +1209,13 @@ impl RankScheduler {
             Phase::Extend => Vec::new(),
         };
         let mut prefills: Vec<usize> = match phase {
-            Phase::Extend => local.iter().copied().filter(|&i| !self.active[i].decoding()).collect(),
+            // An extend step that the interval holds the long prompts out of runs the short ones.
+            Phase::Extend => local
+                .iter()
+                .copied()
+                .filter(|&i| !self.active[i].decoding())
+                .filter(|&i| !(self.hold_long && self.long(self.active[i].prompt.len())))
+                .collect(),
             Phase::Decode => Vec::new(),
         };
         if decodes.len() > MAX_SEQUENCES_PER_STEP {

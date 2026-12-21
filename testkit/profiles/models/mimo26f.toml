@@ -1,0 +1,121 @@
+# Model profile: MiMo-V2.6-Flash (MOPD checkpoint). Format: see README (profiles).
+# Public from v2026.12.21. [gates] are backfilled from the SGLang 0.5.23
+# reference baselines (DP attention 8 + EP8, dense layer 0 at TP1, no speculation); each value names its
+# evidence in its comment. Values marked TBD depend on
+# the engine's first server job or on decisions that are still open.
+
+[model]
+id = "mimo26f"                    # matches the C1 feature model-mimo26f
+served_name = "mimo26f"           # the SGLang reference passes --served-model-name mimo26f
+# weights-id of the MiMo-V2.6-Flash-MOPD checkpoint (relpath + size form with the full sha256 of
+# every *.json / *.jinja file)
+weights_sha256 = "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+# The kernels.toml groups serve needs under inferground-kernels/mimo26f/ (the preflight refuses an install tree missing one)
+kernel_groups = ["cute", "deepgemm", "deepgemm-runtime", "flashinfer-cubin", "flashinfer-sampling", "jit", "router", "sampler"]
+max_model_len = 1048576           # config.json max_position_embeddings
+chat_format = "jinja"             # the checkpoint's chat_template.jinja
+tool_call_format = "mimo"         # SGLang --tool-call-parser mimo
+# Thinking is on by default; chat_template_kwargs.enable_thinking=false turns it off. Past reasoning
+# stays in the history.
+reasoning = { parser = "mimo", toggle = "chat_template_kwargs.enable_thinking", toggle_on = true, toggle_off = false, default_on = true }
+vision = false                    # media refused until the vision phase
+video = false
+spec_decode = "none"              # MTP comes in a later phase; this phase runs without speculation
+# DP attention + EP mixed steps change batch composition (run-to-run repeatable on a fixed schedule,
+# not batch-invariant)
+bitwise_deterministic = false
+
+[features]
+routed_dp_rank = true             # the front end routes to the rank in the body (unit-tested; the line's jobs pin ranks)
+tools = true
+parallel_tools = true
+reasoning = true
+structured = ["json_schema", "json_object", "regex"]
+anthropic = true
+max_top_logprobs = 20
+cache_tiers = ["device"]          # the product has no host or disk tier
+
+[api]
+long_context_reference = "sglang"
+# Cases that need the answer text turn thinking off with the template's own switch.
+chat_template_kwargs = { enable_thinking = false }
+content_max_tokens = 2048         # the reference baselines were recorded with this value
+anthropic_thinking = "disabled"   # the Anthropic cases check the protocol, not reasoning
+reference_compare = true
+prompt_lengths_reference = "sglang"
+
+[sampling]
+# generation_config.json of the checkpoint: temperature 1.0, top_p 0.95.
+temperature = 1.0
+top_p = 0.95
+
+[accuracy]
+thinking = true                   # default_on; the same on reference and target
+decoding = "recommended"          # as for the other thinking models
+max_tokens = 16384                # the reference baselines were recorded with this value
+repeats = 1
+
+[correctness]
+# The raw path's token-id prompts: the same ShareGPT draw as the official C256 corpora with this checkpoint's tokenizer
+# (data/MANIFEST.d).
+raw_corpus = "sharegpt-8k-mimo26f"
+max_tokens = 256
+raw_output_len = 1024
+concurrency = 64
+# One reference engine: the null of the chat wide gate is the reference's own two runs at concurrency 1
+# and 32 (SGLang at c64 already parts from its own c1 run: 9 of 64 identical, median first divergence
+# 71 tokens on the line's own reference run).
+chat_divergence_null = "reference_batch"
+# correctness.cache_equiv.device_logprobs alone runs prompt j on DP rank j % 8, as its SGLang reference
+# was recorded. On this model one corpus prompt (j=16) is a near tie at the first token: hit-vs-miss
+# readings change with the rank (MoE partial sums reduced to a different root rank sum in another order),
+# its argmax holds on rank 0 only, and SGLang reads the same on every rank. Unpinned, the case compares
+# whatever rank a prompt lands on with the reference's rank, and SGLang itself fails there.
+# cache_equiv.device (greedy text) stays unpinned, reached through cache-aware routing.
+cache_logprobs_routed_dp = 8
+
+[cache]
+# KV bytes per token of the full-attention layers (9 layers x 4 KV heads x (192 + 128) x 2 B, BF16);
+# the 39 SWA layers hold a fixed window per request, not a per-token cost.
+kv_bytes_per_token = 23040
+page_tokens = 128                 # GA and SWA pages; the cache layout is [Full (9 layers), Swa (39 layers)]
+dp_ranks = 8
+# Full-attention tokens the device pool holds across all ranks (8 ranks x 8,192 usable pages x 128):
+# with no host tier, cache.eviction_pressure sizes its working set to twice this and does not relaunch.
+device_pool_tokens = 8388608
+
+# The prefix cache is off by default: every run but a perf-only or stability one launches the server
+# with this merged into its --config (the launcher's [scheduler] prefix_cache; confirmed again when the
+# prefix cache lands).
+[cache.on]
+config = { scheduler = { prefix_cache = true } }
+
+[perf]
+official_corpus = "official-c256-sharegpt-mimo26f"   # MiMo-V2.6-Flash-MOPD tokenizer (rev a4e75e0c); data/MANIFEST
+official_concurrency = 256
+official_warmup = 64
+official_output_len = 1024
+
+# perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
+# to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
+[perf.mix_cache_off]
+config = { scheduler = { prefix_cache = false } }
+check = { "scheduler.prefix_cache" = false }
+
+[long_context]
+run = true
+required_max = 1048576            # the default served context (1M)
+
+# robust.lifecycle: the engine reports no queue (num_queue_reqs stays 0 while 384 requests are in flight
+# above max_running 256), as for glm53 and hy4.
+[lifecycle]
+queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+
+[gates]
+accuracy_tolerance_sigma = 2.0    # as for the other models
+# Raw-path identity floors under the reference's own run-to-run level: SGLang 0.5.23, two cold runs,
+# 440/503 identical (0.875, Wilson lower bound 0.843; the core baseline of 2026-12-10, seven prompts
+# excluded). One reference engine, so the engine-vs-reference floor takes the same bound.
+greedy_agreement_min = 0.84
+self_agreement_floor = 0.84
+sampling_greedy_identical_max = 0.1   # max of the references + 0.1, cap 0.25: SGLang 0.0 (64 samples, 2026-12-10)

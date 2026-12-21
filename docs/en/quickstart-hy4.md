@@ -9,7 +9,7 @@ This guide takes you from a clean host to a running Hy4 server.
 | GPUs | 8x NVIDIA B200 (183 GiB each), one node. Hy4 always uses all eight: the workers get `CUDA_VISIBLE_DEVICES=0,...,7` whatever you set |
 | Driver, CUDA, NCCL, Rust | See the dependency matrix in [build.md](build.md); building needs the CUDA 13.0 toolkit |
 | CUDA toolkit on the host | Not needed at run time: the install ships placeholder `nvcc` and `cuobjdump`, answered by the compiler guard built into inferground |
-| Host memory | About 55 GiB resident for the whole server (the front end and its eight engine processes) at its peak, during startup, under the official throughput test, measured without the host KV cache tier; the host's used memory rose by up to 62 GiB. The host KV cache tier is off by default; with `--kv-host-cache-size auto` it adds up to 512 GiB (64 GiB per GPU), pinned at startup, which adds 36 s to 4.4 minutes to startup (measured; a smaller size starts faster). Add what the operating system and other processes use, plus 10% headroom |
+| Host memory | About 55 GiB resident for the whole server (the front end and its eight engine processes) at its peak, during startup, under the official throughput test, measured without the host KV cache tier; the host's used memory rose by up to 62 GiB. The host KV cache tier is off by default. With `--kv-host-cache-size 1536G`, recommended for long multi-turn conversations ([below](#prefix-cache-and-host-memory-tier)), it pins 1536 GiB more (192 GiB per GPU) at startup, which adds about 2 minutes to startup (measured); whole, it needs about 1,664 GiB free (1536 GiB, 64 GiB for the server and 64 GiB spare), and with less free memory it shrinks to what is left at startup. Add what the operating system and other processes use, plus 10% headroom |
 | Disk | Weights about 733 GB, plus about 21 GB of free disk for the build: the build tree takes about 16 GB (`inferground-kernels/` next to the binary alone unpacks to about 12.5 GB, including the runtime wheels such as torch) and the download cache under `~/.cache/inferground/downloads` about 5 GB |
 | Weights | The Hy4-FP8 checkpoint in Hugging Face format: [tencent/Hy4-FP8](https://huggingface.co/tencent/Hy4-FP8), under the Tencent Hy License 1.0 on its model card. InferGround does not distribute the weights |
 | Host libraries | `libpython3.12` (`libpython3.12.so.1.0`, Ubuntu package `libpython3.12t64`); the build downloads the rest (torch, NVSHMEM, NCCL) into `inferground-kernels/runtime/` |
@@ -76,54 +76,77 @@ require a bearer token. The weights directory can also be given as
 `INFERGROUND_MODEL_PATH`. The default configuration is the official one:
 prefill-first scheduling, DFly2 speculative decoding with 5 drafts per step,
 2240 batch rows per GPU (4096 with speculative decoding off), FP8 KV cache,
-prefix caching off (see below), batch-invariant kernels. Greedy outputs are the same with
+prefix caching on the GPUs (the host-memory tier off, see below), batch-invariant kernels. Greedy outputs are the same with
 speculative decoding on and off. Common options:
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--served-model-name` | `hy4` | Name reported by `/v1/models` |
-| `--max-model-len` | `900086` | Longest prompt plus output: 900086 with the defaults (pooled prefill on, Mega MoE off), 917110 with `[scheduler] pooled_prefill = false` or with speculative decoding off; with `[scheduler] mega_moe = true`, 805366 (822390 with pooled prefill off as well). A larger value is lowered to it at start, and `/v1/models` and `serve --print-config` report the length served |
+| `--max-model-len` | `900086` | Longest prompt plus output: 900086 with the defaults (pooled prefill on, Mega MoE off), 917110 with `[scheduler] pooled_prefill = false` or with speculative decoding off; with `[scheduler] mega_moe = true`, 804086 (822390 with pooled prefill off as well). A larger value is lowered to it at start, and `/v1/models` and `serve --print-config` report the length served |
 | `--disable-speculative-decoding` | off | Decode one token per step (DFly2 off) |
 | `--max-queued-requests` | `256` | Requests waiting beyond the running ones (32 per GPU); more get 503 |
-| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (`[scheduler] prefix_cache = true`). A size such as `64G`, or `auto`: the smaller of 512 GiB and half of the host memory left after 64 GiB for the server and 64 GiB spare, off below 8 GiB. `serve --print-config` shows the size and where it came from. Pinning 512 GiB adds 36 s to 4.4 minutes to startup; with the tier on, official throughput is 4.2% lower (see [PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md)) |
+| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (the default). A size such as `1536G` (recommended for long conversations: 192 GiB per GPU) is fitted to the host at startup: it shrinks to the host memory left after 64 GiB for the server and 64 GiB spare, and it is off below 8 GiB. `auto` is the smaller of 512 GiB and half of that memory. `serve --print-config` shows the size asked for and where it came from, the startup log what was pinned and why it shrank. Pinning 192 GiB per GPU adds about 2 minutes to startup (119 s and 126 s measured). Costs and gains: [prefix cache](#prefix-cache-and-host-memory-tier) below |
 | `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (without it the disk tier stays off, and `serve --print-config` says why): an absolute directory shared by the 8 GPUs and the size limit of its files |
 | `--cache-dir` | `~/.cache/inferground` | The server's state (prepare manifests and locks) |
 | `--config FILE.toml` | none | Override any option above |
 
 The server is ready when `curl http://127.0.0.1:30000/health` returns 200.
 With the host KV cache tier on, this takes longer: each GPU pins its share of
-host memory at startup (64 GiB with `auto` on our nodes: 36 s to 4.4 minutes
-measured, the 8 GPUs in parallel). A smaller `--kv-host-cache-size` starts
-faster. Stopping the server can also take more than a minute with the tier on
-(measured with `auto`).
+host memory at startup (about 2 minutes for 192 GiB per GPU with `1536G`, the 8
+GPUs in parallel). The log then has a line with the size, and why it shrank if
+it did, and once the GPUs have pinned one line such as
+`HY4_HOST_TIER pinned 1536.0 GiB of host memory over 8 ranks (192.0 GiB planned per rank), longest pin 118.8 s; below the plan: none`.
+A smaller `--kv-host-cache-size` starts faster. Stopping the server can also
+take more than a minute with the tier on.
+
+### Prefix cache and host-memory tier
 
 The prefix cache keeps finished requests' KV for later requests with the same
-prefix. It is off by default; `[scheduler] prefix_cache = true` in a `--config`
-file turns it on. Turn it on when requests repeat long prefixes: multi-turn chat,
-a long system prompt or tool list shared by many requests, several questions
-about the same document or image. It does not help when prompts share nothing
-(the official throughput test is such a workload). On the mixed-load test, which
-sends the same chat prompts many times, turning it on raised output throughput
-by 4% in the greedy phase (256 concurrent) and by 33% in the soak phase (chat,
-long documents, tools and structured output; 384 concurrent), with greedy TTFT p50
-about 5% lower (see [PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md),
-mixed load). What it costs when on: each
-request is matched against the cache when it is admitted and its pages are added
-when it finishes, and when the GPU's KV pool runs short the least recently used
-cached pages are evicted first, all on the server's step thread between steps;
-its throughput cost when nothing hits was not measured for Hy4 in this release.
-Cached pages only occupy free KV pages, so the number of requests that can run is
-unchanged. Behind the GPU cache, pages can also stay in host memory (off by
-default; `--kv-host-cache-size`) and on disk behind that (off by default). A page the GPU evicts
-stays in host memory and is copied back when a request matches it; pages on disk
+prefix. It is on by default on the GPUs; `[scheduler] prefix_cache = false` in a
+`--config` file turns it off. It helps when requests repeat long prefixes:
+multi-turn chat and agents, a long system prompt or tool list shared by many
+requests, several questions about the same document or image. On the
+mixed-load test, which sends the same chat prompts many times, turning it on
+raised output throughput by 4% in the greedy phase (256 concurrent) and by 33%
+in the soak phase (chat, long documents, tools and structured output; 384
+concurrent), with greedy TTFT p50 about 5% lower. When prompts share nothing
+(the official throughput test is such a workload) it cost nothing measurable:
+3,674.2 tok/s on and flushed, 3,680.2 off (both in
+[PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md)).
+What it does: each request is matched against the cache when it is admitted
+and its pages are added when it finishes, and when the GPU's KV pool runs
+short the least recently used cached pages are evicted first, all on the
+server's step thread between steps. Cached pages only occupy free KV pages, so
+the number of requests that can run is unchanged.
+
+**Long multi-turn conversations: add the host-memory tier.** Conversations that
+come back with longer and longer prompts outgrow the GPUs' KV pool, and the GPU
+cache alone has to recompute their earlier turns. For them, start the server
+with `--kv-host-cache-size 1536G`: pages the GPUs evict stay in 1536 GiB of
+host memory (192 GiB per GPU) and are copied back when a conversation returns.
+
+- Gain: on a long multi-turn agent load (256 concurrent conversations of up to
+  about 900K tokens, see [PERFORMANCE.md](../../models/hy4/b200x8/PERFORMANCE.md)),
+  total throughput 39.8% higher than with the GPU cache alone, TTFT p90 6.3%
+  and inter-token latency p50 29.8% lower.
+- Cost: when prompts share nothing, every page is still written to host
+  memory: official-test throughput was 4.2% lower and TPOT p50 3 to 5% higher
+  (measured with 512 GiB). The server pins 1536 GiB of host memory and starts
+  about 2 minutes later. Run it alone on the host: with another large-memory
+  job on the host the tier shrinks at startup to the memory left (after 64 GiB
+  for the server and 64 GiB spare; off below 8 GiB), and a job started after
+  the server pinned may not find its memory.
+
+Behind the host tier, pages can also stay on disk (off by default), where they
 survive a restart. `inferground serve --print-config` shows the tiers a launch
-builds (`"cache_tiers"`), and each GPU logs one `HOST_TIER` line at startup with
-what it pinned. A GPU that cannot pin its share of host memory retries with half and
-then a quarter of it, then runs without the host tier. `POST /flush_cache?tier=device|host|all` empties the
+builds (`"cache_tiers"`, with the host size asked for), and the `HY4_HOST_TIER`
+line at startup what the GPUs pinned. A GPU that cannot pin its share of host
+memory retries with half and then a quarter of it, then runs without the host
+tier; the line names it. `POST /flush_cache?tier=device|host|all` empties the
 GPU cache (host copies stay), the host tier, or both; to clear the disk tier,
 stop the server and delete the files in its directory. `/metrics` counts the
 tiers' traffic per GPU (`hy4_prefix_host_hit_tokens_total` and the other
-`hy4_prefix_*_total` counters).
+`hy4_prefix_*_total` counters, and `hy4_prefix_host_tier_pinned_bytes`).
 
 ### Where files go
 

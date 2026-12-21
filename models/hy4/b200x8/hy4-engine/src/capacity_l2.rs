@@ -276,6 +276,9 @@ pub(crate) struct MemoryCopier {
     /// While set, the copies recorded meanwhile do not complete (`query` is false for their
     /// events): they stay in flight until it is cleared.
     pub(crate) hold: std::sync::atomic::AtomicBool,
+    /// When set, waiting for an event recorded under `hold` blocks until `hold` is cleared
+    /// (another thread clears it: a slow device copy) instead of returning at once.
+    pub(crate) block_on_sync: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -306,7 +309,14 @@ impl PageCopier for MemoryCopier {
         !(event.load(Relaxed) && self.hold.load(Relaxed))
     }
     fn synchronize(&self, _stream: &()) {}
-    fn synchronize_event(&self, _event: &Self::Event) {}
+    fn synchronize_event(&self, event: &Self::Event) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.block_on_sync.load(Relaxed) {
+            while !PageCopier::query(self, event) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
     fn copy_pages(&self, _stream: &(), to_host: bool, pairs: &[(u32, u32)]) -> Result<(), String> {
         let (mut device, mut host) = (self.device.lock().unwrap(), self.host.lock().unwrap());
         for &(d, h) in pairs {

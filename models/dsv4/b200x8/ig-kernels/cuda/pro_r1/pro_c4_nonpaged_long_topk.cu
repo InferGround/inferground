@@ -21,11 +21,22 @@ namespace {
 using sglang::TopKMode;
 constexpr TopKMode kMode = TopKMode::INDICES;
 
-// One cudaLaunchKernelEx as host::LaunchKernel(grid, kBlockSize, stream)
+// Built against SGLang 1.0.0's topk_v2 with -DSGL_TOPK_MODE=1 (vendor/sglang/1.0.0, exact: the
+// selected values are torch.topk's) this is the same dispatch; its small-batch cluster kernels
+// keep their tie staging in dynamic shared memory. 297e54f's kernels take none and keep an
+// arbitrary part of a threshold bin with more than kMaxNumTie members.
+#ifdef SGL_TOPK_MODE
+static_assert(SGL_TOPK_MODE == 1);
+constexpr int kClusterSmem = static_cast<int>(sglang::kMaxTopK * sizeof(int32_t));
+#else
+constexpr int kClusterSmem = 0;
+#endif
+
+// One cudaLaunchKernelEx as host::LaunchKernel(grid, kBlockSize, stream, smem)
 // .config({.use_pdl = true, .cluster_dim = cluster}) issues it (PDL first, then the cluster).
 template <typename Kernel>
 cudaError_t launch(Kernel kernel, dim3 grid, const dim3* cluster, cudaStream_t stream,
-                   const sglang::TopKPagedParams& params) {
+                   const sglang::TopKPagedParams& params, int smem = 0) {
     cudaLaunchAttribute attrs[2]{};
     attrs[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
     attrs[0].val.programmaticStreamSerializationAllowed = 1;
@@ -39,6 +50,7 @@ cudaError_t launch(Kernel kernel, dim3 grid, const dim3* cluster, cudaStream_t s
     config.gridDim = grid;
     config.blockDim = sglang::kBlockSize;
     config.stream = stream;
+    config.dynamicSmemBytes = smem;
     config.attrs = attrs;
     config.numAttrs = count;
     return cudaLaunchKernelEx(&config, kernel, params);
@@ -55,13 +67,13 @@ cudaError_t launch_topk(const sglang::TopKPagedParams& params, uint32_t max_seq_
             constexpr uint32_t kClusterSize = 16;
             const dim3 cluster{1, kClusterSize};
             return launch(topk_small_batch_cluster_kernel<true, kMode, kClusterSize, 1>,
-                          dim3{batch_size, kClusterSize}, &cluster, stream, params);
+                          dim3{batch_size, kClusterSize}, &cluster, stream, params, kClusterSmem);
         }
         constexpr uint32_t kClusterSize = 8;
         const dim3 cluster{1, kClusterSize};
         if (batch_size <= kNumPersistentClusters)
             return launch(topk_small_batch_cluster_kernel<true, kMode, kClusterSize, 2>,
-                          dim3{batch_size, kClusterSize}, &cluster, stream, params);
+                          dim3{batch_size, kClusterSize}, &cluster, stream, params, kClusterSmem);
         const uint32_t num_clusters = std::min(batch_size, kNumPersistentClusters);
         if (const auto status = launch(topk_persistent_cluster_kernel<true, kClusterSize>,
                                        dim3{num_clusters, kClusterSize}, &cluster, stream, params);
@@ -92,9 +104,17 @@ extern "C" int ds_pro_c4_npl_topk_prepare() {
     if (const auto status = cudaFuncSetAttribute(small16, cudaFuncAttributeNonPortableClusterSizeAllowed, 1);
         status != cudaSuccess)
         return status;
+    const auto small8 = reinterpret_cast<const void*>(sglang::topk_small_batch_cluster_kernel<true, kMode, 8, 2>);
+    if (kClusterSmem > 0) {
+        for (const void* kernel : {small16, small8}) {
+            if (const auto status = cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, kClusterSmem);
+                status != cudaSuccess)
+                return status;
+        }
+    }
     const void* kernels[] = {
         small16,
-        reinterpret_cast<const void*>(sglang::topk_small_batch_cluster_kernel<true, kMode, 8, 2>),
+        small8,
         reinterpret_cast<const void*>(sglang::topk_persistent_cluster_kernel<true, 8>),
         reinterpret_cast<const void*>(sglang::topk_main_kernel<true, 0, kMode>),
         reinterpret_cast<const void*>(sglang::topk_main_kernel<true, 1, kMode>),

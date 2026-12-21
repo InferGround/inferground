@@ -197,13 +197,17 @@
   {
    "artifact": {
     "path": "artifacts/sglang/accuracy.gsm8k.acc.json.gz",
-    "sha256": "774377a5f0fa6a46cd6a84b7579cba5f77978f6ee689f2eb0adcd35ae2c7a220"
+    "sha256": "341da481eb6546044595b15a288a0b4d5dfd9375c890cbd3ff6ed2f141c7b478"
    },
    "case": "accuracy.gsm8k",
    "decoding": "greedy",
-   "mean": 0.5686125852918877,
+   "mean": 0.643669446550417,
    "metric": "acc",
    "n": 1319,
+   "outputs": {
+    "path": "artifacts/sglang/accuracy.gsm8k.outputs.json.gz",
+    "sha256": "f8dec53d27698ed4bf6df6a04aaa7f880095f97d4ccc34b55c585f0824647d34"
+   },
    "provenance": {
     "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
     "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
@@ -221,23 +225,29 @@
      "correctness.raw_output_len": 1024,
      "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
     },
+    "rescored": "2026-12-15, from the recorded outputs (the outputs artifact); the earlier rule (last number) gave 0.5663",
     "runs": 1,
+    "scoring": "first answer line, else last number (v2)",
     "version": "74c6c8ee",
     "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
    },
-   "stderr": 0.013637022955983439
+   "stderr": 0.013186683444435831
   },
   {
    "artifact": {
     "path": "artifacts/vllm/accuracy.gsm8k.acc.json.gz",
-    "sha256": "e9cdd0aadb65f0927b595e1ddedc83f3bf93bb12f238b45c7ec999d2bad4bf6f"
+    "sha256": "b332a92eb1d68878efab7bef0240bcac229fb443213ccc98848cc5cc86eb85cd"
    },
    "case": "accuracy.gsm8k",
    "decoding": "greedy",
    "generation_note": "recorded with speculative decoding on (vLLM DFly, 5 tokens: the model line's final vLLM configuration); the SGLang reference and the engine under test (first release) run without it, so a number cited from this entry is from another decode path",
-   "mean": 0.5890826383623957,
+   "mean": 0.6679302501895376,
    "metric": "acc",
    "n": 1319,
+   "outputs": {
+    "path": "artifacts/vllm/accuracy.gsm8k.outputs.json.gz",
+    "sha256": "934be9769b5bb053426a3973dddef1221cb1caccf1a5c4b5baa6c2c515b4ada8"
+   },
    "provenance": {
     "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
     "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
@@ -255,11 +265,13 @@
      "correctness.raw_output_len": 1024,
      "sha256": "6cca4b8f006ecd89d3c4ce6484789ad68541fdf3a7067cc9f446dfa93138ae9c"
     },
+    "rescored": "2026-12-15, from the recorded outputs (the outputs artifact); the earlier rule (last number) gave 0.5876",
     "runs": 1,
+    "scoring": "first answer line, else last number (v2)",
     "version": "5790aa81",
     "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
    },
-   "stderr": 0.013546994651797354
+   "stderr": 0.012967546564029759
   },
   {
    "case": "accuracy.gsm8k",
@@ -330,6 +342,10 @@
    "mean": 0.9499620924943138,
    "metric": "acc",
    "n": 1319,
+   "outputs": {
+    "path": "artifacts/sglang/accuracy.gsm8k_chat.outputs.json.gz",
+    "sha256": "28095103e51087ed7810065ed6365b91549f10f262ed6da45999c1eb46e963ec"
+   },
    "provenance": {
     "commit": "74c6c8eedf696b0b7d897284fd4be5d6aa65e38c",
     "config": "sglang serve --model-path <weights> --reasoning-parser auto --tool-call-parser auto --served-model-name hy4 --host 127.0.0.1 --port 18431 --tp 8 --attn-dp-size 8 --ep-size 8 --kv-cache-dtype fp8_e4m3 --weight-loader-prefetch-checkpoints --flashinfer-autotune-skip-ops trtllm_batch_decode_mla --cuda-graph-max-bs-decode 64 --mem-fraction-static 0.85 --moe-runner-backend flashinfer_trtllm ",
@@ -347,7 +363,9 @@
      "correctness.raw_output_len": 1024,
      "sha256": "28027f3c2b47754dfa8a5cf42d1c47cd1496d710d012cc31b6e4edafe4f6d34f"
     },
+    "rescored": "2026-12-15, from the recorded outputs (the outputs artifact); the earlier rule (last number) gave 0.9500",
     "runs": 1,
+    "scoring": "first answer line, else last number (v2)",
     "version": "74c6c8ee",
     "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
    },
@@ -364,6 +382,10 @@
    "mean": 0.954510993176649,
    "metric": "acc",
    "n": 1319,
+   "outputs": {
+    "path": "artifacts/vllm/accuracy.gsm8k_chat.outputs.json.gz",
+    "sha256": "c0bacf42b613a5ea290cf04ffad4a082ec9fc20f010ffbcd34300d4fa4338926"
+   },
    "provenance": {
     "commit": "5790aa815a18388ddc57dac2d579f956eb86976e",
     "config": "env VLLM_USE_RUST_FRONTEND=1 VLLM_SERVER_DEV_MODE=1 vllm serve <weights> --dtype bfloat16 --limit-mm-per-prompt {\"image\":1,\"video\":0} --enable-auto-tool-choice --reasoning-parser hy_v4 --tool-call-parser hy_v4 --attention-backend FLASHMLA_SPARSE --port 18431 --served-model-name hy4 --data-parallel-size 8 --tensor-parallel-size 1 --enable-expert-parallel --speculative-config {\"num_speculative_tokens\":5,\"method\":\"dfly\"} --kv-cache-dtype fp8_ds_mla --safetensors-load-strategy prefetch --max-model-len 131072 --max-num-seqs 64 --max-num-batched-tokens 8192 ",
@@ -381,7 +403,9 @@
      "correctness.raw_output_len": 1024,
      "sha256": "28027f3c2b47754dfa8a5cf42d1c47cd1496d710d012cc31b6e4edafe4f6d34f"
     },
+    "rescored": "2026-12-15, from the recorded outputs (the outputs artifact); the earlier rule (last number) gave 0.9545",
     "runs": 1,
+    "scoring": "first answer line, else last number (v2)",
     "version": "5790aa81",
     "weights_sha256": "701f77f972b0873ba5aa9ac409dc38a8c77c7408766068ae501eba848cfaad10"
    },

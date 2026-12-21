@@ -13,6 +13,7 @@ multi-process fan-out keeps the client from ever being the bottleneck.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -51,6 +52,9 @@ class LoadSpec:
     # perf.mix: with deadline_s, the requests still in flight at the deadline get drain_s more
     # seconds; then they are cut (record "cut": True, not ok, no output count).
     drain_s: float | None = None
+    # robust.soak probe: every request's text prompt starts with a hash of "<tag> <request index>", so no two
+    # requests share a prefix (none is served from the prefix cache) while the items stay one body
+    unique_tag: str | None = None
 
 
 BACKOFF_BASE_S = 0.25
@@ -69,6 +73,11 @@ def backoff_delay(retry_after, attempt: int, rng: random.Random) -> float:
     return rng.uniform(0.0, min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2 ** attempt))
 
 
+def _unique_head(tag: str, i: int) -> str:
+    """A prompt head no other request of the run shares from its first character on."""
+    return hashlib.sha256(f"{tag} {i}".encode()).hexdigest()[:24] + f" [{tag} {i}] "
+
+
 def _headers(api_key):
     h = {"Content-Type": "application/json"}
     if api_key:
@@ -79,7 +88,7 @@ def _headers(api_key):
 def _blank(item: dict, idx: int) -> dict:
     return {"i": idx, "kind": item.get("kind", ""), "status": 0, "ok": False, "err": None,
             "t0": time.time(), "ttft": None, "latency": None, "n_out": None, "n_in": None,
-            "finish": None, "itl": [], "cached": None, "disconnected": False, "text_len": 0,
+            "finish": None, "itl": [], "events": 0, "cached": None, "disconnected": False, "text_len": 0,
             "retry_after": None, "n_out_source": None}
 
 
@@ -154,6 +163,7 @@ async def _one(client: httpx.AsyncClient, item: dict, idx: int, api_key) -> dict
                                         rec["itl"].append(now - last)
                                     last = now
                                     pieces += 1
+                                    rec["events"] = pieces
                                     rec["text_len"] += len(piece)
                                 if ch.get("finish_reason"):
                                     rec["finish"] = ch["finish_reason"]
@@ -235,7 +245,7 @@ async def _worker_main(spec: LoadSpec, wid: int, counter, lock, slots: int, t_st
         a = agg.setdefault(rec["kind"] or "default", {"n": 0, "ok": 0, "status": {}, "disconnected": 0, "n_out": 0,
                                                        "errors": [], "latency_sum": 0.0, "latency_max": 0.0,
                                                        "per_minute": {}, "backoff_s": 0.0, "n_out_missing": 0,
-                                                       "n_out_chunks": 0, "lat_hist": {}, "ttft_hist": {}})
+                                                       "n_out_chunks": 0, "ended": 0, "lat_hist": {}, "ttft_hist": {}})
         a["backoff_s"] += rec.get("backoff_s") or 0.0
         if rec["ok"]:
             a["n_out_missing"] += 1 if rec["n_out"] is None else 0
@@ -251,6 +261,8 @@ async def _worker_main(spec: LoadSpec, wid: int, counter, lock, slots: int, t_st
         a["status"][st] = a["status"].get(st, 0) + 1
         a["disconnected"] += 1 if rec["disconnected"] else 0
         a["n_out"] += rec["n_out"] or 0
+        # replies that ended by themselves: their n_out may hold the token that ended them
+        a["ended"] += 1 if rec["n_out"] and rec["finish"] in ("stop", "tool_calls") else 0
         a["latency_sum"] += rec["latency"] or 0.0
         a["latency_max"] = max(a["latency_max"], rec["latency"] or 0.0)
         if not rec["ok"] and len(a["errors"]) < 20:
@@ -277,6 +289,8 @@ async def _worker_main(spec: LoadSpec, wid: int, counter, lock, slots: int, t_st
                 if i is None:
                     return
                 item = spec.items[i % len(spec.items)]
+                if spec.unique_tag is not None:
+                    item = {**item, "body": {**item["body"], "prompt": _unique_head(spec.unique_tag, i) + item["body"]["prompt"]}}
                 t_req = time.monotonic()
                 if deadline is not None and spec.drain_s is not None:
                     t_req_wall = time.time()
@@ -365,13 +379,14 @@ def run(spec: LoadSpec) -> dict:
             for kind, a in json.loads(f.read_text()).items():
                 m = merged.setdefault(kind, {"n": 0, "ok": 0, "status": {}, "disconnected": 0, "n_out": 0,
                                              "errors": [], "latency_sum": 0.0, "latency_max": 0.0, "per_minute": {},
-                                             "backoff_s": 0.0, "n_out_missing": 0, "n_out_chunks": 0, "lat_hist": {},
+                                             "backoff_s": 0.0, "n_out_missing": 0, "n_out_chunks": 0, "ended": 0, "lat_hist": {},
                                              "ttft_hist": {}})
                 for k in ("n", "ok", "disconnected", "n_out", "latency_sum"):
                     m[k] += a[k]
                 m["backoff_s"] += a.get("backoff_s", 0.0)
                 m["n_out_missing"] += a.get("n_out_missing", 0)
                 m["n_out_chunks"] += a.get("n_out_chunks", 0)
+                m["ended"] += a.get("ended", 0)
                 for b, c in a.get("lat_hist", {}).items():
                     m["lat_hist"][b] = m["lat_hist"].get(b, 0) + c
                 for b, c in a.get("ttft_hist", {}).items():
@@ -385,6 +400,44 @@ def run(spec: LoadSpec) -> dict:
                     pm[0] += c
                     pm[1] += e
         out["aggregate"] = merged
+    return out
+
+
+# Streamed events closer together than this are one decode step: an engine that sends each token of
+# a speculative step as its own event sends them back to back (tens of microseconds apart), one that
+# sends the step as one event does not split it, and no decode step is this short.
+STEP_GAP_S = 0.001
+
+
+def step_gaps(itl: list, gap_s: float = STEP_GAP_S) -> list:
+    """Inter-event gaps of one stream merged into decode steps: the time from the first event of a
+    step (events less than ``gap_s`` apart) to the first event of the next."""
+    out, pending = [], 0.0
+    for g in itl:
+        if g < gap_s:
+            pending += g
+        else:
+            out.append(pending + g)
+            pending = 0.0
+    return out
+
+
+def stream_stats(ok: list) -> dict:
+    """ITL of streamed records three ways. itl_s: between events, as sent; itl_step_s: between decode
+    steps (step_gaps); tokens_per_event: output tokens per content event. Engines that put a
+    different number of tokens in an event (one per token, or one per speculative step) have ITLs
+    that cannot be compared with each other; TPOT and itl_step_s can, and itl_note says so."""
+    itl = [x for r in ok for x in r["itl"]]
+    step = [x for r in ok for x in step_gaps(r["itl"])]
+    events = sum(r.get("events") or 0 for r in ok if r.get("n_out"))
+    tokens = sum(r["n_out"] for r in ok if r.get("n_out") and r.get("events"))
+    out = {"itl_s": percentiles(itl), "itl_step_s": percentiles(step),
+           "tokens_per_event": round(tokens / events, 3) if events else None}
+    tpe, i50, s50 = out["tokens_per_event"], out["itl_s"]["p50"], out["itl_step_s"]["p50"]
+    if (tpe and tpe > 1.2) or (i50 and s50 and s50 > 1.5 * i50):
+        out["itl_note"] = ("events are not one per decode step (several tokens per event, or several "
+                           "events per step): itl_s is per event and cannot be compared across engines; "
+                           "compare TPOT or itl_step_s")
     return out
 
 

@@ -93,7 +93,7 @@ struct Ops {
 pub fn required_bytes(tokens: u32, max_rows: usize) -> Result<usize> {
     if tokens == 0
         || !tokens.is_multiple_of(128)
-        || tokens > 1_048_576
+        || tokens > crate::serving_batch::MAX_RESIDENT_TOKENS
         || !(1..=MAX_ROWS).contains(&max_rows)
     {
         return Err(error("invalid local cache or packed row extent"));
@@ -1058,7 +1058,7 @@ mod tests {
             required_bytes(8192, 1024).unwrap(),
             8192 * 576 * 2 * 78 + 1024 * 64 * 576 * 2 + 1024 * 16 + 4 + STAGE
         );
-        for (tokens, rows) in [(0, 1), (127, 1), (1048704, 1), (128, 0), (128, MAX_ROWS + 1)] {
+        for (tokens, rows) in [(0, 1), (127, 1), (16 * 1048576 + 128, 1), (128, 0), (128, MAX_ROWS + 1)] {
             assert!(required_bytes(tokens, rows).is_err());
         }
     }
@@ -1078,7 +1078,7 @@ mod tests {
                 required_bytes_fp8(tokens, rows).unwrap() < required_bytes(tokens, rows).unwrap()
             );
         }
-        for (tokens, rows) in [(0, 1), (127, 1), (1048704, 1), (128, 0), (128, MAX_ROWS + 1)] {
+        for (tokens, rows) in [(0, 1), (127, 1), (16 * 1048576 + 128, 1), (128, 0), (128, MAX_ROWS + 1)] {
             assert!(required_bytes_fp8(tokens, rows).is_err());
         }
     }

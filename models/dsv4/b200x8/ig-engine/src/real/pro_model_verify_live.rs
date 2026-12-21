@@ -293,7 +293,7 @@ impl ProModel {
                     // slot stay until their retirement arrives.
                     let leaving = vacate_spans(&plan.ranks[owner], owner, &vacate, &mut journal.slots, &mut live_rows)?;
                     prepare_verify_replay(&state.slots, &mut packed.pages, packed.prefix_cache.as_mut(), &plan, None, &local, &next, owner, context,
-                        &leaving, geometry)?;
+                        &leaving, geometry, true)?;
                     vacated.extend(leaving);
                     state.last_step = next.id.ordinal;
                     timing.mark(5);
@@ -399,7 +399,7 @@ impl ProModel {
                 };
                 timing.mark(4);
                 prepare_verify_replay(&state.slots, &mut packed.pages, packed.prefix_cache.as_mut(), &plan, done.as_deref(), &local, &next, owner, context,
-                    &retired, geometry)?;
+                    &retired, geometry, false)?;
                 state.last_step = next.id.ordinal;
                 continued = false;
                 timing.mark(5);
@@ -932,9 +932,29 @@ fn without_vacated(batch: &RankBatch, vacated: impl Fn(SlotId) -> bool) -> RankB
     out
 }
 
+/// Whether `next` can replay in an episode of `geometry`. A plan the coordinator sent shows
+/// every rank's positions and must have that geometry. In a plan this rank continued itself
+/// (`continued`) the other ranks' spans keep the positions of the last plan the coordinator
+/// sent: spans that have passed the short context since then still look short, and once this
+/// rank's own long spans and the ones that were long in that plan have left, the whole plan
+/// does. There the coordinator's grant decides (`ProScheduler::continuation_keeps_geometry`
+/// reads every rank's current positions), and this rank checks its own spans, which are
+/// current: none may pass the short context in a short episode. A short span is at home in
+/// either geometry.
+fn keeps_episode_geometry(
+    next: &RankLocalStepPlan, owner: usize, geometry: crate::real::pro_packed_attention::AttentionGeometry, continued: bool,
+) -> bool {
+    use crate::real::pro_packed_attention::AttentionGeometry;
+    if !continued {
+        return super::super::b32_graph::plan_geometry(next) == geometry;
+    }
+    geometry == AttentionGeometry::Long
+        || next.ranks[owner].sequences.iter().all(|span| span.positions.end <= crate::pro_geometry::SHORT_MAX_CONTEXT)
+}
+
 /// The next verify plan keeps the same requests, starts at each committed
 /// end, and feeds back the committed bonus token and the NextN draft.
-#[allow(clippy::too_many_arguments)]
+/// `continued`: this rank built `next` itself ([`continuation_plan`]).
 #[allow(clippy::too_many_arguments)]
 fn prepare_verify_replay(
     slots: &[SlotCursor],
@@ -948,6 +968,7 @@ fn prepare_verify_replay(
     context: usize,
     retired: &[(RequestId, SlotId)],
     geometry: crate::real::pro_packed_attention::AttentionGeometry,
+    continued: bool,
 ) -> Result<()> {
     // R2 D-3e: a receipt-only commit checks this rank; every rank checks its own.
     let own = [owner];
@@ -985,7 +1006,7 @@ fn prepare_verify_replay(
             dropped == own_dropped || (rank != owner && episode_retire_enabled())
         });
     if !super::super::b32_graph::verify_plan_eligible(next, context)
-        || super::super::b32_graph::plan_geometry(next) != geometry
+        || !keeps_episode_geometry(next, owner, geometry, continued)
         || next.id.epoch != committed.id.epoch || next.id.ordinal <= committed.id.ordinal || !contiguous
     {
         return Err("Pro MTP verify replay requires the same requests at their committed ends, tokens and drafts".into());
@@ -1520,8 +1541,11 @@ mod continuation_tests {
 
     /// `passes` dispatched passes of `scheduler`, every draft rejected, a continued pass
     /// planned without admissions. At each decode pass the grant must agree with the
-    /// blockers, and a granted continuation, as every rank builds it with the grant's vacate
-    /// list, must have its producer's graph geometry (the episode replaying it keeps one).
+    /// blockers. As in the workers, every rank continues its own plan: from the plan the
+    /// coordinator sent last, each granted continuation is built on the one before, so the
+    /// other ranks' positions stay those of that plan. Every such continuation must pass the
+    /// rank's check against the geometry of the running episode, which is the geometry of the
+    /// planner's own step, and carry the planner's batch for that rank.
     /// Returns, for each decode pass carrying `watch`, its span's start, rows and blockers.
     fn drive_continuations(scheduler: &mut ProScheduler, watch: RequestId, passes: usize)
         -> Vec<(usize, usize, Vec<&'static str>)>
@@ -1529,21 +1553,32 @@ mod continuation_tests {
         let geometry_of = super::super::super::b32_graph::plan_geometry;
         let mut seen = Vec::new();
         let mut admit = true;
+        // Every rank's continuation of its producer, when that was granted.
+        let mut own: Option<Vec<RankLocalStepPlan>> = None;
         for _ in 0..passes {
             let Some(plan) = scheduler.prepare_rank_local_step([admit; DP_OWNERS]).unwrap() else { break };
             scheduler.mark_dispatched(plan.id).unwrap();
             let done = rejected_drafts(&plan);
             admit = true;
+            let continued = own.take();
+            if let Some(views) = &continued {
+                for (owner, view) in views.iter().enumerate() {
+                    assert_eq!((view.id, &view.ranks[owner]), (plan.id, &plan.ranks[owner]), "owner {owner}");
+                    assert!(keeps_episode_geometry(view, owner, geometry_of(&plan), true), "owner {owner}, step {:?}", plan.id);
+                }
+            }
             if plan.mode == RankLocalMode::Decode {
                 let granted = scheduler.verify_continuation(plan.id).unwrap();
                 let blockers = scheduler.continuation_blockers(plan.id).unwrap();
                 assert_eq!(granted, blockers.is_empty(), "{blockers:?}");
                 if granted {
                     let vacate = scheduler.continuation_vacate(plan.id);
-                    for owner in 0..DP_OWNERS {
-                        let next = continuation_plan(&plan, &done[owner], owner, &vacate).unwrap();
-                        assert_eq!(geometry_of(&next), geometry_of(&plan), "owner {owner}, step {:?}", plan.id);
-                    }
+                    own = Some((0..DP_OWNERS).map(|owner| {
+                        let producer = continued.as_ref().map_or(&*plan, |views| &views[owner]);
+                        let next = continuation_plan(producer, &done[owner], owner, &vacate).unwrap();
+                        assert!(keeps_episode_geometry(&next, owner, geometry_of(&plan), true), "owner {owner}, step {:?}", plan.id);
+                        next
+                    }).collect());
                     admit = false;
                 }
                 if let Some(span) = plan.ranks.iter().flat_map(|batch| &batch.sequences).find(|span| span.request == watch) {
@@ -1591,6 +1626,69 @@ mod continuation_tests {
         }
         assert_eq!(refused, 2, "{seen:?}");
         assert!(seen.iter().any(|(start, _, _)| start + 2 > short), "{seen:?}");
+    }
+
+    /// Two requests on two ranks pass 9,472 while decoding, and the one that passed first
+    /// finishes first. Between the plan that started the long episode and that finish every
+    /// step continued, so the finishing rank still holds the other request at its position
+    /// before the crossing: without its own request the rank's plan looks short, and a check
+    /// against the plan's geometry stopped the worker, and with it the server. The planner's
+    /// step is long (the other request has passed 9,472), and the continuation runs on.
+    #[test]
+    fn a_rank_whose_last_long_request_leaves_continues_the_long_episode() {
+        let short = crate::pro_geometry::SHORT_MAX_CONTEXT;
+        let prompt = |tokens: usize| (0..tokens as i32).map(|t| 100 + t % 50).collect::<Vec<_>>();
+        let mut scheduler = long_continuing_scheduler();
+        let first = scheduler.submit(0, prompt(short - 20), 60).unwrap();
+        let second = scheduler.submit(1, prompt(short - 40), 200).unwrap();
+        let geometry_of = super::super::super::b32_graph::plan_geometry;
+        let mut own: Option<Vec<RankLocalStepPlan>> = None;
+        let mut looked_short = 0;
+        for _ in 0..200 {
+            let Some(plan) = scheduler.prepare_rank_local_step([own.is_none(); DP_OWNERS]).unwrap() else { break };
+            scheduler.mark_dispatched(plan.id).unwrap();
+            let done = rejected_drafts(&plan);
+            let producers = own.take();
+            if plan.mode == RankLocalMode::Decode && scheduler.verify_continuation(plan.id).unwrap() {
+                let vacate = scheduler.continuation_vacate(plan.id);
+                let views: Vec<_> = (0..DP_OWNERS).map(|owner| {
+                    let producer = producers.as_ref().map_or(&*plan, |views| &views[owner]);
+                    continuation_plan(producer, &done[owner], owner, &vacate).unwrap()
+                }).collect();
+                for (owner, view) in views.iter().enumerate() {
+                    looked_short += usize::from(geometry_of(view) != geometry_of(&plan));
+                    assert!(keeps_episode_geometry(view, owner, geometry_of(&plan), true), "owner {owner}, step {:?}", plan.id);
+                }
+                if !vacate.is_empty() {
+                    assert!(plan.ranks[0].sequences.iter().all(|span| span.request == first));
+                    assert!(plan.ranks[1].sequences.iter().all(|span| span.request == second && span.positions.end > short));
+                }
+                own = Some(views);
+            }
+            scheduler.complete_step(plan.id, &done).unwrap();
+        }
+        assert!(looked_short > 0, "no continued plan looked short in the long episode");
+    }
+
+    /// A plan of the coordinator's must have the episode's geometry; a continued plan answers
+    /// for its own rank's spans only, and none may be past 9,472 in a short episode.
+    #[test]
+    fn a_continued_plan_answers_for_its_own_spans_only() {
+        use crate::real::pro_packed_attention::AttentionGeometry::{Long, Short};
+        let mut scheduler = long_continuing_scheduler();
+        scheduler.submit(0, (0..10_000).map(|t| 100 + t % 50).collect(), 8).unwrap();
+        scheduler.submit(1, vec![120; 10], 64).unwrap();
+        let plan = loop {
+            let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+            scheduler.mark_dispatched(plan.id).unwrap();
+            if plan.mode == RankLocalMode::Decode && plan.ranks[0].sequences.iter().any(|span| span.tokens.len() == 2) {
+                break plan;
+            }
+            scheduler.complete_step(plan.id, &rejected_drafts(&plan)).unwrap();
+        };
+        assert!(keeps_episode_geometry(&plan, 1, Long, false) && !keeps_episode_geometry(&plan, 1, Short, false));
+        assert!(keeps_episode_geometry(&plan, 0, Long, true) && !keeps_episode_geometry(&plan, 0, Short, true));
+        assert!(keeps_episode_geometry(&plan, 1, Long, true) && keeps_episode_geometry(&plan, 1, Short, true));
     }
 
     /// A closed loop of the real planner over eight owners (requests on

@@ -28,7 +28,6 @@ generator's worker processes), re-resolved at every sample.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import threading
 import time
@@ -98,7 +97,9 @@ def _stat_snapshot() -> tuple[int, int]:
 
 def gpu_sample() -> list[tuple[int, int, int]] | None:
     """[(index, util_pct, mem_used_mib)] or None when nvidia-smi is unavailable."""
-    if not shutil.which("nvidia-smi"):
+    from testkit.core import nvidia_smi
+
+    if not nvidia_smi():
         return None
     try:
         out = subprocess.run(
