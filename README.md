@@ -13,7 +13,13 @@ on one hardware profile, with the official serving configuration compiled in.
 After the build, `inferground serve` starts an OpenAI- and Anthropic-compatible
 server. No environment variables or tuning flags are needed.
 
-> Status: release 2026.12.21 (the first public release was 2026.12.7). What changed:
+> **Security:** in releases 2026.12.7 to 2026.12.21, a crafted JSON request can
+> stop the server. Upgrade to 2026.12.24; see the
+> [security advisories](https://github.com/InferGround/inferground/security/advisories).
+
+> Status: release 2026.12.24, which is 2026.12.21 with that fix (the first
+> public release was 2026.12.7). The performance figures below are those
+> published with 2026.12.21. What changed:
 > [CHANGELOG.md](CHANGELOG.md). The validated scope is listed under
 > [Validated scope](#validated-scope). Anything outside it is experimental.
 

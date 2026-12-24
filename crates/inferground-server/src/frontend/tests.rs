@@ -640,6 +640,20 @@ async fn body_limit_follows_max_model_len_and_413_is_json() {
     assert_eq!((err["type"].as_str(), err["error"]["type"].as_str()), (Some("error"), Some("request_too_large")), "{err}");
 }
 
+/// The JSON parser refuses its own marker key inside itself, and the request gets a 400.
+#[tokio::test]
+async fn nested_parser_markers_are_a_bad_request() {
+    let a = app(1);
+    let marker = |inner: &str| json!({"$serde_json::private::RawValue": inner}).to_string();
+    let nested = marker(&marker("1"));
+    let path = "/v1/chat/completions";
+    let fields = r#""model":"mock","max_tokens":2,"messages":[{"role":"user","content":"hi"}]"#;
+    let (st, v) = post_raw(&a, path, format!(r#"{{{fields},"unknown":{nested}}}"#).into_bytes()).await;
+    assert_eq!(st, 400, "{v}");
+    let (st, v) = post_raw(&a, path, format!(r#"{{{fields},"unknown":1}}"#).into_bytes()).await;
+    assert_eq!(st, 200, "{v}");
+}
+
 /// `text_offset` counts characters after an echoed Chinese prompt, streaming and not.
 #[tokio::test]
 async fn completion_text_offsets_count_characters_after_echo() {

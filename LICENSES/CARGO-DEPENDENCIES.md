@@ -81,7 +81,7 @@ CI fails when this table and the lock files disagree.
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | ., models/hy4/b200x8 |
 | fluent-uri | 0.3.2 | MIT | ., models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8 |
 | fnv | 1.0.7 | Apache-2.0 / MIT | ., models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8 |
-| foldhash | 0.2.0 | Zlib | ., models/dsv4/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8 |
+| foldhash | 0.2.0 | Zlib | ., models/dsv4/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | . |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | . |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | . |
@@ -189,8 +189,7 @@ CI fails when this table and the lock files disagree.
 | serde | 1.0.229 | MIT OR Apache-2.0 | ., models/dsv4/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | ., models/dsv4/b200x8, models/dsv41f/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/jpeg-compare, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/resize-compare, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | ., models/dsv4/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
-| serde_json | 1.0.151 | MIT OR Apache-2.0 | ., models/dsv4/b200x8, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | models/dsv41f/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/jpeg-compare, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/resize-compare |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | ., models/dsv4/b200x8, models/dsv41f/b200x8, models/dsv41f/b200x8/dsv41f-serve, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/jpeg-compare, models/dsv41f/b200x8/dsv41f-serve/tools/image-preprocess-parity/resize-compare, models/glm53/b200x8, models/hy4/b200x8, models/mimo26f/b200x8, models/mxh3/b200x8 |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | . |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 | ., models/mxh3/b200x8 |
 | serde_urlencoded | 0.7.1 | MIT/Apache-2.0 | . |

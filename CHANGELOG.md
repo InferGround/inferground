@@ -5,6 +5,23 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release
 is named after its release day, `YEAR.MONTH.DAY` without leading zeros, and
 tagged `v` plus that name.
 
+## [2026.12.24] - 2026-12-24
+
+2026.12.21 with one library updated. Models, kernels, defaults and prebuilt
+assets are the same.
+
+### Security
+
+- GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash, Hy4 and MiMo-V2.6-Flash: a
+  crafted JSON request could make the server process exit
+  ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)
+  in `serde_json`). Only availability is affected. `serde_json` is now
+  1.0.157, and the server answers such a request with an error and goes on.
+  Affected: 2026.12.7, 2026.12.14 and 2026.12.21. MiniMax-H3's server was not
+  affected; its lock file is updated too. For older releases, the
+  [security advisory](https://github.com/InferGround/inferground/security/advisories)
+  says how to update the library or limit who can reach the server.
+
 ## [2026.12.21] - 2026-12-21
 
 ### Added
