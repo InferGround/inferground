@@ -219,7 +219,7 @@ run = true
 # robust.lifecycle: long prompts above the 4,096-row prefill chunk.
 [lifecycle]
 long_prompt_tokens = 10000
-queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+queue_gauge = true
 fatal_log = ["CAPACITY_WORKER_FATAL", "GLM53_CAPACITY_FRONT_FAILURE", "identity changed", "identities differ from the plan",
              "ranks disagree on the step epoch", "admission owner differs from this rank", "retired an unknown key",
              "token for an unknown key", "Stale or mismatched step completion", "admitted to the cache twice",
@@ -243,7 +243,7 @@ required = [
   { name = "disk tier backup", metric = "inferground:glm53_prefix_disk_backup_pages_total", stage = "correctness (cache_equiv.disk)" },
 ]
 gaps = [
-  { name = "cancel while queued", where = "serve_scheduler.rs RankScheduler::cancel (pending); capacity_service.rs Inbound::Cancel", note = "no counter; num_queue_reqs is always 0 on this model" },
+  { name = "cancel while queued", where = "serve_scheduler.rs RankScheduler::cancel (pending); capacity_service.rs Inbound::Cancel", note = "no counter; the queued point asks num_queue_reqs > 0" },
   { name = "cancel after admission before the first prefill chunk", where = "serve_scheduler.rs cancel (Deferred) -> capacity_service.rs retire", note = "no counter" },
   { name = "cancel after a cached-prefix admission (lock released, nothing inserted)", where = "capacity_cache.rs finish (covered < protected)", note = "no counter" },
   { name = "cancel mid prefill / mid decode / mid MTP verify", where = "serve_scheduler.rs complete_emitted (cancelled)", note = "no counter" },

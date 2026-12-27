@@ -10,13 +10,13 @@ use inferground_backend::HwId;
 
 #[cfg(ig_model_error = "none")]
 compile_error!(
-    "inferground: select exactly one model feature: model-glm53, model-dsv4pro, model-dsv41f, model-hy4 or model-mimo26f \
+    "inferground: select exactly one model feature: model-glm53, model-dsv4pro, model-dsv41f, model-hy4, model-hy4f, model-mimo26f or model-glm53f \
      (model-mock for CPU protocol tests), e.g. --features \"model-glm53,hw-b200x8\""
 );
 #[cfg(ig_model_error = "many")]
 compile_error!(
     "inferground: more than one model feature enabled; choose exactly one of model-glm53, \
-     model-dsv4pro, model-dsv41f, model-hy4, model-mimo26f, model-mock"
+     model-dsv4pro, model-dsv41f, model-hy4, model-hy4f, model-mimo26f, model-glm53f, model-mock"
 );
 #[cfg(ig_hw_error = "none")]
 compile_error!("inferground: select exactly one hardware feature: hw-b200x8");
@@ -40,11 +40,17 @@ pub type Selected = dsv41f_serve::Backend;
 #[cfg(ig_model = "hy4")]
 pub type Selected = hy4_serve::Backend;
 
+#[cfg(ig_model = "hy4f")]
+pub type Selected = hy4f_serve::Backend;
+
 #[cfg(ig_model = "mimo26f")]
 pub type Selected = mimo26f_serve::Backend;
 
+#[cfg(ig_model = "glm53f")]
+pub type Selected = glm53f_serve::Backend;
+
 // Fallback so that a selection error reports only the compile_error above.
-#[cfg(not(any(ig_model = "mock", ig_model = "glm53", ig_model = "dsv4pro", ig_model = "dsv41f", ig_model = "hy4", ig_model = "mimo26f")))]
+#[cfg(not(any(ig_model = "mock", ig_model = "glm53", ig_model = "dsv4pro", ig_model = "dsv41f", ig_model = "hy4", ig_model = "hy4f", ig_model = "mimo26f", ig_model = "glm53f")))]
 pub type Selected = inferground_backend::mock::MockBackend;
 
 // --- test data (model specific, so it lives in this file) ------------------
@@ -62,11 +68,19 @@ pub const PROFILE_FIXTURE: Option<&str> =
 #[cfg(test)]
 pub const PROFILE_FIXTURE: Option<&str> =
     Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/hy4/b200x8/hy4-serve/tests/fixtures/profile-min"));
+#[cfg(ig_model = "hy4f")]
+#[cfg(test)]
+pub const PROFILE_FIXTURE: Option<&str> =
+    Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/hy4f/b200x8/hy4f-serve/tests/fixtures/profile-min"));
 #[cfg(ig_model = "mimo26f")]
 #[cfg(test)]
 pub const PROFILE_FIXTURE: Option<&str> =
     Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/mimo26f/b200x8/mimo26f-serve/tests/fixtures/profile-min"));
-#[cfg(not(any(ig_model = "mock", ig_model = "dsv41f", ig_model = "hy4", ig_model = "mimo26f")))]
+#[cfg(ig_model = "glm53f")]
+#[cfg(test)]
+pub const PROFILE_FIXTURE: Option<&str> =
+    Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/glm53f/b200x8/glm53f-serve/tests/fixtures/profile-min"));
+#[cfg(not(any(ig_model = "mock", ig_model = "dsv41f", ig_model = "hy4", ig_model = "hy4f", ig_model = "mimo26f", ig_model = "glm53f")))]
 #[cfg(test)]
 pub const PROFILE_FIXTURE: Option<&str> = None;
 
@@ -78,7 +92,10 @@ pub const INVALID_SCHED_OVERRIDE: Option<&str> = Some("[scheduler]\nspeculative_
 #[cfg(ig_model = "hy4")]
 #[cfg(test)]
 pub const INVALID_SCHED_OVERRIDE: Option<&str> = Some("[scheduler]\nkv_cache_dtype = \"bf16\"\n");
-#[cfg(not(any(ig_model = "dsv41f", ig_model = "hy4")))]
+#[cfg(ig_model = "hy4f")]
+#[cfg(test)]
+pub const INVALID_SCHED_OVERRIDE: Option<&str> = Some("[scheduler]\nkv_cache_dtype = \"int4\"\n");
+#[cfg(not(any(ig_model = "dsv41f", ig_model = "hy4", ig_model = "hy4f")))]
 #[cfg(test)]
 pub const INVALID_SCHED_OVERRIDE: Option<&str> = None;
 

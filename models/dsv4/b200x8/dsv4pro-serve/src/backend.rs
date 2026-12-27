@@ -31,7 +31,7 @@ use anyhow::{bail, Result};
 use inferground_backend::worker::{spawn_worker, worker_init};
 use inferground_backend::{
     BackendMetrics, BuildInfo, Capabilities, Event, EventSink, Finish, GenRequest, GrammarHandle, Health,
-    LaunchSpec, LoadSnapshot, MetricKind, MetricSample, ModelBackend, ModelProfile, RankLoad, Reject, ReqHandle,
+    LaunchSpec, LoadSnapshot, MetricKind, MetricSample, ModelBackend, ModelProfile, RankCacheStats, RankLoad, Reject, ReqHandle,
     RequestId, Sampling, TokenLogprob, Usage, WeightsInfo, WorkerArgs,
 };
 use smallvec::SmallVec;
@@ -111,6 +111,18 @@ pub struct Round {
     pub prefix_counters: Vec<(&'static str, u64)>,
 }
 
+/// One owner's KV cache, for the per-rank families of `/metrics` ([`StepEngine::rank_caches`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RankCache {
+    /// KV pages, short and long region.
+    pub pages: u64,
+    /// Of those, in use by requests as of the last completed step (cached pages nobody reads
+    /// are not).
+    pub used: u64,
+    /// The prefix cache since start; both stay 0 with it off, as vLLM's do.
+    pub stats: RankCacheStats,
+}
+
 /// The batcher's overlap and forecast counters `/metrics` exports, by batcher key.
 const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 14] = [
     ("forecast_requests", "dsv4pro_forecast_requests_total", "Decode steps for which the planner was asked to plan the next step ahead", MetricKind::Counter),
@@ -135,7 +147,7 @@ const SCHEDULER_METRICS: [(&str, &str, &str, MetricKind); 14] = [
 ];
 
 /// Form B: the prefix-cache counters `/metrics` exports, by batcher key.
-const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 66] = [
+const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 72] = [
     ("prefix_matched_requests", "dsv4pro_prefix_matched_requests_total", "Requests matched against the prefix cache", MetricKind::Counter),
     ("prefix_hits", "dsv4pro_prefix_hits_total", "Requests that started at a cached prefix", MetricKind::Counter),
     ("prefix_cached_tokens", "dsv4pro_prefix_cached_tokens_total", "Prompt tokens served from the prefix cache", MetricKind::Counter),
@@ -144,6 +156,9 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 66] = [
     ("prefix_lookup_waves", "dsv4pro_prefix_lookup_waves_total", "Shortest prefill first: passes that looked up the waiting requests' prefixes", MetricKind::Counter),
     ("prefix_lookup_requests", "dsv4pro_prefix_lookup_requests_total", "Waiting requests looked up over those passes", MetricKind::Counter),
     ("prefix_lookup_ns", "dsv4pro_prefix_lookup_ns_total", "Front-end time spent in those lookups (ns)", MetricKind::Counter),
+    ("prefix_lookup_settle_ns", "dsv4pro_prefix_lookup_settle_ns_total", "Front-end time before those lookups go out: ending the decode episode and flushing its commit (ns)", MetricKind::Counter),
+    ("prefix_lookup_exchange_ns", "dsv4pro_prefix_lookup_exchange_ns_total", "Worker round trip of the prefix lookups (ns)", MetricKind::Counter),
+    ("prefix_lookup_worker_ns", "dsv4pro_prefix_lookup_worker_ns_total", "Time the slowest worker spent on each prefix lookup (ns)", MetricKind::Counter),
     ("prefix_episode_finishes", "dsv4pro_prefix_episode_finishes_total", "Live episodes a prefix match finished", MetricKind::Counter),
     ("prefix_chain_breaks", "dsv4pro_prefix_chain_breaks_total", "Prefill chains ended so waiting arrivals are matched", MetricKind::Counter),
     ("prefix_deferred_arrivals", "dsv4pro_prefix_deferred_arrivals_total", "Arrivals held through a verify continuation so they are matched", MetricKind::Counter),
@@ -184,10 +199,13 @@ const PREFIX_METRICS: [(&str, &str, &str, MetricKind); 66] = [
     ("prefix_host_load_probe_mismatches", "dsv4pro_prefix_host_load_probe_mismatches_total", "Host-tier load-backs that differed from their probe; the request ran from its device hit", MetricKind::Counter),
     ("prefix_host_load_start_probes", "dsv4pro_prefix_host_load_start_probes_total", "Extra probes that located where a host-tier load-back starts (long prefix cache)", MetricKind::Counter),
     ("prefix_host_load_late_starts", "dsv4pro_prefix_host_load_late_starts_total", "Host-tier load-backs that start past the device hit (long prefix cache)", MetricKind::Counter),
+    ("prefix_host_load_room_ns", "dsv4pro_prefix_host_load_room_ns_total", "Time spent making device room for host-tier load-backs (long prefix cache, ns)", MetricKind::Counter),
+    ("prefix_host_load_room_wait_ns", "dsv4pro_prefix_host_load_room_wait_ns_total", "Part of that time asleep until host copies in flight freed pages (ns)", MetricKind::Counter),
     ("prefix_disk_prefetched_tokens", "dsv4pro_prefix_disk_prefetched_tokens_total", "Tokens prefetched from the disk tier into the host tier", MetricKind::Counter),
     ("prefix_disk_prefetch_unfulfilled_tokens", "dsv4pro_prefix_disk_prefetch_unfulfilled_tokens_total", "Tokens found on the disk tier that a prefetch could not load", MetricKind::Counter),
     ("prefix_disk_backup_pages", "dsv4pro_prefix_disk_backup_pages_total", "Pages written to the disk tier", MetricKind::Counter),
     ("prefix_match_broadcast_ns", "dsv4pro_prefix_match_broadcast_ns_total", "Worker round trip of the prefix matches (ns)", MetricKind::Counter),
+    ("prefix_match_worker_ns", "dsv4pro_prefix_match_worker_ns_total", "Time the slowest worker spent on each round of prefix matches (ns)", MetricKind::Counter),
     ("prefix_match_flushed_commits", "dsv4pro_prefix_match_flushed_commits_total", "Deferred graph commits a prefix match sent on their own", MetricKind::Counter),
     ("prefix_retire_tokens", "dsv4pro_prefix_retire_tokens_total", "Finished tokens sent to the trees at retirement", MetricKind::Counter),
     ("prefix_retire_ns", "dsv4pro_prefix_retire_ns_total", "Retirements carrying finished tokens (ns)", MetricKind::Counter),
@@ -309,6 +327,11 @@ pub trait StepEngine: Send + 'static {
     /// such copies keep the default: nothing in flight.
     fn settle_cache_backups(&mut self, _wait: Duration) -> Result<(bool, Vec<(&'static str, u64)>), String> {
         Ok((false, Vec::new()))
+    }
+    /// Each owner's KV cache now, read at the driver's start and after each round. `None` (the
+    /// default): not reported, and `/metrics` leaves those lines out.
+    fn rank_caches(&self) -> Option<[RankCache; OWNERS]> {
+        None
     }
 }
 
@@ -519,6 +542,7 @@ pub fn launch_plan(spec: &LaunchSpec) -> Result<LaunchPlan> {
     // Q2.6 16.77: whole variable spans with the prefix cache off (validate checked the same).
     crate::official::resolve_variable_cuts(&mut sched);
     crate::official::resolve_late_binding(&mut sched);
+    crate::official::resolve_sampled_continuation(&mut sched);
     crate::official::resolve_shortest_prefill_first(&mut sched);
     // Long context: the long region the planner admits requests past the short context against,
     // and the long prefix cache in effect (see `official::resolve_long_context`).
@@ -764,6 +788,7 @@ struct Counters {
     aborted: AtomicU64,
     hbm_reserve_dips: AtomicU64,
     prefix: Mutex<HashMap<&'static str, u64>>,
+    rank_caches: Mutex<Option<[RankCache; OWNERS]>>,
 }
 
 type Batch = Vec<(Arc<EventSink>, Event)>;
@@ -894,13 +919,15 @@ impl ModelBackend for Backend {
         crate::official::validate(sched)
     }
 
-    /// The variable prefill cuts, late binding, shortest prefill first, the long region, the long
-    /// prefix cache and the whole-prompt wave keys in effect (`official::resolve_variable_cuts`,
-    /// `resolve_late_binding`, `resolve_shortest_prefill_first`, `resolve_long_context`,
+    /// The variable prefill cuts, late binding, the continuation of sampled requests, shortest prefill
+    /// first, the long region, the long prefix cache and the whole-prompt wave keys in effect
+    /// (`official::resolve_variable_cuts`, `resolve_late_binding`, `resolve_sampled_continuation`,
+    /// `resolve_shortest_prefill_first`, `resolve_long_context`,
     /// `fill_full_wave_keys`).
     fn derived_config(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
         let mut derived = crate::official::derived_cuts(sched);
         derived.extend(crate::official::derived_late_binding(sched));
+        derived.extend(crate::official::derived_sampled_continuation(sched));
         derived.extend(crate::official::derived_shortest_prefill_first(sched));
         derived.extend(crate::official::derived_long_pool(sched, max_model_len));
         derived.extend(crate::official::derived_long_prefix_cache(sched, max_model_len));
@@ -1066,13 +1093,23 @@ impl ModelBackend for Backend {
         // Requests waiting for an owner belong to no rank yet: spread over the ranks, so
         // the sum is right.
         let waiting = |owner: usize| ((queue.waiting.len() + OWNERS - 1 - owner) / OWNERS) as u32;
+        let caches = self.shared.counters.rank_caches.lock().unwrap().unwrap_or_default();
         LoadSnapshot {
             ranks: (0..OWNERS).map(|owner| RankLoad {
                 running: queue.counts[owner] as u32 - queued[owner],
                 queued: queued[owner] + waiting(owner),
+                // The engine's figure is of its last step: with no request on the owner none
+                // holds a page, whatever that step saw.
+                kv_used_pages: if queue.counts[owner] == 0 { 0 } else { caches[owner].used },
+                kv_total_pages: caches[owner].pages,
                 ..RankLoad::default()
             }).collect(),
         }
+    }
+
+    fn cache_stats(&self) -> Option<Vec<RankCacheStats>> {
+        let caches = (*self.shared.counters.rank_caches.lock().unwrap())?;
+        Some(caches.iter().map(|cache| cache.stats).collect())
     }
 
     fn health(&self) -> Health {
@@ -1088,6 +1125,10 @@ impl ModelBackend for Backend {
         let prefix_samples = PREFIX_METRICS.iter().chain(&SCHEDULER_METRICS).filter_map(|(key, name, help, kind)| prefix.get(key).map(|value| MetricSample {
             name, help, kind: *kind, labels: Vec::new(), value: *value as f64,
         }));
+        #[cfg(target_os = "linux")]
+        let heap = crate::malloc::samples();
+        #[cfg(not(target_os = "linux"))]
+        let heap = Vec::new();
         BackendMetrics {
             samples: vec![
                 counter("dsv4pro_rounds_total", "Scheduling rounds run by the Pro driver", &c.rounds),
@@ -1096,7 +1137,7 @@ impl ModelBackend for Backend {
                 counter("dsv4pro_aborted_requests_total", "Requests ended by cancellation", &c.aborted),
                 counter("dsv4pro_hbm_reserve_dips_total",
                         "Serving-time allocations that went below the worker HBM reserve", &c.hbm_reserve_dips),
-            ].into_iter().chain(prefix_samples).collect(),
+            ].into_iter().chain(prefix_samples).chain(heap).collect(),
         }
     }
 
@@ -1181,7 +1222,15 @@ impl<E: StepEngine> Driver<E> {
         self.shared.publisher.close();
     }
 
+    fn publish_rank_caches(&self) {
+        if let Some(caches) = self.engine.rank_caches() {
+            *self.shared.counters.rank_caches.lock().unwrap() = Some(caches);
+        }
+    }
+
     fn serve(&mut self) -> Result<(), String> {
+        // Before the first request: the page layout is known from the start.
+        self.publish_rank_caches();
         loop {
             let (submitted, unowned, stop) = self.drain()?;
             if !unowned.is_empty() {
@@ -1242,6 +1291,7 @@ impl<E: StepEngine> Driver<E> {
             self.adopt_late();
             let round = round?;
             self.shared.counters.rounds.fetch_add(1, Ordering::Relaxed);
+            self.publish_rank_caches();
             if let Some(dips) = round.hbm_reserve_dips {
                 self.shared.counters.hbm_reserve_dips.fetch_max(dips, Ordering::Relaxed);
             }
@@ -1476,13 +1526,15 @@ mod tests {
         /// outlives it, as the live engine's does when a request finishes inside its
         /// continued step (the next round, with nothing live, settles it).
         continue_past_finish: bool,
+        /// Each owner's KV cache as the live engine reports it; `None`: not reported.
+        caches: Option<[RankCache; OWNERS]>,
     }
 
     impl MockEngine {
         fn new() -> Self {
             Self { live: Vec::new(), continuing: false, fail_after: None, rounds: 0, quits: Arc::new(AtomicBool::new(false)),
                    flushes: Arc::default(), placed: Arc::default(), peak: Arc::default(), continues: true,
-                   continue_past_finish: false }
+                   continue_past_finish: false, caches: None }
         }
     }
 
@@ -1547,6 +1599,11 @@ mod tests {
             self.continuing = self.continues && may_continue && (!self.live.is_empty() || outlives);
             round.continuing = self.continuing;
             // As the live batcher with the prefix cache on: cumulative counters.
+            if let Some(caches) = self.caches.as_mut() {
+                for (owner, cache) in caches.iter_mut().enumerate() {
+                    cache.used = 3 * held[owner] as u64;
+                }
+            }
             round.prefix_counters = vec![("prefix_hits", self.rounds as u64), ("prefix_tree_full_tokens", 512),
                                          ("prefix_unexported", 7), ("capacity_fallbacks", 2)];
             Ok(round)
@@ -1555,6 +1612,10 @@ mod tests {
         fn quit(&mut self) -> Result<(), String> {
             self.quits.store(true, Ordering::SeqCst);
             Ok(())
+        }
+
+        fn rank_caches(&self) -> Option<[RankCache; OWNERS]> {
+            self.caches
         }
 
         fn flush_cache(&mut self, tier: inferground_backend::CacheTier) -> Result<(), String> {
@@ -1868,6 +1929,8 @@ mod tests {
         assert!(launch_plan(&spec).unwrap_err().to_string().contains("long_pool_pages >= 4059"));
         spec.sched.insert("long_pool_pages".into(), "auto".into());
         spec.sched.insert("no_mixed_steps".into(), false.into());
+        assert_eq!(launch_plan(&spec).unwrap().sched["long_prefill_interval"], 0, "left at its default, it goes off");
+        spec.sched.insert("long_prefill_interval".into(), 8.into());
         assert!(launch_plan(&spec).unwrap_err().to_string().contains("long_prefill_interval > 0 needs no_mixed_steps"));
         spec.sched.insert("long_prefill_interval".into(), 0.into());
         let plan = launch_plan(&spec).unwrap();
@@ -1982,6 +2045,79 @@ mod tests {
             backend.flush_cache(CacheTier::Device).unwrap();
         }
         assert_eq!(*flushes.lock().unwrap(), [CacheTier::Device; 3]);
+        backend.shutdown(Duration::from_secs(1));
+    }
+
+    /// What the front end's `/metrics` reads per rank, as text: `load` for `kv_used_pages` and
+    /// `kv_cache_usage_perc`, `cache_stats` for `prefix_cache_queries_total`,
+    /// `prefix_cache_hits_total` and `cache_config_info` (with the page total).
+    fn rank_lines(backend: &Backend) -> String {
+        let stats = backend.cache_stats();
+        backend.load().ranks.iter().enumerate().map(|(rank, load)| {
+            let cache = stats.as_ref().map_or("not reported".into(), |stats| {
+                let s = &stats[rank];
+                format!("queries {} hits {} block_size {}", s.prefix_queried_tokens, s.prefix_hit_tokens, s.page_tokens)
+            });
+            format!("rank {rank}: kv {}/{} {cache}\n", load.kv_used_pages, load.kv_total_pages)
+        }).collect()
+    }
+
+    /// The per-rank KV and prefix-cache figures against their golden text: from the start (a
+    /// scheduler reads the page layout before the first request), with requests on two ranks, and
+    /// idle again (no page in use, though the engine's last step saw some; the counters stay).
+    /// With the prefix cache off the engine reports counters of 0, as vLLM.
+    #[test]
+    fn rank_cache_figures_match_the_golden_text() {
+        let cache = |owner: usize, on: bool| RankCache {
+            pages: 5240,
+            used: 0,
+            stats: RankCacheStats {
+                page_tokens: 256,
+                prefix_queried_tokens: if on { 1000 + owner as u64 } else { 0 },
+                prefix_hit_tokens: if on { 256 * owner as u64 } else { 0 },
+            },
+        };
+        let mut text = String::new();
+        for on in [true, false] {
+            let mut engine = MockEngine::new();
+            engine.caches = Some(std::array::from_fn(|owner| cache(owner, on)));
+            engine.continues = false;
+            let backend = Backend::start(caps(), BackendConfig { honor_routed_rank: true, ..BackendConfig::default() }, engine);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let wait = |what: &str, ready: &dyn Fn() -> bool| {
+                while !ready() {
+                    assert!(Instant::now() < deadline, "{what}");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            wait("the page layout at the start", &|| backend.cache_stats().is_some());
+            text += &format!("prefix cache {}, before the first request\n{}", if on { "on" } else { "off" }, rank_lines(&backend));
+            let mut streams = Vec::new();
+            for (rid, rank) in [(1, 0), (2, 0), (3, 5)] {
+                let (sink, stream) = event_channel(1 << 16);
+                let mut request = request(rid, 300, 1 << 19, &[]);
+                request.routed_rank = Some(rank);
+                streams.push((backend.submit(request, sink).unwrap(), stream));
+            }
+            wait("the running requests' pages", &|| {
+                let ranks = backend.load().ranks;
+                ranks[0].kv_used_pages == 6 && ranks[5].kv_used_pages == 3
+            });
+            text += &format!("two requests on rank 0, one on rank 5\n{}", rank_lines(&backend));
+            for (handle, _) in &streams {
+                backend.cancel(*handle);
+            }
+            for (_, stream) in &streams {
+                collect(stream);
+            }
+            wait("no request left", &|| backend.load().running() == 0);
+            text += &format!("idle again\n{}", rank_lines(&backend));
+            backend.shutdown(Duration::from_secs(1));
+        }
+        assert_eq!(text, include_str!("testdata/rank-caches-golden.txt"));
+        // An engine that reports none: no total, so no usage, and no cache families.
+        let backend = Backend::start(caps(), BackendConfig::default(), MockEngine::new());
+        assert!(backend.cache_stats().is_none() && backend.load().ranks.iter().all(|rank| rank.kv_total_pages == 0));
         backend.shutdown(Duration::from_secs(1));
     }
 
@@ -2546,6 +2682,62 @@ mod tests {
         // A user's table cannot keep them on without NextN either.
         spec.sched.insert("verify_continue_grammar".into(), true.into());
         assert_eq!(launch_plan(&spec).unwrap().sched["verify_continue_grammar"], false);
+    }
+
+    /// Every scheduler key turned over by itself, with the prefix cache off and on, in the merged
+    /// table the front end hands over: either `validate` (so `--print-config` too) refuses it by the
+    /// keys' names, or the planner starts with the switches it gives. The planner reads its switches
+    /// from the process, so each case runs [`planner_of_one_table`] in a process of its own.
+    #[test]
+    fn each_key_alone_is_refused_by_name_or_starts_the_planner() {
+        let defaults = profile::sched_defaults();
+        let counts = [("full_wave_decode_every", 0), ("full_wave_decode_passes", 1), ("defer_cap_passes", 5),
+                      ("variable_prefill_rows", 128), ("long_prefill_interval", 0), ("long_block_wait", 2),
+                      ("idle_delay_ms", 0)];
+        let flips = defaults.iter().filter_map(|(key, value)| match value.as_bool() {
+            Some(on) => Some((key.clone(), serde_json::Value::from(!on))),
+            None => counts.iter().find(|(k, _)| k == key).map(|&(_, n)| (key.clone(), n.into())),
+        });
+        let (mut started, mut refused) = (0, Vec::new());
+        for (key, value) in flips {
+            for cached in [false, true] {
+                let mut sched = defaults.clone();
+                sched.insert("prefix_cache".into(), cached.into());
+                sched.insert(key.clone(), value.clone());
+                if let Err(error) = crate::official::validate(&sched) {
+                    assert!(error.starts_with("scheduler key ") && error.contains(&key), "{key} = {value}: {error}");
+                    refused.push(key.clone());
+                    continue;
+                }
+                let mut spec = launch_spec("/bin/true".into());
+                spec.weights.config = pro_config();
+                spec.sched = sched;
+                spec.max_model_len = 1_048_576;
+                let plan = launch_plan(&spec).unwrap_or_else(|e| panic!("{key} = {value}, prefix_cache = {cached}: {e}"));
+                let env = crate::official::serve_env(&plan.sched, None).unwrap();
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "backend::tests::planner_of_one_table", "--ignored", "--nocapture"])
+                    .env_clear().envs(env).env("PLANNER_OF_ONE_TABLE_MTP", u8::from(plan.nextn).to_string())
+                    .output().unwrap();
+                assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                        "{key} = {value}, prefix_cache = {cached}: the planner refuses what validate accepts: {}",
+                        String::from_utf8_lossy(&child.stderr));
+                started += 1;
+            }
+        }
+        refused.dedup();
+        println!("{started} tables start the planner; refused by name: {refused:?}");
+        assert!(started > 60, "{started}");
+        for key in ["sampled_drafts", "penalty_drafts", "no_mixed_steps", "full_wave_decode_every", "prefix_cache"] {
+            assert!(!refused.iter().any(|k| k == key), "{key} starts by itself");
+        }
+    }
+
+    #[test]
+    #[ignore = "a child of each_key_alone_is_refused_by_name_or_starts_the_planner"]
+    fn planner_of_one_table() {
+        let mtp = std::env::var("PLANNER_OF_ONE_TABLE_MTP").expect("run by its parent test") == "1";
+        ig_engine::pro_host::serve::slot_planner::SlotPlanner::new(1, 9472, 8192, true, mtp).map(|_| ()).unwrap();
     }
 
     fn launch_spec(exe: std::path::PathBuf) -> LaunchSpec {

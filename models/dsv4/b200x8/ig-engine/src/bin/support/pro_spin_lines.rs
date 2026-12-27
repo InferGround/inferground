@@ -122,6 +122,13 @@ mod tests {
         assert_eq!(lines, ["a", "bb", "ccc"]);
     }
 
+    /// A thread's state letter and the CPU ticks it has used, from its stat file.
+    fn thread_stat(tid: libc::pid_t) -> (char, u64) {
+        let stat = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).unwrap();
+        let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 1..].split_whitespace().collect();
+        (fields[0].chars().next().unwrap(), fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap())
+    }
+
     #[test]
     fn patient_reads_wait_in_poll_and_return_the_same_lines() {
         let mut fds = [0; 2];
@@ -129,21 +136,29 @@ mod tests {
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
         // SAFETY: each descriptor is owned by exactly one File.
         let (reader, mut writer) = unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) };
-        let feeder = std::thread::spawn(move || {
-            for piece in [&b"a\nb"[..], b"b\n", b"", b"ccc"] {
-                writer.write_all(piece).unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(30));
-            }
-        });
+        let (send, receive) = std::sync::mpsc::channel();
         let reading = std::thread::spawn(move || {
             super::set_patient(true);
-            let started = std::time::Instant::now();
-            let lines: Vec<String> = SpinLines::new(reader).unwrap().map(Result::unwrap).collect();
-            (lines, started.elapsed())
+            // SAFETY: gettid has no arguments and cannot fail.
+            send.send(unsafe { libc::gettid() }).unwrap();
+            SpinLines::new(reader).unwrap().map(Result::unwrap).collect::<Vec<String>>()
         });
-        let (lines, elapsed) = reading.join().unwrap();
-        feeder.join().unwrap();
-        assert_eq!(lines, ["a", "bb", "ccc"]);
-        assert!(elapsed < std::time::Duration::from_secs(2));
+        let tid = receive.recv().unwrap();
+        for piece in [&b"a\nb"[..], b"b\n", b"", b"ccc"] {
+            // Each piece is written once the reader sleeps. A reader that spins never does: it
+            // fails here by the CPU time it uses itself (5 s at 100 ticks a second), which other
+            // load on the host does not add to.
+            loop {
+                let (state, ticks) = thread_stat(tid);
+                if state == 'S' {
+                    break;
+                }
+                assert!(ticks < 500, "the reader spins on an empty pipe");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            writer.write_all(piece).unwrap();
+        }
+        drop(writer);
+        assert_eq!(reading.join().unwrap(), ["a", "bb", "ccc"]);
     }
 }

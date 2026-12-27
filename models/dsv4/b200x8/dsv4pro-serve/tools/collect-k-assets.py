@@ -701,24 +701,30 @@ DEEPGEMM = ["sgl-deep-gemm", "LICENSES/DeepGEMM.LICENSE", "cutlass"]
 # RMSNorm (Apache-2.0), compiled by NVIDIA's CuTe DSL; b32-graph and full-prefill no longer
 # carry them.
 FLASHINFER = "LICENSES/flashinfer.LICENSE"
+# Libraries linked with the static CUDA runtime carry the CUDA Toolkit EULA.
+CUDA_EULA = "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"
 GROUP_META = {
     "b32-graph": ("Apache-2.0 AND MIT AND BSD-3-Clause",
                   ["InferGround", "NOTICE", "sglang", "tilelang", "triton", *DEEPGEMM]),
-    "full-prefill": ("Apache-2.0 AND MIT AND BSD-3-Clause",
-                     ["InferGround", "NOTICE", "sglang", "tilelang", "triton", *DEEPGEMM]),
+    "full-prefill": ("Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA",
+                     ["InferGround", "NOTICE", "sglang", "tilelang", "triton", *DEEPGEMM, CUDA_EULA]),
     "cute-norm": ("Apache-2.0", ["NOTICE", FLASHINFER]),
     "verify-graph": ("Apache-2.0 AND MIT AND BSD-3-Clause",
                      ["InferGround", "NOTICE", "sglang", "tilelang", "triton", *DEEPGEMM]),
-    "packed-attention": ("Apache-2.0 AND MIT AND BSD-3-Clause",
-                         ["InferGround", "NOTICE", "sgl-flash-mla", *DEEPGEMM, "triton"]),
-    "megamoe": ("Apache-2.0 AND MIT AND BSD-3-Clause", ["InferGround", "NOTICE", *DEEPGEMM]),
+    # SGLang's index kernels, and the CCCL headers of the CUDA 13.0 toolkit in its metadata module.
+    "packed-attention": ("Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA AND Apache-2.0 WITH LLVM-exception",
+                         ["InferGround", "NOTICE", "sgl-flash-mla", *DEEPGEMM, "triton", "sglang", CUDA_EULA,
+                          "LICENSES/cccl-3.0.1.LICENSE"]),
+    "megamoe": ("Apache-2.0 AND MIT AND BSD-3-Clause", ["InferGround", "NOTICE", *DEEPGEMM, "sglang"]),
     "jit-cache": ("Apache-2.0 AND MIT AND BSD-3-Clause", ["sglang", "tilelang", *DEEPGEMM]),
     # Harvested and relocated outside a collector run (assets/varlen-mhc.toml says how).
     "varlen-mhc": ("Apache-2.0 AND MIT AND BSD-3-Clause", ["InferGround", "NOTICE", "sglang", "tilelang", *DEEPGEMM]),
     # SGLang's Triton index combine rebuilt offline, relocated outside a collector run
     # (assets/varlen-c4.toml says how); no DeepGEMM or InferGround code inside.
     "varlen-c4": ("Apache-2.0 AND MIT", ["sglang", "triton"]),
-    "deepgemm-runtime": ("Apache-2.0 AND MIT AND BSD-3-Clause", [*DEEPGEMM, "LICENSES/DeepJIT.LICENSE"]),
+    # The C ABI library compiles in code of PyTorch's c10 headers without linking libc10.
+    "deepgemm-runtime": ("Apache-2.0 AND MIT AND BSD-3-Clause",
+                         [*DEEPGEMM, "LICENSES/DeepJIT.LICENSE", "LICENSES/pytorch.LICENSE"]),
     "vendor": ("Apache-2.0 AND MIT AND BSD-3-Clause",
                ["tilelang", "sgl-flash-mla", *DEEPGEMM, "LICENSES/DeepJIT.LICENSE"]),
 }

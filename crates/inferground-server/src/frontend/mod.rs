@@ -27,6 +27,7 @@ mod metrics;
 mod misc;
 mod openai;
 mod stop;
+pub mod tokcache;
 mod vision;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,7 @@ use axum::Router;
 use inferground_backend::{GrammarHandle, Health, ModelBackend, ModelProfile, ReqHandle};
 
 pub use codec::{ByteCodec, IncrementalDecoder, Rendered, TextCodec, TokenDecoder, MOCK_TOKENIZER_MARKER};
+pub use metrics::MetricsCompat;
 pub use parse::{Parsers, ParseCtx};
 
 /// Structured-output constraint requested by a client.
@@ -197,6 +199,10 @@ pub struct ServeOptions {
     pub forced_tool_block_eos_in_reasoning: bool,
     /// DP router parameters ([`router_keys`]); used with more than one rank.
     pub router: router_keys::RouterConfig,
+    /// Other servers' metric names `/metrics` repeats ours under.
+    pub metrics_compat: MetricsCompat,
+    /// Bytes the prompt tokenize cache may hold (0: off).
+    pub tokenize_cache_bytes: u64,
 }
 
 /// Why `serve` returned.
@@ -299,7 +305,12 @@ impl<B: ModelBackend> App<B> {
             return Some(router.lease(rank));
         }
         let healthy = vec![true; self.backend.capabilities().dp_ranks as usize];
-        router.select_rank(RouteKey::Tokens(input_ids), cache_salt, &healthy)
+        // Read only when the router uses it (`router_prefill_backlog`).
+        let backlog: Option<Vec<inferground_cache::router::Backlog>> =
+            router.config().backlog_balance.then(|| self.backend.prefill_backlog()).flatten().map(|ranks| {
+                ranks.iter().map(|b| inferground_cache::router::Backlog { tokens: b.tokens, epoch: b.epoch }).collect()
+            });
+        router.select_rank_with_backlog(RouteKey::Tokens(input_ids), cache_salt, &healthy, backlog.as_deref())
     }
 
     /// Move a routed request's count, and its prefix when the router tracks
@@ -421,6 +432,12 @@ pub fn serve<B: ModelBackend>(
         .build()
         .context("start the HTTP runtime")?;
     let router = dp_router(backend.capabilities(), opts.router.clone());
+    if let Some(cache) = format.codec.tokenize_cache() {
+        cache.set_capacity(opts.tokenize_cache_bytes);
+        if let (true, Some(why)) = (opts.tokenize_cache_bytes > 0, cache.text_unsupported()) {
+            eprintln!("inferground: tokenize cache: template prompts are tokenized in full ({why})");
+        }
+    }
     let app = Arc::new(App {
         router,
         backend,

@@ -6,7 +6,8 @@
 
 use std::io::{self, Read, Write};
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
 
 pub use inferground_backend::RankLoad;
 use inferground_backend::{Finish, RequestId, Sampling, TokenLogprob, Usage};
@@ -169,6 +170,10 @@ fn flush_device_default() -> bool {
 /// Cumulative prefix-cache counters of one rank (`ToFrontend::CacheStats`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheTierCounters {
+    /// Prompt tokens looked up: each request's whole prompt, once. Absent in frames of builds
+    /// that do not send it.
+    #[serde(default)]
+    pub queried_tokens: u64,
     /// Prompt tokens served from the device tier.
     pub device_hit_tokens: u64,
     /// Prompt tokens hit on the host tier and loaded back.
@@ -186,6 +191,40 @@ pub struct CacheTierCounters {
     pub disk_backup_pages: u64,
 }
 
+/// What a frame carries for a log probability that is not finite: the lowest finite `f32`, like
+/// SGLang. A token a grammar mask forbids has -inf, and JSON has no such number: it would be
+/// written as `null`, which the frontend cannot read back as a number.
+pub const LOGPROB_FLOOR: f32 = f32::MIN;
+
+/// `value` as a frame carries it.
+fn finite_logprob(value: f32) -> f32 {
+    if value.is_finite() { value } else { LOGPROB_FLOOR }
+}
+
+/// A [`TokenLogprob`] written with finite values only.
+struct FiniteLogprob<'a>(&'a TokenLogprob);
+
+impl Serialize for FiniteLogprob<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Exhaustive, so that a new field of the shared type has to be handled here.
+        let TokenLogprob { token, logprob, top } = self.0;
+        let top: Vec<(u32, f32)> = top.iter().map(|&(id, value)| (id, finite_logprob(value))).collect();
+        let mut entry = serializer.serialize_struct("TokenLogprob", 3)?;
+        entry.serialize_field("token", token)?;
+        entry.serialize_field("logprob", &finite_logprob(*logprob))?;
+        entry.serialize_field("top", &top)?;
+        entry.end()
+    }
+}
+
+fn finite_logprobs<S: Serializer>(entries: &Option<Vec<TokenLogprob>>, serializer: S) -> Result<S::Ok, S::Error> {
+    entries.as_ref().map(|list| list.iter().map(FiniteLogprob).collect::<Vec<_>>()).serialize(serializer)
+}
+
+fn finite_stop_logprob<S: Serializer>(entry: &Option<TokenLogprob>, serializer: S) -> Result<S::Ok, S::Error> {
+    entry.as_ref().map(FiniteLogprob).serialize(serializer)
+}
+
 /// Worker to frontend.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToFrontend {
@@ -201,7 +240,7 @@ pub enum ToFrontend {
         cached_tokens: Option<u32>,
         /// One entry per id when the request asked for logprobs.
         /// Absent in frames of builds without logprobs.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "finite_logprobs")]
         logprobs: Option<Vec<TokenLogprob>>,
     },
     /// The rank's constrained requests of step `step` and their draft tokens
@@ -218,7 +257,7 @@ pub enum ToFrontend {
         /// The logprob entry of the stop token that ended a request with logprobs
         /// (the frontend counts that token as output). Absent otherwise, and in
         /// frames of builds that do not send it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "finite_stop_logprob")]
         stop_logprob: Option<TokenLogprob>,
     },
     /// Periodic load report.
@@ -314,6 +353,49 @@ mod tests {
             sampling: Sampling::GREEDY, logprobs: None, cache_salt: None, grammar: false, images: vec![],
         }).unwrap();
         assert!(text.get("images").is_none(), "{text}");
+    }
+
+    /// Every message a worker sends, with `value` wherever it carries a floating-point number.
+    fn every_worker_message(value: f32) -> Vec<ToFrontend> {
+        let entry = |token| TokenLogprob { token, logprob: value, top: vec![(token, -0.25), (3, value)] };
+        let rid = RequestId(4);
+        let messages = vec![
+            ToFrontend::Hello { rank: 1 },
+            ToFrontend::Ready { rank: 1 },
+            ToFrontend::Tokens { rid, ids: vec![17, 18], cached_tokens: Some(0), logprobs: Some(vec![entry(17), entry(18)]) },
+            ToFrontend::Drafts { step: 2, rows: vec![(rid, vec![5, 6])] },
+            ToFrontend::End { rid, finish: Finish::Stop(1).into(), usage: Usage::default(), stop_logprob: Some(entry(1)) },
+            ToFrontend::Load { rank: 1, load: RankLoad::default() },
+            ToFrontend::CacheStats { rank: 1, counters: CacheTierCounters::default() },
+            ToFrontend::Failed { rank: 1, reason: "reason".into() },
+            ToFrontend::Flushed { rank: 1, id: 7, error: None },
+        ];
+        // A new message fails to compile here until it is in the list above.
+        for message in &messages {
+            match message {
+                ToFrontend::Hello { .. } | ToFrontend::Ready { .. } | ToFrontend::Tokens { .. } | ToFrontend::Drafts { .. }
+                | ToFrontend::End { .. } | ToFrontend::Load { .. } | ToFrontend::CacheStats { .. } | ToFrontend::Failed { .. }
+                | ToFrontend::Flushed { .. } => {}
+            }
+        }
+        messages
+    }
+
+    #[test]
+    fn values_json_cannot_write_reach_the_frontend_as_the_floor() {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        // The mask sets forbidden tokens to -inf, so a row with few allowed tokens has it in `top`.
+        for value in [f32::NEG_INFINITY, f32::INFINITY, f32::NAN, f32::MIN] {
+            for (sent, expected) in every_worker_message(value).iter().zip(every_worker_message(LOGPROB_FLOOR)) {
+                write_frame(&mut a, sent).unwrap();
+                let read = read_frame::<_, ToFrontend>(&mut b).unwrap_or_else(|error| panic!("{sent:?}: {error}"));
+                assert_eq!(read, Some(expected), "{sent:?}");
+            }
+        }
+        // Ordinary values are written as the shared type writes them.
+        let entry = TokenLogprob { token: 17, logprob: -0.1, top: vec![(17, -0.1), (3, -9998.5)] };
+        assert_eq!(serde_json::to_string(&FiniteLogprob(&entry)).unwrap(), serde_json::to_string(&entry).unwrap());
+        assert_eq!(finite_logprob(0.0), 0.0);
     }
 
     #[test]

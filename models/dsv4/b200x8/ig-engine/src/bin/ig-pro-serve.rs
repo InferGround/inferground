@@ -147,7 +147,7 @@ fn load_replay(go: &Value, prefill_rows: usize) -> R<VecDeque<ReplayEvent>> {
                     let key = sub["key"].as_str().ok_or("sub key")?.to_string();
                     let ids = prompts.get(&key).ok_or(format!("replay prompt {key} absent"))?.clone();
                     let owner = sub["owner"].as_u64().ok_or("sub owner")? as usize;
-                    let request = native_request(owner, &ids, sub["max_tokens"].as_u64().ok_or("sub max_tokens")?,
+                    let request = native_request(owner, sub["max_tokens"].as_u64().ok_or("sub max_tokens")?,
                                                  sub["eos"].as_i64());
                     submissions.push(Submission {
                         request, sink: Sink::Discard, cancelled: Arc::new(AtomicBool::new(false)),
@@ -189,7 +189,7 @@ fn probe_batch(go: &Value, prefill_rows: usize) -> R<Vec<Submission>> {
         let owner = batch.len() % wire::OWNERS;
         let ids = Arc::new(ids);
         batch.push(Submission {
-            request: native_request(owner, &ids, max_tokens, None), sink: Sink::Discard,
+            request: native_request(owner, max_tokens, None), sink: Sink::Discard,
             cancelled: Arc::new(AtomicBool::new(false)), rid: String::new(), key, ids, tokens: Vec::new(),
         });
     }

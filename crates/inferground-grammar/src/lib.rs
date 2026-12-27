@@ -38,6 +38,7 @@ pub mod hy4_tool_grammar;
 pub mod json_tool_schema;
 pub mod hf_env;
 pub mod pool;
+pub mod reasoning_markers;
 pub mod token_env;
 pub mod tool_tags;
 
@@ -48,4 +49,5 @@ pub use gate::ReasoningGate;
 pub use handle::{fill_masks_par, GrammarCompiler, GrammarHandle, GrammarSpec};
 pub use hf_env::ByteTokenizer;
 pub use pool::{MaskSlot, MaskWorkerPool, StepOutcome, StepRow};
+pub use reasoning_markers::{ReasoningMarkers, ToolStart};
 pub use token_env::VocabTokenEnv;

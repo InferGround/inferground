@@ -11,7 +11,7 @@
 //! smallest token id the mask row after them allows (greedy under the mask);
 //! a terminated grammar gets the request's first stop token. Requests with
 //! logprobs get deterministic fake values (chosen token first, top-k sorted,
-//! every logprob at most 0).
+//! every logprob at most 0, -inf for an alternative the grammar forbids).
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -42,6 +42,22 @@ pub fn fake_logprobs(ids: &[u32], position: u32, k: u8) -> Vec<TokenLogprob> {
             TokenLogprob { token, logprob, top }
         })
         .collect()
+}
+
+/// [`fake_logprobs`] under grammar masks (`row(i)` = the mask of the i-th token), as the engine
+/// reports them: an alternative the mask forbids has -inf and comes after the allowed ones.
+fn masked_logprobs<'m>(ids: &[u32], position: u32, k: u8, row: impl Fn(usize) -> Option<&'m [u32]>) -> Vec<TokenLogprob> {
+    let mut entries = fake_logprobs(ids, position, k);
+    for (i, entry) in entries.iter_mut().enumerate() {
+        let Some(mask) = row(i) else { continue };
+        for (token, value) in entry.top.iter_mut().skip(1) {
+            if !bit(mask, *token) {
+                *value = f32::NEG_INFINITY;
+            }
+        }
+        entry.top.sort_by(|a, b| b.1.total_cmp(&a.1));
+    }
+    entries
 }
 
 /// Generation-counted all-reduce of booleans; poisoned when a rank fails.
@@ -517,7 +533,8 @@ impl RankEngine for MockEngine {
             ids.push(bonus);
             ids.truncate((request.max_new - request.produced) as usize);
             if let Some(k) = request.logprobs {
-                output.logprobs.push((rid, fake_logprobs(&ids, request.produced, k)));
+                let first = row.row as usize;
+                output.logprobs.push((rid, masked_logprobs(&ids, request.produced, k, |i| masks.row(first + i))));
             }
             request.produced += ids.len() as u32;
             request.last = ids.last().copied().or(request.last);

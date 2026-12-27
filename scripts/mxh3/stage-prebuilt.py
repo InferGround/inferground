@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -51,7 +52,17 @@ def collect(base: Path) -> list[str]:
     return sorted(files)
 
 
-def stage(src: Path, dst: Path, scrub: bool = True) -> str:
+def text_lines(repo: Path) -> list[str]:
+    """The 'LICENSES/<name> <sha256>' lines of the texts the spec packs. The pin covers them too: a text
+    added to the asset gives it a new name, although its files do not change."""
+    m = re.search(r"(?m)^licenses = (\[.*\])$", (repo / SPEC).read_text())
+    if not m:
+        raise SystemExit(f"{repo / SPEC}: no licenses line")
+    return sorted(f"LICENSES/{Path(t).name} {hashlib.sha256((repo / t).read_bytes()).hexdigest()}"
+                  for t in json.loads(m.group(1)))
+
+
+def stage(src: Path, dst: Path, scrub: bool = True, texts: tuple[str, ...] = ()) -> str:
     base = src / SUBDIR
     if dst.exists():
         raise SystemExit(f"stage-prebuilt: {dst} exists")
@@ -68,7 +79,7 @@ def stage(src: Path, dst: Path, scrub: bool = True) -> str:
             raise SystemExit(f"stage-prebuilt: scrub failed ({r.returncode}): {r.stderr.strip()}")
         print(f"stage-prebuilt: scrubbed {len(r.stdout.splitlines())} cubins", file=sys.stderr)
     lines = [f"{rel} {hashlib.sha256((dst / rel).read_bytes()).hexdigest()}" for rel in rels]
-    return hashlib.sha256(("\n".join(sorted(lines)) + "\n").encode()).hexdigest()[:12]
+    return hashlib.sha256(("\n".join([*sorted(lines), *texts]) + "\n").encode()).hexdigest()[:12]
 
 
 def write_spec(repo: Path, version: str) -> None:
@@ -98,6 +109,8 @@ def selftest() -> int:
         assert not any(n.endswith("PROVENANCE.md") for n in names), names
         (base / ROOTS[0] / "g" / "sub" / "k.cubin").write_bytes(b"changed")
         assert stage(t / "src", t / "s3", scrub=False) != v1, "content change kept the version"
+        assert stage(t / "src", t / "s4", scrub=False, texts=("LICENSES/x 0",)) != stage(t / "src", t / "s5", scrub=False), \
+            "a new license text kept the version"
     print("SELFTEST_OK")
     return 0
 
@@ -114,7 +127,7 @@ def main() -> int:
         return selftest()
     if not (a.src and a.stage):
         ap.error("--src and --stage are required")
-    version = stage(a.src, a.stage)
+    version = stage(a.src, a.stage, texts=tuple(text_lines(a.repo or a.src)))
     if a.write_spec:
         write_spec(a.repo or a.src, version)
     n = sum(1 for p in a.stage.rglob("*") if p.is_file())

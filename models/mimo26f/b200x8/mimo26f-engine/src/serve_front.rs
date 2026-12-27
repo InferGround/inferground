@@ -231,7 +231,7 @@ struct Entry {
     prompt_tokens: u32,
     produced: u32,
     output: Output,
-    /// Constrained decoding: the request's matcher is in [`Front::constraints`]; the tokens
+    /// Constrained decoding: the request's matcher is with its rank's in [`Front::constraints`]; the tokens
     /// of the current step not yet accepted by it.
     constrained: bool,
     step_tokens: Vec<u32>,
@@ -306,8 +306,17 @@ pub(crate) fn settle_mask_rows(
     }
 }
 
-/// The front end's constrained-decoding matchers, owned by the backend
-/// (one resident mask-worker pool per front-end process, matcher affinity kept by it).
+/// The backend's constrained decoding: what [`Front::set_constraints`] installs.
+pub trait ConstraintSource: Send + Sync {
+    /// The matchers of one rank; called once for each. The ranks end a step together, so each has
+    /// its own: none waits for the masks of another.
+    fn rank(&self) -> Box<dyn Constraints>;
+    /// The mask of a new request's first position, on the submitting thread and before a rank has
+    /// the matcher. An error refuses the request.
+    fn first_mask(&self, matcher: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String>;
+}
+
+/// The matchers of one rank's constrained requests.
 pub trait Constraints: Send {
     /// Take the matcher of a new request (the backend's own matcher type).
     fn admit(&mut self, key: u64, matcher: Box<dyn std::any::Any + Send>) -> Result<(), String>;
@@ -324,6 +333,31 @@ pub struct ConstraintRow<'a> {
     pub key: u64,
     pub accept: &'a [u32],
     pub draft: &'a [u32],
+}
+
+/// The installed [`ConstraintSource`] and every rank's matchers.
+struct Installed {
+    source: Box<dyn ConstraintSource>,
+    ranks: Vec<RankMatchers>,
+}
+
+/// A rank's matchers. Only the thread that reads the rank's events locks `matchers`, for as long
+/// as the masks of a step take; a submission, which holds `state`, leaves its matcher in
+/// `arriving` and does not wait for them.
+struct RankMatchers {
+    matchers: Mutex<Box<dyn Constraints>>,
+    arriving: Mutex<Vec<(u64, Box<dyn std::any::Any + Send>)>>,
+}
+
+impl RankMatchers {
+    /// The matchers, with those of the new requests.
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Box<dyn Constraints>>, String> {
+        let mut matchers = self.matchers.lock().unwrap();
+        for (key, matcher) in std::mem::take(&mut *self.arriving.lock().unwrap()) {
+            matchers.admit(key, matcher)?;
+        }
+        Ok(matchers)
+    }
 }
 
 /// Words of one grammar bitmask row.
@@ -425,6 +459,20 @@ pub enum Refusal {
     TooLong { max: u64 },
 }
 
+/// One rank's requests and KV cache, from its last `load` event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RankFigures {
+    /// Requests its scheduler has placed; the rank's other requests wait in its queue.
+    pub running: u64,
+    /// Full-attention pages in use by its requests (cached pages none of them reads are not).
+    pub kv_used: u64,
+    /// Prompt tokens looked up in the prefix cache since start, each admitted request's whole
+    /// prompt once, and of them those found on the device, as vLLM counts them. Both stay 0 with
+    /// the prefix cache off.
+    pub queried_tokens: u64,
+    pub hit_tokens: u64,
+}
+
 /// Per-rank load for routing (`LoadSnapshot`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Load {
@@ -433,6 +481,7 @@ pub struct Load {
     pub reserved: [u64; RANKS],
     /// Submitted but not yet admitted, over all ranks.
     pub pending: usize,
+    pub ranks: [RankFigures; RANKS],
 }
 
 /// How [`Front::flush_cache`] begins a refusal while requests are in flight: the serving
@@ -497,6 +546,8 @@ struct State {
     flushed: [Option<Result<u64, String>>; RANKS],
     /// Per rank: the cache tiers' counters from its last `tiers` event.
     tiers: [TierCounters; RANKS],
+    /// Per rank: its last `load` event.
+    ranks: [RankFigures; RANKS],
     /// Submissions withheld by `hold_submissions`, in registration order.
     held: Vec<(String, usize, Value)>,
     /// The hold wave the next submission belongs to.
@@ -510,8 +561,8 @@ pub struct Front {
     state: Mutex<State>,
     inputs: Vec<Mutex<ChildStdin>>,
     children: Mutex<Vec<Child>>,
-    /// Constrained decoding (lock order: `state`, then this).
-    constraints: Mutex<Option<Box<dyn Constraints>>>,
+    /// Constrained decoding (lock order: `state`, then a rank's `matchers`, then its `arriving`).
+    constraints: Mutex<Option<Arc<Installed>>>,
     /// The workers' `reservation_extra` (ready events): positions a request reserves past
     /// `prompt + count` with MTP drafts. Admission uses it, so a request the worker would
     /// refuse (its group then exits) is refused here instead.
@@ -782,8 +833,8 @@ impl Front {
                     }
                     s.by_rid.remove(&e.rid);
                     if e.constrained {
-                        if let Some(c) = self.constraints.lock().unwrap().as_mut() {
-                            c.release(key);
+                        if let Some(c) = self.constraints() {
+                            c.ranks[rank].lock()?.release(key);
                         }
                     }
                     s.count[rank] -= 1;
@@ -928,8 +979,9 @@ impl Front {
                             .iter()
                             .map(|(key, accept, draft, _, _)| ConstraintRow { key: *key, accept, draft })
                             .collect();
-                        let mut constraints = self.constraints.lock().unwrap();
-                        constraints.as_mut().ok_or("constrained requests without constraints")?.step(&rows, &mut bitmap)?
+                        let constraints = self.constraints().ok_or("constrained requests without constraints")?;
+                        let mut matchers = constraints.ranks[rank].lock()?;
+                        matchers.step(&rows, &mut bitmap)?
                     };
                     let mut at = 0;
                     let mut rejected = Vec::new();
@@ -972,6 +1024,15 @@ impl Front {
                 return Ok(());
             }
             Some("stopped") => s.stopped[rank] = true,
+            Some("load") => {
+                let n = |k: &str| v[k].as_u64().ok_or_else(|| format!("load event without {k}"));
+                s.ranks[rank] = RankFigures {
+                    running: n("running")?,
+                    kv_used: n("kv_used")?,
+                    queried_tokens: n("queried_tokens")?,
+                    hit_tokens: n("hit_tokens")?,
+                };
+            }
             Some("tiers") => {
                 let n = |k: &str| v[k].as_u64().ok_or_else(|| format!("tiers event without {k}"));
                 s.tiers[rank] = TierCounters {
@@ -1265,12 +1326,19 @@ impl Front {
 
     /// Install the backend's constrained-decoding matchers (before the first
     /// [`Self::submit_constrained`]).
-    pub fn set_constraints(&self, constraints: Box<dyn Constraints>) {
-        *self.constraints.lock().unwrap() = Some(constraints);
+    pub fn set_constraints(&self, source: Box<dyn ConstraintSource>) {
+        let ranks = (0..RANKS)
+            .map(|_| RankMatchers { matchers: Mutex::new(source.rank()), arriving: Mutex::new(Vec::new()) })
+            .collect();
+        *self.constraints.lock().unwrap() = Some(Arc::new(Installed { source, ranks }));
+    }
+
+    fn constraints(&self) -> Option<Arc<Installed>> {
+        self.constraints.lock().unwrap().clone()
     }
 
     /// [`Self::submit`] for a constrained request: `matcher` (taken by the installed
-    /// [`Constraints`]) masks every output position.
+    /// [`ConstraintSource`]) masks every output position.
     pub fn submit_constrained(
         &self,
         submission: Submission,
@@ -1300,12 +1368,44 @@ impl Front {
 
     pub fn load(&self) -> Load {
         let s = self.state.lock().unwrap();
-        Load { requests: s.count, reserved: s.reserved, pending: s.pending }
+        Load { requests: s.count, reserved: s.reserved, pending: s.pending, ranks: s.ranks }
     }
 
     /// The group failure, if any (`health`).
     pub fn failure(&self) -> Option<String> {
         self.state.lock().unwrap().failure.clone()
+    }
+
+    /// Whether the service takes one more request now. One it refuses for a full queue takes its
+    /// place in the rotation first.
+    fn accepting(&self, s: &mut State, rid: Option<&String>, routed_rank: Option<u8>) -> Result<(), Refusal> {
+        if let Some(f) = &s.failure {
+            return Err(Refusal::Busy(f.clone()));
+        }
+        if s.stopping {
+            return Err(Refusal::Busy("Scheduler stopping".into()));
+        }
+        // SGLang's admission: the server holds its running slots plus `queue_capacity`
+        // waiting requests, whichever ranks they wait on. Counting only the requests no
+        // worker has admitted refused within that capacity whenever routing filled some
+        // ranks' slots before others' (one shared prefix), and a request whose last token
+        // the client already has keeps its slot until the worker retires it.
+        let open = s.requests.values().filter(|e| !e.finished && !e.cancelled).count();
+        if open >= self.capacity() {
+            self.pass_turn(s, rid, routed_rank);
+            return Err(Refusal::Busy(QUEUE_FULL.into()));
+        }
+        Ok(())
+    }
+
+    /// The rotation moves on for a request that is refused after its dispatch: SGLang refuses a full
+    /// queue and a grammar it cannot start in the rank's scheduler, after the request took its
+    /// place in the rotation (a request id in use is refused before dispatch there).
+    fn pass_turn(&self, s: &mut State, rid: Option<&String>, routed_rank: Option<u8>) {
+        let rid_free = rid.is_none_or(|r| !s.by_rid.contains_key(r));
+        if rid_free && routed_rank.is_none() && self.spec.dp_routing == Routing::RoundRobin {
+            s.rotation = (s.rotation + 1) % RANKS;
+        }
     }
 
     fn submit_output(
@@ -1346,29 +1446,32 @@ impl Front {
             let output = u64::from(request.max_new_tokens.saturating_add(extra));
             return Err(Refusal::TooLong { max: self.spec.resident_tokens.saturating_sub(output) });
         }
+        // A constrained request's first mask, before any lock: no rank's event waits for it. A
+        // service that takes no more requests does not compute it.
+        let constraints = match grammar {
+            None => None,
+            Some(mut matcher) => {
+                self.accepting(&mut self.state.lock().unwrap(), request.rid.as_ref(), request.routed_rank)?;
+                let mut words = vec![0u32; MASK_WORDS];
+                let first = self.constraints().ok_or_else(|| "This service has no constrained decoding".to_string()).and_then(|c| {
+                    c.source.first_mask(&mut *matcher, &mut words)?;
+                    settle_mask_rows(&mut words, &[], 0, &stop_mask, true).map_err(|_| "the grammar allows no first token")?;
+                    Ok(c)
+                });
+                let c = match first {
+                    Ok(c) => c,
+                    Err(reason) => {
+                        self.pass_turn(&mut self.state.lock().unwrap(), request.rid.as_ref(), request.routed_rank);
+                        return Err(Refusal::Invalid(reason));
+                    }
+                };
+                first_mask = Some(mask_text(&words));
+                Some((c, matcher))
+            }
+        };
         let (key, rank, rid) = {
             let mut s = self.state.lock().unwrap();
-            if let Some(f) = &s.failure {
-                return Err(Refusal::Busy(f.clone()));
-            }
-            if s.stopping {
-                return Err(Refusal::Busy("Scheduler stopping".into()));
-            }
-            // SGLang's admission: the server holds its running slots plus `queue_capacity`
-            // waiting requests, whichever ranks they wait on. Counting only the requests no
-            // worker has admitted refused within that capacity whenever routing filled some
-            // ranks' slots before others' (one shared prefix), and a request whose last token
-            // the client already has keeps its slot until the worker retires it.
-            let open = s.requests.values().filter(|e| !e.finished && !e.cancelled).count();
-            if open >= self.capacity() {
-                // SGLang refuses a full queue in the rank's scheduler, after the request took its
-                // place in the rotation (a request id in use is refused before dispatch there).
-                let rid_free = request.rid.as_ref().is_none_or(|r| !s.by_rid.contains_key(r));
-                if rid_free && request.routed_rank.is_none() && self.spec.dp_routing == Routing::RoundRobin {
-                    s.rotation = (s.rotation + 1) % RANKS;
-                }
-                return Err(Refusal::Busy(QUEUE_FULL.into()));
-            }
+            self.accepting(&mut s, request.rid.as_ref(), request.routed_rank)?;
             let rid = match request.rid {
                 Some(rid) => rid,
                 None => loop {
@@ -1386,26 +1489,9 @@ impl Front {
             let rank = route(self.spec.dp_routing, request.routed_rank, &mut s.rotation, &count, &reserved);
             let key = s.next_key;
             s.next_key += 1;
-            // A constrained request's matcher joins the pool and yields the first position's
-            // mask before the request is registered.
-            if let Some(matcher) = grammar {
-                let mut c = self.constraints.lock().unwrap();
-                let c = c.as_mut().ok_or_else(|| Refusal::Invalid("This service has no constrained decoding".into()))?;
-                c.admit(key, matcher).map_err(Refusal::Invalid)?;
-                let mut words = vec![0u32; MASK_WORDS];
-                match c.step(&[ConstraintRow { key, accept: &[], draft: &[] }], &mut words) {
-                    Ok(ok) if ok == [true] && settle_mask_rows(&mut words, &[], 0, &stop_mask, true).is_ok() => {
-                        first_mask = Some(mask_text(&words))
-                    }
-                    Ok(ok) if ok == [true] => {
-                        c.release(key);
-                        return Err(Refusal::Invalid("the grammar allows no first token".into()));
-                    }
-                    other => {
-                        c.release(key);
-                        return Err(Refusal::Invalid(format!("grammar start refused: {other:?}")));
-                    }
-                }
+            // The matcher is there before the rank can name the request.
+            if let Some((c, matcher)) = constraints {
+                c.ranks[usize::from(rank)].arriving.lock().unwrap().push((key, matcher));
             }
             s.by_rid.insert(rid.clone(), key);
             let held_rid = rid.clone();
@@ -1824,6 +1910,15 @@ mod tests {
     /// Masks of a grammar that is done after its first token: the first position allows
     /// 5 and the EOS 7, every later one only the EOS.
     struct EndsAfterOne;
+    impl ConstraintSource for EndsAfterOne {
+        fn rank(&self) -> Box<dyn Constraints> {
+            Box::new(EndsAfterOne)
+        }
+        fn first_mask(&self, _: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+            bitmap.copy_from_slice(&row_of(&[5, 7]));
+            Ok(())
+        }
+    }
     impl Constraints for EndsAfterOne {
         fn admit(&mut self, _: u64, _: Box<dyn std::any::Any + Send>) -> Result<(), String> {
             Ok(())
@@ -1938,21 +2033,138 @@ done"#;
         // The first position of a request that must output 1 token before its only allowed
         // token, the EOS: refused before any worker sees it.
         struct OnlyEos;
-        impl Constraints for OnlyEos {
-            fn admit(&mut self, _: u64, _: Box<dyn std::any::Any + Send>) -> Result<(), String> {
+        impl ConstraintSource for OnlyEos {
+            fn rank(&self) -> Box<dyn Constraints> {
+                Box::new(EndsAfterOne)
+            }
+            fn first_mask(&self, _: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+                bitmap.copy_from_slice(&row_of(&[7]));
                 Ok(())
             }
-            fn step(&mut self, rows: &[ConstraintRow<'_>], bitmap: &mut [u32]) -> Result<Vec<bool>, String> {
-                bitmap[..MASK_WORDS].copy_from_slice(&row_of(&[7]));
-                Ok(vec![true; rows.len()])
-            }
-            fn release(&mut self, _: u64) {}
         }
         front.set_constraints(Box::new(OnlyEos));
         assert_eq!(
             front.submit_constrained(request(1), Box::new(()), Box::new(Quiet)),
             Err(Refusal::Invalid("the grammar allows no first token".into()))
         );
+        // Such a request took its place in the rotation; one with a rank of its own did not.
+        assert_eq!(front.state.lock().unwrap().rotation, 0);
+        let unrouted = Submission { routed_rank: None, ..request(1) };
+        assert!(matches!(front.submit_constrained(unrouted, Box::new(()), Box::new(Quiet)), Err(Refusal::Invalid(_))));
+        assert_eq!(front.state.lock().unwrap().rotation, 1);
+        assert!(front.healthy(), "{:?}", front.failure());
+        front.stop(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ranks end a step together. The masks of one rank do not wait for another's, and a
+    /// submission does not wait for either: here the masks of ranks 0 and 1 come only once both
+    /// ranks compute theirs and a third request, for rank 0, was taken meanwhile.
+    #[test]
+    fn ranks_compute_their_masks_at_the_same_time_and_submissions_go_on() {
+        use std::sync::Condvar;
+        #[derive(Clone, Default)]
+        struct Meeting(Arc<(Mutex<(usize, bool)>, Condvar)>);
+        impl Meeting {
+            fn wait(&self, done: impl Fn(&(usize, bool)) -> bool) -> bool {
+                let (m, c) = &*self.0;
+                let (s, _) = c.wait_timeout_while(m.lock().unwrap(), Duration::from_secs(20), |s| !done(s)).unwrap();
+                done(&s)
+            }
+            fn set(&self, change: impl Fn(&mut (usize, bool))) {
+                change(&mut self.0 .0.lock().unwrap());
+                self.0 .1.notify_all();
+            }
+        }
+        impl ConstraintSource for Meeting {
+            fn rank(&self) -> Box<dyn Constraints> {
+                Box::new(self.clone())
+            }
+            fn first_mask(&self, _: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+                bitmap.copy_from_slice(&row_of(&[5]));
+                Ok(())
+            }
+        }
+        impl Constraints for Meeting {
+            fn admit(&mut self, _: u64, _: Box<dyn std::any::Any + Send>) -> Result<(), String> {
+                Ok(())
+            }
+            fn step(&mut self, rows: &[ConstraintRow<'_>], bitmap: &mut [u32]) -> Result<Vec<bool>, String> {
+                self.set(|s| s.0 += 1);
+                if !self.wait(|s| s.0 == 2 && s.1) {
+                    return Err("the masks of a rank waited for another rank or held up a submission".into());
+                }
+                bitmap.copy_from_slice(&row_of(&[6]));
+                Ok(vec![true; rows.len()])
+            }
+            fn release(&mut self, _: u64) {}
+        }
+        let dir = std::env::temp_dir().join(format!("mimo26f-front-rank-masks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Each rank admits its first request and emits a token for it, which waits on a mask.
+        let script = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK"; n=0
+while IFS= read -r line; do printf '%s\n' "$line" >> "$LOG"
+  case "$line" in *'"op":"submit"'*) n=$((n+1))
+    if [ "$n" = 1 ]; then k=$(printf '%s' "$line" | sed -n 's/.*"key":\([0-9]*\).*/\1/p')
+      printf '{"event":"admitted","keys":[%s]}\n' "$k"
+      printf '{"event":"step","epoch":1,"items":[[%s,5,false]],"drafts_of":[[%s,[]]]}\n' "$k" "$k"
+    fi;;
+  esac
+done"#;
+        let log = |rank: usize| dir.join(format!("input-{rank}"));
+        let workers = (0..RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("RANK".into(), rank.to_string()),
+                    ("LOG".into(), log(rank).display().to_string()),
+                ],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 9216,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: Vec::new(),
+            hold_by_rid: false,
+            dp_routing: Routing::RoundRobin,
+            nccl_library: None,
+            eos_token_ids: None,
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        let meeting = Meeting::default();
+        front.set_constraints(Box::new(meeting.clone()));
+        let submit = |rank: u8| {
+            let request = Submission { input_ids: vec![1; 4], max_new_tokens: 8, routed_rank: Some(rank), ..Submission::default() };
+            front.submit_constrained(request, Box::new(()), Box::new(Quiet)).unwrap()
+        };
+        let keys = [submit(0), submit(1)];
+        assert!(meeting.wait(|s| s.0 == 2), "a rank's masks waited for another's: {:?}", front.failure());
+        submit(0);
+        meeting.set(|s| s.1 = true);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        for (rank, key) in keys.into_iter().enumerate() {
+            loop {
+                let seen = std::fs::read_to_string(log(rank)).unwrap_or_default();
+                let masks: Vec<Value> =
+                    seen.lines().filter_map(|l| serde_json::from_str(l).ok()).filter(|v: &Value| v["op"] == "mask").collect();
+                if let [mask] = masks.as_slice() {
+                    assert_eq!((mask["key"].as_u64(), mask["rows"][0].as_str()), (Some(key), Some(mask_text(&row_of(&[6])).as_str())));
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline, "rank {rank} got {} masks: {:?}", masks.len(), front.failure());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         assert!(front.healthy(), "{:?}", front.failure());
         front.stop(Duration::from_millis(500));
         std::fs::remove_dir_all(&dir).unwrap();

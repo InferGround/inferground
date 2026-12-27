@@ -4,6 +4,7 @@
 //! consumer has drained the step's GPU work and copied its sampled tokens.
 
 use crate::pro_overlap::DecodeFuture;
+use crate::pro_starvation_lane::{Admission, OwnerLane, PrefillRows, StarvationLane};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, fmt, ops::Range, path::PathBuf, sync::Arc};
 
@@ -161,6 +162,13 @@ pub struct LongRoomRetraction {
     pub retracted: Vec<RequestId>,
     pub aborts: Vec<RequestId>,
 }
+
+/// One owner's load as admission weighs it ([`ProScheduler::owner_loads`], step traces), in this
+/// order: its residents, the residents still prefilling, the long pages admission counts for the
+/// residents (each its prompt's reach plus its output estimate), and the same count for the
+/// waiting queue's front (0 without one). Without a long region both page counts are 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct OwnerLoad(pub usize, pub usize, pub usize, pub usize);
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -620,6 +628,12 @@ struct Request {
     /// Prefix cache: the request waited for a match ([`ProScheduler::defer_to_match`]); with
     /// [`ProScheduler::enable_rematch_after_retract`] a retraction has it matched again.
     deferred_match: bool,
+    /// Its owner's prefilled prompt rows when it was submitted: the aging of shortest prefill
+    /// first ([`ProScheduler::enable_shortest_prefill_aging`]) counts the rows prefilled since.
+    prefilled_at_arrival: u64,
+    /// [`ProScheduler::set_clock`]'s time when the request entered its queue (again, when it was
+    /// retracted).
+    queued_ns: u64,
 }
 
 #[derive(Default)]
@@ -808,6 +822,28 @@ pub struct ProScheduler {
     /// `[scheduler] shortest_prefill_first` (default off): waiting requests and residents'
     /// prefill in order of uncached work ([`Self::enable_shortest_prefill_first`]).
     shortest_prefill_first: bool,
+    /// `[scheduler] prefill_chunk_sharing` ([`Self::enable_prefill_chunk_sharing`]).
+    prefill_chunk_sharing: bool,
+    /// `[scheduler] shortest_prefill_aging_factor` (0 by default: none): SGLang's aging of that
+    /// order ([`Self::enable_shortest_prefill_aging`]).
+    prefill_aging: Option<f64>,
+    /// `[scheduler] shortest_prefill_aging_grace_tokens` (0 by default, as SGLang): the rows an
+    /// owner prefills after a request arrives before its aging starts
+    /// ([`Self::set_shortest_prefill_aging_grace`]).
+    prefill_aging_grace: u64,
+    /// Prompt rows each owner's steps have prefilled so far (SGLang's processed prefill tokens,
+    /// the clock of the aging).
+    prefilled: [u64; DP_OWNERS],
+    /// The starvation lane of shortest prefill first ([`Self::enable_starvation_lane`]).
+    lane: Option<StarvationLane>,
+    lanes: [OwnerLane; DP_OWNERS],
+    /// The caller's monotonic clock ([`Self::set_clock`]): when requests entered their queues,
+    /// and the lane's waits.
+    clock_ns: u64,
+    /// The admissions of the last planned pass ([`Self::take_admissions`]).
+    admissions: Vec<Admission>,
+    /// The last planned pass's prompt rows, when it prefilled ([`Self::take_prefill_rows`]).
+    prefill_rows: Option<PrefillRows>,
     /// Requests [`ProScheduler::rebind`] moved to another owner so far.
     late_bound: u64,
     /// Long geometry: book pages of each owner's long region; 0 admits no request past the
@@ -928,6 +964,15 @@ impl ProScheduler {
             continue_grammar: false,
             late_binding: false,
             shortest_prefill_first: false,
+            prefill_chunk_sharing: false,
+            prefill_aging: None,
+            prefill_aging_grace: 0,
+            prefilled: [0; DP_OWNERS],
+            lane: None,
+            lanes: Default::default(),
+            clock_ns: 0,
+            admissions: Vec::new(),
+            prefill_rows: None,
             late_bound: 0,
             long_region_pages: 0,
             rematch_retracted: false,
@@ -1058,8 +1103,10 @@ impl ProScheduler {
     /// owner's waiting queue is kept in order of uncached work (the prompt rows past the
     /// matched prefix, at least 1; then arrival), and a prefill pass plans its residents'
     /// chunks in order of the rows they still have to prefill, except that the oldest started
-    /// prefill keeps one chunk of the pass (as SGLang caps its chunked request at the budget
-    /// the shorter waiting requests leave). Needs the prefix cache in SGLang, so late binding
+    /// prefill keeps one chunk of the pass ([`keep_started_chunk`]; with
+    /// [`Self::enable_prefill_chunk_sharing`] up to 128 rows and what the shorter prompts leave,
+    /// [`started_chunk_reserve`]), as SGLang caps its chunked request at the budget the shorter
+    /// waiting requests leave. Needs the prefix cache in SGLang, so late binding
     /// (off with the prefix cache) is refused with it. Set before any request.
     pub fn enable_shortest_prefill_first(&mut self) -> Result<()> {
         if self.request_ordinal != 0 || self.late_binding {
@@ -1069,11 +1116,161 @@ impl ProScheduler {
         Ok(())
     }
 
-    /// Shortest prefill first: `owner`'s waiting queue in order of [`prefill_work`].
-    fn order_waiting(&mut self, owner: usize) {
-        if self.shortest_prefill_first {
-            self.ranks[owner].waiting.make_contiguous().sort_by_key(prefill_work);
+    /// `[scheduler] prefill_chunk_sharing`, two rules for prompts that arrive beside a long prefill.
+    /// Under shortest prefill first, shorter prompts that do not fit a prefill pass whole take
+    /// chunks of it, and the started prompt keeps up to 128 rows and what they leave; without it
+    /// they wait until the started one ends. With the prefix cache, a release of the prefill
+    /// delayer that no waiting request could use yet is kept until one can; without it, it is
+    /// spent. Short prompts get their first token sooner, prompts with much uncached work later.
+    /// Set before any request.
+    pub fn enable_prefill_chunk_sharing(&mut self) -> Result<()> {
+        if self.request_ordinal != 0 {
+            return Err(ScheduleError::InvalidConfig);
         }
+        self.prefill_chunk_sharing = true;
+        Ok(())
+    }
+
+    /// `[scheduler] shortest_prefill_aging_factor`, SGLang's `--shortest-prefill-aging-factor`:
+    /// each prompt row an owner prefills while a request waits for its prefill lowers that
+    /// request's place in shortest prefill first's order by `factor` rows ([`aged_order`]), so
+    /// shorter prompts pass it over for at most about its uncached rows divided by `factor`, in
+    /// rows its owner prefills; without it, a steady supply of shorter prompts holds it back
+    /// for good. Needs shortest prefill first; a finite factor above 0. Set before any request.
+    pub fn enable_shortest_prefill_aging(&mut self, factor: f64) -> Result<()> {
+        if self.request_ordinal != 0 || !self.shortest_prefill_first || !factor.is_finite() || factor <= 0.0 {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.prefill_aging = Some(factor);
+        Ok(())
+    }
+
+    /// `[scheduler] shortest_prefill_aging_grace_tokens`: with aging
+    /// ([`Self::enable_shortest_prefill_aging`]), the prompt rows an owner prefills after a
+    /// request arrives before its aging starts (0, the default: at once, as SGLang). Within the
+    /// grace the order is shortest prefill first's own, so only a request that has waited longer
+    /// than that moves ahead of shorter ones. Set before any request.
+    pub fn set_shortest_prefill_aging_grace(&mut self, rows: u64) -> Result<()> {
+        if self.request_ordinal != 0 || self.prefill_aging.is_none() {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.prefill_aging_grace = rows;
+        Ok(())
+    }
+
+    /// Shortest prefill first: `owner`'s waiting queue in order of [`prefill_work`], aged with
+    /// [`Self::enable_shortest_prefill_aging`], behind the request the starvation lane promoted.
+    fn order_waiting(&mut self, owner: usize) {
+        if !self.shortest_prefill_first {
+            return;
+        }
+        let promoted = self.lanes[owner].promoted;
+        let (prefilled, grace) = (self.prefilled[owner], self.prefill_aging_grace);
+        let queue = self.ranks[owner].waiting.make_contiguous();
+        match self.prefill_aging {
+            None => queue.sort_by_key(|request| (promoted != Some(request.id), prefill_work(request))),
+            Some(factor) => queue.sort_by(|a, b| {
+                (promoted != Some(a.id)).cmp(&(promoted != Some(b.id)))
+                    .then_with(|| aged_order(a, b, prefilled, factor, grace))
+            }),
+        }
+    }
+
+    /// `[scheduler] starvation_lane_wait_s`, `starvation_lane_share`: see
+    /// [`crate::pro_starvation_lane`]. Needs shortest prefill first and
+    /// [`Self::enable_prefill_chunk_sharing`]; the caller reports the time ([`Self::set_clock`]).
+    /// Set before any request.
+    pub fn enable_starvation_lane(&mut self, lane: StarvationLane) -> Result<()> {
+        if self.request_ordinal != 0 || !self.shortest_prefill_first || !self.prefill_chunk_sharing {
+            return Err(ScheduleError::InvalidConfig);
+        }
+        self.lane = Some(lane);
+        Ok(())
+    }
+
+    /// The caller's monotonic clock: requests submitted after this enter their queues at it.
+    pub fn set_clock(&mut self, now_ns: u64) {
+        self.clock_ns = self.clock_ns.max(now_ns);
+    }
+
+    /// The starvation lane, before a pass that may admit: each owner keeps its promoted request
+    /// while that waits and fits or still has prompt rows, else promotes its longest waiter past
+    /// the lane's wait that fits.
+    pub fn promote_waiting(&mut self) {
+        let Some(lane) = self.lane else { return };
+        for owner in 0..DP_OWNERS {
+            let rank = &self.ranks[owner];
+            let before = self.lanes[owner].promoted;
+            let kept = before.filter(|id| match rank.waiting.iter().find(|request| request.id == *id) {
+                Some(request) => self.fits_now(owner, request),
+                None => rank.slots.iter().filter_map(|slot| slot.request.as_ref())
+                    .any(|request| request.id == *id && needs_prefill(request)),
+            });
+            let promoted = kept.or_else(|| rank.waiting.iter()
+                .filter(|request| self.lanes[owner].rows_ahead() > 0
+                    && self.clock_ns.saturating_sub(request.queued_ns) >= lane.wait_ns()
+                    && self.fits_now(owner, request))
+                .min_by_key(|request| (request.queued_ns, request.id.ordinal))
+                .map(|request| request.id));
+            self.lanes[owner].promoted = promoted;
+            if promoted != before {
+                self.order_waiting(owner);
+            }
+        }
+    }
+
+    /// Whether `owner` could admit `request`, one of its waiting requests, now if it were the
+    /// queue's front: a slot is vacant, and the long region holds its pages and output estimate
+    /// beside the residents'. A whole 8192-token prompt also needs residents without prompt rows.
+    fn fits_now(&self, owner: usize, request: &Request) -> bool {
+        let slots = &self.ranks[owner].slots;
+        let residents = || slots.iter().filter_map(|slot| slot.request.as_ref());
+        slots.iter().any(|slot| slot.request.is_none())
+            && residents().chain([request]).map(|request| self.long_need(request)).sum::<usize>() <= self.long_region_pages
+            && !(request.prompt.len() == FULL_PREFILL_PROMPT && residents().any(needs_prefill))
+    }
+
+    /// The long pages admission counts for `request`: its prompt's reach and its output estimate.
+    fn long_need(&self, request: &Request) -> usize {
+        self.long_held(request) + self.long_growth_estimate(request)
+    }
+
+    /// The promoted request of `owner` that shares its prefill passes' rows with other prompts.
+    fn lane_request(&self, owner: usize) -> Option<RequestId> {
+        self.lanes[owner].promoted.filter(|id| {
+            let rank = &self.ranks[owner];
+            rank.waiting.iter().chain(rank.slots.iter().filter_map(|slot| slot.request.as_ref()))
+                .any(|request| request.id == *id && request.prompt.len() != FULL_PREFILL_PROMPT)
+        })
+    }
+
+    /// The requests the last planned pass admitted (step traces).
+    pub fn take_admissions(&mut self) -> Vec<Admission> {
+        std::mem::take(&mut self.admissions)
+    }
+
+    /// The last planned pass's prompt rows by owner, when it prefilled (step traces).
+    pub fn take_prefill_rows(&mut self) -> Option<PrefillRows> {
+        self.prefill_rows.take()
+    }
+
+    /// The planned pass's prompt rows by owner, and the starvation lane's balances after it.
+    fn count_prefill_rows(&mut self, plan: &RankLocalStepPlan) {
+        let mut counted = PrefillRows::default();
+        for (owner, batch) in plan.ranks.iter().enumerate() {
+            if plan.rank_modes[owner] != Some(Phase::Prefill) {
+                continue;
+            }
+            let rows = |of: Option<RequestId>| batch.sequences.iter()
+                .filter(|span| of.is_none_or(|id| span.request == id))
+                .map(|span| span.positions.len()).sum::<usize>();
+            counted.prefill_rows[owner] = rows(None);
+            if let Some(lane) = self.lane {
+                let promoted = self.lanes[owner].promoted.map_or(0, |id| rows(Some(id)));
+                counted.lane_rows[owner] = self.lanes[owner].account(lane, rows(None), promoted, self.variable_rows);
+            }
+        }
+        self.prefill_rows = counted.prefill_rows.iter().any(|&rows| rows > 0).then_some(counted);
     }
 
     /// Requests moved to another owner at admission so far (H7).
@@ -1355,7 +1552,9 @@ impl ProScheduler {
         let event = RequestEvent {
             request: request.id, slot: Some(key), token: None, finish: Some(Finish::Cancelled), release: true,
         };
-        (Self::reset_for_retract(request, index, rematch), Some(event))
+        let mut request = Self::reset_for_retract(request, index, rematch);
+        request.queued_ns = self.clock_ns;
+        (request, Some(event))
     }
 
     /// Long geometry: count retractions (`events` that name a slot) and requeued unstarted
@@ -1941,6 +2140,8 @@ impl ProScheduler {
             match_pending: false,
             waiting_hit: 0,
             deferred_match: false,
+            prefilled_at_arrival: self.prefilled[owner],
+            queued_ns: self.clock_ns,
         });
         self.order_waiting(owner);
         Ok(id)
@@ -1972,6 +2173,30 @@ impl ProScheduler {
     /// selection as the admission itself ([`Self::admissible`]), so a front request the long
     /// region cannot hold yet, and everything behind it, is not matched before its turn.
     pub fn pending_admissions(&self, allow_new_prefill: [bool; DP_OWNERS]) -> Vec<(usize, RequestId)> {
+        let pending = self.admissions_to_match(allow_new_prefill);
+        if pending.is_empty() || self.pending_admission_prefills(&pending) {
+            pending
+        } else {
+            // A decode pass: they wait for the next prefill turn (the admission never takes them
+            // unmatched), where they are matched and admitted, and prefill as they would have.
+            Vec::new()
+        }
+    }
+
+    /// Prefix cache: whether a pass with `allow_new_prefill` would admit requests still waiting
+    /// for their match but is not their prefill turn, so it leaves them waiting
+    /// ([`Self::pending_admissions`] is empty for it). Only with
+    /// [`Self::enable_prefill_chunk_sharing`].
+    pub fn admissions_wait_for_prefill_turn(&self, allow_new_prefill: [bool; DP_OWNERS]) -> bool {
+        if !self.prefill_chunk_sharing {
+            return false;
+        }
+        let pending = self.admissions_to_match(allow_new_prefill);
+        !pending.is_empty() && !self.pending_admission_prefills(&pending)
+    }
+
+    /// [`Self::pending_admissions`] before the prefill-turn check.
+    fn admissions_to_match(&self, allow_new_prefill: [bool; DP_OWNERS]) -> Vec<(usize, RequestId)> {
         let mut pending = Vec::new();
         for (owner, allowed) in allow_new_prefill.into_iter().enumerate() {
             if !allowed {
@@ -1982,13 +2207,7 @@ impl ProScheduler {
                 .filter(|request| request.match_pending)
                 .map(|request| (owner, request.id)));
         }
-        if pending.is_empty() || self.pending_admission_prefills(&pending) {
-            pending
-        } else {
-            // A decode pass: they wait for the next prefill turn (the admission never takes them
-            // unmatched), where they are matched and admitted, and prefill as they would have.
-            Vec::new()
-        }
+        pending
     }
 
     /// Shortest prefill first: the requests to look up in their owners' trees before a pass that
@@ -2042,8 +2261,10 @@ impl ProScheduler {
         let decode = self.ranks.iter().flat_map(|rank| &rank.slots)
             .filter_map(|slot| slot.request.as_ref())
             .any(|request| !needs_prefill(request) && request.next_input.is_some());
-        let long_held = self.long_prefill_interval > 0 && decode
-            && self.decode_since_long_prefill < self.long_prefill_interval;
+        // The same wait as the planned pass's (`long_prefill_wait`), so that a request this
+        // check holds is one the pass would hold (they differ only with long blocks).
+        let wait = if self.prefill_chunk_sharing { self.long_prefill_wait() } else { self.long_prefill_interval };
+        let long_held = self.long_prefill_interval > 0 && decode && self.decode_since_long_prefill < wait;
         let ready = pending.iter().any(|(owner, id)| self.ranks[*owner].waiting.iter()
             .find(|request| request.id == *id)
             .is_some_and(|request| !(long_held && long_prompt(request))));
@@ -2097,6 +2318,21 @@ impl ProScheduler {
 
     pub fn waiting_counts(&self) -> [usize; DP_OWNERS] {
         std::array::from_fn(|owner| self.ranks[owner].waiting.len())
+    }
+
+    /// Diagnosis (step traces): each owner's [`OwnerLoad`], what admission weighs.
+    pub fn owner_loads(&self) -> [OwnerLoad; DP_OWNERS] {
+        let need = |request: &Request| self.long_need(request);
+        std::array::from_fn(|owner| {
+            let rank = &self.ranks[owner];
+            let residents: Vec<&Request> = rank.slots.iter().filter_map(|slot| slot.request.as_ref()).collect();
+            OwnerLoad(
+                residents.len(),
+                residents.iter().filter(|request| needs_prefill(request)).count(),
+                residents.iter().map(|request| need(request)).sum(),
+                rank.waiting.front().map_or(0, need),
+            )
+        })
     }
 
     pub fn cancel(&mut self, id: RequestId) -> Result<Cancellation> {
@@ -2280,6 +2516,7 @@ impl ProScheduler {
             global_token_offsets: global_token_offsets(&ranks),
             ranks,
         });
+        self.count_prefill_rows(&plan);
         self.set_pending(PreparedPlan::RankLocal(Arc::clone(&plan)));
         Ok(Some(plan))
     }
@@ -2670,7 +2907,10 @@ impl ProScheduler {
                     slot.request = None;
                     continue;
                 }
-                request.position = done.committed_end(span, phase);
+                let end = done.committed_end(span, phase);
+                let prompt = request.prompt.len();
+                self.prefilled[owner] += end.min(prompt).saturating_sub(request.position.min(prompt)) as u64;
+                request.position = end;
                 if request.cancelled {
                     continue;
                 }
@@ -2731,6 +2971,12 @@ impl ProScheduler {
                 } else if finished {
                     slot.request = None;
                 }
+            }
+        }
+        if self.prefill_aging.is_some() {
+            // The aged order moves with every prefilled row.
+            for owner in 0..DP_OWNERS {
+                self.order_waiting(owner);
             }
         }
         events.extend(self.retire_cancelled());
@@ -2894,8 +3140,12 @@ impl ProScheduler {
 
     fn prefill_admission_limit(&self, owner: usize) -> usize {
         let rank = &self.ranks[owner];
+        // The starvation lane's promoted request takes a slot and none of the rows the others'
+        // admission counts, whether it waits at the front or its prompt runs.
+        let lane = self.lane_request(owner);
+        let ahead = usize::from(lane.is_some() && rank.waiting.front().map(|req| req.id) == lane);
         let mut budget = if self.prefill_shape == PrefillShape::Full8192WithPacked
-            && rank.waiting.front().is_some_and(|req| req.prompt.len() != FULL_PREFILL_PROMPT)
+            && rank.waiting.get(ahead).is_some_and(|req| req.prompt.len() != FULL_PREFILL_PROMPT)
         {
             self.variable_rows
         } else {
@@ -2904,14 +3154,20 @@ impl ProScheduler {
         let mut vacant = 0;
         for slot in &rank.slots {
             if let Some(req) = &slot.request {
-                budget = budget.saturating_sub(self.chunk_rows(req.prompt.len().saturating_sub(req.position)));
+                if lane != Some(req.id) {
+                    budget = budget.saturating_sub(self.chunk_rows(req.prompt.len().saturating_sub(req.position)));
+                }
             } else {
                 vacant += 1;
             }
         }
-        rank.waiting
+        if vacant < ahead {
+            return 0;
+        }
+        ahead + rank.waiting
             .iter()
-            .take(vacant)
+            .skip(ahead)
+            .take(vacant - ahead)
             .take_while(|request| {
                 if budget == 0 || (self.prefill_shape == PrefillShape::Full8192WithPacked
                     && request.prompt.len() == FULL_PREFILL_PROMPT && budget != FULL_PREFILL_PROMPT)
@@ -2981,11 +3237,19 @@ impl ProScheduler {
                 return Err(ScheduleError::CounterExhausted);
             }
         }
+        self.admissions.clear();
         self.new_token_ratio = (self.new_token_ratio - NEW_TOKEN_RATIO_DECAY).max(NEW_TOKEN_RATIO_MIN);
         let counts: [usize; DP_OWNERS] = std::array::from_fn(|owner| self.admissible(owner, limits[owner], true));
-        for (rank, count) in self.ranks.iter_mut().zip(counts) {
+        for (owner, (rank, count)) in self.ranks.iter_mut().zip(counts).enumerate() {
             for _ in 0..count {
                 let request = rank.waiting.pop_front().ok_or(ScheduleError::UnknownRequest)?;
+                self.admissions.push(Admission {
+                    owner,
+                    request: request.id,
+                    wait_ms: self.clock_ns.saturating_sub(request.queued_ns) / 1_000_000,
+                    uncached_rows: request.prompt.len() - request.position,
+                    lane: self.lanes[owner].promoted == Some(request.id),
+                });
                 // The first vacant slot, or a retracted request's own while it is vacant.
                 let index = request.preferred_slot
                     .filter(|&index| rank.slots.get(index).is_some_and(|slot| slot.request.is_none()))
@@ -3007,7 +3271,7 @@ impl ProScheduler {
     /// also a front request still waiting for its prefix-cache match ([`Self::defer_to_match`]).
     fn admissible(&self, owner: usize, limit: usize, stop_at_pending: bool) -> usize {
         let rank = &self.ranks[owner];
-        let need = |request: &Request| self.long_held(request) + self.long_growth_estimate(request);
+        let need = |request: &Request| self.long_need(request);
         let mut reserved: usize = rank.slots.iter()
             .filter_map(|slot| slot.request.as_ref())
             .map(need)
@@ -3027,6 +3291,9 @@ impl ProScheduler {
     fn plan_rank(&self, owner: usize, phase: Phase) -> RankBatch {
         let mut batch = RankBatch::default();
         let mut budget = self.config.prefill_tokens_per_owner;
+        // The starvation lane's promoted request is planned last: the others take what it does
+        // not keep ahead of them, and it takes what they leave.
+        let lane = self.lane_request(owner).filter(|_| phase == Phase::Prefill);
         let mut active: Vec<_> = self.ranks[owner]
             .slots
             .iter()
@@ -3039,7 +3306,16 @@ impl ProScheduler {
             .collect();
         if phase == Phase::Prefill {
             if self.shortest_prefill_first {
-                active.sort_by_key(|(_, req)| prefill_work(req));
+                match self.prefill_aging {
+                    None => active.sort_by_key(|(_, req)| (lane == Some(req.id), prefill_work(req))),
+                    Some(factor) => {
+                        let (prefilled, grace) = (self.prefilled[owner], self.prefill_aging_grace);
+                        active.sort_by(|(_, a), (_, b)| {
+                            (lane == Some(a.id)).cmp(&(lane == Some(b.id)))
+                                .then_with(|| aged_order(a, b, prefilled, factor, grace))
+                        });
+                    }
+                }
             } else {
                 active.sort_by_key(|(_, req)| req.id.ordinal);
             }
@@ -3066,21 +3342,41 @@ impl ProScheduler {
         if let Some((_, rows)) = long_block {
             budget = budget.min(self.long_rows - rows);
         }
-        if phase == Phase::Prefill && self.shortest_prefill_first {
+        let shortest_first = phase == Phase::Prefill && self.shortest_prefill_first;
+        if shortest_first && !self.prefill_chunk_sharing {
             keep_started_chunk(&mut active, budget, |req| ready(req) && long_block.is_none_or(|(id, _)| id != req.id));
         }
+        // Chunk sharing: the rows the oldest started prefill keeps from the shorter prompts
+        // planned before it, until it is planned.
+        let mut reserve = (shortest_first && self.prefill_chunk_sharing)
+            .then(|| started_chunk_reserve(&active, |req| ready(req) && lane != Some(req.id)
+                && long_block.is_none_or(|(id, _)| id != req.id)))
+            .flatten();
+        let mut lane_reserve = active.iter()
+            .find(|(_, req)| lane == Some(req.id) && ready(req) && long_block.is_none_or(|(id, _)| id != req.id))
+            .map_or(0, |(_, req)| (req.prompt.len() - req.position).min(self.lanes[owner].rows_ahead()));
         for (slot, req) in active {
             let position = req.position;
             let mut verify_span = Vec::new();
             let mut pad = 0;
+            if reserve.is_some_and(|(id, _)| id == req.id) {
+                reserve = None;
+            }
+            if lane == Some(req.id) {
+                lane_reserve = 0;
+            }
+            // What this request may take of the pass's budget: all of it, but for a prompt
+            // planned before the started one, the budget less that prompt's reserve, and before
+            // the starvation lane's, less the rows that one takes ahead.
+            let cap = budget.saturating_sub(lane_reserve + reserve.map_or(0, |(_, rows)| rows));
             let (tokens, sample) = match phase {
                 Phase::Prefill if long_block.is_some_and(|(id, _)| id == req.id) => {
                     // Whole span, unpadded: the varlen block takes any width.
                     let (_, count) = long_block.expect("matched above");
                     (&req.prompt[position..position + count], position + count == req.prompt.len())
                 }
-                Phase::Prefill if position < req.prompt.len() && budget > 0 && ready(req) => {
-                    let count = (req.prompt.len() - position).min(budget);
+                Phase::Prefill if position < req.prompt.len() && cap > 0 && ready(req) => {
+                    let count = (req.prompt.len() - position).min(cap);
                     let pack_variable = self.prefill_shape == PrefillShape::Full8192WithPacked
                         && budget <= self.variable_rows;
                     if pack_variable && req.prompt.len() == FULL_PREFILL_PROMPT {
@@ -3095,7 +3391,7 @@ impl ProScheduler {
                         .then(|| self.tail_buckets().find(|&rows| rows >= remaining))
                         .flatten()
                         .filter(|&rows| rows <= MAX_PACKED_BF16_PREFILL_ROWS || prefilling == 1 || self.span_buckets)
-                        .filter(|&rows| rows > remaining && rows <= budget && position + rows <= self.context_limit(req));
+                        .filter(|&rows| rows > remaining && rows <= cap && position + rows <= self.context_limit(req));
                     let count = if self.whole_spans && pack_variable {
                         // The varlen block takes any span width: the remaining rows, unpadded.
                         count
@@ -3238,11 +3534,23 @@ fn prefill_work(request: &Request) -> (usize, u64) {
     (request.prompt.len().saturating_sub(done).max(1), request.id.ordinal)
 }
 
-/// Shortest prefill first, on a prefill pass's residents in [`prefill_work`] order: the
-/// oldest started prefill (a chunk of it ran) that `planned` takes from the pass's `budget`
-/// moves ahead of the shorter prompts that would leave it fewer than
-/// `min(its remaining rows, 128)` rows, so it keeps one chunk a pass, as SGLang's chunked
-/// request keeps the budget its shorter waiting requests leave (at least a page).
+/// [`prefill_work`] aged as SGLang's `_prefill_rank`: the rows still to prefill less `factor`
+/// times the rows the owner prefilled since the request arrived (the owner's count is
+/// `prefilled` now) beyond the first `grace`, then arrival.
+fn aged_order(a: &Request, b: &Request, prefilled: u64, factor: f64, grace: u64) -> std::cmp::Ordering {
+    let rank = |request: &Request| {
+        let (work, ordinal) = prefill_work(request);
+        let waited = prefilled.saturating_sub(request.prefilled_at_arrival).saturating_sub(grace);
+        (work as f64 - factor * waited as f64, ordinal)
+    };
+    let ((x, i), (y, j)) = (rank(a), rank(b));
+    x.total_cmp(&y).then(i.cmp(&j))
+}
+
+/// Shortest prefill first without [`ProScheduler::enable_prefill_chunk_sharing`], on a prefill
+/// pass's residents in [`prefill_work`] order: the oldest started prefill (a chunk of it ran) that
+/// `planned` takes from the pass's `budget` moves ahead of the shorter prompts that would leave it
+/// fewer than `min(its remaining rows, 128)` rows, so it keeps one chunk a pass.
 fn keep_started_chunk(active: &mut Vec<(SlotId, &Request)>, budget: usize, planned: impl Fn(&Request) -> bool) {
     let Some(from) = active.iter().enumerate()
         .filter(|(_, (_, req))| planned(req) && needs_prefill(req) && req.position > req.prefill_start)
@@ -3267,6 +3575,22 @@ fn keep_started_chunk(active: &mut Vec<(SlotId, &Request)>, budget: usize, plann
     }
     let entry = active.remove(from);
     active.insert(to, entry);
+}
+
+/// With [`ProScheduler::enable_prefill_chunk_sharing`], on a prefill pass's residents in
+/// [`prefill_work`] order: the oldest started prefill (a chunk of it ran) that `planned` takes
+/// from the pass, and the rows it keeps from the shorter prompts planned before it, `min(its
+/// remaining rows, 128)`. Those prompts take the rest of the budget, in chunks when they do not
+/// fit whole, and the started one what they leave. SGLang's chunked request keeps what the shorter
+/// waiting requests leave of its 8192-row chunk (at least a page), and those fit whole up to 7936
+/// rows; in a 1024-row pass most shorter prompts do not fit whole, so they take chunks rather than
+/// wait behind the started prompt until it ends.
+fn started_chunk_reserve(active: &[(SlotId, &Request)], planned: impl Fn(&Request) -> bool) -> Option<(RequestId, usize)> {
+    active.iter()
+        .map(|(_, req)| *req)
+        .filter(|req| planned(req) && needs_prefill(req) && req.position > req.prefill_start)
+        .min_by_key(|req| req.id.ordinal)
+        .map(|req| (req.id, (req.prompt.len() - req.position).min(MAX_PACKED_BF16_PREFILL_ROWS)))
 }
 
 /// Long geometry: a prompt past the short context (its prefill reaches the long region; the long

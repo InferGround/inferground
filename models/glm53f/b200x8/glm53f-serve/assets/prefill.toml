@@ -1,0 +1,25 @@
+# GLM-5.3 kernel group prefill as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53f): prefill Triton AOT cubins and InferGround libraries.
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7). For Mega MoE verify (on by default since 2026.12.14),
+# `libprefill.so` gains the interleaved entries and `libactivation_interleaved.so` is new;
+# models/glm53f/b200x8/glm53f-serve/tools/build-prefill-modules.py rebuilds both from this
+# repository (the interleaved activation against SGLang v0.5.22's headers, vendored in
+# native/vendor/sglang and models/glm53f/b200x8/glm53f-kvio-cuda), and a rebuild matches these
+# function by function (compare-elf.py), not byte for byte.
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
+[[asset]]
+name = "prefill"
+version = "5cdf5430ae94"
+license = "Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/sglang.LICENSE", "LICENSES/triton.LICENSE", "LICENSES/DeepEP.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/glm53f/build-native-so.py"
+dest = "glm53f/prefill"
+kind = "kernel"
+toolchain = { triton = "3.8.0", sglang = "0.5.22" }

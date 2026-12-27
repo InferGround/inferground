@@ -30,7 +30,8 @@
 //!     prefix cache (host copies stay), the host tier, or both (no tier: the GPU prefix cache)
 //! Worker -> front end:
 //!   {"event":"admitted","keys":[..]}       requests that entered the ledger, in order
-//!     with the prefix cache, also "cached":[[key,tokens],..] for the requests that hit
+//!     with the prefix cache, also "cached":[[key,tokens,host],..] for the requests that hit:
+//!     the prompt tokens served from the cache, and how many of them the host tier supplied
 //!   {"event":"retired","keys":[..]}        requests whose key may be reused
 //!   {"event":"step","epoch":E,"mode":"d"|"e","collective":"decode"|"extend","rows":R,"decodes":D,"lookups":L,
 //!    "items":[[key,token,done],..],
@@ -41,6 +42,7 @@
 //!    logprobs has items [key,token,done,[logprob,[[id,logprob],..]]], and its stop item
 //!    [key,token,true,"stop",[logprob,[[id,logprob],..]]];
 //!    "t":[loop_start, sync_done, forward_start, forward_done],    CLOCK_MONOTONIC ns
+//!    "kv_used":P,                 the rank's KV pages in use (cached pages nobody reads are not)
 //!    "gpu_ms":S,"gpu_gap_ms":G}   GPU timeline span of the step and gap since the last
 //!   (with vision on also "vision":{"encoded":[[key,patches,ms],..],"cache":C,"queued":Q,
 //!    "pending":P,"free":F}: the images this rank encoded since its last step event, the encode
@@ -1242,7 +1244,7 @@ fn run(
                     ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
                     if hit.cached() > 0 {
                         scheduler.set_cached_prefix(key, hit.cached() as usize).map_err(error)?;
-                        cached.push(json!([key, hit.cached()]));
+                        cached.push(json!([key, hit.cached(), hit.hit.host_len]));
                     }
                 } else {
                     ledger.admit(requests, key, reserved)?;
@@ -1278,7 +1280,7 @@ fn run(
             ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks)?;
             if hit.cached() > 0 {
                 scheduler.set_cached_prefix(key, hit.cached() as usize).map_err(error)?;
-                cached.push(json!([key, hit.cached()]));
+                cached.push(json!([key, hit.cached(), hit.hit.host_len]));
             }
             store_pooled(pooling.as_ref(), &scheduler, &ledger, key)?;
         }
@@ -1290,7 +1292,8 @@ fn run(
         }
         if !admitted.is_empty() {
             let mut event = json!({"event":"admitted","keys":admitted});
-            if !cached.is_empty() {
+            // With the prefix cache on, also without a hit: each of these prompts was looked up.
+            if cache.is_some() {
                 event["cached"] = json!(cached);
             }
             emit(writer, &event)?;
@@ -1575,6 +1578,7 @@ fn run(
         // `mode` is the collective mode the forward above ran in.
         let mut event = step_event(plan.epoch, phase, mode, json!({"rows":rows,"decodes":decodes,"lookups":plan.lookups,"tokens":tokens,"items":items,
             "t":[loop_start, sync_done, forward_start, forward_done],
+            "kv_used":super::cache::kv_pages_used(requests, cache.as_ref()),
             "gpu_ms":output.gpu_ms,"gpu_gap_ms":output.gpu_gap_ms,
             "host_enqueue_ms":output.host_enqueue_ms,
             "host_enqueue_cpu_ms":output.host_enqueue_cpu_ms,

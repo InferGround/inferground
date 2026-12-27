@@ -1,0 +1,21 @@
+[package]
+name = "hy4f-vit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hy4f vision tower (27L SigLIP2-So400m): the 441 vit.* tensors in device layout, the host position interpolation and the BF16 forward over cuBLASLt, trtllm-gen and FlashInfer kernels (libhy4f_vit.so, opened at run time)."
+
+# No build script and no CUDA library at link time: the device library (built on the host by
+# hy4f-serve/tools/build-vit.py) is opened with dlopen only after the hidden-GPU guard, so a CPU-only process never maps the
+# driver.
+[dependencies]
+hy4f-image = { path = "../hy4f-image" }
+anyhow = "1"
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"
+
+[[bin]]
+name = "hy4f-vit-arm"
+path = "src/bin/hy4f_vit_arm.rs"

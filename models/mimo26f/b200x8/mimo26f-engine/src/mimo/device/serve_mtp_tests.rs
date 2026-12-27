@@ -9,12 +9,15 @@
 //! drafts. A constrained request's masks come from a grammar of its output so far, settled as the front end
 //! settles them; the request ends with the front end's error where its next position admits no token. The
 //! edits' values are not multiples of 1/8 (the model's step), so that no two edited logits tie.
+//!
+//! A request with a distribution draws other tokens with MTP than without (other random numbers); there each
+//! committed token is checked against the support of its own row.
 
 use super::*;
 use crate::mimo::device::accept::{accept_checked, EditCheck};
 use crate::mimo::device::fake::FakeDevice;
 use crate::mimo::device::Device;
-use crate::mimo::sampler::{host_log_softmax, VOCAB};
+use crate::mimo::sampler::{host_filter, host_log_softmax, host_softmax, VOCAB};
 use crate::serve_front::{settle_mask_rows, StopMask, NO_NEXT_TOKEN};
 use std::collections::BTreeMap;
 
@@ -89,12 +92,14 @@ struct Case {
     extras: RowExtras,
     min_new: usize,
     grammar: Option<Grammar>,
+    /// Its distribution; `None`: greedy.
+    params: Option<RowSampling>,
 }
 
 impl Case {
     fn new(key: u64, prompt: usize) -> Case {
         let prompt = (0..prompt as i64).map(|i| 20 + (i * 3 + key as i64) % 50).collect();
-        Case { key, prompt, max_out: 24, extras: RowExtras::default(), min_new: 0, grammar: None }
+        Case { key, prompt, max_out: 24, extras: RowExtras::default(), min_new: 0, grammar: None, params: None }
     }
 
     /// The same request without its edits and logprobs.
@@ -104,8 +109,8 @@ impl Case {
 
     fn new_req(&self) -> NewReq {
         let edits = self.extras != RowExtras::default() || self.min_new > 0 || self.grammar.is_some();
-        let sampled = edits.then(|| Sampling {
-            params: RowSampling { temperature: 1.0, top_p: 1.0, top_k: 1, min_p: 0.0, seed: 0 },
+        let sampled = (edits || self.params.is_some()).then(|| Sampling {
+            params: self.params.unwrap_or(RowSampling { temperature: 1.0, top_p: 1.0, top_k: 1, min_p: 0.0, seed: 0 }),
             extras: Arc::new(self.extras.clone()),
             min_new: self.min_new,
             grammar: self.grammar.map(|g| Arc::from(bits(&g(&[])))),
@@ -407,6 +412,70 @@ fn mtp_logprobs_are_those_without_it() {
     }
     // Logprobs change no token.
     assert_eq!(off[&1].tokens, serve(&[asks.plain()], None).0[&1].tokens);
+}
+
+/// The temperature of a request with top-k 1 changes its logprobs, not its tokens: the same with MTP, in a batch
+/// where every request is greedy and in one that samples.
+#[test]
+fn mtp_logprobs_of_a_top_1_request_keep_its_temperature() {
+    let top_1 = RowSampling { temperature: 0.5, top_p: 1.0, top_k: 1, min_p: 0.0, seed: 3 };
+    let asks = Case { extras: RowExtras { logprobs: true, ..RowExtras::default() }, params: Some(top_1), ..Case::new(1, 7) };
+    let (off, _) = lossless(&[asks.clone(), Case::new(2, 10)]);
+    let samples = Case { params: Some(RowSampling { top_k: -1, ..top_1 }), ..Case::new(2, 10) };
+    let cases = [asks.clone(), samples];
+    let (on, _) = serve(&cases, Some(&serve(&cases, None).0));
+    for o in [&off[&1], &on[&1]] {
+        assert_eq!(o.tokens, off[&1].tokens);
+        for (k, &t) in o.tokens.iter().enumerate() {
+            let ctx: Vec<i64> = asks.prompt.iter().chain(&o.tokens[..k]).copied().collect();
+            assert!(close(o.logprobs[k].0, host_log_softmax(&model(&ctx), 0.5)[t as usize].to_bits()), "token {k}");
+        }
+    }
+}
+
+/// `min_p` binds every token, with and without MTP: each committed token is in the support of the row it was
+/// sampled from, from the first (the row sampler's) through the accepted drafts and the verify's own tokens.
+#[test]
+fn min_p_binds_every_token_with_and_without_mtp() {
+    let case = |key: u64, min_p: f32| Case { params: Some(RowSampling { temperature: 1.0, top_p: 1.0, top_k: -1, min_p, seed: 40 + key }), ..Case::new(key, 6 + key as usize) };
+    // The tokens of `out` outside the support `min_p` gives their rows, the first token apart.
+    let outside = |c: &Case, out: &Outcome, min_p: f32| -> (usize, usize) {
+        let s = RowSampling { min_p, ..c.params.unwrap() };
+        let bad: Vec<bool> = (0..out.tokens.len())
+            .map(|k| {
+                let ctx: Vec<i64> = c.prompt.iter().chain(&out.tokens[..k]).copied().collect();
+                host_filter(&host_softmax(&model(&ctx), s.temperature), &s)[out.tokens[k] as usize] == 0.0
+            })
+            .collect();
+        (usize::from(bad[0]), bad[1..].iter().filter(|&&b| b).count())
+    };
+    let serve_both = |min_p: f32| {
+        let cases = [case(1, min_p), case(2, min_p), case(3, min_p)];
+        let (off, _) = serve(&cases, None);
+        let (on, seen) = serve(&cases, Some(&off));
+        (cases, off, on, seen)
+    };
+    // Without min_p both leave the supports checked below, or the checks would show nothing.
+    let (cases, off, on, _) = serve_both(0.0);
+    for min_p in [0.05, 0.5, 1.0] {
+        for run in [&off, &on] {
+            assert!(cases.iter().map(|c| outside(c, &run[&c.key], min_p).1).sum::<usize>() > 10, "min_p {min_p}");
+        }
+    }
+    let mut runs = [0u64; DRAFT_TOKENS];
+    for min_p in [0.05, 0.5, 1.0] {
+        let (cases, off, on, seen) = serve_both(min_p);
+        for c in &cases {
+            assert_eq!(outside(c, &off[&c.key], min_p), (0, 0), "min_p {min_p} without MTP, request {}", c.key);
+            assert_eq!(outside(c, &on[&c.key], min_p), (0, 0), "min_p {min_p} with MTP, request {}", c.key);
+            if min_p == 1.0 {
+                // Only the most likely token is left.
+                assert_eq!(on[&c.key].tokens, off[&c.key].tokens);
+            }
+        }
+        runs.iter_mut().zip(seen.runs).for_each(|(r, n)| *r += n);
+    }
+    assert!(runs.iter().all(|&n| n > 0), "verifies by run length: {runs:?}");
 }
 
 /// Every edit at once, in a batch with a request whose prompt takes two extend steps (its unfinished piece is

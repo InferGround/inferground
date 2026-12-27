@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Switch where Hy4's norm kernel group (inferground-kernels/hy4/norm) comes from (kernels.toml).
 
-    prebuilt  the norm release asset hy4-norm-88d5006e131c (needs NVIDIA's permission to
+    prebuilt  the norm release asset hy4-norm-37dac61ba628 (needs NVIDIA's permission to
               redistribute the CuTe DSL compiler's output in its libnormkernels.so);
     generate  the build generates the group with tools/norm-generate.py from the user's own
               copies of the compiler and of FlashInfer 0.7.1's sources, fetched from PyPI as
@@ -49,8 +49,8 @@ NORM_DEST = "hy4/norm"
 WHEEL_DEST = "hy4-norm-dsl"
 COMMENT = "#~ "
 # The prebuilt norm asset whose files the generator reproduces byte for byte.
-PREBUILT = {"name": "norm", "kind": "kernel", "version": "88d5006e131c",
-            "sha256": "6aa62a8dc706be5a40d3c5d8aad3333e070d152d7d881ba6395309849a4628e5"}
+PREBUILT = {"name": "norm", "kind": "kernel", "version": "37dac61ba628",
+            "sha256": "3ebf8638fffbdff96b619c320066068e02a26b83d533d532da57e830fc25942c"}
 # Download URLs of the pinned wheels (file name -> URL); names and sha256 come from
 # norm-generate.py's WHEELS.
 PYPI = "https://files.pythonhosted.org/packages/"

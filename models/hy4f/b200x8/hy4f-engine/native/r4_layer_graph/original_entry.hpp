@@ -1,0 +1,8 @@
+#pragma once
+#include <cstdint>
+#include <cstddef>
+namespace original_dense_image {
+inline constexpr char kernel_name[]="_ZN7cutlass13device_kernelIN8glm53_r429cutlass_3x_gemm_fp8_blockwiseINS_10bfloat16_tELi128ELi1ELi128EN4cute5tupleIJNS4_1CILi128EEENS6_ILi16EEES7_EEENS5_IJNS6_ILi1EEESA_SA_EEENS_8epilogue33BlockwiseNoSmemWarpSpecialized1SmENS_4gemm41KernelTmaWarpSpecializedBlockwise1SmSm100ELb1EE10GemmKernelEEEvNT_6ParamsE";
+inline constexpr size_t image_bytes=125824;
+inline constexpr uint64_t image_fnv=0x48bc6e88f84a4ec3ULL;
+}

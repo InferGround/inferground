@@ -1,0 +1,33 @@
+# InferGround GLM-5.3-Flash (glm53f) sub-workspace.
+#
+# Isolated on purpose: `glm53f-kernels` is a CUDA build crate and must never be folded into
+# the main InferGround workspace, where a missing CUDA toolchain would break plain
+# `cargo check --workspace` / `cargo test --workspace`. The root Cargo.toml excludes this
+# directory; the `inferground` binary reaches `glm53f-serve` through an optional path
+# dependency on the model axis (`model-glm53f`).
+[workspace]
+resolver = "2"
+members = [
+    "glm53f-kernels",
+    "glm53f-engine",
+    "glm53f-serve",
+    "glm53f-kvio-cuda",
+    "glm53f-sampling-cuda",
+    "glm53f-image",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "symbols"

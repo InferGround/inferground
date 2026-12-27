@@ -249,7 +249,8 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
     app.admit_early()?;
     let mut req: CreateMessageRequest = serde_json::from_slice(&body).map_err(|e| bad(format!("invalid request body: {e}")))?;
     let mut p = convert(app, &req)?;
-    let rendered = app.format.codec.render_chat(&p.request).map_err(|e| bad(format!("chat template: {e:#}")))?;
+    let (_, rendered) = super::codec::render_chat_blocking(&app.format.codec, std::mem::take(&mut p.request)).await;
+    let rendered = rendered.map_err(|e| bad(format!("chat template: {e:#}")))?;
     // The messages (in `req`, the converted request and the body) hold an image
     // request's data; they go before image preprocessing.
     req.messages = Vec::new();
@@ -295,9 +296,13 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
         };
         loop {
             match g.next().await {
-                Some(Step::Text { delta, .. }) => absorb(shaper.feed(&delta)),
+                Some(Step::Text { delta, .. }) => {
+                    absorb(shaper.feed(&delta));
+                    g.check_constraint(shaper.answering);
+                }
                 Some(Step::Done { tail, finish, usage, .. }) => {
                     absorb(shaper.finish(&tail));
+                    g.check_constraint(shaper.answering);
                     let calls = calls.0;
                     if let FinishOut::Error(e) = &finish {
                         return Err((500, format!("generation failed: {e}")));
@@ -384,6 +389,7 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
                 match step {
                     Step::Text { delta, .. } => {
                         push(shaper.feed(&delta), &mut out, &mut open, &mut next_index, &mut any_call);
+                        g.check_constraint(shaper.answering);
                         for e in out.drain(..) {
                             if tx.send(e).await.is_err() {
                                 return;
@@ -392,6 +398,7 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
                     }
                     Step::Done { tail, finish, usage, .. } => {
                         push(shaper.finish(&tail), &mut out, &mut open, &mut next_index, &mut any_call);
+                        g.check_constraint(shaper.answering);
                         if let Some((i, _)) = open.take() {
                             out.push(ev("content_block_stop", json!({"type": "content_block_stop", "index": i})));
                         }

@@ -245,6 +245,8 @@ pub trait PrefixIndex {
 /// Cumulative prefix-cache counters of one rank (`PrefixIndex::counters`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PrefixCacheCounters {
+    /// Prompt tokens looked up: each request's whole prompt, once.
+    pub queried_tokens: u64,
     /// Prompt tokens served from the device tier.
     pub device_hit_tokens: u64,
     /// Prompt tokens hit on the host tier and loaded back.
@@ -727,6 +729,8 @@ pub struct ServeLoad {
     /// The on-demand KV arena in chunks: `(total, free)`; `None` with the static
     /// per-slot layout (capacity is then the free slots).
     pub kv_chunks: Option<(u64, u64)>,
+    /// The same arena in 128-token pages: `(total, free)`.
+    pub kv_pages: Option<(u64, u64)>,
 }
 
 /// One image of a request (the backend's `MmInput`): its expanded span in the prompt and the
@@ -1453,11 +1457,13 @@ impl ServeRank {
     }
 
     pub fn load(&self) -> ServeLoad {
+        let kv = self.scheduler.kv_capacity();
         ServeLoad {
             running: self.scheduler.running_count() as u32,
             queued: self.scheduler.waiting_count() as u32,
             kv_blocks: self.scheduler.allocated_kv_blocks() as u64,
-            kv_chunks: self.scheduler.kv_capacity().map(|c| (c.chunks as u64, c.free_chunks as u64)),
+            kv_chunks: kv.map(|c| (c.chunks as u64, c.free_chunks as u64)),
+            kv_pages: kv.map(|c| (c.pages as u64, c.free_pages as u64)),
         }
     }
 

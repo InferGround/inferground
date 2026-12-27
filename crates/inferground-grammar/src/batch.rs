@@ -192,7 +192,7 @@ mod tests {
         }
         for threads in [1, 3] {
             let mut handle = c.compile(&spec).unwrap();
-            let mut gate = ReasoningGate::new(c.compile(&spec).unwrap(), vec![], false);
+            let mut gate = ReasoningGate::new(c.compile(&spec).unwrap(), std::sync::Arc::new(c.reasoning_markers("", None)), false);
             let mut boxed = inferground_backend::GrammarHandle::new(c.compile(&spec).unwrap());
             let mut entries = [
                 DraftRows { source: &mut handle, base_row: 0, draft: drafts[0] },

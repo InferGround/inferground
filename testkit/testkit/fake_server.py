@@ -454,6 +454,12 @@ def generate(prompt_ids: list[int], sp: dict, *, forced_text: str | None = None,
                 top = list(reversed(top))
             lp = {"token": tok_str(tok), "id": tok, "logprob": lsm[tok],
                   "top": [(tok_str(k), k, lsm[k]) for k in top]}
+            if forced_text is not None and any(lsm[k] < -1e8 for k in top):   # more asked for than the constraint allows
+                if ST.fault("constrained_logprobs_crash"):
+                    ST.failed, finish = True, "error"   # fault: the service gives up on the -inf
+                    break
+                if ST.fault("constrained_logprobs_null"):   # fault: -inf goes out as null
+                    lp["top"] = [(s, k, v if v > -1e8 else None) for s, k, v in lp["top"]]
         toks.append(tok)
         lps.append(lp)
         text += tok_str(tok)
@@ -1057,6 +1063,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise BadRequest("logprobs must be an integer in [0, 20]")
             sp["top_logprobs"], sp["logprobs"] = lpn, True
         self._prompt_ok(ids, sp)
+        forced, so = None, body.get("structured_outputs") or {}
+        if body.get("json_schema") or so.get("json"):
+            schema = json.loads(body["json_schema"]) if body.get("json_schema") else so["json"]
+            forced = json.dumps(value_for_schema(schema, random.Random(_h(tuple(ids)))))
+        elif body.get("regex") or so.get("regex"):
+            forced = regex_example(body.get("regex") or so["regex"])
         rid = f"cmpl-{uuid.uuid4().hex}"
         base = {"id": rid, "object": "text_completion", "created": now(), "model": ST.args.served_name}
         include_usage = bool((body.get("stream_options") or {}).get("include_usage")) and not ST.fault("no_include_usage")
@@ -1069,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
                     ST.blocker_t = time.monotonic()
                 elif time.monotonic() - getattr(ST, "blocker_t", -1e9) < 0.5:
                     variant = 4
-            res = generate(ids, sp, variant=variant)
+            res = generate(ids, sp, variant=variant, forced_text=forced)
             ch = {"index": 0, "text": res["text"], "finish_reason": res["finish"]}
             if sp["logprobs"]:
                 ch["logprobs"] = {"tokens": [lp["token"] for lp in res["logprobs"]],
@@ -1093,7 +1105,7 @@ class Handler(BaseHTTPRequestHandler):
 
         ST.streams.add(rid)
         try:
-            res = generate(ids, sp, on_token=on_token)
+            res = generate(ids, sp, on_token=on_token, forced_text=forced)
         except Aborted:
             return self._sse_aborted(base, {"text": ""})
         except BrokenPipeError:
@@ -1221,6 +1233,8 @@ class Handler(BaseHTTPRequestHandler):
             f"process_open_fds {fds}",
             f"inferground:num_running_reqs {ST.active}",
             f"inferground:num_queue_reqs {max(0, ST.active - ST.running_now)}",
+            f'vllm:num_requests_waiting{{engine="0"}} {0 if ST.fault("waiting_zero") else max(0, ST.active - ST.running_now)}',
+            f'vllm:kv_cache_usage_perc{{engine="0"}} {(2.0 if ST.fault("usage_over_one") else 0.5) if ST.active else 0}',
             f"inferground:client_disconnects_total {c['client_disconnects_total']}",
             f"inferground:aborted_requests_total {c['aborted_total']}",
             f"testkit_fake_max_active {ST.max_active}",
@@ -1357,8 +1371,9 @@ def main(argv=None):
                 httpd.server_close()
                 return 1
             held.append(s)
-    # A child "worker" so the worker-death path can be exercised.
-    ST.worker = subprocess.Popen([sys.executable, "-c", "import time\nwhile True: time.sleep(3600)"])
+    # A child "worker" so the worker-death path can be exercised. It ends within a second of this server,
+    # however the server ends: a test that kills the server outright runs none of its cleanup.
+    ST.worker = subprocess.Popen([sys.executable, "-c", f"import os,time\nwhile os.getppid() == {os.getpid()}: time.sleep(1)"])
     if args.retitled_child:
         _retitled_child(args.retitled_child, args.retitled_pidfile)
     threading.Thread(target=_watch_worker, args=(httpd,), daemon=True).start()

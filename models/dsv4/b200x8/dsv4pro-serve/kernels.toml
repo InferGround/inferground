@@ -205,9 +205,9 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "deepgemm-runtime"
 kind = "kernel"
-version = "71db0d47f85c54c2"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-deepgemm-runtime-71db0d47f85c54c2.tar.gz"
-sha256 = "4103e888c4454d29bd8799479f85fa709fe9893c2cc73c80ab428c0bdc760b86"
+version = "ef162016c7fb5a97"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-deepgemm-runtime-ef162016c7fb5a97.tar.gz"
+sha256 = "5acf89e35be21852c7620df54a6f91359ff146d6c48be189e7d505bacef724cb"
 dest = "dsv4pro/deepgemm-runtime"
 unpack = "tar"
 strip_components = 1
@@ -216,12 +216,12 @@ env = "DEEPGEMM_CABI_OUT"
 env_subdir = "dsv4-pro-runtime-cb8a45a635c60394c6f78a82783507d7fa5324ca2e223a4cc57097c1b1742107/lib"
 
 [[artifact]]
-# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
 name = "full-prefill"
 kind = "kernel"
-version = "afcf17aebc3fac3a"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-full-prefill-afcf17aebc3fac3a.tar.gz"
-sha256 = "cf13f44df7308b92f866cd1e897aa68f0c369bc3778df0b93bef550524831138"
+version = "bdbf1226a4e2c978"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-full-prefill-bdbf1226a4e2c978.tar.gz"
+sha256 = "d463770f5ba1d3eddd3f1e908cd234f4a507df6ebfc89aa28f97410b320f68d3"
 dest = "dsv4pro/full-prefill"
 unpack = "tar"
 strip_components = 1
@@ -241,20 +241,20 @@ strip_components = 1
 # license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "megamoe"
 kind = "kernel"
-version = "d547a55f165d7461"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-megamoe-d547a55f165d7461.tar.gz"
-sha256 = "1223a269f15544f359ca3b93c23d6ec7a7d787bce0eca6cd4a7ca3ba1430bbe5"
+version = "57680332fb66ed3f"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-megamoe-57680332fb66ed3f.tar.gz"
+sha256 = "c73bceb1e53c4b588108335b43c1fa6fe929616934bc6907cac47505f7cd8787"
 dest = "dsv4pro/megamoe"
 unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA AND Apache-2.0 WITH LLVM-exception; InferGround release asset, see MANIFEST.json inside
 name = "packed-attention"
 kind = "kernel"
-version = "8e5a0879c6bced1e"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-packed-attention-8e5a0879c6bced1e.tar.gz"
-sha256 = "b77d2c9b7ad303b9ed7600bc553a005b9b16bca1973b316e59dadabe5b432fcb"
+version = "8ced6dcdd33a18e5"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-packed-attention-8ced6dcdd33a18e5.tar.gz"
+sha256 = "76be4a4065bf2f6eff240f2b12a40c5262a2cab62dd6e5f1a58dec60c0bf574c"
 dest = "dsv4pro/packed-attention"
 unpack = "tar"
 strip_components = 1
@@ -282,12 +282,12 @@ unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "fmha-kernels"
 kind = "source"
-version = "04daa2f4d24f8251"
-url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-fmha-kernels-04daa2f4d24f8251.tar.gz"
-sha256 = "ab9034fd5e99312b4fa84140f95bf630bcca2ac2b952cc78b88fe75c51d8b988"
+version = "dbac3431eda45938"
+url = "https://github.com/InferGround/inferground/releases/download/assets/dsv4pro-fmha-kernels-dbac3431eda45938.tar.gz"
+sha256 = "893019661932202be92939c340971d4cd1d7d4bda7827108e944f6dcd78a7c61"
 dest = "dsv4pro/fmha-kernels"
 unpack = "tar"
 strip_components = 1

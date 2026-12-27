@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import json
+import math
 import re
 import time
 
@@ -65,6 +66,8 @@ PERSON_SCHEMA = {
     "required": ["name", "age", "city"],
     "additionalProperties": False,
 }
+CONSTRAINED_LOGPROBS_K = (5, 20)
+FORBIDDEN_LOGPROB = -9000.0   # engines write a masked token as the lowest float, -9999 or leave it out
 PHONE_REGEX = r"\(\d{3}\) \d{3}-\d{4}"
 
 
@@ -484,6 +487,18 @@ CONSTRAINED_N = (150, 4)
 CONSTRAINED_CONCURRENCY = 16
 
 
+def _constrained_n(ctx) -> int:
+    """CONSTRAINED_N, or more requests with --set api.constrained_n=N (seeds 0..N-1; never fewer: a
+    violation that one request in a thousand shows needs them)."""
+    n = ctx.n(*CONSTRAINED_N)
+    more = ctx.options.get("api.constrained_n")
+    if more and not ctx.quick:
+        if int(more) < n:
+            raise InfraError(f"api.constrained_n {more} is below the case's {n}")
+        n = int(more)
+    return n
+
+
 def _concurrent_chats(ctx, bodies: list[dict]) -> list[dict]:
     """POST every chat body with CONSTRAINED_CONCURRENCY requests in flight (threads of this
     process: no load-generator processes for a functional case); one outcome per body, in order."""
@@ -761,7 +776,7 @@ def tools_required(ctx):
     not significantly below the reference (absolute rate reported)."""
     if _interim_forced(ctx, "required"):
         return
-    _tool_rate_concurrent(ctx, ctx.n(*CONSTRAINED_N), {
+    _tool_rate_concurrent(ctx, _constrained_n(ctx), {
         "tools": [WEATHER_TOOL, TIME_TOOL], "tool_choice": "required",
         "prompt": _p(ctx, "tools_required", "I am travelling to Tokyo tomorrow.")},
         rate_gate="tool_call_forced_valid_rate_min")
@@ -774,7 +789,7 @@ def tools_named(ctx):
     choice = {"type": "function", "function": {"name": "get_local_time"}}
     if _interim_forced(ctx, choice):
         return
-    _tool_rate_concurrent(ctx, ctx.n(*CONSTRAINED_N), {
+    _tool_rate_concurrent(ctx, _constrained_n(ctx), {
         "tools": [WEATHER_TOOL, TIME_TOOL], "tool_choice": choice,
         "prompt": _p(ctx, "tools_named", "Tell me about Berlin.")},
         rate_gate="tool_call_forced_valid_rate_min", want_name="get_local_time")
@@ -786,7 +801,7 @@ def tools_required_strict(ctx):
     miss is a grammar violation), valid rate >= gate, not below the reference."""
     if _interim_forced(ctx, "required"):
         return
-    _tool_rate_concurrent(ctx, ctx.n(*CONSTRAINED_N), {
+    _tool_rate_concurrent(ctx, _constrained_n(ctx), {
         "tools": [_strict(WEATHER_TOOL), _strict(TIME_TOOL)], "tool_choice": "required",
         "prompt": _p(ctx, "tools_required", "I am travelling to Tokyo tomorrow.")},
         rate_gate="tool_call_forced_valid_rate_min", strict=True)
@@ -798,7 +813,7 @@ def tools_named_strict(ctx):
     choice = {"type": "function", "function": {"name": "get_local_time"}}
     if _interim_forced(ctx, choice):
         return
-    _tool_rate_concurrent(ctx, ctx.n(*CONSTRAINED_N), {
+    _tool_rate_concurrent(ctx, _constrained_n(ctx), {
         "tools": [_strict(WEATHER_TOOL), _strict(TIME_TOOL)], "tool_choice": choice,
         "prompt": _p(ctx, "tools_named", "Tell me about Berlin.")},
         rate_gate="tool_call_forced_valid_rate_min", want_name="get_local_time", strict=True)
@@ -953,7 +968,7 @@ def reasoning_stream(ctx):
 def _structured(ctx, make_kw, validate):
     """Constrained-output rate case: n requests at 16-way concurrency, failures classified as
     grammar violations (ended normally, invalid), length truncations, or other errors."""
-    n = ctx.n(*CONSTRAINED_N)
+    n = _constrained_n(ctx)
     bodies = []
     for i in range(n):
         kw = make_kw(i)
@@ -1024,6 +1039,150 @@ def structured_regex(ctx):
         messages=[{"role": "user", "content": f"Give me a US phone number #{i}."}], regex=PHONE_REGEX,
         max_tokens=_mt(ctx, 32), temperature=0.7, seed=i, **_no_think(ctx)),
         lambda t: None if pat.fullmatch(t) else f"no match: {t[:40]!r}")
+
+
+def _constraint(ctx, kind: str, path: str) -> dict:
+    """The constraint in the spelling the endpoint takes: response_format on chat; on completions the
+    ``json_schema`` string (vLLM: structured_outputs)."""
+    if kind == "regex":
+        return {"regex": PHONE_REGEX}
+    if path.endswith("chat/completions"):
+        return {"response_format": {"type": "json_schema", "json_schema": {"name": "person", "schema": PERSON_SCHEMA,
+                                                                           "strict": True}}}
+    if ctx.client.dialect == "vllm":
+        return {"structured_outputs": {"json": PERSON_SCHEMA}}
+    return {"json_schema": json.dumps(PERSON_SCHEMA)}
+
+
+def _logprob_entries(choice: dict, chat: bool) -> list[tuple]:
+    """(token, logprob, top logprobs) per output token of one choice or one stream chunk."""
+    lp = choice.get("logprobs") or {}
+    if chat:
+        return [(e.get("token"), e.get("logprob"), [t.get("logprob") for t in e.get("top_logprobs") or []])
+                for e in lp.get("content") or []]
+    toks, vals, tops = lp.get("tokens") or [], lp.get("token_logprobs") or [], lp.get("top_logprobs") or []
+    check(len(toks) == len(vals) == len(tops), f"logprobs arrays not aligned: {len(toks)}/{len(vals)}/{len(tops)}")
+    return [(t, v, list((top or {}).values())) for t, v, top in zip(toks, vals, tops)]
+
+
+def _constrained_logprobs_one(ctx, kind: str, path: str, stream: bool, k: int, seed: int) -> dict:
+    """One constrained request with k logprobs. Returns what it answered; raises CheckFailed on an error
+    status, a broken stream, a logprob that is not a finite number, or a finished text that breaks the constraint."""
+    chat = path.endswith("chat/completions")
+    want = (f"Invent a fictional person #{seed}. Give name, age and city as JSON." if kind == "json_schema"
+            else f"Give me a US phone number #{seed}.")
+    kw = dict(max_tokens=_mt(ctx, 256 if kind == "json_schema" else 32), temperature=0.7, seed=seed, **_constraint(ctx, kind, path))
+    if stream:
+        kw.update(stream=True, stream_options={"include_usage": True})
+    if chat:
+        body = ctx.client.chat_body([{"role": "user", "content": want}], logprobs=True, top_logprobs=k, **kw, **_no_think(ctx))
+    else:
+        body = ctx.client.completion_body(want + "\n", logprobs=k, **kw)
+    if stream:
+        r = ctx.client.stream(path, body)
+        check(r.status == 200, f"HTTP {r.status}: {r.body[:200]!r}")
+        check(r.error is None and r.done, f"the stream broke off ({r.error}) after {len(r.events)} events")
+        docs = r.data_json()
+        bad = next((d for d in docs if d.get("error")), None)
+        check(bad is None, f"error event in the stream: {str(bad)[:200]}")
+    else:
+        r = ctx.client.post(path, body)
+        check(r.status_code == 200, f"HTTP {r.status_code}: {r.text[:200]}")
+        docs = [r.json()]
+    text, finish, usage, ent = "", None, None, []
+    for d in docs:
+        usage = d.get("usage") or usage
+        for ch in d.get("choices") or []:
+            part = (ch.get("delta") or ch.get("message") or {}).get("content") if chat else ch.get("text")
+            text += part or ""
+            finish = ch.get("finish_reason") or finish
+            ent += _logprob_entries(ch, chat)
+    n = (usage or {}).get("completion_tokens")
+    check(ent, "no logprobs in the answer")
+    check(n is not None and len(ent) == n, f"{len(ent)} logprob entries != {n} tokens")
+    for i, (tok, v, tops) in enumerate(ent):
+        for x in (v, *tops):
+            check(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x <= 1e-6,
+                  f"[{i}] {tok!r}: logprob {x!r} is not a finite number <= 0")
+        check(v > FORBIDDEN_LOGPROB, f"[{i}] the chosen token {tok!r} has a forbidden token's logprob {v}")
+        # completions may list the chosen token beside the k best; tokens of the same text share one key
+        check(1 <= len(tops) <= k + (not chat), f"[{i}] {len(tops)} top logprobs for k = {k}")
+    if finish == "stop":
+        err = _check_person(text) if kind == "json_schema" else (
+            None if re.fullmatch(PHONE_REGEX, text) else f"no match: {text[:60]!r}")
+        check(err is None, f"finished, but the output breaks the constraint: {err}")
+    return {"finish": finish, "tokens": n, "tops_min": min(len(t) for _, _, t in ent),
+            "forbidden_listed": sum(x <= FORBIDDEN_LOGPROB for _, _, t in ent for x in t)}
+
+
+def _constrained_logprobs(ctx, kind: str):
+    """The grid completions / chat x whole / stream x k, first one request at a time (the first failure names its
+    combination), then all at once with several seeds beside unconstrained neighbours; the server is asked after each part."""
+    cap = int(ctx.model.get("features.max_top_logprobs", 5))
+    ks = sorted({min(k, cap) for k in CONSTRAINED_LOGPROBS_K})
+    grid = [(p, s, k) for p in ("/v1/completions", "/v1/chat/completions") for s in (False, True) for k in ks]
+    name = lambda p, s, k: f"{'chat' if 'chat' in p else 'completions'} {'stream' if s else 'whole'} logprobs {k}"  # noqa: E731
+
+    def plain(seed: int):
+        d = ctx.client.completion(f"The capital of France is ({seed})", max_tokens=16, temperature=0, logprobs=min(5, cap))
+        return {"finish": d["choices"][0]["finish_reason"], "tokens": d["usage"]["completion_tokens"]}
+
+    def alive(after: str):
+        h = ctx.client.get("/health")
+        check(h.status_code == 200, f"/health {h.status_code} after {after}: {h.text[:120]}")
+        try:
+            plain(0)
+        except Exception as exc:  # noqa: BLE001 - the server does not answer any more: that is the finding
+            raise CheckFailed(f"an ordinary request fails after {after}: {type(exc).__name__}: {str(exc)[:160]}")
+
+    rows = []
+    for p, s, k in grid:
+        try:
+            rows.append({"request": name(p, s, k), "seed": 0, **_constrained_logprobs_one(ctx, kind, p, s, k, 0)})
+        except Exception as exc:  # noqa: BLE001 - a transport error is a failure of this combination
+            why = str(exc) if isinstance(exc, CheckFailed) else f"{type(exc).__name__}: {str(exc)[:200]}"
+            try:
+                alive("it")
+            except Exception as dead:  # noqa: BLE001
+                why += f"; then {dead if isinstance(dead, CheckFailed) else type(dead).__name__}"
+            raise CheckFailed(f"{kind}, {name(p, s, k)}: {why}")
+        alive(f"{kind}, {name(p, s, k)}")
+    jobs = []
+    for seed in range(1, 1 + ctx.n(6, 2)):
+        jobs += [(name(*g), seed, lambda g=g, seed=seed: _constrained_logprobs_one(ctx, kind, *g, seed)) for g in grid]
+        jobs += [("unconstrained", seed * 10 + j, lambda x=seed * 10 + j: plain(x)) for j in range(4)]
+    bad = []
+    with cf.ThreadPoolExecutor(CONSTRAINED_CONCURRENCY) as ex:
+        for (what, seed, _), f in zip(jobs, [ex.submit(j[2]) for j in jobs]):
+            try:
+                rows.append({"request": what, "seed": seed, **f.result()})
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{what} (seed {seed}): {str(exc)[:200] or type(exc).__name__}")
+    con = [r for r in rows if r["request"] != "unconstrained"]
+    ctx.rec.metrics.update(requests=len(grid) + len(jobs), failed=len(bad), finished=sum(r["finish"] == "stop" for r in con),
+                           cut_by_length=sum(r["finish"] == "length" for r in con),
+                           forbidden_listed=sum(r["forbidden_listed"] for r in con))
+    ctx.artifact(f"{ctx.rec.case_id}.requests.json", {"rows": rows, "failed": bad})
+    try:
+        alive("the concurrent part")
+    except CheckFailed as exc:
+        bad.append(str(exc))
+    check(not bad, f"{len(bad)} of {len(jobs)} concurrent requests: " + "; ".join(bad[:3]))
+    check(any(r["finish"] == "stop" for r in con), "no constrained request finished: the constraint was never seen to end")
+
+
+@case("api.structured.logprobs.json_schema", requires=("structured:json_schema",))
+def structured_logprobs_json_schema(ctx):
+    """json_schema with logprobs 5 and 20, on completions and chat, whole and streamed, alone and under load.
+    Where the grammar allows fewer tokens than asked for, the rest have no probability: the server must report
+    finite numbers or leave them out, and must go on serving."""
+    _constrained_logprobs(ctx, "json_schema")
+
+
+@case("api.structured.logprobs.regex", requires=("structured:regex",))
+def structured_logprobs_regex(ctx):
+    """The same requests under a regex, most of whose positions allow one token or a few."""
+    _constrained_logprobs(ctx, "regex")
 
 
 # ---------------------------------------------------------------------------

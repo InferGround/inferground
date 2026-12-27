@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from testkit import core, profiles
-from testkit.baselines import Baselines, write_entries
+from testkit.baselines import Baselines, weights_group, write_entries
 from testkit.client import DIALECTS, Client
 
 SUITE_ORDER = list(core.ROUND_SUITES["language"])
@@ -75,6 +75,25 @@ def _parse_sets(items) -> dict:
         except ValueError:
             out[k] = v
     return out
+
+
+def run_weights(args, model) -> str | None:
+    """The id of the weights a run serves: --weights-sha256 when given (reference engines), else the
+    weights-id of --model-path when a real engine build is launched on it, else None (taken as the
+    profile's weights; a mock build's or the fake's directory is only a stand-in)."""
+    w = getattr(args, "weights_sha256", None)
+    if w:
+        return w
+    mp, launch = getattr(args, "model_path", None), getattr(args, "launch", None)
+    if not mp or not launch or launch == "fake" or not (Path(mp) / "config.json").is_file():
+        return None
+    from testkit.suites.perf_mix import built_model
+
+    if built_model(launch) in (None, "mock"):
+        return None
+    from testkit.data import weights_id
+
+    return weights_id(Path(mp))
 
 
 def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
@@ -197,8 +216,9 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
         # perf.agent: the profile's [perf.agent_launch] env (e.g. a step log the case reads) on every launch
         server.env.update({str(k): str(v) for k, v in (model.get("perf.agent_launch.env") or {}).items()})
     guard_gpu = args.guard_gpu or ("none" if args.launch == "fake" else "auto")
+    weights = run_weights(args, model)
     env_info = {"git_sha": git_sha(), "launch": "managed" if server else "external",
-                "weights_sha256": model.get("model.weights_sha256") or None, **nvidia_env()}
+                "weights_sha256": weights or model.get("model.weights_sha256") or None, **nvidia_env()}
     if args.launch and args.launch != "fake":
         env_info.update(binary_info(args.launch))
         from testkit.launch import launched_serve_args
@@ -249,7 +269,7 @@ def _execute(args, mode: str) -> tuple[int, list[dict], dict]:
                 client = Client(server.base_url, api_key=args.api_key, timeout=args.timeout,
                                 dialect=args.dialect, served_name=model.get("model.served_name"))
             ctx = Ctx(model=model, hw=hw, client=client, server=server, out_dir=sdir,
-                      baselines=Baselines(model.id, hw.id), mode="prewarm" if getattr(args, "prewarm", False) else mode,
+                      baselines=Baselines(model.id, hw.id, weights=weights_group(model, weights)), mode="prewarm" if getattr(args, "prewarm", False) else mode,
                       quick=args.quick, dialect=args.dialect,
                       options=_parse_sets(args.set), data=store)
             ctx.shared["agent_only"] = agent_only
@@ -457,7 +477,7 @@ def cmd_baseline(args) -> int:
     rc, results, collected = _execute(args, "baseline")
     model = profiles.load_model(args.model)
     hw = profiles.load_hw(args.hw)
-    weights = args.weights_sha256 or model.get("model.weights_sha256")
+    weights = run_weights(args, model) or model.get("model.weights_sha256")
     if not weights:
         raise SystemExit("baseline needs --weights-sha256 or [model].weights_sha256 in the profile")
     prov = {"engine": args.engine, "version": args.engine_version, "commit": args.engine_commit or "",
@@ -523,7 +543,7 @@ def cmd_baseline_merge(args) -> int:
     """
     import hashlib
 
-    from testkit.baselines import validate_entry
+    from testkit.baselines import entry_key, validate_entry
     from testkit.profiles import BASELINE_DIR
 
     src = Path(args.src)
@@ -551,15 +571,14 @@ def cmd_baseline_merge(args) -> int:
                     raise SystemExit(f"baseline-merge: {ap_}: sha256 does not match its entry")
                 arts[e["artifact"]["path"]] = data
         old_p = dest / model_id / hw_id / f"{suite}.json"
-        old = {(x["case"], x["metric"], x["provenance"]["engine"]): x
-               for x in (json.loads(old_p.read_text())["entries"] if old_p.exists() else [])}
+        old = {entry_key(x): x for x in (json.loads(old_p.read_text())["entries"] if old_p.exists() else [])}
         for e in doc["entries"]:
-            key = (e["case"], e["metric"], e["provenance"]["engine"])
+            key = entry_key(e)
             prev = old.get(key)
             what = "NEW" if prev is None else (
                 f"REPLACE mean {prev['mean']!r} -> {e['mean']!r}, jobs {prev['provenance']['job_ids']} -> "
                 f"{e['provenance']['job_ids']}")
-            print(f"{model_id}/{hw_id}/{suite}: {key[0]} {key[1]} [{key[2]}] {what}")
+            print(f"{model_id}/{hw_id}/{suite}: {key[0]} {key[1]} [{key[2]}, weights {key[3][:12]}] {what}")
         plan.append((model_id, hw_id, suite, doc["entries"], arts))
     if not args.apply:
         print("baseline-merge: listed only (pass --apply to write)")
@@ -715,14 +734,20 @@ def cmd_preflight(args) -> int:
         print(f"preflight-data {model.id} {','.join(suites)}: {'PASS' if not problems else 'FAIL'} "
               f"({len(need)} dataset(s), {len(problems)} missing)")
         return 1 if problems else 0
-    bl = Baselines(model.id, hw.id)
+    weights = run_weights(args, model)
+    group = weights_group(model, weights)
+    bl = Baselines(model.id, hw.id, weights=group)
+    if weights and weights not in (model.get("model.weights_sha256"), *(model.get("model.weights_aliases") or [])):
+        notes.append(f"WARN weights {weights[:12]} under {args.model_path} are not the profile's: only references "
+                     "recorded on these weights count")
     only = set(getattr(args, "only", None) or [])
     for s in suites:
         for case_id, metric in SUITE_BASELINES.get(s, []):
             if only and case_id not in only:
                 continue   # a case this stage does not run (--only) needs no baseline
             if (case_id == "correctness.cache_equiv.device_logprobs"
-                    and "device" not in list(model.get("features.cache_tiers") or [])):
+                    and ("device" not in list(model.get("features.cache_tiers") or [])
+                         or model.get("gates.cache_logprob_reference") == "none")):   # reported, not compared
                 continue
             if case_id == "accuracy.gsm8k_chat" and not model.get("accuracy.gsm8k_chat"):
                 continue
@@ -867,10 +892,11 @@ def cmd_round_summary(args) -> int:
     # perf stage's reading and their mean against the baseline, for reference only: each stage
     # is still judged on its own (averaging stages would loosen the gate).
     if "perf" in per_suite:
-        readings, failed_stage, cfg = [], [], {}
+        readings, failed_stage, cfg, w = [], [], {}, None
         for e in per_suite["perf"]["parts"]:
             res = json.loads(((root / e["path"]) if "from" not in e else Path(e["path"])).read_text())
             cfg = cfg or res.get("config") or {}
+            w = w or (res.get("env") or {}).get("weights_sha256")
             for c in res.get("cases", []):
                 if c["id"] != "perf.official" or c["metrics"].get("output_tok_per_s") is None:
                     continue
@@ -881,7 +907,8 @@ def cmd_round_summary(args) -> int:
                     failed_stage.append(e["stage"])
         if failed_stage:
             mean = sum(r["output_tok_per_s"] for r in readings) / len(readings)
-            ref = Baselines(cfg["model"], cfg["hw"]).find("perf.official", "output_tok_per_s", engine="inferground") \
+            ref = Baselines(cfg["model"], cfg["hw"], weights=weights_group(profiles.load_model(cfg["model"]), w)
+                            ).find("perf.official", "output_tok_per_s", engine="inferground") \
                 if cfg.get("model") and cfg.get("hw") else None
             per_suite["perf"]["advice"] = {
                 "note": f"perf.official failed the regression gate in {', '.join(failed_stage)}: re-run to confirm "
@@ -1080,7 +1107,7 @@ def main(argv=None) -> int:
     bl.add_argument("--job-ids", nargs="*", default=None)
     bl.add_argument("--date", default=None)
     bl.add_argument("--into-tree", action="store_true",
-                    help="write the baselines into the baseline tree (replacing the same case, metric and engine) "
+                    help="write the baselines into the baseline tree (replacing the same case, metric, engine and weights) "
                          "instead of <out>/baselines; same as TESTKIT_BASELINE_TO_OUT=0")
     bl.set_defaults(fn=cmd_baseline)
 

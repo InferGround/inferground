@@ -2,12 +2,14 @@
 # scripts/hy4/assemble-kernels.py --write-specs from the assembled tree. The version is a content
 # digest: the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
 # (28 files).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
 [[asset]]
 name = "deepep"
-version = "4f64b8bddeb8"
-license = "MIT"
+version = "2080c98bb68a"
+license = "MIT AND BSD-3-Clause"
 files = ["**/*"]
-licenses = ["LICENSES/DeepEP.LICENSE"]
+licenses = ["LICENSES/DeepEP.LICENSE", "LICENSES/NCCL.LICENSE"]
 regenerate = "scripts/hy4/assemble-kernels.py"
 dest = "hy4/deepep"
 kind = "kernel"

@@ -9,7 +9,7 @@ This guide takes you from a clean host to a running Hy4 server.
 | GPUs | 8x NVIDIA B200 (183 GiB each), one node. Hy4 always uses all eight: the workers get `CUDA_VISIBLE_DEVICES=0,...,7` whatever you set |
 | Driver, CUDA, NCCL, Rust | See the dependency matrix in [build.md](build.md); building needs the CUDA 13.0 toolkit |
 | CUDA toolkit on the host | Not needed at run time: the install ships placeholder `nvcc` and `cuobjdump`, answered by the compiler guard built into inferground |
-| Host memory | About 55 GiB resident for the whole server (the front end and its eight engine processes) at its peak, during startup, under the official throughput test, measured without the host KV cache tier; the host's used memory rose by up to 62 GiB. The host KV cache tier is off by default. With `--kv-host-cache-size 1536G`, recommended for long multi-turn conversations ([below](#prefix-cache-and-host-memory-tier)), it pins 1536 GiB more (192 GiB per GPU) at startup, which adds about 2 minutes to startup (measured); whole, it needs about 1,664 GiB free (1536 GiB, 64 GiB for the server and 64 GiB spare), and with less free memory it shrinks to what is left at startup. Add what the operating system and other processes use, plus 10% headroom |
+| Host memory | About 55 GiB resident for the whole server (the front end and its eight engine processes) at its peak, during startup, under the official throughput test, measured without the host KV cache tier; the host's used memory rose by up to 62 GiB. The host KV cache tier is off by default. With `--kv-host-cache-size 1536G`, recommended for long multi-turn conversations ([below](#prefix-cache-and-host-memory-tier)), it pins 1536 GiB more (192 GiB per GPU) at startup, which adds about 3 minutes to startup (measured); whole, it needs about 1,664 GiB free (1536 GiB, 64 GiB for the server and 64 GiB spare), and with less free memory it shrinks to what is left at startup. Add what the operating system and other processes use, plus 10% headroom |
 | Disk | Weights about 733 GB, plus about 21 GB of free disk for the build: the build tree takes about 16 GB (`inferground-kernels/` next to the binary alone unpacks to about 12.5 GB, including the runtime wheels such as torch) and the download cache under `~/.cache/inferground/downloads` about 5 GB |
 | Weights | The Hy4-FP8 checkpoint in Hugging Face format: [tencent/Hy4-FP8](https://huggingface.co/tencent/Hy4-FP8), under the Tencent Hy License 1.0 on its model card. InferGround does not distribute the weights |
 | Host libraries | `libpython3.12` (`libpython3.12.so.1.0`, Ubuntu package `libpython3.12t64`); the build downloads the rest (torch, NVSHMEM, NCCL) into `inferground-kernels/runtime/` |
@@ -82,18 +82,18 @@ speculative decoding on and off. Common options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--served-model-name` | `hy4` | Name reported by `/v1/models` |
-| `--max-model-len` | `900086` | Longest prompt plus output: 900086 with the defaults (pooled prefill on, Mega MoE off), 917110 with `[scheduler] pooled_prefill = false` or with speculative decoding off; with `[scheduler] mega_moe = true`, 804086 (822390 with pooled prefill off as well). A larger value is lowered to it at start, and `/v1/models` and `serve --print-config` report the length served |
+| `--max-model-len` | `900086` | Longest prompt plus output: 900086 with the defaults (pooled prefill on, Mega MoE off), 917110 with `[scheduler] pooled_prefill = false` or with speculative decoding off; with `[scheduler] mega_moe = true`, 804086 (822390 with pooled prefill off as well); with bf16_attention_inputs = true, 808310, and 710518 with mega_moe = true as well. A larger value is lowered to it at start, and `/v1/models` and `serve --print-config` report the length served |
 | `--disable-speculative-decoding` | off | Decode one token per step (DFly2 off) |
 | `--max-queued-requests` | `256` | Requests waiting beyond the running ones (32 per GPU); more get 503 |
-| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (the default). A size such as `1536G` (recommended for long conversations: 192 GiB per GPU) is fitted to the host at startup: it shrinks to the host memory left after 64 GiB for the server and 64 GiB spare, and it is off below 8 GiB. `auto` is the smaller of 512 GiB and half of that memory. `serve --print-config` shows the size asked for and where it came from, the startup log what was pinned and why it shrank. Pinning 192 GiB per GPU adds about 2 minutes to startup (119 s and 126 s measured). Costs and gains: [prefix cache](#prefix-cache-and-host-memory-tier) below |
-| `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (without it the disk tier stays off, and `serve --print-config` says why): an absolute directory shared by the 8 GPUs and the size limit of its files |
+| `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the server (split evenly over the 8 GPUs, pinned at startup); used only with the prefix cache on (the default). A size such as `1536G` (recommended for long conversations: 192 GiB per GPU) is fitted to the host at startup: it shrinks to the host memory left after 64 GiB for the server and 64 GiB spare, and it is off below 8 GiB. `auto` is the smaller of 512 GiB and half of that memory. `serve --print-config` shows the size asked for and where it came from, the startup log what was pinned and why it shrank. Pinning 192 GiB per GPU adds about 3 minutes to startup (2 to 4.5 minutes in six starts). Costs and gains: [prefix cache](#prefix-cache-and-host-memory-tier) below |
+| `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (without it the disk tier stays off, and `serve --print-config` says why): an absolute directory shared by the 8 GPUs and the size limit of its files, which they can pass for a short time, so [leave room](cache.md#turning-the-tiers-on) |
 | `--cache-dir` | `~/.cache/inferground` | The server's state (prepare manifests and locks) |
 | `--config FILE.toml` | none | Override any option above |
 
 The server is ready when `curl http://127.0.0.1:30000/health` returns 200.
 With the host KV cache tier on, this takes longer: each GPU pins its share of
-host memory at startup (about 2 minutes for 192 GiB per GPU with `1536G`, the 8
-GPUs in parallel). The log then has a line with the size, and why it shrank if
+host memory at startup (about 3 minutes more for 192 GiB per GPU with `1536G`,
+the 8 GPUs in parallel). The log then has a line with the size, and why it shrank if
 it did, and once the GPUs have pinned one line such as
 `HY4_HOST_TIER pinned 1536.0 GiB of host memory over 8 ranks (192.0 GiB planned per rank), longest pin 118.8 s; below the plan: none`.
 A smaller `--kv-host-cache-size` starts faster. Stopping the server can also
@@ -129,13 +129,28 @@ host memory (192 GiB per GPU) and are copied back when a conversation returns.
   about 900K tokens, see [PERFORMANCE.md](../../models/hy4/b200x8/PERFORMANCE.md)),
   total throughput 39.8% higher than with the GPU cache alone, TTFT p90 6.3%
   and inter-token latency p50 29.8% lower.
-- Cost: when prompts share nothing, every page is still written to host
-  memory: official-test throughput was 4.2% lower and TPOT p50 3 to 5% higher
-  (measured with 512 GiB). The server pins 1536 GiB of host memory and starts
-  about 2 minutes later. Run it alone on the host: with another large-memory
-  job on the host the tier shrinks at startup to the memory left (after 64 GiB
-  for the server and 64 GiB spare; off below 8 GiB), and a job started after
-  the server pinned may not find its memory.
+- Cost when prompts share nothing: every page is still written to host memory.
+  Measured against the same build without the tier:
+
+  | | `1536G` | `auto` (512 GiB) |
+  |---|---|---|
+  | Official test, output throughput | 7.6% lower | 4.4% lower |
+  | Official test, TPOT p50 | 5% higher | 4% higher |
+  | 1, 16 and 64 concurrent requests, TPOT p50 | 12%, 26% and 15% higher | within 3% |
+  | 1, 16 and 64 concurrent requests, TTFT p50 | 4%, 26% and 18% higher | within 3% |
+  | Start of the server | about 3 minutes later (2 to 4.5) | about 1 minute later |
+
+  The official test ran six server starts per column, the 1, 16 and 64
+  concurrent requests one start. The 4.2% that the 2026.12.21 documentation
+  gave as the cost was measured with 512 GiB, not with the recommended
+  1536 GiB.
+- Host memory: the server pins the whole 1536 GiB. Run it alone on the host:
+  with another large-memory job on the host the tier shrinks at startup to the
+  memory left (after 64 GiB for the server and 64 GiB spare; off below 8 GiB),
+  and a job started after the server pinned may not find its memory.
+- So leave the tier off when conversations are short or prompts share little,
+  and when latency at low concurrency matters more than throughput on long
+  conversations.
 
 Behind the host tier, pages can also stay on disk (off by default), where they
 survive a restart. `inferground serve --print-config` shows the tiers a launch
@@ -219,6 +234,14 @@ Tool calls use the Hy4 tool-call format; pass `tools` and `tool_choice` as
 with the OpenAI API. Structured output accepts `response_format` with
 `json_schema` or `json_object`.
 
+For structured output and for tool calls that are forced or strict, the server
+computes on the host which tokens each step may produce. `[scheduler]
+grammar_mask_threads` threads for each GPU do this (default 4, so 32 in all; up
+to 2026.12.21, 8 in all). They sleep when no such request is running. The server
+does not bind them, or its other threads, to cores; on a host with fewer cores
+than that to spare, set a lower value in a `--config` file, for example
+`grammar_mask_threads = 1` for 8 threads in all.
+
 Reasoning is on by default and is returned in `reasoning_content`, separate
 from `content`. Switch it per request with `reasoning_effort`. The Hy4 chat
 template has a single reasoning level, so every value that keeps reasoning on
@@ -261,6 +284,26 @@ python -m testkit run --model hy4 --hw b200x8 --suite smoke \
 
 See [testkit/README.md](../../testkit/README.md) for the full correctness,
 accuracy and stability suites.
+
+## 6. Known limitations
+
+**Some `[scheduler]` values pass `serve --print-config`, but the server refuses them at start.** The default
+configuration is not affected, and a server that starts is not affected either: the start fails, nothing is served
+with a wrong setting.
+
+| Value | What happens at start | Use instead |
+|---|---|---|
+| `mixed_steps = false` | After the weights are loaded: `more than three MTP drafts per request need mixed steps` (the message means the DFly2 drafts) | Also set `speculative_drafts = 3` or less, or `speculative = "off"` |
+| `policy = "compatible"` | After the weights are loaded: `Mixed steps need the prefill-first policy` | Leave the key out; or also set `mixed_steps = false`, `pooled_prefill = false` and `speculative_drafts = 3` or less |
+| `prefill_delay = 0` | After the weights are loaded: `A prefill delay must be at least one pass` | Leave the key out (no delay), or set 1 or more |
+| `active_per_rank` above 32 | `rank, initial NN rows, resident extent or physical four-row score budget refused` | 1 to 32 |
+| `chunk_rows` above 4096, or 64 and less | Above 4096: the same message as for `active_per_rank`. 64 and less: `DFly2 takes mtp_drafts from 1 to 5, more than 64 rows per step and no verify graph` | 65 to 4096 |
+| `resident_tokens` not a multiple of 128, or too large | The same message as for `active_per_rank` | A multiple of 128, at most 1,048,576 together with the tokens that pooled prefill reserves |
+| `resident_tokens` too small for the default context length | The start names the `--max-model-len` to pass | Pass that `--max-model-len` |
+
+The messages and the values to use come from the code; we have not started a server with each of them. The next release
+will refuse these values in `--print-config` too.
+Affected: every release with Hy4 so far, 2026.12.7 to 2026.12.28. `pooled_prefill` exists since 2026.12.14.
 
 ## Troubleshooting
 

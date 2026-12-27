@@ -523,6 +523,10 @@ impl Requests {
             .map(|r| r.reserved)
             .ok_or_else(|| error("request is not local"))
     }
+    /// The rank's KV pool, in tokens.
+    pub fn pool_tokens(&self) -> u32 {
+        self.arena.pool().blocks() * 128
+    }
     pub fn available_tokens(&self) -> u32 {
         self.arena.pool().free_count() * 128
     }

@@ -81,8 +81,9 @@ COPY . .
 # your own machine with ./build.sh --model dsv41f --hw b200x8 --fa4 on. inferground-kernels/fa4/
 # is still removed below, in case a later default puts anything there.
 # A GLM-5.3 image keeps the FMHA library build.sh compiles from the user's FlashInfer download
-# (libfmha.so), and a Hy4 image the two it compiles from it (libfmha.so and libhy4_vit.so): such
-# an image is for the machine that built it, and InferGround does not publish it.
+# (libfmha.so), a Hy4 image the two it compiles from it (libfmha.so and libhy4_vit.so), and a
+# Hy4-Flash image its two (libfmha.so and libhy4f_vit.so): such an image is for the machine that
+# built it, and InferGround does not publish it.
 # The binary and inferground-kernels/ are built at their final path: some
 # kernel directories (GLM-5.3) are tied to the absolute location they were
 # generated in, so the runtime stage copies them to the very same path.

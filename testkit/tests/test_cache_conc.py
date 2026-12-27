@@ -207,3 +207,24 @@ def test_eviction_device_pool_only(monkeypatch):
     cache.eviction_pressure(ctx)
     assert relaunched == [1] and ctx.rec.m["docs_uncapped"] == 2 * 512 * 2 ** 30 // 23040 // 8000 + 1
     assert ctx.rec.m["docs"] == 4096
+
+
+def test_cache_logprob_reference_none(tmp_path):
+    """gates.cache_logprob_reference = "none": no reference is needed and device_logprobs reports its
+    figures without gates (the reference engine gives no hit counter to judge against)."""
+    text = (ROOT / "profiles" / "models" / "fake.toml").read_text()
+    prof = tmp_path / "fake-noref.toml"
+    prof.write_text(text.replace("\n[gates]\n", "\n[gates]\ncache_logprob_reference = \"none\"\n", 1))
+    env = dict(os.environ, TESTKIT_BASELINES=str(tmp_path / "baselines"), PYTHONPATH=str(ROOT))
+    env.setdefault("TESTKIT_DATA", str(ROOT / "data" / "cache"))
+    subprocess.run([sys.executable, "-m", "testkit", "run", "--model", str(prof), "--hw", "cpu", "--launch", "fake",
+                    "--quick", "--suite", "correctness", "--only", "correctness.cache_equiv.device_logprobs",
+                    "--out", str(tmp_path / "o")], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+    c = json.loads((tmp_path / "o" / "result.json").read_text())["cases"][0]
+    assert c["verdict"] == "PASS" and not c.get("gates"), c
+    assert "mae_hit" in c["metrics"], c
+    # preflight asks for that reference only where the case is judged by it
+    for name, asked in ((str(prof), False), ("fake", True)):
+        p = subprocess.run([sys.executable, "-m", "testkit", "preflight", "--model", name, "--hw", "cpu", "--suite",
+                            "correctness"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+        assert ("correctness.cache_equiv.device_logprobs/mae_hit: MISSING" in p.stdout + p.stderr) is asked, p.stdout + p.stderr

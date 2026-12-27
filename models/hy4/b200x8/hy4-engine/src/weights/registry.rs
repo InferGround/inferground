@@ -26,6 +26,16 @@
 //! [`TensorRole::Bf16SharedExpert`]): the capacity path runs those projections through DeepGEMM's
 //! BF16 GEMM, so neither the weight nor the activation is rounded to FP8. As shipped, the table
 //! holds the shared experts' 231 (gate, up and down on layers 1 to 77): 281 casts remain.
+//!
+//! A process serves one of two compiled-in tables ([`RevertSet`]): [`BF16_REVERT`] by default, or
+//! [`BF16_REVERT_ATTENTION_INPUTS`] (hy4-serve `[scheduler] bf16_attention_inputs = true`: layer 0's
+//! ten BF16 linears and its indexer, and q_a, kv_a and q_b on every layer besides the shared
+//! experts; 472 served at BF16, 40 casts). A worker picks it once at start-up, before its first
+//! tensor is classified ([`select_revert_set`]); [`classify`], [`served_bf16`], [`reverted`] and the
+//! dense owner's BF16 banks read the process's set ([`active_revert_set`]). Every number derived
+//! from a table is a compile-time constant per set (the `_in` functions and [`RevertSet`]'s
+//! methods); the launcher sizes a launch from the set its configuration names, never from the
+//! process's.
 
 use super::safetensors::Dtype;
 
@@ -403,7 +413,8 @@ fn ihc_from_tail(tail: &str) -> Option<(IhcPart, IhcField)> {
     Some((part, field))
 }
 
-fn classify_layer(layer: u16, tail: &str, full: &str) -> TensorRole {
+fn classify_layer(table: &[Bf16Revert], layer: u16, tail: &str, full: &str) -> TensorRole {
+    let reverted = |layer, family| reverted_in(table, layer, family);
     if let Some(proj) = linear_from_suffix(tail) {
         let fp8 = TensorRole::Fp8Linear { layer, proj };
         if fp8.cast_at_load() && linear_family(proj).is_some_and(|family| reverted(layer, family)) {
@@ -474,12 +485,18 @@ fn classify_layer(layer: u16, tail: &str, full: &str) -> TensorRole {
     }
 }
 
-/// Classify one weight name (pass the weight's name, not its `.weight_scale` sibling's).
+/// Classify one weight name (pass the weight's name, not its `.weight_scale` sibling's) under the
+/// process's revert table ([`active_revert_set`]).
 pub fn classify(name: &str) -> TensorRole {
+    classify_in(active_revert_set(), name)
+}
+
+/// [`classify`] under the revert table of `set`.
+pub fn classify_in(set: RevertSet, name: &str) -> TensorRole {
     if let Some(rest) = name.strip_prefix("model.layers.") {
         if let Some((layer, tail)) = rest.split_once('.') {
             if let Ok(layer) = layer.parse::<u16>() {
-                return classify_layer(layer, tail, name);
+                return classify_layer(set.table(), layer, tail, name);
             }
         }
         return TensorRole::Unknown(name.to_string());
@@ -605,13 +622,168 @@ pub struct Bf16Revert {
 /// counts below, the dense owner's BF16 banks and bank budget, the served byte total and the KV
 /// pool's default all follow from it; the BF16-out GEMM takes every family's shapes.
 pub const BF16_REVERT: &[Bf16Revert] = &[Bf16Revert { first: 1, last: 77, families: &[Bf16Family::SharedExperts] }];
+/// The revert table of `[scheduler] bf16_attention_inputs = true` ([`RevertSet::AttentionInputs`]):
+/// every BF16 linear of layer 0 (its q_a, kv_a, q_b, o_proj, linear_gate, dense MLP and indexer), and
+/// on layers 1 to 77 the attention's input projections q_a, kv_a and q_b besides the shared experts.
+/// 472 tensors at BF16 (239 dense/attention projections, layer 0's indexer pair, the shared experts'
+/// 231), 40 casts left (the indexer's wq_b and wk on the other 20 full-indexer layers).
+pub const BF16_REVERT_ATTENTION_INPUTS: &[Bf16Revert] = &[
+    Bf16Revert { first: 0, last: 0, families: &Bf16Family::ALL },
+    Bf16Revert { first: 1, last: 77, families: &[Bf16Family::QkvA, Bf16Family::QueryB, Bf16Family::SharedExperts] },
+];
+const fn table_rows_ok(table: &[Bf16Revert]) -> bool {
+    let mut i = 0;
+    while i < table.len() {
+        if table[i].first > table[i].last || table[i].last as u32 >= crate::hy4_contract::LAYERS {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+const _: () = assert!(table_rows_ok(BF16_REVERT) && table_rows_ok(BF16_REVERT_ATTENTION_INPUTS));
+
+/// The revert tables a process can serve: a worker chooses one at start-up ([`select_revert_set`]),
+/// and every decision of the process between FP8 and BF16 for a weight reads it
+/// ([`active_revert_set`]). Every number derived from a table is computed at compile time for both
+/// sets; the launcher takes the set its configuration names (`serve_launch::revert_set`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RevertSet {
+    /// [`BF16_REVERT`]: the release default, `[scheduler] bf16_attention_inputs = false`.
+    #[default]
+    Shipped,
+    /// [`BF16_REVERT_ATTENTION_INPUTS`]: `[scheduler] bf16_attention_inputs = true`.
+    AttentionInputs,
+}
+
+impl RevertSet {
+    pub const ALL: [RevertSet; 2] = [RevertSet::Shipped, RevertSet::AttentionInputs];
+
+    /// The set of the switch `bf16_attention_inputs` (hy4-serve `[scheduler]`, the rank
+    /// configuration's `bf16_attention_inputs`).
+    pub const fn of(bf16_attention_inputs: bool) -> Self {
+        if bf16_attention_inputs { RevertSet::AttentionInputs } else { RevertSet::Shipped }
+    }
+
+    /// Whether this is the set of `bf16_attention_inputs = true`.
+    pub const fn bf16_attention_inputs(self) -> bool {
+        matches!(self, RevertSet::AttentionInputs)
+    }
+
+    /// The set's table.
+    pub const fn table(self) -> &'static [Bf16Revert] {
+        match self {
+            RevertSet::Shipped => BF16_REVERT,
+            RevertSet::AttentionInputs => BF16_REVERT_ATTENTION_INPUTS,
+        }
+    }
+
+    /// The set's position in per-set constant arrays.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The set's name in log lines.
+    pub const fn name(self) -> &'static str {
+        match self {
+            RevertSet::Shipped => "shipped",
+            RevertSet::AttentionInputs => "attention_inputs",
+        }
+    }
+
+    /// What the set serves at BF16, counted at compile time ([`RevertCounts::of`]).
+    pub const fn counts(self) -> RevertCounts {
+        REVERT_COUNTS[self.index()]
+    }
+
+    /// [`reverted_extra_bytes_in`] of the set's table, computed at compile time.
+    pub const fn extra_bytes(self) -> u64 {
+        REVERT_EXTRA_BYTES[self.index()]
+    }
+}
+
+/// The tensors a revert table serves at the checkpoint's BF16, by role kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RevertCounts {
+    /// Dense/attention projections ([`TensorRole::Bf16Linear`]).
+    pub linear: usize,
+    /// Indexer projections ([`TensorRole::Bf16Indexer`]).
+    pub indexer: usize,
+    /// Shared-expert projections ([`TensorRole::Bf16SharedExpert`]).
+    pub shared: usize,
+}
+
+impl RevertCounts {
+    /// The counts of `table`.
+    pub const fn of(table: &[Bf16Revert]) -> Self {
+        RevertCounts {
+            linear: reverted_weights_in(table, Bf16Family::QkvA)
+                + reverted_weights_in(table, Bf16Family::QueryB)
+                + reverted_weights_in(table, Bf16Family::OutGate)
+                + reverted_weights_in(table, Bf16Family::DenseMlp),
+            indexer: reverted_weights_in(table, Bf16Family::Indexer),
+            shared: reverted_weights_in(table, Bf16Family::SharedExperts),
+        }
+    }
+
+    /// Every BF16 linear served without a cast.
+    pub const fn reverted(self) -> usize {
+        self.linear + self.indexer + self.shared
+    }
+
+    /// The checkpoint's BF16 linears cast to FP8 at load.
+    pub const fn cast(self) -> usize {
+        CHECKPOINT_BF16_LINEARS - self.reverted()
+    }
+
+    /// Weights served as FP8: the checkpoint's FP8 weights plus the cast ones.
+    pub const fn quantized(self) -> usize {
+        EXPECTED_CHECKPOINT_SCALES + self.cast()
+    }
+
+    /// Weights served at high precision (BF16 or F32).
+    pub const fn unquantized(self) -> usize {
+        EXPECTED_WEIGHTS - self.quantized()
+    }
+}
+
+const REVERT_COUNTS: [RevertCounts; 2] = [RevertCounts::of(BF16_REVERT), RevertCounts::of(BF16_REVERT_ATTENTION_INPUTS)];
+const REVERT_EXTRA_BYTES: [u64; 2] =
+    [reverted_extra_bytes_in(BF16_REVERT), reverted_extra_bytes_in(BF16_REVERT_ATTENTION_INPUTS)];
 const _: () = {
     let mut i = 0;
-    while i < BF16_REVERT.len() {
-        assert!(BF16_REVERT[i].first <= BF16_REVERT[i].last && (BF16_REVERT[i].last as u32) < crate::hy4_contract::LAYERS);
+    while i < RevertSet::ALL.len() {
+        assert!(RevertSet::ALL[i].index() == i);
         i += 1;
     }
 };
+
+/// The process's revert set, once chosen: [`select_revert_set`], or [`RevertSet::Shipped`] fixed by
+/// the first read before any choice.
+static ACTIVE_REVERT_SET: std::sync::OnceLock<RevertSet> = std::sync::OnceLock::new();
+
+/// The revert set this process serves: what [`select_revert_set`] chose, or [`RevertSet::Shipped`]
+/// when nothing chose one (every process but a worker whose configuration turns
+/// `bf16_attention_inputs` on). The first read fixes it: a later choice of another set is refused.
+pub fn active_revert_set() -> RevertSet {
+    *ACTIVE_REVERT_SET.get_or_init(RevertSet::default)
+}
+
+/// Chooses the process's revert set, once, before its first tensor is classified (a worker right
+/// after it parses its configuration). Choosing the set already fixed is a no-op; any other set
+/// after the first choice or read is refused by name, never applied to half of the weights.
+pub fn select_revert_set(set: RevertSet) -> crate::Result<()> {
+    let fixed = *ACTIVE_REVERT_SET.get_or_init(|| set);
+    if fixed != set {
+        return Err(crate::Error::new(format!(
+            "the revert set is already fixed to {} in this process; {} cannot be chosen after the first \
+             tensor was classified",
+            fixed.name(),
+            set.name()
+        )));
+    }
+    Ok(())
+}
 
 /// Whether `layer` owns an indexer K cache (`hy4_contract::FULL_LAYERS`).
 pub const fn full_indexer_layer(layer: u16) -> bool {
@@ -626,9 +798,9 @@ pub const fn full_indexer_layer(layer: u16) -> bool {
     false
 }
 
-/// Whether the revert table names `family` on `layer`.
-pub const fn served_bf16(layer: u16, family: Bf16Family) -> bool {
-    served_bf16_in(BF16_REVERT, layer, family)
+/// Whether the process's revert table ([`active_revert_set`]) names `family` on `layer`.
+pub fn served_bf16(layer: u16, family: Bf16Family) -> bool {
+    served_bf16_in(active_revert_set().table(), layer, family)
 }
 
 /// [`served_bf16`] for another `table` (what a candidate set would serve).
@@ -650,10 +822,10 @@ pub const fn served_bf16_in(table: &[Bf16Revert], layer: u16, family: Bf16Family
     false
 }
 
-/// Whether `family`'s tensors on `layer` are served at the checkpoint's BF16: the table names them
-/// and the checkpoint ships them in BF16 there.
-pub const fn reverted(layer: u16, family: Bf16Family) -> bool {
-    reverted_in(BF16_REVERT, layer, family)
+/// Whether `family`'s tensors on `layer` are served at the checkpoint's BF16: the process's table
+/// ([`active_revert_set`]) names them and the checkpoint ships them in BF16 there.
+pub fn reverted(layer: u16, family: Bf16Family) -> bool {
+    reverted_in(active_revert_set().table(), layer, family)
 }
 
 /// [`reverted`] for another `table`.
@@ -672,9 +844,9 @@ pub const fn linear_family(proj: LinearProj) -> Option<Bf16Family> {
     }
 }
 
-/// The tensors of `family` the revert table serves at BF16, over every layer.
-pub const fn reverted_weights(family: Bf16Family) -> usize {
-    reverted_weights_in(BF16_REVERT, family)
+/// The tensors of `family` the process's revert table serves at BF16, over every layer.
+pub fn reverted_weights(family: Bf16Family) -> usize {
+    reverted_weights_in(active_revert_set().table(), family)
 }
 
 /// [`reverted_weights`] for another `table`.
@@ -692,9 +864,9 @@ pub const fn reverted_weights_in(table: &[Bf16Revert], family: Bf16Family) -> us
 
 /// What serving the revert table's tensors at BF16 adds to the served bytes: per tensor `[n, k]`,
 /// its BF16 bytes `2 n k` less the cast's FP8 weight `n k` and F32 block-scale grid
-/// `4 ceil(n / 128) ceil(k / 128)`.
-pub const fn reverted_extra_bytes() -> u64 {
-    reverted_extra_bytes_in(BF16_REVERT)
+/// `4 ceil(n / 128) ceil(k / 128)`. The process's table ([`active_revert_set`]).
+pub fn reverted_extra_bytes() -> u64 {
+    active_revert_set().extra_bytes()
 }
 
 /// [`reverted_extra_bytes`] for another `table`.
@@ -721,26 +893,24 @@ pub const fn reverted_extra_bytes_in(table: &[Bf16Revert]) -> u64 {
     total
 }
 
-/// The revert table's dense/attention projections ([`TensorRole::Bf16Linear`]).
-pub const EXPECTED_BF16_LINEAR_WEIGHTS: usize = reverted_weights(Bf16Family::QkvA)
-    + reverted_weights(Bf16Family::QueryB)
-    + reverted_weights(Bf16Family::OutGate)
-    + reverted_weights(Bf16Family::DenseMlp);
-/// The revert table's indexer projections ([`TensorRole::Bf16Indexer`]).
-pub const EXPECTED_BF16_INDEXER_WEIGHTS: usize = reverted_weights(Bf16Family::Indexer);
-/// The revert table's shared-expert projections ([`TensorRole::Bf16SharedExpert`]).
-pub const EXPECTED_BF16_SHARED_WEIGHTS: usize = reverted_weights(Bf16Family::SharedExperts);
-/// Every BF16 linear the revert table serves without a cast.
-pub const EXPECTED_BF16_REVERT_WEIGHTS: usize =
-    EXPECTED_BF16_LINEAR_WEIGHTS + EXPECTED_BF16_INDEXER_WEIGHTS + EXPECTED_BF16_SHARED_WEIGHTS;
+// The `EXPECTED_*` counts below are the shipped table's ([`RevertSet::Shipped`]); another set's are
+// [`RevertSet::counts`].
+/// The shipped revert table's dense/attention projections ([`TensorRole::Bf16Linear`]).
+pub const EXPECTED_BF16_LINEAR_WEIGHTS: usize = RevertSet::Shipped.counts().linear;
+/// The shipped revert table's indexer projections ([`TensorRole::Bf16Indexer`]).
+pub const EXPECTED_BF16_INDEXER_WEIGHTS: usize = RevertSet::Shipped.counts().indexer;
+/// The shipped revert table's shared-expert projections ([`TensorRole::Bf16SharedExpert`]).
+pub const EXPECTED_BF16_SHARED_WEIGHTS: usize = RevertSet::Shipped.counts().shared;
+/// Every BF16 linear the shipped revert table serves without a cast.
+pub const EXPECTED_BF16_REVERT_WEIGHTS: usize = RevertSet::Shipped.counts().reverted();
 /// The checkpoint's BF16 linears: the 512 the loader would cast without a revert table.
 pub const CHECKPOINT_BF16_LINEARS: usize = 512;
-/// BF16 weights cast to FP8 at load ([`TensorRole::cast_at_load`]).
-pub const EXPECTED_CAST_WEIGHTS: usize = CHECKPOINT_BF16_LINEARS - EXPECTED_BF16_REVERT_WEIGHTS;
-/// Weights served as FP8: the checkpoint's FP8 weights plus the cast ones.
-pub const EXPECTED_QUANTIZED_WEIGHTS: usize = EXPECTED_CHECKPOINT_SCALES + EXPECTED_CAST_WEIGHTS;
-/// Weights served at high precision (BF16 or F32).
-pub const EXPECTED_UNQUANTIZED_WEIGHTS: usize = EXPECTED_WEIGHTS - EXPECTED_QUANTIZED_WEIGHTS;
+/// BF16 weights cast to FP8 at load ([`TensorRole::cast_at_load`]) with the shipped table.
+pub const EXPECTED_CAST_WEIGHTS: usize = RevertSet::Shipped.counts().cast();
+/// Weights served as FP8 with the shipped table: the checkpoint's FP8 weights plus the cast ones.
+pub const EXPECTED_QUANTIZED_WEIGHTS: usize = RevertSet::Shipped.counts().quantized();
+/// Weights served at high precision (BF16 or F32) with the shipped table.
+pub const EXPECTED_UNQUANTIZED_WEIGHTS: usize = RevertSet::Shipped.counts().unquantized();
 
 #[cfg(test)]
 mod bf16_revert_tests {
@@ -774,70 +944,79 @@ mod bf16_revert_tests {
             && !role.is_streamed()
     }
 
-    /// Every BF16 linear of every layer: served at BF16 exactly where the table reverts its family
-    /// (and the checkpoint ships it in BF16), cast to FP8 everywhere else; the counts follow.
+    /// Every BF16 linear of every layer, under each set's table: served at BF16 exactly where the
+    /// table reverts its family (and the checkpoint ships it in BF16), cast to FP8 everywhere else;
+    /// the counts follow. [`classify`] is the process's set's (the shipped one in a test process).
     #[test]
     fn every_bf16_linear_follows_the_revert_table() {
-        let mut counted = [0usize; 3];
-        for layer in 0..crate::hy4_contract::LAYERS as u16 {
-            for (tail, proj) in LINEARS {
-                let name = format!("model.layers.{layer}.{tail}");
-                if tail.starts_with("mlp.") && layer >= crate::hy4_contract::FIRST_DENSE {
-                    continue;
+        for set in RevertSet::ALL {
+            let table = set.table();
+            let reverted = |layer, family| reverted_in(table, layer, family);
+            let mut counted = [0usize; 3];
+            for layer in 0..crate::hy4_contract::LAYERS as u16 {
+                for (tail, proj) in LINEARS {
+                    let name = format!("model.layers.{layer}.{tail}");
+                    if tail.starts_with("mlp.") && layer >= crate::hy4_contract::FIRST_DENSE {
+                        continue;
+                    }
+                    let family = linear_family(proj).unwrap();
+                    let role = classify_in(set, &name);
+                    if reverted(layer, family) {
+                        assert_eq!(role, TensorRole::Bf16Linear { layer, proj }, "{set:?} {name}");
+                        assert!(served_bf16_role(&role) && role.label() == "bf16.linear", "{set:?} {name}");
+                        counted[0] += 1;
+                    } else {
+                        assert_eq!(role, TensorRole::Fp8Linear { layer, proj }, "{set:?} {name}");
+                        assert!(role.is_fp8(), "{set:?} {name}");
+                    }
                 }
-                let family = linear_family(proj).unwrap();
-                let role = classify(&name);
-                if reverted(layer, family) {
-                    assert_eq!(role, TensorRole::Bf16Linear { layer, proj }, "{name}");
-                    assert!(served_bf16_role(&role) && role.label() == "bf16.linear", "{name}");
-                    counted[0] += 1;
-                } else {
-                    assert_eq!(role, TensorRole::Fp8Linear { layer, proj }, "{name}");
-                    assert!(role.is_fp8(), "{name}");
+                for (tail, proj) in INDEXER {
+                    if !full_indexer_layer(layer) {
+                        continue;
+                    }
+                    let name = format!("model.layers.{layer}.{tail}");
+                    let role = classify_in(set, &name);
+                    if reverted(layer, Bf16Family::Indexer) {
+                        assert_eq!(role, TensorRole::Bf16Indexer { layer, proj }, "{set:?} {name}");
+                        assert!(served_bf16_role(&role) && role.label() == "bf16.indexer", "{set:?} {name}");
+                        counted[1] += 1;
+                    } else {
+                        assert_eq!(role, TensorRole::Fp8Indexer { layer, proj }, "{set:?} {name}");
+                        assert!(role.cast_at_load(), "{set:?} {name}");
+                    }
+                }
+                for (tail, proj) in SHARED {
+                    if layer < crate::hy4_contract::FIRST_DENSE {
+                        continue;
+                    }
+                    let name = format!("model.layers.{layer}.{tail}");
+                    let role = classify_in(set, &name);
+                    if reverted(layer, Bf16Family::SharedExperts) {
+                        assert_eq!(role, TensorRole::Bf16SharedExpert { layer, proj }, "{set:?} {name}");
+                        assert!(served_bf16_role(&role) && role.label() == "bf16.shared_expert", "{set:?} {name}");
+                        counted[2] += 1;
+                    } else {
+                        assert_eq!(role, TensorRole::Fp8SharedExpert { layer, proj }, "{set:?} {name}");
+                        assert!(role.cast_at_load(), "{set:?} {name}");
+                    }
                 }
             }
-            for (tail, proj) in INDEXER {
-                if !full_indexer_layer(layer) {
-                    continue;
-                }
-                let name = format!("model.layers.{layer}.{tail}");
-                let role = classify(&name);
-                if reverted(layer, Bf16Family::Indexer) {
-                    assert_eq!(role, TensorRole::Bf16Indexer { layer, proj }, "{name}");
-                    assert!(served_bf16_role(&role) && role.label() == "bf16.indexer", "{name}");
-                    counted[1] += 1;
-                } else {
-                    assert_eq!(role, TensorRole::Fp8Indexer { layer, proj }, "{name}");
-                    assert!(role.cast_at_load(), "{name}");
-                }
-            }
-            for (tail, proj) in SHARED {
-                if layer < crate::hy4_contract::FIRST_DENSE {
-                    continue;
-                }
-                let name = format!("model.layers.{layer}.{tail}");
-                let role = classify(&name);
-                if reverted(layer, Bf16Family::SharedExperts) {
-                    assert_eq!(role, TensorRole::Bf16SharedExpert { layer, proj }, "{name}");
-                    assert!(served_bf16_role(&role) && role.label() == "bf16.shared_expert", "{name}");
-                    counted[2] += 1;
-                } else {
-                    assert_eq!(role, TensorRole::Fp8SharedExpert { layer, proj }, "{name}");
-                    assert!(role.cast_at_load(), "{name}");
-                }
+            let counts = set.counts();
+            assert_eq!(counted, [counts.linear, counts.indexer, counts.shared], "{set:?}");
+            // kv_b_proj keeps its own BF16 rule (the absorbed bmm) on every layer.
+            let kv_b = classify_in(set, "model.layers.0.self_attn.kv_b_proj.weight");
+            assert_eq!(kv_b, TensorRole::Fp8Linear { layer: 0, proj: LinearProj::KvB });
+            assert_eq!((kv_b.label(), kv_b.is_fp8(), kv_b.cast_at_load()), ("bf16.kv_b", false, false));
+            // The checkpoint's FP8 o_proj and linear_gate (layers 1 to 77) are never served at BF16.
+            for layer in [1u16, 77] {
+                assert!(classify_in(set, &format!("model.layers.{layer}.self_attn.o_proj.weight")).carries_block_scale());
+                assert!(classify_in(set, &format!("model.layers.{layer}.self_attn.linear_gate.weight")).carries_block_scale());
             }
         }
-        assert_eq!(
-            counted,
-            [EXPECTED_BF16_LINEAR_WEIGHTS, EXPECTED_BF16_INDEXER_WEIGHTS, EXPECTED_BF16_SHARED_WEIGHTS]
-        );
-        // kv_b_proj keeps its own BF16 rule (the absorbed bmm) on every layer.
-        let kv_b = classify("model.layers.0.self_attn.kv_b_proj.weight");
-        assert_eq!(kv_b, TensorRole::Fp8Linear { layer: 0, proj: LinearProj::KvB });
-        assert_eq!((kv_b.label(), kv_b.is_fp8(), kv_b.cast_at_load()), ("bf16.kv_b", false, false));
-        // The checkpoint's FP8 o_proj and linear_gate (layers 1 to 77) are never served at BF16.
-        for layer in [1u16, 77] {
-            assert!(classify(&format!("model.layers.{layer}.self_attn.o_proj.weight")).carries_block_scale());
+        // A test process chooses no set: the process's is the shipped one.
+        assert_eq!(active_revert_set(), RevertSet::Shipped);
+        for name in ["model.layers.0.self_attn.q_a_proj.weight", "model.layers.5.mlp.shared_experts.up_proj.weight"] {
+            assert_eq!(classify(name), classify_in(RevertSet::Shipped, name), "{name}");
         }
     }
 
@@ -866,6 +1045,65 @@ mod bf16_revert_tests {
         ] {
             assert_eq!(classify(name), role, "{name}");
         }
+    }
+
+    /// `[scheduler] bf16_attention_inputs = true`: layer 0's ten BF16 linears and its indexer pair,
+    /// q_a, kv_a and q_b on layers 1 to 77 and the shared experts: 472 at BF16, 40 casts left (the
+    /// indexer of the other 20 full-indexer layers), 7,329,845,952 B more served than with every
+    /// linear cast (4,423,902,912 B more than the shipped table).
+    #[test]
+    fn the_attention_inputs_table_reverts_layer_0_and_every_attention_input() {
+        use Bf16Family::*;
+        let set = RevertSet::AttentionInputs;
+        assert_eq!((RevertSet::of(true), RevertSet::of(false)), (set, RevertSet::Shipped));
+        assert!(set.bf16_attention_inputs() && !RevertSet::Shipped.bf16_attention_inputs());
+        assert_eq!(
+            set.table(),
+            &[
+                Bf16Revert { first: 0, last: 0, families: &Bf16Family::ALL },
+                Bf16Revert { first: 1, last: 77, families: &[QkvA, QueryB, SharedExperts] },
+            ]
+        );
+        let counts = set.counts();
+        assert_eq!((counts.linear, counts.indexer, counts.shared), (239, 2, 231));
+        assert_eq!((counts.reverted(), counts.cast()), (472, 40));
+        assert_eq!((counts.quantized(), counts.unquantized()), (59_330, 1_631));
+        assert_eq!(counts.quantized() + counts.unquantized(), EXPECTED_WEIGHTS);
+        assert_eq!(set.extra_bytes(), 7_329_845_952);
+        assert_eq!(set.extra_bytes(), reverted_extra_bytes_in(set.table()));
+        assert_eq!(set.extra_bytes() - RevertSet::Shipped.extra_bytes(), 4_423_902_912);
+        // The shipped set's counts are the EXPECTED_* constants.
+        let shipped = RevertSet::Shipped.counts();
+        assert_eq!(
+            (shipped.linear, shipped.indexer, shipped.shared, shipped.reverted(), shipped.cast()),
+            (EXPECTED_BF16_LINEAR_WEIGHTS, EXPECTED_BF16_INDEXER_WEIGHTS, EXPECTED_BF16_SHARED_WEIGHTS, 231, 281)
+        );
+        assert_eq!(RevertSet::Shipped.extra_bytes(), 2_905_943_040);
+        for (name, role) in [
+            ("model.layers.0.self_attn.q_a_proj.weight", TensorRole::Bf16Linear { layer: 0, proj: LinearProj::QA }),
+            ("model.layers.0.self_attn.o_proj.weight", TensorRole::Bf16Linear { layer: 0, proj: LinearProj::O }),
+            ("model.layers.0.mlp.down_proj.weight", TensorRole::Bf16Linear { layer: 0, proj: LinearProj::DenseMlpDown }),
+            ("model.layers.0.self_attn.indexer.wk.weight", TensorRole::Bf16Indexer { layer: 0, proj: IndexerProj::Wk }),
+            ("model.layers.1.self_attn.kv_a_proj_with_mqa.weight", TensorRole::Bf16Linear { layer: 1, proj: LinearProj::KvA }),
+            ("model.layers.77.self_attn.q_b_proj.weight", TensorRole::Bf16Linear { layer: 77, proj: LinearProj::QB }),
+            ("model.layers.1.self_attn.indexer.wq_b.weight", TensorRole::Fp8Indexer { layer: 1, proj: IndexerProj::WqB }),
+            ("model.layers.1.self_attn.linear_gate.weight", TensorRole::Fp8Linear { layer: 1, proj: LinearProj::Gate }),
+            ("model.layers.1.mlp.shared_experts.gate_proj.weight", TensorRole::Bf16SharedExpert { layer: 1, proj: ExpertProj::Gate }),
+            ("model.layers.5.mlp.experts.3.up_proj.weight", TensorRole::Fp8Expert { layer: 5, expert: 3, proj: ExpertProj::Up }),
+        ] {
+            assert_eq!(classify_in(set, name), role, "{name}");
+        }
+    }
+
+    /// The process's set: chosen once; choosing the fixed set again is a no-op, another is refused.
+    /// A test process reads the shipped set (nothing chooses another), so only that is chosen here.
+    #[test]
+    fn the_process_revert_set_is_fixed_once() {
+        assert_eq!(active_revert_set(), RevertSet::Shipped);
+        select_revert_set(RevertSet::Shipped).unwrap();
+        let refused = select_revert_set(RevertSet::AttentionInputs).unwrap_err().to_string();
+        assert!(refused.contains("already fixed to shipped"), "{refused}");
+        assert_eq!(active_revert_set(), RevertSet::Shipped);
     }
 
     /// Candidate tables, counted with the same functions: every layer's q_a, kv_a and q_b on top of

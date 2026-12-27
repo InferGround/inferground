@@ -419,11 +419,13 @@ fn the_revert_tables_projections_run_at_checkpoint_bf16_through_deepgemms_bf16_g
         let start = DENSE.find(signature).unwrap_or_else(|| panic!("{signature} not found"));
         &DENSE[start..start + DENSE[start..].find("\n}\n").expect("the function's end")]
     };
-    assert!(top_fn("pub(crate) const fn role_is_bf16(layer: u16, role: Role) -> bool {")
-                .contains("role_is_bf16_in(crate::weights::BF16_REVERT, layer, role)")
-            && top_fn("pub(crate) const fn role_is_bf16_in(")
+    assert!(top_fn("pub(crate) fn role_is_bf16(layer: u16, role: Role) -> bool {")
+                .contains("role_is_bf16_in(crate::weights::active_revert_set(), layer, role)")
+            && top_fn("pub(crate) const fn role_is_bf16_in(set: RevertSet, layer: u16, role: Role) -> bool {")
+                .contains("role_is_bf16_in_table(set.table(), layer, role)")
+            && top_fn("pub(crate) const fn role_is_bf16_in_table(")
                 .contains("(Some(_), Some(family)) => crate::weights::reverted_in(table, layer, family),"),
-            "a role is a BF16 bank exactly where the revert table reverts its family");
+            "a role is a BF16 bank exactly where the process's revert table reverts its family");
     let launch = body(DENSE, "    fn launch_bank(");
     let fp8 = launch.find("if bank.scales.is_some() {").expect("the FP8 pack's branch");
     let gemm = launch.find("gemm.gemm_bf16(stream, raw(bf16), raw(&bank.weight), raw(output), m, n, bank.k)").expect("the BF16 GEMM");

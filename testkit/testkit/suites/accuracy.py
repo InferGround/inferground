@@ -56,7 +56,11 @@ def _decoding(ctx) -> dict:
 
 def _suffix(ctx, chat: bool = True) -> str:
     """Baseline metric suffix: budget tier, then '.sampled' for sampled chat decoding; greedy
-    readings keep the plain names, so the two decodings never compare with each other."""
+    readings keep the plain names, so the two decodings never compare with each other. A case with
+    its own budget (ctx.shared["accuracy_case_tier"]) names that one instead of the profile's."""
+    own = ctx.shared.get("accuracy_case_tier")
+    if own:
+        return own
     return _tier(ctx) + (".sampled" if chat and _decoding(ctx)["name"] == "sampled" else "")
 
 
@@ -186,7 +190,7 @@ def _score_and_gate(ctx, name: str, scores: list[float], ids: list, *, chat: boo
 
 
 def _run_chat_eval(ctx, name, prompts: list[tuple], scorer, *, concurrency=None, greedy_tokens=None,
-                   thinking: bool | None = None):
+                   thinking: bool | None = None, template_kw: dict | None = None):
     """prompts: [(id, user_content, answer)]; user_content is a string or a list of content parts.
     greedy_tokens: the case's own fixed decoding (greedy, that budget) instead of the profile's;
     it is then recorded as greedy, as a completion case is. thinking: the case's own reasoning
@@ -196,6 +200,8 @@ def _run_chat_eval(ctx, name, prompts: list[tuple], scorer, *, concurrency=None,
     kw = _chat_kw(ctx, thinking)
     if greedy_tokens:
         kw = {**{k: v for k, v in kw.items() if k != "top_p"}, "max_tokens": greedy_tokens, "temperature": 0.0}
+    if template_kw:
+        kw["chat_template_kwargs"] = {**(kw.get("chat_template_kwargs") or {}), **template_kw}
     chat = not greedy_tokens
     items = [chat_item(ctx, [{"role": "user", "content": p}], **kw) for _, p, _ in prompts]
     res = run_items(ctx, items, name=name, concurrency=concurrency or int(ctx.model.get("accuracy.concurrency", 128)),
@@ -300,6 +306,7 @@ def longbench_v2(ctx):
 # The MMMU subset shared with the vision release gate (the reference engine ran the same
 # items): 512 of the 900 validation items, seeded, in data order.
 MMMU_SEED, MMMU_COUNT, MMMU_MAX_TOKENS = 20261122, 512, 256
+MMMU_CUT_MAX = 0.05   # a case budget (accuracy.mmmu_max_tokens): share of replies cut before an answer
 
 
 def mmmu_subset(rows: list[dict]) -> list[dict]:
@@ -315,8 +322,15 @@ def mmmu(ctx):
     """MMMU validation, the shared seeded 512-item subset; SGLang benchmark/mmmu prompt, image_1
     only (at the prompt's first <...> tag), greedy, 256 tokens, reasoning off with the template's
     switch whatever accuracy.thinking says (as SGLang benchmark/mmmu; decided 2026-11-24: a model
-    that reasons first left about 70% of the replies cut at 256 tokens), SGLang / MMMU scoring."""
+    that reasons first left about 70% of the replies cut at 256 tokens), SGLang / MMMU scoring.
+
+    A model whose template has no such switch sets accuracy.mmmu_max_tokens (and may set
+    accuracy.mmmu_chat_template_kwargs, e.g. a low effort): that budget on both sides, recorded under
+    its own metric name (acc@N), so it never meets a 256-token reading. There, more than
+    MMMU_CUT_MAX of the replies cut before an answer, on either side, makes the score invalid (ERROR)."""
     import random
+
+    own = int(ctx.model.get("accuracy.mmmu_max_tokens", 0) or 0)
 
     rows = mmmu_subset(ctx.data.jsonl("mmmu-validation"))
     rows = rows[: ctx.n(len(rows), 16)]
@@ -324,5 +338,19 @@ def mmmu(ctx):
     ctx.rec.metric("extra_images_dropped", sum(1 for r in rows if r["extra_images"]))
     prompts = [(r["id"], mm.message_content(mm.construct_prompt(r)[0], r["image_1"]), r) for r in rows]
     rng = random.Random(42)  # the parser's last-resort choice, drawn in item order
-    _run_chat_eval(ctx, "mmmu", prompts, lambda text, row: mm.score(text, row, rng),
-                   greedy_tokens=MMMU_MAX_TOKENS, thinking=False)
+    if not own:
+        _run_chat_eval(ctx, "mmmu", prompts, lambda text, row: mm.score(text, row, rng),
+                       greedy_tokens=MMMU_MAX_TOKENS, thinking=False)
+        return
+    ctx.rec.metric("max_tokens", own)
+    ctx.shared["accuracy_case_tier"] = f"@{own}"
+    try:
+        _run_chat_eval(ctx, "mmmu", prompts, lambda text, row: mm.score(text, row, rng), greedy_tokens=own,
+                       thinking=True, template_kw=dict(ctx.model.get("accuracy.mmmu_chat_template_kwargs") or {}))
+        ref = None if ctx.mode in ("baseline", "prewarm") else ctx.baselines.find(ctx.rec.case_id, f"truncated@{own}")
+    finally:
+        ctx.shared.pop("accuracy_case_tier", None)
+    for who, rate in (("this run", ctx.rec.metrics["truncated_rate"]), ("the reference", ref["mean"] if ref else 0.0)):
+        if rate > MMMU_CUT_MAX:
+            raise InfraError(f"{who} was cut before an answer in {rate:.1%} of the replies (at most {MMMU_CUT_MAX:.0%}): "
+                             "not a valid score for either side")

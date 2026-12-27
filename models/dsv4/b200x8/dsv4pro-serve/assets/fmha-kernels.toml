@@ -12,10 +12,10 @@
 # lib/libTrtLlmGen.a, lib/libTrtLlmGenFmhaLib.a: the upstream prebuilt archives, unmodified.
 [[asset]]
 name = "fmha-kernels"
-version = "04daa2f4d24f8251"
-license = "Apache-2.0"
+version = "dbac3431eda45938"
+license = "Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["cubin/**/*", "lib/*.a"]
-licenses = ["LICENSES/TensorRT-LLM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/fmha-kernels.NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE"]
+licenses = ["LICENSES/TensorRT-LLM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/fmha-kernels.NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "LICENSES/nlohmann-json.LICENSE", "LICENSES/jitify.LICENSE"]
 regenerate = "models/dsv4/b200x8/ig-kernels/cuda/fmha-kernels/cubin/gen_dsv4_cubins.py"
 dest = "dsv4pro/fmha-kernels"
 kind = "source"

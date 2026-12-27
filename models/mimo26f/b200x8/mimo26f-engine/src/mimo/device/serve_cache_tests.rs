@@ -7,8 +7,16 @@
 //! its three drafts, which are right or wrong by a fixed pattern) and keeps the run the greedy accept step
 //! gives, so its output is the same answer. The draft heads' pools are indexed by the sliding-window pages and
 //! written at the same positions, so the sliding-window shadow stands for them too.
+//!
+//! With a host tier the shadow pools are copied to and from host pages by a copier of their own
+//! ([`ShadowCopier`]), so a step that reads a page loaded back checks that it holds the request's tokens.
+
+use std::sync::Mutex;
+
+use inferground_cache::spec::PoolName;
 
 use super::*;
+use crate::mimo::device::host_tier::{AnyCopier, HostTier, PageCopier};
 
 const GA: usize = 160;
 const SWA: usize = 48;
@@ -59,6 +67,47 @@ struct Rank {
     mtp: bool,
     /// Keys a sliding-window query reads, itself included.
     keys: usize,
+    /// With a host tier: the pools its copier reads and writes, kept equal to `ga` and `swa` around every call
+    /// that may copy ([`Rank::sched`]).
+    shadow: Option<ShadowPools>,
+}
+
+/// The (full-attention, sliding-window) shadow pools a host tier's copier reads and writes.
+type ShadowPools = Arc<Mutex<(Vec<u64>, Vec<u64>)>>;
+
+/// The host tier's copier on the shadow pools: a host page holds a copy of a shadow page, copied at once.
+struct ShadowCopier {
+    pools: ShadowPools,
+    host: Mutex<HashMap<(PoolName, u32), Vec<u64>>>,
+}
+
+impl PageCopier for ShadowCopier {
+    type Stream = ();
+    type Event = ();
+    fn new_stream(&self) {}
+    fn new_event(&self, _enable_timing: bool) {}
+    fn record(&self, _event: &(), _stream: Option<&()>) {}
+    fn wait_event(&self, _stream: Option<&()>, _event: &()) {}
+    fn query(&self, _event: &()) -> bool {
+        true
+    }
+    fn synchronize(&self, _stream: &()) {}
+    fn synchronize_event(&self, _event: &()) {}
+    fn copy(&self, _stream: &(), to_host: bool, pool: PoolName, pairs: &[(u32, u32)]) -> std::result::Result<(), String> {
+        let mut pools = self.pools.lock().unwrap();
+        let mut host = self.host.lock().unwrap();
+        let device = if pool == PoolName::Kv { &mut pools.0 } else { &mut pools.1 };
+        for &(d, h) in pairs {
+            let page = d as usize * PAGE..(d as usize + 1) * PAGE;
+            if to_host {
+                host.insert((pool, h), device[page].to_vec());
+            } else {
+                let from = host.get(&(pool, h)).ok_or(format!("load of unbacked {pool:?} host {h}"))?;
+                device[page].copy_from_slice(from);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Both sliding windows a server accepts: the default and the checkpoint's own.
@@ -103,7 +152,34 @@ impl Rank {
     fn with_keys(ga: usize, swa: usize, max_running: usize, keys: usize) -> Rank {
         let s = ServeSched::new(ga, swa, max_running).with_swa_keys(keys).unwrap().with_prefix_cache().unwrap();
         let (out, hits) = (HashMap::new(), HashMap::new());
-        Rank { s, ga: vec![0; ga * PAGE], swa: vec![0; swa * PAGE], step: 0, out, hits, plan: Vec::new(), mtp: false, keys }
+        Rank { s, ga: vec![0; ga * PAGE], swa: vec![0; swa * PAGE], step: 0, out, hits, plan: Vec::new(), mtp: false, keys, shadow: None }
+    }
+
+    /// A rank whose prefix cache has a host tier of `host` (full-attention pages, sliding-window units), copied
+    /// by the shadow copier.
+    fn with_host(ga: usize, swa: usize, max_running: usize, mtp: bool, keys: usize, host: (u32, u32)) -> Rank {
+        let mut r = if mtp { Rank::mtp_with_keys(ga, swa, max_running, keys) } else { Rank::with_keys(ga, swa, max_running, keys) };
+        let pools = Arc::new(Mutex::new((r.ga.clone(), r.swa.clone())));
+        let copier = ShadowCopier { pools: Arc::clone(&pools), host: Mutex::default() };
+        let tier = HostTier { ga_pages: host.0, swa_units: host.1, mtp, copier: AnyCopier::new(copier) };
+        r.s = std::mem::replace(&mut r.s, ServeSched::new(1, 1, 1)).with_host_tier(tier).unwrap();
+        r.shadow = Some(pools);
+        r
+    }
+
+    /// `f` on the scheduler, the host tier's copies on the shadow pools in between.
+    fn sched<T>(&mut self, f: impl FnOnce(&mut ServeSched) -> T) -> T {
+        let Some(pools) = self.shadow.clone() else { return f(&mut self.s) };
+        {
+            let mut p = pools.lock().unwrap();
+            p.0.copy_from_slice(&self.ga);
+            p.1.copy_from_slice(&self.swa);
+        }
+        let out = f(&mut self.s);
+        let p = pools.lock().unwrap();
+        self.ga.copy_from_slice(&p.0);
+        self.swa.copy_from_slice(&p.1);
+        out
     }
 
     fn new_mtp(ga: usize, swa: usize, max_running: usize) -> Rank {
@@ -124,7 +200,17 @@ impl Rank {
 
     /// One step; false when the rank is idle.
     fn step(&mut self) -> std::result::Result<bool, String> {
-        let plan = self.s.next(self.step).map_err(|e| e.to_string())?;
+        let step = self.step;
+        // With the prefill delayer: another rank that has a prompt to take in two steps of three.
+        let other = Ask { prefillable: !mix(step as u64).is_multiple_of(3), ..Ask::default() };
+        let plan = self
+            .sched(|s| {
+                if let Some(ask) = s.prefill_ask(step)? {
+                    s.prefill_verdict(&[ask, other], 0);
+                }
+                s.next(step)
+            })
+            .map_err(|e| e.to_string())?;
         self.step += 1;
         for (key, n) in self.s.take_hits() {
             self.hits.insert(key, n);
@@ -282,6 +368,31 @@ fn an_answer_is_reused_by_the_next_turn() {
     let cached = (ids.len() - 1) / PAGE * PAGE;
     ids.extend(doc(4, 300));
     assert_eq!(r.serve(2, &ids, 3, None), cached);
+}
+
+/// What the front end's `/metrics` says of the rank: a cached page in use while a request reads it, once
+/// however many read it, and none when no request is left; each placed prompt looked up once, whole.
+#[test]
+fn the_load_line_counts_the_pages_requests_hold_and_each_lookup_once() {
+    let line = |running, kv_used, queried_tokens, hit_tokens| LoadLine { running, kv_used, lookups: Lookups { queried_tokens, hit_tokens } };
+    let mut r = Rank::new(200, 200, 8);
+    assert_eq!(r.s.load_line(), line(0, 0, 0, 0));
+    let a = doc(1, 2000);
+    r.serve(1, &a, 1, None);
+    assert_eq!(r.s.load_line(), line(0, 0, 2000, 0), "15 pages are cached and nobody reads them");
+    for key in [2, 3] {
+        r.submit(key, &[&a[..1920], &doc(key, 100)[..]].concat(), 4, None);
+    }
+    assert_eq!(r.s.load_line(), line(0, 0, 2000, 0), "queued: no page, no lookup");
+    r.step().unwrap();
+    assert_eq!(r.s.load_line(), line(2, 17, 2000 + 2 * 2020, 2 * 1920), "the 15 shared pages and one of each request");
+    r.run();
+    assert_eq!(r.s.load_line(), line(0, 0, 2000 + 2 * 2020, 2 * 1920));
+    // Without a prefix cache: the pages of the placed requests, and no lookup.
+    let mut s = ServeSched::new(100, 100, 2);
+    s.submit(NewReq { key: 1, ids: a, max_out: 4, stop: vec![7], logprobs: false, sampled: None, salt: None }).unwrap();
+    s.next(0).unwrap();
+    assert_eq!(s.load_line(), line(1, 16, 0, 0));
 }
 
 /// The window's page at a place where two prompts part was evicted when the first one moved on: the second
@@ -450,20 +561,49 @@ fn every_query_reads_its_own_tokens_under_load_with_mtp_128_keys() {
 }
 
 fn under_load(mtp: bool, keys: usize) {
-    let swa = if mtp { SWA + 5 } else { SWA };
+    under_load_with(mtp, keys, None, false);
+}
+
+/// `under_load` with a host tier of `host` (full-attention pages, sliding-window units), when given, and with
+/// the shortest prefill first and the prefill delayer when `shortest_first`.
+fn under_load_with(mtp: bool, keys: usize, host: Option<(u32, u32)>, shortest_first: bool) {
+    // Without a host tier a running request locks the window pages its last prompt piece left in the tree, 17 at
+    // most. The shortest prefill first runs five such at once, so there the pool holds them all, a piece and five
+    // pages more a request.
+    let swa = match (shortest_first, mtp) {
+        (true, _) => 5 * (17 + 5) + 17,
+        (false, true) => SWA + 5,
+        (false, false) => SWA,
+    };
     let mut total = (0usize, 0u64, 0u64, 0usize);
+    let (mut host_hits, mut beside, mut held) = (0, 0, 0);
     for seed in 0..6u64 {
         let mut x = mix(seed + 77);
         let mut rnd = move |n: usize| { x = mix(x); (x % n as u64) as usize };
-        let mut r = if mtp { Rank::mtp_with_keys(GA, swa, 5, keys) } else { Rank::with_keys(GA, swa, 5, keys) };
+        let mut r = match host {
+            Some(h) => Rank::with_host(GA, swa, 5, mtp, keys, h),
+            None if mtp => Rank::mtp_with_keys(GA, swa, 5, keys),
+            None => Rank::with_keys(GA, swa, 5, keys),
+        };
+        if shortest_first {
+            let s = std::mem::replace(&mut r.s, ServeSched::new(1, 1, 1));
+            r.s = s.with_queue_policy(QueuePolicy::ShortestPrefill).with_prefill_delayer(6, None);
+        }
         let docs: Vec<Vec<i64>> = (0..5).map(|d| doc(100 + d, 4000)).collect();
         let mut turns: Vec<(Vec<i64>, Option<&str>)> = Vec::new();
         let mut asked: HashMap<u64, (Vec<i64>, Option<&str>, usize)> = HashMap::new();
         let mut cancelled = Vec::new();
         let (mut key, mut kept) = (0, 0);
         while key < 160 || r.s.held() > 0 {
-            while key < 160 && rnd(4) == 0 {
+            // Shortest first, the waiting requests keep their prefixes on the device: arrivals in bursts, so that
+            // others come back after theirs left it.
+            let quiet = shortest_first && r.step % 200 >= 40;
+            while key < 160 && !quiet && rnd(4) == 0 {
                 key += 1;
+                // There any finished answer goes on, however long ago.
+                if shortest_first && !turns.is_empty() {
+                    turns.push(turns[rnd(turns.len())].clone());
+                }
                 let (mut ids, salt) = match turns.pop().filter(|_| rnd(3) > 0) {
                     Some(t) => t,
                     None => {
@@ -483,6 +623,14 @@ fn under_load(mtp: bool, keys: usize) {
                 cancelled.push(k);
             }
             r.step().unwrap_or_else(|e| panic!("seed {seed} step {}: {e}", r.step));
+            if shortest_first && r.step % 5 == 0 {
+                // What a waiting request is taken to match is what the cache has.
+                for q in r.s.queue.clone() {
+                    let known = r.s.matched(q).unwrap();
+                    let new = r.s.req(q).unwrap().new.clone();
+                    assert_eq!(known, r.s.cache.as_mut().unwrap().peek(&new.ids, new.salt.as_deref()).unwrap(), "seed {seed} step {}", r.step);
+                }
+            }
             kept += r.s.reqs.iter().flatten().filter(|q| q.keep.is_some()).count();
             for k in r.s.take_retired() {
                 let (ids, salt, cap) = &asked[&k];
@@ -493,7 +641,7 @@ fn under_load(mtp: bool, keys: usize) {
                 }
             }
             if rnd(400) == 0 {
-                r.s.flush().unwrap();
+                r.sched(|s| s.flush()).unwrap();
             }
         }
         let j = r.s.cache_json();
@@ -501,9 +649,18 @@ fn under_load(mtp: bool, keys: usize) {
         total.1 += j["evicted_tokens"].as_u64().unwrap();
         total.2 += j["evicted_window_tokens"].as_u64().unwrap();
         total.3 += kept;
-        r.s.flush().unwrap().unwrap();
+        beside += r.s.order_stats.beside;
+        held += r.s.delay_stats().map_or(0, |d| d.held);
+        r.sched(|s| s.flush()).unwrap().unwrap();
         assert_eq!(r.s.free_pages(), (GA - 1, swa - 1), "seed {seed}");
         assert_eq!(r.s.cache.as_ref().unwrap().leases(), 0);
+        if let Some((ga_pages, swa_units)) = host {
+            host_hits += j["host"]["hit_tokens"].as_u64().unwrap();
+            // Both tiers flushed: the host pools are empty too.
+            assert!(matches!(r.sched(|s| s.flush_tiers(true, true)).unwrap(), Some(Flushed::Tokens(_))));
+            let h = r.s.cache_json()["host"].clone();
+            assert_eq!((h["ga_pages"].clone(), h["swa_units"].clone()), (serde_json::json!([ga_pages, ga_pages]), serde_json::json!([swa_units, swa_units])), "seed {seed}");
+        }
         if mtp {
             // Three drafts in four are right: a verify keeps more than one token on average.
             let m = r.s.mtp_stats.json();
@@ -511,7 +668,111 @@ fn under_load(mtp: bool, keys: usize) {
         }
     }
     let (hits, full, window, kept) = total;
-    assert!(hits > 200 && full > 100_000 && window > 10_000 && kept > 100, "{total:?}");
+    // The shortest prefill first runs requests that share an uncached prefix one after the other, so few keep a
+    // window page for a branch in the tree.
+    let least_kept = if shortest_first { 0 } else { 100 };
+    assert!(hits > 200 && full > 100_000 && window > 10_000 && kept > least_kept, "{total:?}");
+    assert_eq!((beside > 0, held > 0), (shortest_first, shortest_first), "{beside} beside a chunked prompt, {held} passes held back");
+    assert!(host.is_none() || host_hits > 10_000, "{host_hits} tokens hit on the host tier");
+}
+
+/// The same with a host tier behind the cache: what the device evicts stays on the host and a later hit loads
+/// it back (the steps check every page it reads); the host keeps a sliding-window unit per 16 pages, so it
+/// evicts too.
+#[test]
+fn every_query_reads_its_own_tokens_under_load_with_a_host_tier() {
+    under_load_with(false, SWA_KEYS, Some((512, 32)), false);
+}
+
+/// The same with MTP: the units carry the draft heads' pages.
+#[test]
+fn every_query_reads_its_own_tokens_under_load_with_a_host_tier_and_mtp() {
+    under_load_with(true, SWA_KEYS, Some((512, 32)), false);
+}
+
+/// The same with the shortest prefill first and the prefill delayer: short requests prefill beside a chunked
+/// prompt, and some are put back into the queue.
+#[test]
+fn every_query_reads_its_own_tokens_under_load_shortest_first() {
+    under_load_with(false, SWA_KEYS, None, true);
+    under_load_with(false, SWA_KEYS, Some((512, 32)), true);
+    under_load_with(true, SWA_KEYS, Some((512, 32)), true);
+}
+
+/// A device-tier flush leaves the host copies: the next hit loads them back, the same tokens as a device hit;
+/// a flush of both tiers leaves nothing.
+#[test]
+fn after_a_device_flush_a_hit_loads_the_prefix_back_from_the_host_tier() {
+    for (mtp, keys) in [false, true].into_iter().flat_map(|m| WINDOWS.map(|k| (m, k))) {
+        let mut r = Rank::with_host(200, 200, 4, mtp, keys, (256, 32));
+        let ids = doc(1, 3000);
+        let want = (ids.len() - 1 - usize::from(mtp)) / PAGE * PAGE;
+        assert_eq!(r.serve(1, &ids, 5, None), 0);
+        assert_eq!(r.serve(2, &ids, 5, None), want, "a device hit, mtp {mtp}, {keys} keys");
+        assert!(matches!(r.sched(|s| s.flush_tiers(true, false)).unwrap(), Some(Flushed::Tokens(t)) if t > 0));
+        assert_eq!(r.s.free_pages(), (199, 199), "the device tier is empty");
+        assert_eq!(r.serve(3, &ids, 5, None), want, "loaded from the host tier, mtp {mtp}, {keys} keys");
+        let host = r.s.cache_json()["host"].clone();
+        assert_eq!(host["hit_tokens"].as_u64(), Some(want as u64), "{host}");
+        assert_eq!(host["loads"].as_u64(), Some(1));
+        assert_eq!(r.serve(4, &ids, 5, None), want, "then a device hit");
+        // Of the four lookups two hit on the device; what the host tier loaded back is not one.
+        assert_eq!(r.s.load_line(), LoadLine { running: 0, kv_used: 0, lookups: Lookups { queried_tokens: 4 * 3000, hit_tokens: 2 * want } });
+        assert_eq!(r.s.cache_json()["host"]["loads"].as_u64(), Some(1));
+        assert!(matches!(r.sched(|s| s.flush_tiers(true, true)).unwrap(), Some(Flushed::Tokens(_))));
+        assert_eq!(r.s.free_pages(), (199, 199));
+        assert_eq!(r.serve(5, &ids, 5, None), 0, "nothing after both tiers are flushed");
+    }
+}
+
+/// A request whose host hit and the rest of it do not fit on the device, even after every eviction it may make,
+/// waits without being matched (the competitor checks the budget before the load-back): no device prefix is
+/// evicted for it and no load-back is given up. Once the device has room it loads its prefix back.
+#[test]
+fn a_host_hit_that_cannot_fit_waits_without_evicting() {
+    for mtp in [false, true] {
+        let mut r = Rank::with_host(40, 40, 4, mtp, SWA_KEYS, (256, 32));
+        let ids = doc(1, 3000);
+        let want = (ids.len() - 1 - usize::from(mtp)) / PAGE * PAGE;
+        assert_eq!(r.serve(1, &ids, 5, None), 0);
+        assert!(matches!(r.sched(|s| s.flush_tiers(true, false)).unwrap(), Some(Flushed::Tokens(t)) if t > 0));
+        // A short prefix on the device that eviction could take, then a request that holds most of the device.
+        assert_eq!(r.serve(2, &doc(3, 600), 5, None), 0);
+        let evicted = r.s.cache_json()["evicted_tokens"].as_u64().unwrap();
+        r.submit(3, &doc(2, 3500), 5, None);
+        r.submit(4, &ids, 5, None);
+        // Steps until the request has waited once (the other one is placed first; a chunked prefill holds the queue).
+        let mut j = r.s.cache_json();
+        for _ in 0..64 {
+            r.step().unwrap();
+            j = r.s.cache_json();
+            if j["host"]["waited_for_room"].as_u64().unwrap() > 0 {
+                break;
+            }
+        }
+        assert!(j["host"]["waited_for_room"].as_u64().unwrap() >= 1, "mtp {mtp}: {j}");
+        assert!(!r.out.contains_key(&4), "mtp {mtp}: request 4 waits");
+        assert_eq!(j["evicted_tokens"].as_u64(), Some(evicted), "mtp {mtp}: nothing evicted for the waiting request");
+        assert_eq!(j["host"]["skipped"]["no_room"].as_u64(), Some(0), "mtp {mtp}: {j}");
+        r.run();
+        assert_eq!(r.out[&4], answer(&ids, None, 5), "mtp {mtp}");
+        assert_eq!(r.hits.get(&4).copied(), Some(want), "mtp {mtp}: loaded from the host tier");
+        let h = r.s.cache_json()["host"].clone();
+        assert_eq!((h["loads"].as_u64(), h["skipped"]["no_room"].as_u64()), (Some(1), Some(0)), "mtp {mtp}: {h}");
+    }
+}
+
+/// The host tier comes after the prefix cache and MTP, and only then; without it the report has no `host`.
+#[test]
+fn a_host_tier_needs_the_prefix_cache_and_comes_last() {
+    let tier = |mtp: bool| HostTier { ga_pages: 16, swa_units: 1, mtp, copier: AnyCopier::new(crate::mimo::device::host_tier::MemoryCopier::default()) };
+    assert!(ServeSched::new(4, 4, 1).with_host_tier(tier(false)).is_err(), "no prefix cache");
+    let s = ServeSched::new(4, 4, 1).with_prefix_cache().unwrap();
+    assert!(s.cache_json().get("host").is_none() && !s.has_host_tier());
+    assert!(ServeSched::new(4, 4, 1).with_prefix_cache().unwrap().with_host_tier(tier(true)).is_err(), "a tier made for MTP on a rank without");
+    let s = s.with_host_tier(tier(false)).unwrap();
+    assert!(s.has_host_tier() && s.cache_json()["host"]["ga_pages"] == serde_json::json!([16, 16]));
+    assert!(s.with_mtp().is_err(), "MTP after the host tier");
 }
 
 /// A request of every position the model has, on the pools that are served: cold (evicting what was cached),

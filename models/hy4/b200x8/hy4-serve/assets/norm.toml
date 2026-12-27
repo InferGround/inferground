@@ -4,12 +4,14 @@
 # (3 files).
 # Contents: CuTe DSL generated norm kernels (FlashInfer 0.7.1's CuTe DSL output), shipped precompiled.
 # libcute_dsl_runtime.so is not packed.
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
 [[asset]]
 name = "norm"
-version = "88d5006e131c"
+version = "37dac61ba628"
 license = "Apache-2.0 AND BSD-3-Clause"
 files = ["libnorm.so", "libnormkernels.so", "manifest.json"]
-licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/flashinfer.LICENSE"]
 regenerate = "scripts/hy4/build-wide-nn.py"
 dest = "hy4/norm"
 kind = "kernel"

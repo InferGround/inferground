@@ -9,131 +9,94 @@
 //! fed to it either. GLM's whole-turn tool-call grammar owns the reasoning
 //! block and is not gated.
 //!
+//! Unlike SGLang, which matches the end tag by its token ids, the gate matches
+//! its text ([`ReasoningMarkers`]), as the reasoning parser does. A model can
+//! spell the tag with ordinary tokens; by ids the constraint would then never
+//! start, while the parser already hands the text out as the answer. A token
+//! that ends the tag and carries more text (`>` and a newline) is allowed only
+//! if the grammar takes the rest as the start of the answer, and the grammar
+//! is advanced over it.
+//!
+//! A tool-call start inside the reasoning block also ends it, as SGLang 1.0.1's
+//! object does (0.5.22's does not): the grammar takes over from the marker, and
+//! where it cannot start with one, the token that would complete the marker is
+//! refused. SGLang leaves out a marker that counts only at the start of a
+//! line, since token ids do not show one; the text does.
+//!
 //! Draft handling (not in SGLang's object): draft tokens inside the reasoning
-//! block are all valid and their mask rows all-allow; from the token that
-//! completes the end sequence on, the inner grammar takes over.
+//! block are valid and their mask rows allow them; from the token that
+//! completes the end tag on, the inner grammar takes over.
 
-use anyhow::Result;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use anyhow::{anyhow, Result};
 
 use crate::handle::GrammarHandle;
+use crate::reasoning_markers::{Hit, Progress, ReasoningMarkers};
 
-/// `TokenSequenceMatcher`: KMP matching of the reasoning end sequence.
-#[derive(Debug, Clone)]
-struct SequenceMatcher {
-    pattern: Vec<u32>,
-    prefix: Vec<usize>,
-}
-
-impl SequenceMatcher {
-    fn new(pattern: Vec<u32>) -> Self {
-        let mut prefix = vec![0; pattern.len()];
-        let mut matched = 0;
-        for index in 1..pattern.len() {
-            while matched > 0 && pattern[index] != pattern[matched] {
-                matched = prefix[matched - 1];
-            }
-            if pattern[index] == pattern[matched] {
-                matched += 1;
-            }
-            prefix[index] = matched;
-        }
-        Self { pattern, prefix }
-    }
-
-    fn advance(&self, mut matched: usize, token: u32) -> usize {
-        while matched > 0 && token != self.pattern[matched] {
-            matched = self.prefix[matched - 1];
-        }
-        if token == self.pattern[matched] {
-            matched += 1;
-        }
-        matched
-    }
-}
-
-/// The reasoning phase bookkeeping of `ReasonerGrammarObject`.
+/// Where the output is relative to the reasoning block.
 #[derive(Debug, Clone)]
 struct Phase {
-    tokens_in_think: i64,
-    tokens_after_end: i64,
-    matched: usize,
-    history: Vec<usize>,
+    /// How much of each marker the output ends with, while reasoning.
+    at: Progress,
+    /// `at` before each token of the reasoning block, for rollback.
+    history: Vec<Progress>,
+    /// Tokens after the one that ended the reasoning; `None` while reasoning.
+    after_end: Option<usize>,
+    /// Tokens the grammar took for the text that ended the reasoning.
+    opening: usize,
 }
 
-impl Phase {
-    fn thinking(&self) -> bool {
-        self.tokens_in_think >= 0 && self.tokens_after_end == -1
-    }
+/// The tokens the grammar takes for the text that ends the reasoning, from
+/// which it goes on; `None` if it refuses that text.
+type Opening = Option<Arc<[u32]>>;
 
-    fn generation(&self) -> bool {
-        self.tokens_after_end >= 0
-    }
-
-    /// `transfer_state`.
-    fn transfer(&mut self, end: &SequenceMatcher, token: u32) {
-        if self.thinking() {
-            let previous = self.matched;
-            self.history.push(previous);
-            let matched = end.advance(previous, token);
-            if matched == end.pattern.len() {
-                self.matched = 0;
-                self.tokens_after_end = 0;
-            } else {
-                self.tokens_in_think += previous as i64 + 1 - matched as i64;
-                self.matched = matched;
-            }
-        } else if self.generation() {
-            self.tokens_after_end += 1;
-        }
-    }
-
-    /// `rollback_state`.
-    fn rollback(&mut self) {
-        if self.thinking() {
-            if let Some(previous) = self.history.pop() {
-                self.tokens_in_think -= previous as i64 + 1 - self.matched as i64;
-                self.matched = previous;
-            }
-        } else if self.generation() {
-            if self.tokens_after_end == 0 {
-                if let Some(previous) = self.history.pop() {
-                    self.tokens_after_end = -1;
-                    self.matched = previous;
-                }
-            } else if self.tokens_after_end > 0 {
-                self.tokens_after_end -= 1;
-            }
-        }
-    }
+/// What a draft token does to a gate that is still reasoning.
+enum Next {
+    /// Still reasoning.
+    Reasoning(Progress),
+    /// The token ends the reasoning; the grammar takes these tokens for it.
+    Opens(Arc<[u32]>),
+    /// The token is not allowed.
+    Refused,
 }
 
-/// A grammar that applies once the reasoning end sequence has been generated.
+/// A grammar that applies once the reasoning has ended.
 pub struct ReasoningGate {
     inner: GrammarHandle,
-    end: SequenceMatcher,
+    markers: Arc<ReasoningMarkers>,
     phase: Phase,
     /// EOS ids refused while reasoning (empty: everything is allowed, as in
     /// SGLang); see [`ReasoningGate::block_eos_while_reasoning`].
     blocked_eos: Vec<u32>,
+    /// The grammar does not move while reasoning, so each answer holds until
+    /// the reasoning ends.
+    openings: RefCell<HashMap<(u32, Hit), Opening>>,
+    /// An accepted token has started the grammar (`GrammarMatcher::started`).
+    started: Arc<AtomicBool>,
 }
 
 impl ReasoningGate {
-    /// `think_end_ids` is the reasoning end token encoded (`</think>`);
-    /// `reasoning` says whether the request starts inside the reasoning block
-    /// (SGLang's `require_reasoning`, the chat formatter's `force_reasoning`).
-    /// An empty end sequence never closes the reasoning block.
-    pub fn new(inner: GrammarHandle, think_end_ids: Vec<u32>, reasoning: bool) -> Self {
-        let reasoning = reasoning && !think_end_ids.is_empty();
+    /// `markers` end the reasoning block
+    /// ([`GrammarCompiler::reasoning_markers`](crate::GrammarCompiler::reasoning_markers));
+    /// `reasoning` says whether the request starts inside it (SGLang's
+    /// `require_reasoning`, the chat formatter's `force_reasoning`).
+    pub fn new(inner: GrammarHandle, markers: Arc<ReasoningMarkers>, reasoning: bool) -> Self {
         Self {
             inner,
-            end: SequenceMatcher::new(think_end_ids),
             phase: Phase {
-                tokens_in_think: if reasoning { 0 } else { -1 },
-                tokens_after_end: if reasoning { -1 } else { 0 },
-                matched: 0,
+                at: markers.start(),
                 history: Vec::new(),
+                after_end: if reasoning { None } else { Some(0) },
+                opening: 0,
             },
+            markers,
             blocked_eos: Vec::new(),
+            openings: RefCell::default(),
+            started: Arc::new(AtomicBool::new(!reasoning)),
         }
     }
 
@@ -147,24 +110,49 @@ impl ReasoningGate {
         self
     }
 
-    /// A mask row while reasoning: everything, minus the blocked EOS ids.
-    fn reasoning_row(&self, out: &mut [u32]) {
+    /// The tokens the grammar takes when `token` ends the reasoning at `hit`.
+    fn opening(&self, token: u32, hit: Hit) -> Opening {
+        self.openings
+            .borrow_mut()
+            .entry((token, hit))
+            .or_insert_with(|| {
+                self.markers
+                    .openings(token, hit)
+                    .into_iter()
+                    .find(|ids| ids.is_empty() || self.inner.validate_draft(ids).is_ok_and(|n| n == ids.len()))
+                    .map(Arc::from)
+            })
+            .clone()
+    }
+
+    /// `token` after `at`, while reasoning.
+    fn next(&self, at: Progress, token: u32) -> Next {
+        match self.markers.advance(at, token) {
+            Ok(at) => Next::Reasoning(at),
+            Err(hit) => self.opening(token, hit).map_or(Next::Refused, Next::Opens),
+        }
+    }
+
+    /// A mask row while reasoning: everything, minus the blocked EOS ids and
+    /// the tokens that would end the reasoning with text the grammar refuses.
+    fn reasoning_row(&self, at: Progress, out: &mut [u32]) {
         out.fill(u32::MAX);
-        for &eos in &self.blocked_eos {
-            if let Some(word) = out.get_mut(eos as usize / 32) {
-                *word &= !(1 << (eos % 32));
+        let mut refuse = |token: u32| {
+            if let Some(word) = out.get_mut(token as usize / 32) {
+                *word &= !(1 << (token % 32));
+            }
+        };
+        self.blocked_eos.iter().for_each(|&eos| refuse(eos));
+        for token in self.markers.closing_tokens(at) {
+            if matches!(self.next(at, token), Next::Refused) {
+                refuse(token);
             }
         }
     }
 
-    /// The first draft token among `draft[..end]` that is a blocked EOS.
-    fn first_blocked(&self, draft: &[u32], end: usize) -> Option<usize> {
-        draft[..end].iter().position(|t| self.blocked_eos.contains(t))
-    }
-
     /// The grammar is in force (the reasoning block has ended).
     pub fn in_generation(&self) -> bool {
-        self.phase.generation()
+        self.phase.after_end.is_some()
     }
 
     /// `u32` words per mask row.
@@ -172,25 +160,38 @@ impl ReasoningGate {
         self.inner.words()
     }
 
-    /// Row `row` of `bitmap`: all-allow while reasoning (minus the blocked EOS
-    /// ids, if any), else the grammar's mask.
+    /// Row `row` of `bitmap`: while reasoning, everything but the tokens the
+    /// gate refuses there; else the grammar's mask.
     pub fn fill_mask(&self, row: usize, bitmap: &mut [u32]) -> Result<()> {
-        if self.phase.generation() {
+        if self.in_generation() {
             return self.inner.fill_mask(row, bitmap);
         }
         let words = self.inner.words();
         if let Some(out) = bitmap.get_mut(row * words..(row + 1) * words) {
-            self.reasoning_row(out);
+            self.reasoning_row(self.phase.at, out);
         }
         Ok(())
     }
 
     /// `ReasonerGrammarObject.accept_token`.
     pub fn accept_token(&mut self, token: u32) -> Result<()> {
-        if self.phase.generation() {
+        if let Some(after) = &mut self.phase.after_end {
             self.inner.accept_token(token)?;
+            *after += 1;
+            return Ok(());
         }
-        self.phase.transfer(&self.end, token);
+        let before = self.phase.at;
+        match self.next(before, token) {
+            Next::Reasoning(at) => self.phase.at = at,
+            Next::Opens(ids) => {
+                self.inner.accept_tokens(&ids)?;
+                self.phase.opening = ids.len();
+                self.phase.after_end = Some(0);
+                self.started.store(true, Ordering::Relaxed);
+            }
+            Next::Refused => return Err(anyhow!("token {token} ends the reasoning with text the grammar refuses")),
+        }
+        self.phase.history.push(before);
         Ok(())
     }
 
@@ -200,83 +201,82 @@ impl ReasoningGate {
 
     /// `ReasonerGrammarObject.rollback`.
     pub fn rollback(&mut self, n: usize) -> Result<()> {
-        let after = self.phase.tokens_after_end.max(0) as usize;
-        let inner_steps = n.min(after);
-        if inner_steps > 0 {
-            self.inner.rollback(inner_steps)?;
+        let mut left = n;
+        if let Some(after) = self.phase.after_end {
+            let back_to_reasoning = n > after && !self.phase.history.is_empty();
+            let answer = n.min(after);
+            self.inner.rollback(answer + if back_to_reasoning { self.phase.opening } else { 0 })?;
+            left -= answer;
+            self.phase.after_end = if back_to_reasoning { None } else { Some(after - answer) };
         }
-        for _ in 0..n {
-            self.phase.rollback();
+        for _ in 0..left {
+            let Some(at) = self.phase.history.pop() else { break };
+            self.phase.at = at;
         }
         Ok(())
     }
 
-    /// Draft tokens up to the end of the reasoning block are all valid; the
-    /// rest are validated by the grammar. Returns the end of the reasoning
-    /// block in `draft`, as an index, when it ends there.
-    fn split_draft(&self, draft: &[u32]) -> Option<usize> {
-        if self.phase.generation() {
-            return Some(0);
+    /// How many leading draft tokens are allowed, without advancing: inside
+    /// the reasoning block all but the refused ones, then the grammar's.
+    pub fn validate_draft(&self, draft: &[u32]) -> Result<usize> {
+        if self.in_generation() {
+            return self.inner.validate_draft(draft);
         }
-        let mut phase = self.phase.clone();
-        for (i, &t) in draft.iter().enumerate() {
-            phase.transfer(&self.end, t);
-            if phase.generation() {
-                return Some(i + 1);
+        let mut at = self.phase.at;
+        for (i, &token) in draft.iter().enumerate() {
+            if self.blocked_eos.contains(&token) {
+                return Ok(i);
+            }
+            match self.next(at, token) {
+                Next::Reasoning(next) => at = next,
+                Next::Refused => return Ok(i),
+                Next::Opens(ids) => {
+                    let rest = &draft[i + 1..];
+                    if ids.is_empty() {
+                        return Ok(i + 1 + self.inner.validate_draft(rest)?);
+                    }
+                    let legal = self.inner.validate_draft(&[&ids, rest].concat())?;
+                    return Ok(i + 1 + legal.saturating_sub(ids.len()));
+                }
             }
         }
-        None
-    }
-
-    /// How many leading draft tokens are allowed, without advancing.
-    pub fn validate_draft(&self, draft: &[u32]) -> Result<usize> {
-        let split = self.split_draft(draft);
-        if let Some(k) = self.first_blocked(draft, split.unwrap_or(draft.len())) {
-            return Ok(k);
-        }
-        match split {
-            None => Ok(draft.len()),
-            Some(start) => Ok(start + self.inner.validate_draft(&draft[start..])?),
-        }
+        Ok(draft.len())
     }
 
     /// Masks for a draft chain (see [`GrammarHandle::fill_draft_masks`]); rows
-    /// inside the reasoning block are all-allow (minus blocked EOS ids).
+    /// inside the reasoning block are as in [`ReasoningGate::fill_mask`].
     pub fn fill_draft_masks(&self, base_row: usize, draft: &[u32], bitmap: &mut [u32]) -> Result<usize> {
+        if self.in_generation() {
+            return self.inner.fill_draft_masks(base_row, draft, bitmap);
+        }
         let words = self.inner.words();
-        let allow_row = |bitmap: &mut [u32], row: usize| {
+        let mut at = self.phase.at;
+        for i in 0..=draft.len() {
+            let row = base_row + i;
             if let Some(out) = bitmap.get_mut(row * words..(row + 1) * words) {
-                self.reasoning_row(out);
+                self.reasoning_row(at, out);
             }
-        };
-        let split = self.split_draft(draft);
-        // A blocked EOS inside the reasoning block: rows up to it, then stop.
-        if let Some(k) = self.first_blocked(draft, split.unwrap_or(draft.len())) {
-            for row in 0..=k {
-                allow_row(bitmap, base_row + row);
+            let Some(&token) = draft.get(i) else { break };
+            if self.blocked_eos.contains(&token) {
+                return Ok(i);
             }
-            return Ok(k);
-        }
-        match split {
-            Some(0) => self.inner.fill_draft_masks(base_row, draft, bitmap),
-            Some(start) => {
-                for row in 0..start {
-                    allow_row(bitmap, base_row + row);
+            match self.next(at, token) {
+                Next::Reasoning(next) => at = next,
+                Next::Refused => return Ok(i),
+                Next::Opens(ids) => {
+                    self.inner.accept_tokens(&ids)?;
+                    let legal = self.inner.fill_draft_masks(row + 1, &draft[i + 1..], bitmap);
+                    self.inner.rollback(ids.len())?;
+                    return Ok(i + 1 + legal?);
                 }
-                Ok(start + self.inner.fill_draft_masks(base_row + start, &draft[start..], bitmap)?)
-            }
-            None => {
-                for row in 0..=draft.len() {
-                    allow_row(bitmap, base_row + row);
-                }
-                Ok(draft.len())
             }
         }
+        Ok(draft.len())
     }
 
     /// The grammar ended (only stop tokens remain) after the reasoning block.
     pub fn is_terminated(&self) -> bool {
-        self.phase.generation() && (self.inner.is_terminated() || self.inner.is_stopped())
+        self.in_generation() && (self.inner.is_terminated() || self.inner.is_stopped())
     }
 }
 
@@ -308,12 +308,16 @@ impl inferground_backend::GrammarMatcher for ReasoningGate {
     fn vocab_words(&self) -> usize {
         self.words()
     }
+
+    fn started(&self) -> Option<Arc<AtomicBool>> {
+        Some(Arc::clone(&self.started))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GrammarCompiler, GrammarSpec, VocabTokenEnv};
+    use crate::{GrammarCompiler, GrammarSpec, ToolStart, VocabTokenEnv};
 
     /// Tokens: 0 "a", 1 "x", 2 "</", 3 "think>", 4 "y", 5 eos.
     fn compiler() -> GrammarCompiler {
@@ -323,6 +327,10 @@ mod tests {
             .collect();
         let env = VocabTokenEnv::from_vocab(vocab, 5).unwrap();
         GrammarCompiler::from_tok_env(env, vec![5]).unwrap()
+    }
+
+    fn think_end(c: &GrammarCompiler) -> Arc<ReasoningMarkers> {
+        Arc::new(c.reasoning_markers("</think>", None))
     }
 
     fn allowed(gate: &ReasoningGate, t: u32) -> bool {
@@ -335,7 +343,7 @@ mod tests {
     fn grammar_starts_after_the_end_sequence() {
         let c = compiler();
         let inner = c.compile(&GrammarSpec::Regex("x+".into())).unwrap();
-        let mut gate = ReasoningGate::new(inner, vec![2, 3], true);
+        let mut gate = ReasoningGate::new(inner, think_end(&c), true);
         assert!(allowed(&gate, 0) && allowed(&gate, 4));
         gate.accept_tokens(&[0, 2, 0, 2]).unwrap(); // "</" then not "think>": still reasoning
         assert!(allowed(&gate, 4));
@@ -351,7 +359,7 @@ mod tests {
     fn drafts_cross_the_end_of_reasoning() {
         let c = compiler();
         let inner = c.compile(&GrammarSpec::Regex("x+".into())).unwrap();
-        let gate = ReasoningGate::new(inner, vec![2, 3], true);
+        let gate = ReasoningGate::new(inner, think_end(&c), true);
         // a, </, think>, x, y: everything up to and including x is valid.
         assert_eq!(gate.validate_draft(&[0, 2, 3, 1, 4]).unwrap(), 4);
         let mut bitmap = vec![0u32; 6 * gate.words()];
@@ -365,13 +373,13 @@ mod tests {
         let c = compiler();
         let regex = || c.compile(&GrammarSpec::Regex("x+".into())).unwrap();
         // Default (SGLang, vLLM): EOS may end the answer inside the reasoning block.
-        let gate = ReasoningGate::new(regex(), vec![2, 3], true);
+        let gate = ReasoningGate::new(regex(), think_end(&c), true);
         assert!(allowed(&gate, 5) && allowed(&gate, 0));
         assert_eq!(gate.validate_draft(&[0, 5]).unwrap(), 2);
-        let gate = ReasoningGate::new(regex(), vec![2, 3], true).block_eos_while_reasoning(false);
+        let gate = ReasoningGate::new(regex(), think_end(&c), true).block_eos_while_reasoning(false);
         assert!(allowed(&gate, 5), "off is the default behaviour");
 
-        let mut gate = ReasoningGate::new(regex(), vec![2, 3], true).block_eos_while_reasoning(true);
+        let mut gate = ReasoningGate::new(regex(), think_end(&c), true).block_eos_while_reasoning(true);
         assert!(!allowed(&gate, 5), "EOS refused while reasoning");
         assert!((0..5).all(|t| allowed(&gate, t)), "every other token stays allowed");
         // Drafts: an EOS inside the reasoning block is the first illegal token.
@@ -393,7 +401,226 @@ mod tests {
     fn without_reasoning_the_grammar_applies_at_once() {
         let c = compiler();
         let inner = c.compile(&GrammarSpec::Regex("x+".into())).unwrap();
-        let gate = ReasoningGate::new(inner, vec![2, 3], false);
+        let gate = ReasoningGate::new(inner, think_end(&c), false);
         assert!(gate.in_generation() && !allowed(&gate, 0));
+    }
+
+    /// Tokens: the bytes, then "</think>" as an added token, "</", "think",
+    /// ">", ">\n", ">x", ">y", "</thi", "nk", ".</", "xx", eos.
+    const ADDED: u32 = 256;
+    const OPEN: u32 = 257;
+    const THINK: u32 = 258;
+    const CLOSE: u32 = 259;
+    const CLOSE_NEWLINE: u32 = 260;
+    const CLOSE_X: u32 = 261;
+    const CLOSE_Y: u32 = 262;
+    const HALF: u32 = 263;
+    const NK: u32 = 264;
+    const DOT_OPEN: u32 = 265;
+    const XX: u32 = 266;
+    const EOS: u32 = 267;
+
+    fn byte_compiler() -> GrammarCompiler {
+        let mut vocab: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
+        vocab.push([&[0xff], &b"</think>"[..]].concat());
+        for t in ["</", "think", ">", ">\n", ">x", ">y", "</thi", "nk", ".</", "xx"] {
+            vocab.push(t.as_bytes().to_vec());
+        }
+        vocab.push([&[0xff], &b"eos"[..]].concat());
+        GrammarCompiler::from_tok_env(VocabTokenEnv::from_vocab(vocab, EOS).unwrap(), vec![EOS]).unwrap()
+    }
+
+    fn x_gate(c: &GrammarCompiler) -> ReasoningGate {
+        ReasoningGate::new(c.compile(&GrammarSpec::Regex("x+".into())).unwrap(), think_end(c), true)
+    }
+
+    const X: u32 = b'x' as u32;
+    const Y: u32 = b'y' as u32;
+
+    #[test]
+    fn a_spelled_end_tag_starts_the_grammar() {
+        let c = byte_compiler();
+        let bytes: Vec<u32> = b"</think>".iter().map(|&b| u32::from(b)).collect();
+        for tag in [vec![ADDED], vec![OPEN, THINK, CLOSE], vec![HALF, NK, CLOSE], vec![DOT_OPEN, THINK, CLOSE], bytes] {
+            let mut gate = x_gate(&c);
+            gate.accept_tokens(&[Y, u32::from(b'<')]).unwrap(); // "<" then the tag: "<</think>"
+            for &t in &tag {
+                assert!(!gate.in_generation() && allowed(&gate, t), "{tag:?}");
+                gate.accept_token(t).unwrap();
+            }
+            assert!(gate.in_generation(), "{tag:?}");
+            assert!(allowed(&gate, X) && !allowed(&gate, Y) && !allowed(&gate, u32::from(b'\n')), "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn part_of_the_end_tag_changes_nothing() {
+        let c = byte_compiler();
+        for text in ["</thi", "</thinking>", "</ think>", "< /think>", "<think>", "</think", "</thi</thin>"] {
+            let mut gate = x_gate(&c);
+            for b in text.bytes() {
+                gate.accept_token(u32::from(b)).unwrap();
+            }
+            assert!(!gate.in_generation(), "{text:?}");
+            assert!(allowed(&gate, Y) && allowed(&gate, X) && allowed(&gate, EOS), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn text_after_the_end_tag_in_its_token_is_the_answers() {
+        let c = byte_compiler();
+        let mut gate = x_gate(&c);
+        let started = inferground_backend::GrammarMatcher::started(&gate).unwrap();
+        assert!([CLOSE, CLOSE_X, CLOSE_Y, CLOSE_NEWLINE].iter().all(|&t| allowed(&gate, t)), "an ordinary > before the tag");
+        gate.accept_tokens(&[OPEN, THINK]).unwrap();
+        // Only the rest the grammar can start with.
+        assert!(allowed(&gate, CLOSE) && allowed(&gate, CLOSE_X));
+        assert!(!allowed(&gate, CLOSE_Y) && !allowed(&gate, CLOSE_NEWLINE));
+        assert!(allowed(&gate, Y) && allowed(&gate, X), "not the tag after all: still reasoning");
+        assert!(gate.accept_token(CLOSE_Y).is_err());
+        assert_eq!(gate.validate_draft(&[CLOSE_X]).unwrap(), 1);
+        assert!(!gate.in_generation() && !started.load(Ordering::Relaxed), "a draft starts nothing");
+        gate.accept_token(CLOSE_X).unwrap();
+        assert!(started.load(Ordering::Relaxed));
+        assert!(gate.in_generation() && allowed(&gate, EOS), "the x of the token already satisfies x+");
+
+        // The same through drafts, and rolled back to before the token.
+        let mut gate = x_gate(&c);
+        assert_eq!(gate.validate_draft(&[OPEN, THINK, CLOSE_X, XX, Y]).unwrap(), 4);
+        assert_eq!(gate.validate_draft(&[OPEN, THINK, CLOSE_NEWLINE, X]).unwrap(), 2);
+        gate.accept_tokens(&[OPEN, THINK, CLOSE_X, XX]).unwrap();
+        gate.rollback(1).unwrap();
+        assert!(gate.in_generation() && allowed(&gate, EOS));
+        gate.rollback(1).unwrap();
+        assert!(!gate.in_generation() && allowed(&gate, Y) && !allowed(&gate, CLOSE_Y));
+        gate.accept_token(CLOSE).unwrap();
+        assert!(gate.in_generation() && !allowed(&gate, EOS), "the grammar is back at its start");
+    }
+
+    /// Every way to cut a sequence into committed tokens and drafts gives the
+    /// masks and verdicts of walking it one token at a time, and leaves the
+    /// state as it was.
+    #[test]
+    fn drafts_and_rollbacks_match_a_token_by_token_walk() {
+        let c = byte_compiler();
+        let words = c.words();
+        for seq in [
+            vec![Y, OPEN, THINK, CLOSE, X, XX, EOS],
+            vec![Y, HALF, NK, CLOSE_X, X, XX, EOS],
+            vec![DOT_OPEN, HALF, NK, ADDED, X, Y, X],
+            vec![Y, OPEN, THINK, CLOSE_NEWLINE, X, X, X],
+            vec![OPEN, OPEN, THINK, THINK, ADDED, XX, X],
+        ] {
+            let mut walk = x_gate(&c);
+            let mut masks = Vec::new();
+            let mut legal = 0;
+            loop {
+                let mut row = vec![0u32; words];
+                walk.fill_mask(0, &mut row).unwrap();
+                masks.push(row);
+                let Some(&t) = seq.get(legal) else { break };
+                if !allowed(&walk, t) {
+                    break;
+                }
+                walk.accept_token(t).unwrap();
+                legal += 1;
+            }
+            for from in 0..=legal {
+                let mut gate = x_gate(&c);
+                gate.accept_tokens(&seq[..from]).unwrap();
+                for to in from..=seq.len() {
+                    let draft = &seq[from..to];
+                    let want = legal.min(to) - from;
+                    assert_eq!(gate.validate_draft(draft).unwrap(), want, "{seq:?} {from}..{to}");
+                    let mut rows = vec![u32::MAX; (draft.len() + 1) * words];
+                    assert_eq!(gate.fill_draft_masks(0, draft, &mut rows).unwrap(), want, "{seq:?} {from}..{to}");
+                    for i in 0..=want {
+                        assert_eq!(rows[i * words..(i + 1) * words], masks[from + i], "{seq:?} {from}..{to} row {i}");
+                    }
+                }
+                for back in 0..=from {
+                    let mut gate = x_gate(&c);
+                    gate.accept_tokens(&seq[..from]).unwrap();
+                    gate.rollback(back).unwrap();
+                    for (i, &t) in seq[from - back..legal].iter().enumerate() {
+                        let mut row = vec![0u32; words];
+                        gate.fill_mask(0, &mut row).unwrap();
+                        assert_eq!(row, masks[from - back + i], "{seq:?} back {back} from {from}");
+                        gate.accept_token(t).unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    fn tool_markers(c: &GrammarCompiler, at_line_start: bool, lead: &str) -> Arc<ReasoningMarkers> {
+        Arc::new(c.reasoning_markers("</think>", Some(ToolStart { text: "<t>", at_line_start, lead })))
+    }
+
+    fn ids(text: &str) -> Vec<u32> {
+        text.bytes().map(u32::from).collect()
+    }
+
+    #[test]
+    fn a_tool_start_opens_a_grammar_that_takes_it() {
+        let c = byte_compiler();
+        let gate = || {
+            let inner = c.compile(&GrammarSpec::Regex("<t>x+".into())).unwrap();
+            ReasoningGate::new(inner, tool_markers(&c, false, ""), true)
+        };
+        let mut g = gate();
+        g.accept_tokens(&ids("y<t")).unwrap();
+        assert!(allowed(&g, CLOSE) && allowed(&g, CLOSE_X) && !allowed(&g, CLOSE_Y) && !allowed(&g, CLOSE_NEWLINE));
+        g.accept_token(CLOSE).unwrap();
+        assert!(g.in_generation() && allowed(&g, X) && !allowed(&g, Y) && !allowed(&g, u32::from(b'<')));
+        g.accept_token(X).unwrap();
+        // Back before the marker's last token: the grammar gives the marker back.
+        g.rollback(2).unwrap();
+        assert!(!g.in_generation() && allowed(&g, Y));
+        g.accept_token(CLOSE_X).unwrap();
+        assert!(allowed(&g, EOS));
+        // The end tag still opens the grammar at its start.
+        let mut g = gate();
+        g.accept_tokens(&[Y, ADDED]).unwrap();
+        assert!(allowed(&g, u32::from(b'<')) && !allowed(&g, X));
+        // Drafts across the marker.
+        let g = gate();
+        let draft = [&ids("y<t>xx")[..], &[Y]].concat();
+        assert_eq!(g.validate_draft(&draft).unwrap(), 6);
+        let mut rows = vec![0u32; (draft.len() + 1) * g.words()];
+        assert_eq!(g.fill_draft_masks(0, &draft, &mut rows).unwrap(), 6);
+        assert!(!g.in_generation() && allowed(&g, Y));
+        assert_eq!(g.validate_draft(&draft).unwrap(), 6, "the grammar is back at its start");
+    }
+
+    #[test]
+    fn a_tool_start_the_grammar_cannot_take_is_refused() {
+        let c = byte_compiler();
+        let mut g = ReasoningGate::new(c.compile(&GrammarSpec::Regex("x+".into())).unwrap(), tool_markers(&c, false, ""), true);
+        g.accept_tokens(&ids("<t")).unwrap();
+        assert!(!allowed(&g, CLOSE) && !allowed(&g, CLOSE_X) && allowed(&g, Y) && allowed(&g, ADDED));
+        assert_eq!(g.validate_draft(&[CLOSE, X]).unwrap(), 0);
+        g.accept_tokens(&[Y, ADDED]).unwrap();
+        assert!(g.in_generation() && allowed(&g, X) && !allowed(&g, Y));
+    }
+
+    #[test]
+    fn a_line_start_marker_counts_only_there() {
+        let c = byte_compiler();
+        // The grammar wants a blank line before the marker.
+        let gate = |before: &str| {
+            let inner = c.compile(&GrammarSpec::Regex("\n\n<t>x+".into())).unwrap();
+            let mut g = ReasoningGate::new(inner, tool_markers(&c, true, "\n\n"), true);
+            g.accept_tokens(&ids(before)).unwrap();
+            g.accept_tokens(&ids("<t>")).unwrap();
+            g
+        };
+        for before in ["", "\n", "y\n", "y\n\n"] {
+            let g = gate(before);
+            assert!(g.in_generation() && allowed(&g, X) && !allowed(&g, Y), "{before:?}");
+        }
+        for before in ["y", " ", "\n "] {
+            assert!(!gate(before).in_generation(), "{before:?}");
+        }
     }
 }

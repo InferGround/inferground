@@ -199,6 +199,8 @@ pub(crate) struct Shaper {
     reasoning: Option<Box<dyn ReasoningParser>>,
     tools: Option<Box<dyn ToolParser>>,
     pub any_call: bool,
+    /// The reasoning parser has ended the reasoning and handed out text.
+    pub answering: bool,
 }
 
 #[derive(Default)]
@@ -212,7 +214,7 @@ impl Shaper {
     pub fn new<B: ModelBackend>(app: &App<B>, cx: &ParseCtx, separate_reasoning: bool) -> Self {
         let reasoning = if separate_reasoning { app.format.parsers.reasoning.as_ref().and_then(|f| f(cx)) } else { None };
         let tools = if cx.tools.is_empty() { None } else { app.format.parsers.tools.as_ref().and_then(|f| f(cx)) };
-        Self { reasoning, tools, any_call: false }
+        Self { reasoning, tools, any_call: false, answering: false }
     }
 
     fn run(&mut self, text: &str, end: bool) -> Shaped {
@@ -228,6 +230,7 @@ impl Shaper {
             }
             None => super::parse::Split { reasoning: String::new(), content: text.to_string() },
         };
+        self.answering |= self.reasoning.is_some() && !split.content.is_empty();
         let (content, calls) = match &mut self.tools {
             Some(t) => {
                 let mut o = t.feed(&split.content);
@@ -655,7 +658,8 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
     // The format layer renders the request itself (SGLang 0.5.22 rules for
     // tool serialization, tool_choice and reasoning switches).
     let raw: Value = parse_body(&body)?;
-    let rendered = app.format.codec.render_chat(&raw).map_err(|e| bad(format!("chat template: {e:#}")))?;
+    let (raw, rendered) = super::codec::render_chat_blocking(&app.format.codec, raw).await;
+    let rendered = rendered.map_err(|e| bad(format!("chat template: {e:#}")))?;
     let thinking = thinking_enabled(&kwargs, &raw);
     // The last reads of the body; with `raw` it is dropped before image
     // preprocessing, so the copies of a request's data URLs do not outlive
@@ -761,7 +765,9 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
                 match step {
                     Step::Text { delta, logprobs } => {
                         let lp = (!logprobs.is_empty()).then(|| chat_logprobs(&logprobs));
-                        if let Some(ev) = emit(shaper.feed(&delta), lp) {
+                        let shaped = shaper.feed(&delta);
+                        g.check_constraint(shaper.answering);
+                        if let Some(ev) = emit(shaped, lp) {
                             if tx.send(ev).await.is_err() {
                                 return;
                             }
@@ -769,7 +775,9 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
                     }
                     Step::Done { tail, logprobs, finish, usage } => {
                         let lp = (!logprobs.is_empty()).then(|| chat_logprobs(&logprobs));
-                        if let Some(ev) = emit(shaper.finish(&tail), lp) {
+                        let shaped = shaper.finish(&tail);
+                        g.check_constraint(shaper.answering);
+                        if let Some(ev) = emit(shaped, lp) {
                             let _ = tx.send(ev).await;
                         }
                         log_done(&app, "chat", &g, &finish);
@@ -830,9 +838,11 @@ async fn chat_collect<B: ModelBackend>(
             Some(Step::Text { delta, logprobs }) => {
                 lps.extend(logprobs);
                 absorb(shaper.feed(&delta), &mut reasoning, &mut content);
+                g.check_constraint(shaper.answering);
             }
             Some(Step::Done { tail, logprobs, finish, usage }) => {
                 absorb(shaper.finish(&tail), &mut reasoning, &mut content);
+                g.check_constraint(shaper.answering);
                 lps.extend(logprobs);
                 log_done(app, "chat", &g, &finish);
                 if let FinishOut::Error(e) = &finish {

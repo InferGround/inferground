@@ -13,6 +13,6 @@ pub(crate) mod py;
 pub(crate) mod py_html;
 pub mod tokenizer;
 
-pub use chat::{ChatFormat, ChatFormatter, RenderedPrompt};
+pub use chat::{ChatFormat, ChatFormatter, PromptEncoder, RenderedPrompt};
 pub use detok::{find_printable_text, IncrementalDetokenizer};
 pub use tokenizer::{HfError, HfResult, HfTokenizer, TokenizerConfig};

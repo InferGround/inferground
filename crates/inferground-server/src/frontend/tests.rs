@@ -105,6 +105,8 @@ fn app_backend<B: ModelBackend>(
             warmup: false,
             forced_tool_block_eos_in_reasoning: false,
             router: Default::default(),
+            metrics_compat: Default::default(),
+            tokenize_cache_bytes: 0,
         },
         metrics: metrics::FrontendMetrics::new(),
         next_rid: AtomicU64::new(1),
@@ -308,7 +310,7 @@ fn metrics_text_has_the_families() {
     let a = app(1);
     a.metrics.request("chat", 200);
     a.metrics.ttft.observe(0.02);
-    let text = a.metrics.render("mock", &a.backend.load(), &a.backend.metrics());
+    let text = a.metrics.render("mock", &a.backend.load(), &a.backend.metrics(), None, a.opts.metrics_compat);
     for family in [
         "inferground:requests_total{model_name=\"mock\",route=\"chat\",status=\"200\"} 1",
         "# TYPE inferground:time_to_first_token_seconds histogram",
@@ -1865,4 +1867,147 @@ async fn the_grammar_end_stops_a_request_with_ignore_eos() {
     }
     let got = seen(&a, true, false, json!({"text": "hello", "max_tokens": 20, "ignore_eos": true})).await;
     assert_eq!((got.2, got.3.as_str()), (20, "length"));
+}
+
+/// A mock that reports a fixed prefill backlog and counts how often it is read.
+struct Backlogged(MockBackend, Vec<inferground_backend::PrefillBacklog>, AtomicUsize);
+
+impl ModelBackend for Backlogged {
+    fn build_info() -> inferground_backend::BuildInfo {
+        MockBackend::build_info()
+    }
+    fn profile(weights: &WeightsInfo) -> anyhow::Result<ModelProfile> {
+        MockBackend::profile(weights)
+    }
+    fn launch(spec: LaunchSpec) -> anyhow::Result<Self> {
+        MockBackend::launch(spec).map(|b| Backlogged(b, Vec::new(), AtomicUsize::new(0)))
+    }
+    fn worker_main(args: inferground_backend::WorkerArgs) -> ! {
+        MockBackend::worker_main(args)
+    }
+    fn capabilities(&self) -> &inferground_backend::Capabilities {
+        self.0.capabilities()
+    }
+    fn submit(
+        &self,
+        req: inferground_backend::GenRequest,
+        sink: inferground_backend::EventSink,
+    ) -> Result<inferground_backend::ReqHandle, inferground_backend::Reject> {
+        self.0.submit(req, sink)
+    }
+    fn cancel(&self, h: inferground_backend::ReqHandle) {
+        self.0.cancel(h)
+    }
+    fn load(&self) -> inferground_backend::LoadSnapshot {
+        self.0.load()
+    }
+    fn prefill_backlog(&self) -> Option<Vec<inferground_backend::PrefillBacklog>> {
+        self.2.fetch_add(1, Ordering::Relaxed);
+        Some(self.1.clone())
+    }
+    fn health(&self) -> inferground_backend::Health {
+        self.0.health()
+    }
+    fn metrics(&self) -> inferground_backend::BackendMetrics {
+        self.0.metrics()
+    }
+    fn shutdown(&self, drain: Duration) {
+        self.0.shutdown(drain)
+    }
+}
+
+/// Two ranks, rank 0 owing 40k tokens of prefill and rank 1 none, rank 1
+/// holding three requests; the router built with `router_prefill_backlog`.
+fn backlogged_app(prefill_backlog: bool) -> (Arc<App<Backlogged>>, Vec<inferground_cache::router::RankLease>) {
+    let backlog = vec![
+        inferground_backend::PrefillBacklog { tokens: 40_000, epoch: 1 },
+        inferground_backend::PrefillBacklog { tokens: 0, epoch: 1 },
+    ];
+    let mut a = app_backend(0, 64, 8, &[("dp_ranks", json!(2))], Arc::new(ByteCodec), |b| {
+        Backlogged(b, backlog, AtomicUsize::new(0))
+    });
+    let cfg = inferground_cache::router::CacheAwareConfig { backlog_balance: prefill_backlog, ..Default::default() };
+    let app = Arc::get_mut(&mut a).expect("sole owner");
+    app.router = super::dp_router(app.backend.capabilities(), cfg);
+    let held = (0..3).map(|_| a.route(&ids("held"), None, Some(1)).unwrap()).collect();
+    (a, held)
+}
+
+#[test]
+fn routing_reads_no_backlog_with_the_switch_off() {
+    let (a, _held) = backlogged_app(false);
+    let lease = a.route(&ids("a new prompt"), None, None).unwrap();
+    assert_eq!(lease.rank(), 0, "fewest in flight, as without a backlog");
+    assert_eq!(a.backend.2.load(Ordering::Relaxed), 0, "not read when off");
+}
+
+#[test]
+fn routing_goes_by_the_backend_backlog_with_the_switch_on() {
+    let (a, _held) = backlogged_app(true);
+    let lease = a.route(&ids("a new prompt"), None, None).unwrap();
+    assert_eq!(lease.rank(), 1, "least prefill owed, despite more in flight");
+    assert_eq!(a.backend.2.load(Ordering::Relaxed), 1);
+}
+
+/// A constraint that allows everything and reports whether it started.
+struct Waiting(Option<Arc<AtomicBool>>);
+
+impl inferground_backend::GrammarMatcher for Waiting {
+    fn fill_mask(&mut self, bitmap: &mut [u32]) {
+        bitmap.fill(u32::MAX);
+    }
+    fn accept(&mut self, _: &[u32]) -> bool {
+        true
+    }
+    fn valid_prefix(&mut self, draft: &[u32]) -> usize {
+        draft.len()
+    }
+    fn rollback(&mut self, _: usize) {}
+    fn is_terminated(&self) -> bool {
+        false
+    }
+    fn vocab_words(&self) -> usize {
+        9
+    }
+    fn started(&self) -> Option<Arc<AtomicBool>> {
+        self.0.clone()
+    }
+}
+
+struct WaitingCompiler(Option<bool>);
+
+impl super::GrammarCompiler for WaitingCompiler {
+    fn compile(&self, _: &super::Constraint, _: bool, _: bool) -> anyhow::Result<Option<inferground_backend::GrammarHandle>> {
+        let started = self.0.map(|on| Arc::new(AtomicBool::new(on)));
+        Ok(Some(inferground_backend::GrammarHandle::new(Waiting(started))))
+    }
+}
+
+/// An answer that goes on after the reasoning while its constraint has not
+/// started is counted, on every route and streamed or not; one whose
+/// constraint started or has nothing to wait for, a short one and one still
+/// in the reasoning are not.
+#[tokio::test]
+async fn a_constraint_that_never_starts_is_counted() {
+    let long = "x".repeat(60);
+    let cases = [
+        (Some(false), format!("<think>plan</think>{long}"), 1),
+        (Some(true), format!("<think>plan</think>{long}"), 0),
+        (None, format!("<think>plan</think>{long}"), 0),
+        (Some(false), "<think>plan</think>short".to_owned(), 0),
+        (Some(false), format!("<think>{long}"), 0),
+    ];
+    for (started, text, want) in cases {
+        for stream in [false, true] {
+            let mut a = app_cfg(1, 512, &[]);
+            let format = &mut Arc::get_mut(&mut a).unwrap().format;
+            format.grammar = Some(Arc::new(WaitingCompiler(started)));
+            format.parsers = super::parse::Parsers::builtin(Some("think-tags"), None);
+            let body = json!({"model": "mock", "max_tokens": 200, "temperature": 0.0, "regex": "x", "stream": stream,
+                "messages": [{"role": "user", "content": text}]});
+            let (st, out) = post_text(&a, "/v1/chat/completions", body).await;
+            assert_eq!(st, 200, "{out}");
+            assert_eq!(a.metrics.constraint_not_started.get(), want, "{started:?} {text} stream {stream}: {out}");
+        }
+    }
 }

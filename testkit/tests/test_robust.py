@@ -211,6 +211,16 @@ def test_release_profiles_list_paths_and_lifecycle():
         assert p.get("lifecycle.fatal_log"), m
 
 
+def test_every_profile_of_a_drafting_model_can_check_its_speculation():
+    """A profile that names no speculation for a model that drafts skips correctness.spec_decode_equiv unseen."""
+    from testkit import profiles
+
+    for m in ("dsv4pro", "dsv41f", "glm53", "hy4", "mimo26f"):
+        p = profiles.load_model(m)
+        assert p.get("model.spec_decode") not in (None, "", "none"), m
+        assert p.get("model.spec_config_key") and p.get("correctness.spec_off_args"), m
+
+
 @pytest.mark.parametrize("spec,config,bad", [
     ("mtp", {"scheduler": {"drafts": 3}}, False), ("mtp", {"scheduler": {"drafts": 0}}, True),
     ("none", {"a": {"drafts": "dfly"}}, True), ("none", {"drafts": False}, False),
@@ -257,6 +267,8 @@ def test_the_unstarted_burst_with_the_cache_on(tmp_path):
 
 @pytest.mark.parametrize("fault,expect", [(None, "PASS"), ("cancel_leak", "gauges not back"),
                                           ("cancel_panic", "fatal server log lines"),
+                                          ("waiting_zero", "num_requests_waiting stayed 0"),
+                                          ("usage_over_one", "kv_cache_usage_perc outside 0 to 1"),
                                           ("abort_ignored", "point not reached: abort")])
 def test_lifecycle_on_the_fake(tmp_path, fault, expect):
     out = tmp_path / "lc"
@@ -273,6 +285,9 @@ def test_lifecycle_on_the_fake(tmp_path, fault, expect):
         assert {"queued", "unstarted", "prefill", "decode", "headers", "timeout", "resend"} <= set(pts)
         assert c["metrics"]["control_agreement"]["share"] == 1.0
         assert c["metrics"]["counter_deltas"]["inferground:client_disconnects_total"] > 0
+        v = c["metrics"]["vllm_gauges"]
+        assert v["waiting_max"] > 0 and v["kv_usage_min_max"][1] == 0.5, v
+        assert v["after_drain"]["vllm:num_requests_waiting"] == v["after_drain"]["vllm:kv_cache_usage_perc"] == 0, v
         snap = json.loads((out / "metrics.final.json").read_text())
         assert rb.metric_value(snap["snapshots"][-1]["series"], "inferground:client_disconnects_total") > 0
     else:

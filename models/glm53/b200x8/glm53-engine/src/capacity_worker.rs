@@ -199,6 +199,227 @@ mod service;
 #[path = "capacity_cache.rs"]
 mod cache;
 
+/// The `service` block of a rank's configuration; every rule between its keys.
+fn service_config(s: &Value) -> Result<service::ServiceConfig> {
+    let optional: &[&str] =
+        if cfg!(feature = "fault-injection") {
+            &[
+                "fault",
+                "hold",
+                "policy",
+                "decode_after",
+                "prefill_decode_interval",
+                "prefill_interval_fill",
+                "prefill_interval_long_prompt",
+                "prefill_interval_min_decode",
+                "prefill_delay",
+                "mixed_steps",
+                "aligned_prefill",
+                "lookup_drafts",
+                "adaptive_drafts",
+                "shortest_prefill_first",
+                "shortest_prefill_aging_factor",
+                "shortest_prefill_aging_grace_tokens",
+                "prefix_cache",
+                "host_cache_bytes",
+                "host_cache_write_policy",
+                "disk_cache_dir",
+                "disk_cache_bytes",
+                "host_cache_origin",
+            ]
+        } else {
+            &[
+                "hold",
+                "policy",
+                "decode_after",
+                "prefill_decode_interval",
+                "prefill_interval_fill",
+                "prefill_interval_long_prompt",
+                "prefill_interval_min_decode",
+                "prefill_delay",
+                "mixed_steps",
+                "aligned_prefill",
+                "lookup_drafts",
+                "adaptive_drafts",
+                "shortest_prefill_first",
+                "shortest_prefill_aging_factor",
+                "shortest_prefill_aging_grace_tokens",
+                "prefix_cache",
+                "host_cache_bytes",
+                "host_cache_write_policy",
+                "disk_cache_dir",
+                "disk_cache_bytes",
+                "host_cache_origin",
+            ]
+        };
+    let s = object_with_optional(s, &["sync", "sync_timeout_ms"], optional)?;
+    let timeout = number(&s["sync_timeout_ms"])?;
+    if !(1_000..=600_000).contains(&timeout) {
+        return Err(error("service sync timeout refused"));
+    }
+    let fault = match s.get("fault") {
+        None => None,
+        Some(f) => {
+            let f = object(f, &["rank", "epoch"])?;
+            let rank = u8::try_from(number(&f["rank"])?).map_err(error)?;
+            Some((rank, number(&f["epoch"])?))
+        }
+    };
+    let hold = match s.get("hold") {
+        None => false,
+        Some(h) => flag(h)?,
+    };
+    let policy = match s.get("policy").map(text).transpose()? {
+        None | Some("compatible") => crate::serve_scheduler::Policy::Compatible,
+        Some("prefill_first") => crate::serve_scheduler::Policy::PrefillFirst,
+        Some(_) => return Err(error("unknown service policy")),
+    };
+    let decode_after = match s.get("decode_after") {
+        Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let prefill_decode_interval = match s.get("prefill_decode_interval") {
+        Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let prefill_interval_fill = match s.get("prefill_interval_fill") {
+        Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let prefill_interval_long_prompt = match s.get("prefill_interval_long_prompt") {
+        Some(value) => Some(usize::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let prefill_interval_min_decode = match s.get("prefill_interval_min_decode") {
+        Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let prefill_delay = match s.get("prefill_delay") {
+        Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
+        None => None,
+    };
+    let mixed_steps = match s.get("mixed_steps") {
+        Some(value) => flag(value)?,
+        None => false,
+    };
+    let aligned_prefill = match s.get("aligned_prefill") {
+        Some(value) => flag(value)?,
+        None => false,
+    };
+    let lookup_drafts = match s.get("lookup_drafts") {
+        Some(value) => flag(value)?,
+        None => false,
+    };
+    let adaptive_drafts = match s.get("adaptive_drafts") {
+        Some(value) => flag(value)?,
+        None => false,
+    };
+    // Measurement switch for harness-staged runs, whose rank configurations
+    // carry no prefix_cache key: GLM53_DEBUG_PREFIX_CACHE=1 turns it on.
+    let prefix_cache = match s.get("prefix_cache") {
+        Some(value) => flag(value)?,
+        None => std::env::var("GLM53_DEBUG_PREFIX_CACHE").as_deref() == Ok("1"),
+    };
+    let shortest_prefill_first = match s.get("shortest_prefill_first") {
+        Some(value) => flag(value)?,
+        None => false,
+    };
+    if shortest_prefill_first && !prefix_cache {
+        return Err(error("shortest_prefill_first needs the prefix cache"));
+    }
+    let shortest_prefill_aging = match s.get("shortest_prefill_aging_factor") {
+        Some(value) => {
+            let factor = value.as_f64().ok_or_else(|| error("shortest_prefill_aging_factor must be a number"))?;
+            crate::serve_scheduler::AgingFactor::new(factor).map_err(error)?
+        }
+        None => None,
+    };
+    if shortest_prefill_aging.is_some() && !shortest_prefill_first {
+        return Err(error("shortest_prefill_aging_factor needs shortest_prefill_first"));
+    }
+    let shortest_prefill_aging_grace = match s.get("shortest_prefill_aging_grace_tokens") {
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| error("shortest_prefill_aging_grace_tokens must be a whole number of at least 0"))?,
+        None => 0,
+    };
+    if shortest_prefill_aging_grace > 0 && shortest_prefill_aging.is_none() {
+        return Err(error("shortest_prefill_aging_grace_tokens needs shortest_prefill_aging_factor"));
+    }
+    let (host_cache_bytes, disk_cache) = cache_tiers(s, prefix_cache)?;
+    let (host_cache_write_policy, host_write_back_async) = host_write_policy(s, host_cache_bytes)?;
+    let host_cache_origin = match s.get("host_cache_origin") {
+        None => ("user".to_string(), None, None),
+        Some(o) => {
+            let o = object_with_optional(o, &["source"], &["available", "reserve"])?;
+            let n = |k: &str| o.get(k).filter(|v| !v.is_null()).map(number).transpose();
+            let source = o["source"].as_str().ok_or_else(|| error("host_cache_origin source"))?;
+            (source.to_string(), n("available")?, n("reserve")?)
+        }
+    };
+    Ok(service::ServiceConfig {
+        sync: path(&s["sync"])?,
+        sync_timeout_ms: timeout,
+        fault,
+        hold,
+        policy,
+        decode_after,
+        prefill_decode_interval,
+        prefill_interval_fill,
+        prefill_interval_long_prompt,
+        prefill_interval_min_decode,
+        prefill_delay,
+        mixed_steps,
+        aligned_prefill,
+        lookup_drafts,
+        adaptive_drafts,
+        shortest_prefill_first,
+        shortest_prefill_aging,
+        shortest_prefill_aging_grace,
+        prefix_cache,
+        host_cache_bytes,
+        host_cache_write_policy,
+        host_write_back_async,
+        disk_cache,
+        host_cache_origin,
+    })
+}
+/// The sizes and drafts of a rank's configuration, checked.
+fn rank_options(m: &Map<String, Value>, rank: u8) -> Result<Options> {
+    let options = Options {
+        rank,
+        resident_tokens: u32_value(&m["resident_tokens"])?,
+        chunk_rows: size(&m["chunk_rows"])?,
+        score_bytes: number(&m["score_bytes"])?,
+        active_per_rank: u32_value(&m["active_per_rank"])?,
+        mtp: match m.get("mtp") {
+            Some(value) => flag(value)?,
+            None => false,
+        },
+        mtp_drafts: match m.get("mtp_drafts") {
+            Some(value) => u8::try_from(number(value)?).map_err(error)?,
+            None => 1,
+        },
+        verify_graph: match m.get("verify_graph") {
+            Some(value) => flag(value)?,
+            None => false,
+        },
+        verify_shared_overlap: match m.get("verify_shared_overlap") {
+            Some(value) => flag(value)?,
+            None => false,
+        },
+    };
+    options.validate()?;
+    Ok(options)
+}
+/// What a rank checks of its settings before it touches a GPU, run by the launcher: the
+/// `service` block, the sizes and drafts, and the scheduler they build. `settings` is
+/// `serve_launch::rank_settings`, the part of the rank's configuration they decide.
+pub(crate) fn check_settings(settings: &Map<String, Value>) -> Result<()> {
+    let service = service_config(settings.get("service").ok_or_else(|| error("a service block is required"))?)?;
+    service::scheduler_of(&rank_options(settings, 0)?, &service).map(|_| ())
+}
+
 struct Configuration {
     /// Present in service mode: the worker schedules its own requests.
     service: Option<service::ServiceConfig>,
@@ -227,168 +448,7 @@ impl Configuration {
             ],
             &["service", "mtp", "mtp_drafts", "verify_graph", "verify_shared_overlap", "cookie"],
         )?;
-        let service = match m.get("service") {
-            None => None,
-            Some(s) => {
-                let optional: &[&str] =
-                    if cfg!(feature = "fault-injection") {
-                        &[
-                            "fault",
-                            "hold",
-                            "policy",
-                            "decode_after",
-                            "prefill_decode_interval",
-                            "prefill_interval_fill",
-                            "prefill_interval_long_prompt",
-                            "prefill_interval_min_decode",
-                            "prefill_delay",
-                            "mixed_steps",
-                            "aligned_prefill",
-                            "lookup_drafts",
-                            "adaptive_drafts",
-                            "shortest_prefill_first",
-                            "prefix_cache",
-                            "host_cache_bytes",
-                            "host_cache_write_policy",
-                            "disk_cache_dir",
-                            "disk_cache_bytes",
-                            "host_cache_origin",
-                        ]
-                    } else {
-                        &[
-                            "hold",
-                            "policy",
-                            "decode_after",
-                            "prefill_decode_interval",
-                            "prefill_interval_fill",
-                            "prefill_interval_long_prompt",
-                            "prefill_interval_min_decode",
-                            "prefill_delay",
-                            "mixed_steps",
-                            "aligned_prefill",
-                            "lookup_drafts",
-                            "adaptive_drafts",
-                            "shortest_prefill_first",
-                            "prefix_cache",
-                            "host_cache_bytes",
-                            "host_cache_write_policy",
-                            "disk_cache_dir",
-                            "disk_cache_bytes",
-                            "host_cache_origin",
-                        ]
-                    };
-                let s = object_with_optional(s, &["sync", "sync_timeout_ms"], optional)?;
-                let timeout = number(&s["sync_timeout_ms"])?;
-                if !(1_000..=600_000).contains(&timeout) {
-                    return Err(error("service sync timeout refused"));
-                }
-                let fault = match s.get("fault") {
-                    None => None,
-                    Some(f) => {
-                        let f = object(f, &["rank", "epoch"])?;
-                        let rank = u8::try_from(number(&f["rank"])?).map_err(error)?;
-                        Some((rank, number(&f["epoch"])?))
-                    }
-                };
-                let hold = match s.get("hold") {
-                    None => false,
-                    Some(h) => flag(h)?,
-                };
-                let policy = match s.get("policy").map(text).transpose()? {
-                    None | Some("compatible") => crate::serve_scheduler::Policy::Compatible,
-                    Some("prefill_first") => crate::serve_scheduler::Policy::PrefillFirst,
-                    Some(_) => return Err(error("unknown service policy")),
-                };
-                let decode_after = match s.get("decode_after") {
-                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let prefill_decode_interval = match s.get("prefill_decode_interval") {
-                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let prefill_interval_fill = match s.get("prefill_interval_fill") {
-                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let prefill_interval_long_prompt = match s.get("prefill_interval_long_prompt") {
-                    Some(value) => Some(usize::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let prefill_interval_min_decode = match s.get("prefill_interval_min_decode") {
-                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let prefill_delay = match s.get("prefill_delay") {
-                    Some(value) => Some(u32::try_from(number(value)?).map_err(error)?),
-                    None => None,
-                };
-                let mixed_steps = match s.get("mixed_steps") {
-                    Some(value) => flag(value)?,
-                    None => false,
-                };
-                let aligned_prefill = match s.get("aligned_prefill") {
-                    Some(value) => flag(value)?,
-                    None => false,
-                };
-                let lookup_drafts = match s.get("lookup_drafts") {
-                    Some(value) => flag(value)?,
-                    None => false,
-                };
-                let adaptive_drafts = match s.get("adaptive_drafts") {
-                    Some(value) => flag(value)?,
-                    None => false,
-                };
-                // Measurement switch for harness-staged runs, whose rank configurations
-                // carry no prefix_cache key: GLM53_DEBUG_PREFIX_CACHE=1 turns it on.
-                let prefix_cache = match s.get("prefix_cache") {
-                    Some(value) => flag(value)?,
-                    None => std::env::var("GLM53_DEBUG_PREFIX_CACHE").as_deref() == Ok("1"),
-                };
-                let shortest_prefill_first = match s.get("shortest_prefill_first") {
-                    Some(value) => flag(value)?,
-                    None => false,
-                };
-                if shortest_prefill_first && !prefix_cache {
-                    return Err(error("shortest_prefill_first needs the prefix cache"));
-                }
-                let (host_cache_bytes, disk_cache) = cache_tiers(s, prefix_cache)?;
-                let (host_cache_write_policy, host_write_back_async) = host_write_policy(s, host_cache_bytes)?;
-                let host_cache_origin = match s.get("host_cache_origin") {
-                    None => ("user".to_string(), None, None),
-                    Some(o) => {
-                        let o = object_with_optional(o, &["source"], &["available", "reserve"])?;
-                        let n = |k: &str| o.get(k).filter(|v| !v.is_null()).map(number).transpose();
-                        let source = o["source"].as_str().ok_or_else(|| error("host_cache_origin source"))?;
-                        (source.to_string(), n("available")?, n("reserve")?)
-                    }
-                };
-                Some(service::ServiceConfig {
-                    sync: path(&s["sync"])?,
-                    sync_timeout_ms: timeout,
-                    fault,
-                    hold,
-                    policy,
-                    decode_after,
-                    prefill_decode_interval,
-                    prefill_interval_fill,
-                    prefill_interval_long_prompt,
-                    prefill_interval_min_decode,
-                    prefill_delay,
-                    mixed_steps,
-                    aligned_prefill,
-                    lookup_drafts,
-                    adaptive_drafts,
-                    shortest_prefill_first,
-                    prefix_cache,
-                    host_cache_bytes,
-                    host_cache_write_policy,
-                    host_write_back_async,
-                    disk_cache,
-                    host_cache_origin,
-                })
-            }
-        };
+        let service = m.get("service").map(service_config).transpose()?;
         if number(&m["version"])? != 1 {
             return Err(error("unsupported protocol version"));
         }
@@ -396,30 +456,7 @@ impl Configuration {
         hex(&session, 16)?;
         let source_commit = text(&m["source_commit"])?.to_owned();
         hex(&source_commit, 20)?;
-        let options = Options {
-            rank: u8::try_from(number(&m["rank"])?).map_err(error)?,
-            resident_tokens: u32_value(&m["resident_tokens"])?,
-            chunk_rows: size(&m["chunk_rows"])?,
-            score_bytes: number(&m["score_bytes"])?,
-            active_per_rank: u32_value(&m["active_per_rank"])?,
-            mtp: match m.get("mtp") {
-                Some(value) => flag(value)?,
-                None => false,
-            },
-            mtp_drafts: match m.get("mtp_drafts") {
-                Some(value) => u8::try_from(number(value)?).map_err(error)?,
-                None => 1,
-            },
-            verify_graph: match m.get("verify_graph") {
-                Some(value) => flag(value)?,
-                None => false,
-            },
-            verify_shared_overlap: match m.get("verify_shared_overlap") {
-                Some(value) => flag(value)?,
-                None => false,
-            },
-        };
-        options.validate()?;
+        let options = rank_options(m, u8::try_from(number(&m["rank"])?).map_err(error)?)?;
         // The NCCL id comes from the config, or from the Rust front end that holds its
         // bootstrap root (`GLM53_NCCL_COOKIE`); exactly one of the two.
         let from_front = std::env::var("GLM53_NCCL_COOKIE").ok();

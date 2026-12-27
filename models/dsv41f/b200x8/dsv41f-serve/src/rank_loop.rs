@@ -474,9 +474,18 @@ pub fn serve_connection<E: RankEngine>(
     std::thread::Builder::new()
         .name("dsv41f-ipc-read".into())
         .spawn(move || {
-            while let Ok(Some(message)) = crate::ipc::read_frame::<_, ToWorker>(&mut reader) {
-                if inbox_tx.send(message).is_err() {
-                    break;
+            loop {
+                match crate::ipc::read_frame::<_, ToWorker>(&mut reader) {
+                    Ok(Some(message)) => {
+                        if inbox_tx.send(message).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        eprintln!("dsv41f worker: the frontend sent a message that cannot be read: {error}");
+                        break;
+                    }
+                    Ok(None) | Err(_) => break,
                 }
             }
         })

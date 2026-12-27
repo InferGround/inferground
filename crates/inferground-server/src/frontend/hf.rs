@@ -9,19 +9,20 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context, Result};
 use inferground_backend::{GrammarHandle, ModelProfile};
 use inferground_grammar::dsml_tool_grammar::{dsml_tool_lark, DsmlDialect};
-use inferground_grammar::gate::ReasoningGate;
+use inferground_grammar::{ReasoningGate, ReasoningMarkers, ToolStart};
 use inferground_grammar::glm_tool_grammar::glm47_assistant_lark;
 use inferground_grammar::hy4_tool_grammar::{hy4_tool_lark, Hy4Choice, Hy4Tool};
 use inferground_grammar::json_tool_schema::{llguidance_schema, tool_call_array_schema, JsonTool};
 use inferground_grammar::tool_tags::{tool_tag_lark, TagChoice, TagStyle, TagTool};
 use inferground_grammar::{GrammarCompiler as HfGrammarCompiler, GrammarHandle as HfHandle, GrammarSpec};
 use inferground_hf_tokenizer::chat::EffortProfile;
-use inferground_hf_tokenizer::parse::reasoning::{reasoning_config, ReasoningOptions, ReasoningParser as HfReasoningParser};
+use inferground_hf_tokenizer::parse::reasoning::{reasoning_config, ReasoningOptions, ReasoningParser as HfReasoningParser, TagConfig};
 use inferground_hf_tokenizer::parse::tool::{parse_forced_output, tool_call_id, JsonArrayDetector, ToolCallParser, ToolDetector};
 use inferground_hf_tokenizer::{ChatFormat, ChatFormatter, HfTokenizer, IncrementalDetokenizer};
 use serde_json::Value;
 
 use super::codec::{Rendered, TextCodec, TokenDecoder};
+use super::tokcache::TokenizeCache;
 use super::parse::{ParseCtx, Parsers, ReasoningFactory, ReasoningParser, Split, ToolCallChunk, ToolFactory, ToolOut, ToolParser};
 use super::{Constraint, GrammarCompiler};
 
@@ -30,12 +31,18 @@ pub struct HfCodec {
     tok: Arc<HfTokenizer>,
     fmt: ChatFormatter,
     vocab: u32,
+    /// Chat prompts are tokenized through it (off until given a capacity).
+    cache: Arc<TokenizeCache>,
 }
 
 impl HfCodec {
     /// Load from a checkpoint directory.
-    pub fn load(dir: &Path, config: &Value, reasoning_parser: Option<&str>, image_token_id: Option<u32>) -> Result<Self> {
-        let tok = HfTokenizer::from_dir(dir).map_err(|e| anyhow!("{e}"))?;
+    /// Load from a checkpoint directory; `model` names the model in the
+    /// tokenize cache's warnings.
+    pub fn load(dir: &Path, config: &Value, reasoning_parser: Option<&str>, image_token_id: Option<u32>, model: &str) -> Result<Self> {
+        let tok = Arc::new(HfTokenizer::from_dir(dir).map_err(|e| anyhow!("{e}"))?);
+        let tokenizer_json = std::fs::read_to_string(dir.join("tokenizer.json")).context("read tokenizer.json")?;
+        let cache = Arc::new(TokenizeCache::new(model, tok.clone(), &tokenizer_json));
         let mut fmt = ChatFormatter::new(ChatFormat::from_model_config(config), &tok, reasoning_parser)
             .map_err(|e| anyhow!("chat format: {e}"))?;
         fmt.set_effort_profile(EffortProfile::detect(dir));
@@ -49,7 +56,8 @@ impl HfCodec {
             .and_then(|v| v.as_u64())
             .map(|v| v as u32)
             .unwrap_or(tok.vocab_size() as u32);
-        Ok(Self { tok: Arc::new(tok), fmt, vocab })
+        fmt.set_prompt_encoder(Some(cache.clone()));
+        Ok(Self { tok, fmt, vocab, cache })
     }
 }
 
@@ -73,6 +81,10 @@ impl TextCodec for HfCodec {
 
     fn vocab_size(&self) -> u32 {
         self.vocab
+    }
+
+    fn tokenize_cache(&self) -> Option<&TokenizeCache> {
+        Some(&self.cache)
     }
 }
 
@@ -324,17 +336,24 @@ fn tool_plan(family: ToolFamily, t: &super::ToolConstraint) -> ToolPlan {
 pub struct HfGrammar {
     gc: HfGrammarCompiler,
     tools: Option<ToolFamily>,
-    /// Encoded reasoning end tag (`</think>`); empty without a reasoning parser.
-    think_end: Vec<u32>,
+    /// What ends the reasoning block; `None` without a reasoning parser.
+    reasoning: Option<Arc<ReasoningMarkers>>,
 }
 
 impl HfGrammar {
     /// Build from the tokenizer file, the model vocabulary, the EOS set, the
-    /// tool parser and the encoded reasoning end tag.
-    pub fn load(tokenizer_json: &Path, vocab: u32, eos: &[u32], tool_parser: Option<&str>, think_end: Vec<u32>) -> Result<Self> {
+    /// tool parser and the reasoning parser's tags.
+    pub fn load(tokenizer_json: &Path, vocab: u32, eos: &[u32], tool_parser: Option<&str>, reasoning: Option<TagConfig>) -> Result<Self> {
         let json = std::fs::read_to_string(tokenizer_json).with_context(|| format!("read {}", tokenizer_json.display()))?;
         let gc = HfGrammarCompiler::from_tokenizer_json(&json, Some(vocab as usize), eos)?;
-        Ok(Self { gc, tools: tool_family(tool_parser), think_end })
+        let tools = tool_family(tool_parser);
+        // The DSML grammars of a forced call start with a blank line.
+        let lead = if matches!(tools, Some(ToolFamily::Dsml(_))) { "\n\n" } else { "" };
+        let reasoning = reasoning.map(|cfg| {
+            let tool_start = cfg.tool_start.map(|text| ToolStart { text, at_line_start: cfg.tool_start_at_line_start, lead });
+            Arc::new(gc.reasoning_markers(cfg.end, tool_start))
+        });
+        Ok(Self { gc, tools, reasoning })
     }
 
     /// The constraint applies only after the reasoning block (SGLang
@@ -342,10 +361,11 @@ impl HfGrammar {
     /// `block_eos` refuses EOS while reasoning (a forced tool_choice with
     /// `forced_tool_block_eos_in_reasoning` on, or `ignore_eos`).
     fn gated(&self, h: HfHandle, force_reasoning: bool, block_eos: bool) -> GrammarHandle {
-        if self.think_end.is_empty() {
-            GrammarHandle::new(h)
-        } else {
-            GrammarHandle::new(ReasoningGate::new(h, self.think_end.clone(), force_reasoning).block_eos_while_reasoning(block_eos))
+        match &self.reasoning {
+            None => GrammarHandle::new(h),
+            Some(markers) => {
+                GrammarHandle::new(ReasoningGate::new(h, Arc::clone(markers), force_reasoning).block_eos_while_reasoning(block_eos))
+            }
         }
     }
 }
@@ -418,7 +438,13 @@ pub fn load(profile: &ModelProfile, image_hook: Option<Arc<dyn inferground_backe
     let cfg_path = dir.join("config.json");
     let config: Value = serde_json::from_str(&std::fs::read_to_string(&cfg_path).with_context(|| format!("read {}", cfg_path.display()))?)
         .with_context(|| format!("parse {}", cfg_path.display()))?;
-    let codec = HfCodec::load(dir, &config, profile.reasoning_parser.as_deref(), profile.vision.as_ref().map(|v| v.image_token_id))?;
+    let codec = HfCodec::load(
+        dir,
+        &config,
+        profile.reasoning_parser.as_deref(),
+        profile.vision.as_ref().map(|v| v.image_token_id),
+        &profile.served_name,
+    )?;
     // A model with its own preprocessor owns `profile.vision.params`.
     let vision = match image_hook {
         Some(_) => None,
@@ -427,16 +453,12 @@ pub fn load(profile: &ModelProfile, image_hook: Option<Arc<dyn inferground_backe
             Some(v) => Some(Arc::new(v.map_err(|e| anyhow!("vision profile: {e}"))?)),
         },
     };
-    let think_end = match profile.reasoning_parser.as_deref().and_then(reasoning_config) {
-        Some(cfg) => codec.encode(cfg.end, false)?,
-        None => Vec::new(),
-    };
     let grammar = HfGrammar::load(
         &profile.tokenizer.tokenizer_json,
         codec.vocab_size(),
         &profile.eos_token_ids,
         profile.tool_parser.as_deref(),
-        think_end,
+        profile.reasoning_parser.as_deref().and_then(reasoning_config),
     )?;
     Ok(super::Format {
         codec: Arc::new(codec),
@@ -600,7 +622,7 @@ mod tests {
             v => vec![v.as_u64().unwrap() as u32],
         };
         let vocab = config["vocab_size"].as_u64().unwrap() as u32;
-        let g = HfGrammar::load(&dir.join("tokenizer.json"), vocab, &eos, Some("mimo"), Vec::new()).unwrap();
+        let g = HfGrammar::load(&dir.join("tokenizer.json"), vocab, &eos, Some("mimo"), None).unwrap();
         let f = |name: &str, parameters: Value| ToolFunction { name: name.into(), parameters, strict: None };
         let mut t = ToolConstraint {
             functions: vec![f("a", json!({"$defs": {"X": {"type": "integer"}}})), f("b", json!(null))],
@@ -630,5 +652,192 @@ mod tests {
         }
         let plan = tool_plan(ToolFamily::Glm, &constraint(&[Some(true), None], "auto"));
         assert_eq!(schemas(&plan), Some(vec![true, false]));
+    }
+
+    /// The gate and the reasoning parser agree, token by token, on where the
+    /// reasoning ends, however the markers are spelled, and what the parser
+    /// then hands out as the answer is text the constraint allows. Random
+    /// token streams made of marker pieces, over each checkpoint that an
+    /// `IG_PARITY_*_DIR` variable names.
+    #[test]
+    fn constraints_start_where_the_parser_ends_the_reasoning() {
+        use inferground_grammar::GrammarSpec;
+        let families = [
+            ("IG_PARITY_GLM_DIR", "glm45", "glm47"),
+            ("IG_PARITY_DEEPSEEK_V4_DIR", "deepseek-v4", "deepseekv4"),
+            ("IG_PARITY_DEEPSEEK_V41_DIR", "deepseek-v41", "deepseekv41"),
+            ("IG_PARITY_HY4_DIR", "hunyuan", "hunyuan"),
+            ("IG_PARITY_MIMO_DIR", "mimo", "mimo"),
+        ];
+        for (var, parser, tool_parser) in families {
+            let Some(dir) = std::env::var_os(var).map(std::path::PathBuf::from) else {
+                eprintln!("SKIP {parser}: {var} is unset");
+                continue;
+            };
+            let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+            let get = |k: &str| config.get(k).or_else(|| config["text_config"].get(k)).cloned().unwrap();
+            let eos: Vec<u32> = match get("eos_token_id") {
+                Value::Array(ids) => ids.iter().map(|v| v.as_u64().unwrap() as u32).collect(),
+                v => vec![v.as_u64().unwrap() as u32],
+            };
+            let vocab = get("vocab_size").as_u64().unwrap() as u32;
+            let cfg = reasoning_config(parser).unwrap();
+            let g = HfGrammar::load(&dir.join("tokenizer.json"), vocab, &eos, Some(tool_parser), Some(cfg)).unwrap();
+            let tok = HfTokenizer::from_dir(&dir).unwrap();
+
+            // Pieces: the markers as added tokens, spelled whole and byte by
+            // byte, cut anywhere, with text before and after, and plain text.
+            let mut pieces: Vec<Vec<u32>> = Vec::new();
+            for marker in [Some(cfg.end), cfg.tool_start].into_iter().flatten() {
+                pieces.push(tok.encode(marker, false).unwrap());
+                for text in [marker.to_owned(), format!("\n{marker}\n"), format!(".{marker}{{"), format!("{marker}\n\n"), format!("{marker}(5")] {
+                    pieces.push(tok.encode_plain(&text).unwrap());
+                }
+                for (cut, _) in marker.char_indices().skip(1) {
+                    pieces.push(tok.encode_plain(&marker[..cut]).unwrap());
+                    pieces.push(tok.encode_plain(&marker[cut..]).unwrap());
+                    pieces.push(tok.encode_plain(&format!("{}\n", &marker[cut..])).unwrap());
+                }
+            }
+            for text in ["plan", " the", "\n", "\n\n", ".", "{", "(555)", "\u{4f60}\u{597d}"] {
+                pieces.push(tok.encode_plain(text).unwrap());
+            }
+
+            let forced = json!({"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]});
+            let tools = |strict| {
+                Constraint::Tools(ToolConstraint {
+                    functions: vec![ToolFunction { name: "f".into(), parameters: forced.clone(), strict }],
+                    any_strict: strict == Some(true),
+                    required: true,
+                    named: false,
+                    parallel: true,
+                    enable_thinking: true,
+                    block_eos_in_reasoning: false,
+                })
+            };
+            let whole_turn = matches!(g.tools, Some(ToolFamily::Glm));
+            let mut constraints = vec![
+                Constraint::Regex(r"\(\d{3}\) \d{3}-\d{4}".into()),
+                Constraint::JsonObject,
+                tools(Some(true)),
+            ];
+            if !whole_turn {
+                constraints.push(tools(None));
+            }
+            let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+            let mut below = |n: usize| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                (rng % n as u64) as usize
+            };
+            let (mut opened, mut refused) = (0, 0);
+            for c in &constraints {
+                for _ in 0..120 {
+                    let mut gate = g.compile(c, true, false).unwrap().unwrap();
+                    let mut answer = g.compile(c, false, false).unwrap().unwrap();
+                    let mut row = vec![0u32; gate.vocab_words()];
+                    let mut free = vec![0u32; gate.vocab_words()];
+                    let opts = ReasoningOptions { force_reasoning: Some(true), ..Default::default() };
+                    let mut rp = HfReasoningParser::new(cfg, &opts);
+                    let mut detok = IncrementalDetokenizer::new(&[], false);
+                    let mut content = String::new();
+                    'stream: for _ in 0..24 {
+                        for &t in &pieces[below(pieces.len())] {
+                            gate.fill_mask(&mut row);
+                            let allowed: u32 = row.iter().map(|w| w.count_ones()).sum();
+                            assert!(allowed as usize > row.len() * 32 - 4096, "{parser} {c:?}: the constraint starts too early");
+                            if row[t as usize / 32] >> (t % 32) & 1 == 0 {
+                                refused += 1;
+                                assert!(!gate.accept(&[t]), "{parser}: a masked token is refused");
+                                break 'stream;
+                            }
+                            assert!(gate.accept(&[t]), "{parser}: an allowed token is accepted");
+                            content += &rp.push(&detok.push(&tok, &[t]).unwrap()).1;
+                            if !rp.in_reasoning() {
+                                break 'stream;
+                            }
+                        }
+                    }
+                    if rp.in_reasoning() {
+                        continue;
+                    }
+                    // The parser is in the answer: so is the gate, at the
+                    // state the answer text alone leads to.
+                    opened += 1;
+                    let ids = tok.encode(&content, false).unwrap();
+                    if !ids.is_empty() && !answer.accept(&ids) {
+                        // A forced DSML call after the reasoning starts with a blank line.
+                        answer = g.compile(c, false, false).unwrap().unwrap();
+                        assert!(answer.accept(&tok.encode(&format!("\n\n{content}"), false).unwrap()), "{parser} {c:?}: {content:?}");
+                    }
+                    gate.fill_mask(&mut row);
+                    answer.fill_mask(&mut free);
+                    assert_eq!(row, free, "{parser} {c:?}: {content:?}");
+                }
+            }
+            println!("{parser}: {opened} answers opened, {refused} streams stopped at a refused token");
+            assert!(opened > 50 && refused > 50, "{parser}: the streams reach both ends");
+
+            // The case this guards: the end tag spelled with ordinary tokens.
+            let end = tok.encode_plain(cfg.end).unwrap();
+            assert!(end.len() > 1);
+            let h = g.gc.compile(&GrammarSpec::Regex("x+".into())).unwrap();
+            let mut gate = ReasoningGate::new(h, Arc::clone(g.reasoning.as_ref().unwrap()), true);
+            gate.accept_tokens(&end).unwrap();
+            assert!(gate.in_generation(), "{parser}");
+        }
+    }
+
+    /// The end tag as `</` `think` `>` and as `</` `think` `>`-with-a-newline,
+    /// one merged token, on a real vocabulary. The parser ends the reasoning
+    /// at both; the constraint must hold from there. Runs when
+    /// `IG_PARITY_GLM_DIR` names the checkpoint.
+    #[test]
+    fn a_merged_newline_after_a_spelled_end_tag_is_constrained() {
+        use inferground_grammar::GrammarSpec;
+        let Some(dir) = std::env::var_os("IG_PARITY_GLM_DIR").map(std::path::PathBuf::from) else {
+            eprintln!("SKIP: IG_PARITY_GLM_DIR is unset");
+            return;
+        };
+        let (open, think, close, close_newline) = (522, 26779, 29, 397);
+        let tok = HfTokenizer::from_dir(&dir).unwrap();
+        assert_eq!(tok.decode(&[open, think, close], false).unwrap(), "</think>");
+        assert_eq!(tok.decode(&[open, think, close_newline], false).unwrap(), "</think>\n");
+        let cfg = reasoning_config("glm45").unwrap();
+        for last in [close, close_newline] {
+            let opts = ReasoningOptions { force_reasoning: Some(true), ..Default::default() };
+            let mut rp = HfReasoningParser::new(cfg, &opts);
+            rp.push(&tok.decode(&[open, think, last], false).unwrap());
+            assert!(!rp.in_reasoning(), "token {last}");
+        }
+        let vocab = tok.vocab_size() as u32;
+        let g = HfGrammar::load(&dir.join("tokenizer.json"), vocab, &[tok.token_to_id("<|endoftext|>").unwrap()], Some("glm47"), Some(cfg)).unwrap();
+        let gate = |ebnf: &str| {
+            let h = g.gc.compile(&GrammarSpec::Ebnf(ebnf.into())).unwrap();
+            let mut gate = ReasoningGate::new(h, Arc::clone(g.reasoning.as_ref().unwrap()), true);
+            gate.accept_tokens(&[open, think]).unwrap();
+            gate
+        };
+        let allowed = |gate: &ReasoningGate, t: u32| {
+            let mut row = vec![0u32; gate.words()];
+            gate.fill_mask(0, &mut row).unwrap();
+            row[t as usize / 32] >> (t % 32) & 1 == 1
+        };
+        let prose = tok.encode_plain("Based").unwrap()[0];
+        let x = tok.encode_plain("x").unwrap()[0];
+
+        // The answer cannot start with a newline: only the plain `>` ends the tag.
+        let mut strict = gate("root ::= \"x\"");
+        assert!(!allowed(&strict, close_newline) && allowed(&strict, close) && allowed(&strict, prose));
+        assert_eq!(strict.validate_draft(&[close_newline, prose]).unwrap(), 0);
+        strict.accept_token(close).unwrap();
+        assert!(strict.in_generation() && allowed(&strict, x) && !allowed(&strict, prose));
+
+        // It can: the newline counts as the answer's first character.
+        let mut newline = gate("root ::= \"\\n\" \"x\"");
+        assert_eq!(newline.validate_draft(&[close_newline, x, prose]).unwrap(), 2);
+        newline.accept_token(close_newline).unwrap();
+        assert!(newline.in_generation() && allowed(&newline, x) && !allowed(&newline, prose));
     }
 }

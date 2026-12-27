@@ -2,10 +2,10 @@
 #   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/deepgemm-runtime ...
 [[asset]]
 name = "deepgemm-runtime"
-version = "71db0d47f85c54c2"
+version = "ef162016c7fb5a97"
 license = "Apache-2.0 AND MIT AND BSD-3-Clause"
 files = ["**/*"]
-licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "LICENSES/DeepJIT.LICENSE"]
+licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "LICENSES/DeepJIT.LICENSE", "LICENSES/pytorch.LICENSE"]
 regenerate = "models/dsv4/b200x8/dsv4pro-serve/tools/collect-k-assets.py"
 dest = "dsv4pro/deepgemm-runtime"
 kind = "kernel"

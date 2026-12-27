@@ -378,9 +378,31 @@ impl ProPrefillDelayer {
             self.held_for_match = Some(decision);
             return Ok(PassOutcome::MatchFirst(pending));
         }
+        let unused_release = scheduler.admissions_wait_for_prefill_turn(decision.allow_new_prefill);
         let plan = scheduler.prepare_rank_local_step(decision.allow_new_prefill);
         self.finish_pass(plan.as_ref().ok().and_then(Option::as_deref))?;
+        if unused_release {
+            self.keep_release();
+        }
         Ok(PassOutcome::Planned(decision, plan?))
+    }
+
+    /// A pass released new prefill, but the requests it would admit wait for their match until
+    /// their prefill turn (a long prompt held by the long prefill limit, or a decode pass after
+    /// a prefill pass; [`ProScheduler::pending_admissions`]). The release is kept for the next
+    /// pass instead of spent: the next pass that would delay releases again, until one matches
+    /// and admits them. Only with [`ProScheduler::enable_prefill_chunk_sharing`].
+    ///
+    /// SGLang (297e54fd105e) counts the delay only at passes that build a prefill batch: a pass
+    /// its prefill-decode interval defers skips `get_new_batch_prefill` and so the delayer
+    /// (scheduler.py:3972); a mid-chunk rank reports itself prefillable and runs its chunk
+    /// whatever the verdict (schedule_policy.py:1160); new requests take the pass's verdict
+    /// (schedule_policy.py:1306, 1446). A release therefore always falls on a prefill pass
+    /// there. This delayer counts every pass, so a release may fall on a pass that is not the
+    /// waiting requests' prefill turn; keeping it until that turn bounds their wait by one
+    /// release and one interval, where SGLang's is `max_delay_passes` prefill passes.
+    fn keep_release(&mut self) {
+        self.delayed = max_delay_passes().saturating_sub(1);
     }
 
     /// Shortest prefill first: the requests the pass [`Self::prepare_step_or_match`] stopped
@@ -868,6 +890,188 @@ mod tests {
             let future = policy.prefill_future(&mut scheduler, plan.id).unwrap();
             assert_eq!(future.is_some(), !defer, "defer {defer}");
         }
+    }
+
+    /// The prefix-cache release planner with long requests and the long prefill limit: 1024
+    /// variable rows with the unpadded tails, no mixed steps, chunks of long requests every
+    /// `interval` decode passes.
+    fn long_match_planner(interval: usize) -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(5, 64).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+        scheduler.enable_variable_prefill_rows(1024).unwrap();
+        scheduler.enable_variable_unpadded_tails().unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        scheduler.enable_long_requests(9068).unwrap();
+        scheduler.enable_long_prefill_interval(interval).unwrap();
+        scheduler.enable_prefill_chunk_sharing().unwrap();
+        scheduler
+    }
+
+    /// One pass as the serving planner runs it with the prefix cache: a pass stopped for
+    /// matches gets them (all misses) and resumes; the plan is dispatched and completed.
+    fn match_pass(policy: &mut ProPrefillDelayer, scheduler: &mut ProScheduler) -> AdmissionDecision {
+        let (decision, plan) = match policy.prepare_step_or_match(scheduler, [true; DP_OWNERS]).unwrap() {
+            PassOutcome::Planned(decision, plan) => (decision, plan),
+            PassOutcome::MatchFirst(pending) => {
+                for (owner, request) in pending {
+                    scheduler.set_cached_prefix(owner, request, 0).unwrap();
+                }
+                policy.resume_after_match(scheduler).unwrap()
+            }
+        };
+        let plan = plan.expect("decode work on every owner");
+        scheduler.mark_dispatched(plan.id).unwrap();
+        scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap();
+        decision
+    }
+
+    /// Passes until owner 0's queue is empty (at most `limit`).
+    fn passes_to_admission(policy: &mut ProPrefillDelayer, scheduler: &mut ProScheduler, limit: usize) -> usize {
+        for pass in 1..=limit {
+            match_pass(policy, scheduler);
+            if scheduler.waiting_counts()[0] == 0 {
+                return pass;
+            }
+        }
+        limit + 1
+    }
+
+    /// Prefix cache with the long prefill limit: owner 0 prefills a cold long prompt alone
+    /// (MixedRanks), every owner decodes, and a long prompt arrives on owner 0. The delayer
+    /// releases new prefill once in `MAX_DELAY_PASSES` passes, and a long prompt is matched
+    /// only at a pass where its first chunk could run (the interval open, after a decode pass).
+    /// The release is kept for that pass, so the prompt is admitted within one release and one
+    /// interval whatever pass it arrives at. (SGLang counts the delay only at passes that build
+    /// a prefill batch, so a release always falls on such a pass there.)
+    #[test]
+    fn a_long_prompt_behind_a_lone_long_prefill_is_admitted_within_a_release_and_an_interval() {
+        let interval = 16;
+        let bound = MAX_DELAY_PASSES + interval + 2;
+        let mut waits = Vec::new();
+        for arrival in 0..2 * (interval + 1) {
+            let mut scheduler = long_match_planner(interval);
+            let mut policy = ProPrefillDelayer::default();
+            for owner in 0..DP_OWNERS {
+                for request in 0..2 {
+                    scheduler.submit(owner, vec![(1 + 2 * owner + request) as i32; 64], 4000).unwrap();
+                }
+            }
+            for _ in 0..4 {
+                match_pass(&mut policy, &mut scheduler);
+            }
+            assert_eq!(scheduler.waiting_counts(), [0; DP_OWNERS], "every owner decodes");
+            let cold = scheduler.submit(0, vec![90; 100_000], 8).unwrap();
+            scheduler.defer_to_match(0, cold).unwrap();
+            assert!(passes_to_admission(&mut policy, &mut scheduler, 2000) <= 2000, "the cold prompt starts");
+            for _ in 0..arrival {
+                match_pass(&mut policy, &mut scheduler);
+            }
+            let follow = scheduler.submit(0, vec![91; 12_000], 8).unwrap();
+            scheduler.defer_to_match(0, follow).unwrap();
+            waits.push(passes_to_admission(&mut policy, &mut scheduler, 2000));
+        }
+        assert!(waits.iter().all(|&wait| wait <= bound), "passes to admission by arrival {waits:?}, bound {bound}");
+    }
+
+    /// Every step planned for a fixed arrival sequence, as the serving planner plans it with the
+    /// prefix cache (look the waiting requests up, match, resume): the steps and an FNV-1a hash of
+    /// each pass's reason, waiting counts and spans. Multi-turn arrivals: mostly short uncached
+    /// work behind long hits, some long prompts without one; a virtual clock.
+    fn replayed_plans(scheduler: &mut ProScheduler) -> (usize, u64) {
+        let mut policy = ProPrefillDelayer::default();
+        let (mut hash, mut seed) = (0xcbf2_9ce4_8422_2325u64, 1u64);
+        let mut mix = |text: String| for byte in text.bytes() { hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3) };
+        let mut draw = |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        // (arrival ms, prompt rows, cached rows, output)
+        let mut at = 0;
+        let requests: Vec<(usize, usize, usize, usize)> = (0..500).map(|_| {
+            at += draw(260);
+            let uncached = match draw(20) { 0 => 9_300 + draw(60_000), 1..=5 => 2_000 + draw(9_000), _ => 1 + draw(1_500) };
+            let cached = if uncached < 9_300 { draw(300) * 256 } else { 0 };
+            (at, cached + uncached, cached, 8 + draw(120))
+        }).collect();
+        let mut cached = std::collections::HashMap::new();
+        let (mut now, mut next, mut steps, mut live) = (0usize, 0usize, 0usize, [0usize; DP_OWNERS]);
+        while next < requests.len() || live.iter().any(|&count| count > 0) {
+            while next < requests.len() && requests[next].0 <= now {
+                let (_, rows, hit, output) = requests[next];
+                let owner = (0..DP_OWNERS).min_by_key(|&owner| (live[owner], (owner + next) % DP_OWNERS)).unwrap();
+                let id = scheduler.submit(owner, vec![7; if rows == 8192 { 8191 } else { rows }], output).unwrap();
+                scheduler.defer_to_match(owner, id).unwrap();
+                cached.insert(id.ordinal, hit);
+                live[owner] += 1;
+                next += 1;
+            }
+            let (reason, plan) = match policy.prepare_step_or_match(scheduler, [true; DP_OWNERS]).unwrap() {
+                PassOutcome::Planned(decision, plan) => (decision.reason, plan),
+                PassOutcome::MatchFirst(mut pending) => {
+                    let look_up = scheduler.waiting_to_look_up(&pending);
+                    if !look_up.is_empty() {
+                        let hits: Vec<_> = look_up.into_iter().map(|(owner, id)| (owner, id, cached[&id.ordinal])).collect();
+                        scheduler.set_waiting_prefixes(&hits).unwrap();
+                        pending = policy.admissions_after_lookup(scheduler).unwrap();
+                    }
+                    for (owner, id) in pending {
+                        scheduler.set_cached_prefix(owner, id, cached[&id.ordinal]).unwrap();
+                    }
+                    let (decision, plan) = policy.resume_after_match(scheduler).unwrap();
+                    (decision.reason, plan)
+                }
+            };
+            mix(format!("{reason:?}{:?}", scheduler.waiting_counts()));
+            let Some(plan) = plan else {
+                now += 2;
+                continue;
+            };
+            steps += 1;
+            for (owner, rank) in plan.ranks.iter().enumerate() {
+                for span in &rank.sequences {
+                    mix(format!("{owner} {} {} {:?} {};", span.request.ordinal, span.slot.index, span.positions, span.sample));
+                }
+            }
+            scheduler.mark_dispatched(plan.id).unwrap();
+            now += if plan.mode == RankLocalMode::Prefill { 150 } else { 31 };
+            for event in scheduler.complete_step(plan.id, &full_completions(&plan)).unwrap() {
+                if event.finish.is_some() {
+                    live[scheduler_owner(&plan, event.request)] -= 1;
+                }
+            }
+        }
+        (steps, hash)
+    }
+
+    /// The owner whose batch of `plan` ran `request`.
+    fn scheduler_owner(plan: &RankLocalStepPlan, request: RequestId) -> usize {
+        plan.ranks.iter().position(|rank| rank.sequences.iter().any(|span| span.request == request)).expect("it ran")
+    }
+
+    fn replay_planner() -> ProScheduler {
+        let mut scheduler = ProScheduler::new_full_prefill_8192(1, 512).unwrap();
+        scheduler.enable_variable_full_prefill().unwrap();
+        scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+        scheduler.enable_variable_prefill_rows(1024).unwrap();
+        scheduler.enable_variable_whole_spans().unwrap();
+        scheduler.enable_no_mixed_steps().unwrap();
+        scheduler.enable_long_requests(9068).unwrap();
+        scheduler.enable_long_prefill_interval(16).unwrap();
+        scheduler.enable_shortest_prefill_first().unwrap();
+        scheduler
+    }
+
+    /// `[scheduler] prefill_chunk_sharing`: off plans every step as the scheduler did before the
+    /// switch and chunk sharing existed, on as when chunk sharing had no switch. The numbers are
+    /// this replay's on those two builds. A change meant to alter the plans replaces them.
+    #[test]
+    fn chunk_sharing_off_plans_as_before_it_and_on_as_without_a_switch() {
+        let off = replayed_plans(&mut replay_planner());
+        let mut scheduler = replay_planner();
+        scheduler.enable_prefill_chunk_sharing().unwrap();
+        let on = replayed_plans(&mut scheduler);
+        assert_eq!((off, on), ((4067, 4_969_328_089_134_260_212), (4094, 14_682_610_742_830_868_769)));
     }
 
     /// R2 E-19: chaining prefill futures yields the same plans and the same

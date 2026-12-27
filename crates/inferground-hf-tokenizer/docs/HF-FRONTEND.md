@@ -27,7 +27,7 @@ fixtures described below.
 | Module | Contents | Source |
 |---|---|---|
 | `handle` | `GrammarCompiler`, `GrammarHandle`: `u32` bitmap rows, per-token accept, rollback, draft validation, draft-chain masks; json_schema, json_object, regex, lark, ebnf | llguidance 1.9.1 `Matcher`, with the semantics of SGLang 0.5.22 `llguidance_backend.py` |
-| `gate` | `ReasoningGate`: defers a constraint until the reasoning section ends | port of SGLang `ReasonerGrammarObject` (without strict thinking) |
+| `gate` | `ReasoningGate`: defers a constraint until the reasoning section ends | port of SGLang `ReasonerGrammarObject` (without strict thinking); finds the end of the reasoning by text, as the parser does (`reasoning_markers`) |
 | `batch` | `fill_rows_par`, `fill_draft_rows_par`: multi-row mask filling on an explicit thread count | |
 | `hf_env` | HF `tokenizer.json` -> the toktrie token byte table | `toktrie_hf_tokenizers` 1.9.1 (MIT) |
 | `gbnf` | GBNF -> Lark | llguidance 1.9.1 `gbnf_to_lark.py` (MIT) |
@@ -350,6 +350,23 @@ the same requests as a secondary reference; it is not a test target.
   is rendered as system text (on DSV4 moved into the leading system
   message), where 0.5.22 renders it as a user turn.
 
+- The reasoning gate finds the end tag by its text, as the reasoning parser
+  does, not by its token ids. A model can spell `</think>` with ordinary
+  tokens (`</`, `think`, `>`). SGLang (0.5.22 to 1.0.1) then ends the
+  reasoning in its parser but not in its constraint, and the whole answer goes
+  out unconstrained; so does vLLM 0.35.0 with its Hy4 parser, while its GLM
+  parser leaves the answer in the reasoning. Here the constraint starts at
+  the spelled tag too. A token that ends the tag and carries more text (`>`
+  and a newline) is allowed only if the constraint takes that text as the
+  start of the answer. With the tag as its one added token, the masks are
+  those of the id-based gate.
+- A tool-call start inside the reasoning block also ends it for the parser.
+  The gate follows, as SGLang 1.0.1 does (0.5.22 does not): the constraint
+  takes over from the marker, or, if it cannot start with one (`json_schema`,
+  regex), the token that would complete the marker is refused while
+  reasoning. SGLang leaves DeepSeek's marker out, which counts only at the
+  start of a line; the gate covers it. The GLM whole-turn grammar has no gate
+  and is not affected.
 - Opt-in, off by default: `[scheduler] forced_tool_block_eos_in_reasoning =
   true` (`--config`; `--print-config` and `/get_server_info` show it). With a
   required or named tool_choice, the reasoning gate then refuses EOS while
@@ -470,6 +487,7 @@ matcher never overlap.
 | `rollback` | `rollback(n)` | an EOS accepted after the stop counts as one token |
 | `fill_draft_masks(draft, rows)` | `fill_draft_masks(0, draft, rows)` | `draft.len() + 1` rows; rows after the first illegal draft token are left as they are; returns the accepted draft length; the state is unchanged afterwards. The trait has a default built on `valid_prefix` / `fill_mask` / `accept` / `rollback`; `GrammarHandle` and `ReasoningGate` do it in one pass |
 | `is_terminated` | `is_terminated() \|\| is_stopped()` | `is_terminated()`: EOS accepted after the stop (SGLang's `finished`); `is_stopped()`: the grammar cannot advance and only EOS is allowed |
+| `started` | `None` | `ReasoningGate`: a flag that turns true once an accepted token has started the grammar. The server reads it when a request ends; an answer that went on without its constraint is logged and counted (`inferground:constraint_not_started_total`) |
 | `vocab_words` | `words()` (also `GrammarCompiler::words()`) | `ceil(n_vocab / 32)` |
 
 ## tool_choice constraints (native llguidance grammars)
@@ -602,7 +620,9 @@ Wiring (server side):
   is `tool_choice` `required` or named; `enable_thinking` comes from the
   kwargs and defaults to true.
 - **DSML**: `GrammarSpec::Lark(dsml_tool_lark(dialect, names, named, parallel))`
-  inside `ReasoningGate::new(handle, think_end_ids, prompt.force_reasoning)`.
+  inside `ReasoningGate::new(handle, markers, prompt.force_reasoning)`, where
+  `markers` is `compiler.reasoning_markers(end_tag, tool_start)`, built once
+  per model from the reasoning parser's `TagConfig`.
 - **With a strict tool** (either family, any tool_choice):
   `GrammarSpec::Lark(tool_tag_lark(style, tools, choice, parallel, |m| compiler.special_token(m).is_some()))`
   inside the reasoning gate. `tools` is every offered tool with its
@@ -636,8 +656,10 @@ Correctness:
 - Accepted tokens and the bonus token go to `accept_tokens`.
   `fill_draft_masks` rolls back before it returns, so the matcher stays at the
   state the step started from.
-- Behind `ReasoningGate`, rows before the draft crosses `</think>` allow
-  everything; later rows come from the inner grammar.
+- Behind `ReasoningGate`, rows before the draft crosses the end of the
+  reasoning allow everything but the few tokens the gate refuses there (see
+  the reasoning gate's differences above); later rows come from the inner
+  grammar.
 
 Timing: the masks depend only on the draft tokens, not on the target logits,
 so they can overlap the **verify forward**; only the sampling kernel waits for
@@ -693,7 +715,7 @@ up to about 33 ms. Compared with a verify forward of about 44 ms:
    per row should turn overlap off for steps with constrained rows and count
    those steps.
 2. **Skip the reasoning section**: rows still in the reasoning section call no
-   llguidance code and need no bitmap upload. Requests that reason first
+   llguidance code, and a row that allows everything needs no bitmap upload. Requests that reason first
    spend most steps there, so the real cost is far below the full-batch
    numbers above.
 3. **Resident mask workers with matcher affinity** (next sections): about

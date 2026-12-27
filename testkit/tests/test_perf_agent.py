@@ -317,3 +317,10 @@ def test_per_request_normalised():
     p = per_request([rec("a", 0, 1, 100, 10), rec("a", 3, 4, 200, 20), rec("b", 0, 2, 300, 30)])
     assert p["sessions"] == 2 and p["mean_isl"] == 200.0 and p["mean_osl"] == 20.0, p
     assert p["think_s"] == {"mean": 2.0, "p50": 2.0, "n": 1} and p["session_ids"] == ["a", "b"], p
+
+
+def test_write_scrapes_keeps_both_sides_and_the_difference(tmp_path):
+    f = tmp_path / "agent.c256.metrics.json"
+    pa.write_scrapes(f, {"a": 1.0, "b": 5.0}, {"a": 4.0, "c": 2.0})
+    d = json.loads(f.read_text())
+    assert d == {"before": {"a": 1.0, "b": 5.0}, "after": {"a": 4.0, "c": 2.0}, "delta": {"a": 3.0}}

@@ -1,0 +1,11 @@
+{
+  "name": "rope-cache.bin",
+  "bytes": 268435456,
+  "sha256": "1faa5ed9aa94b18b23a39fafed3489e844d1d1ff328a8daab6f576113825ad2f",
+  "layout": "float32 [1048576, 64] = cos(32) | sin(32)",
+  "rope_theta": 10000000,
+  "rotary_source": "python/sglang/srt/layers/rotary_embedding/base.py",
+  "rotary_source_sha256": "ac334b753201394b6a3277d99fe78e85ea17772c6e69034e6adac28fc63bf2a1",
+  "config_sha256": "900be55e0e07f4dd9e10a656c8ce15f65a8f329cb34df82b50957647cddb9506",
+  "device": "NVIDIA B200"
+}

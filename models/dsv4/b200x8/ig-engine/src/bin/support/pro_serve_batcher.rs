@@ -16,6 +16,7 @@ use super::wire::{
     R, SLOTS, WIRE, DECODE_GRAPH_BUCKETS,
 };
 use super::workers::{PlannerLink, ProcessSpec, WorkerGroup};
+use ig_engine::pro_token_wire::{pack, FinishedTokens, SentPrompts};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -111,23 +112,31 @@ fn spawn_publisher() -> R<Sender<Vec<(Sender<Event>, Event)>>> {
     Ok(sender)
 }
 
-pub fn native_request(owner: usize, ids: &[i64], max_tokens: u64, eos: Option<i64>) -> Value {
-    json!({"owner": owner, "input_ids": ids, "max_tokens": max_tokens, "eos": eos})
+/// The `request` of a [`Submission`]: what the planner's submission holds besides the prompt.
+pub fn native_request(owner: usize, max_tokens: u64, eos: Option<i64>) -> Value {
+    json!({"owner": owner, "max_tokens": max_tokens, "eos": eos})
+}
+
+/// The planner submission of `item`: its request with the prompt.
+fn planner_request(item: &Submission) -> Value {
+    let mut request = item.request.clone();
+    request["input_ids"] = pack(&item.ids);
+    request
 }
 
 /// A request the planner ends at any of `stops` once it has
 /// `min_new_tokens` tokens (the planner's `submit_with_stops`).
-pub fn native_request_with_stops(owner: usize, ids: &[i64], max_tokens: u64, stops: &[u32], min_new_tokens: u32) -> Value {
-    native_request_sampled(owner, ids, max_tokens, stops, min_new_tokens, None)
+pub fn native_request_with_stops(owner: usize, max_tokens: u64, stops: &[u32], min_new_tokens: u32) -> Value {
+    native_request_sampled(owner, max_tokens, stops, min_new_tokens, None)
 }
 
 /// P2.1: as [`native_request_with_stops`], sampled on the device with `sampling`
 /// (`None`: the argmax; the planner's `submit_sampled`).
 pub fn native_request_sampled(
-    owner: usize, ids: &[i64], max_tokens: u64, stops: &[u32], min_new_tokens: u32,
+    owner: usize, max_tokens: u64, stops: &[u32], min_new_tokens: u32,
     sampling: Option<&ig_engine::pro_schedule::SpanSampling>,
 ) -> Value {
-    let mut request = native_request(owner, ids, max_tokens, None);
+    let mut request = native_request(owner, max_tokens, None);
     if !stops.is_empty() {
         request["stop_ids"] = json!(stops);
     }
@@ -198,7 +207,7 @@ impl Shared {
         }
         counts[owner] += 1;
         let cancelled = Arc::new(AtomicBool::new(false));
-        let request = native_request(owner, &ids, max_tokens, eos);
+        let request = native_request(owner, max_tokens, eos);
         self.queue.lock().unwrap().push_back(Some(Submission {
             request,
             sink,
@@ -364,8 +373,38 @@ pub struct Config {
     pub physical_buckets: Vec<usize>,
 }
 
+/// One owner's KV pages and prefix-cache lookups, for `/metrics` ([`Batcher::owner_caches`]). As
+/// vLLM counts them: a request is looked up once, when it is admitted (a request matched again
+/// after a retraction, or one that skips the match, adds nothing), with its whole prompt, and
+/// hits on the device only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnerCache {
+    /// KV pages, short and long region (0: the worker reports none).
+    pub kv_pages: u64,
+    /// Of those, in use by requests, as of the owner's last completed step.
+    pub kv_used: u64,
+    pub queried_tokens: u64,
+    pub hit_tokens: u64,
+}
+
+/// Count request `key`'s prefix lookup on its owner, unless an earlier one of it is counted.
+fn count_lookup(owner: &mut OwnerCache, counted: &mut HashSet<(u64, u64)>, key: (u64, u64), prompt: usize, device_hit: u64) {
+    if counted.insert(key) {
+        owner.queried_tokens += prompt as u64;
+        owner.hit_tokens += device_hit;
+    }
+}
+
+/// The part of an owner's match (`hit`) found on the device: its length less the host tier's.
+fn device_hit(hit: &Value) -> u64 {
+    hit["cached_tokens"].as_u64().unwrap_or(0).saturating_sub(hit["host_tokens"].as_u64().unwrap_or(0))
+}
+
 pub struct Batcher {
     workers: WorkerGroup,
+    /// Each owner's KV pages and counted lookups, and the live requests whose lookup is counted.
+    owner_caches: [OwnerCache; OWNERS],
+    lookup_counted: HashSet<(u64, u64)>,
     /// Form B: each owner's latest cumulative prefix-cache counters.
     prefix_stats: Vec<Value>,
     planner: PlannerLink,
@@ -423,12 +462,11 @@ pub struct Batcher {
     /// Form B: the owner whose tree holds each live request's prefix match, until the request
     /// retires there or a match release reaches it (`release_unstarted_matches`).
     prefix_matched: HashMap<(u64, u64), usize>,
-    /// Shortest prefill first: per owner, the waiting requests its last lookup named, whose
-    /// prompts it has ([`lookup_queries`]).
-    looked_up: [HashSet<(u64, u64)>; OWNERS],
+    /// The prompts each owner has: a prompt goes to it once.
+    sent_prompts: SentPrompts,
     /// Form B: the committed tokens of finishes published before their slots retire, for
     /// that retirement ([`retirements`]).
-    finished_held: HashMap<(u64, u64), Value>,
+    finished_held: HashMap<(u64, u64), Finished>,
     last_step: Value,
     pub stats: Map<String, Value>,
     counters: HashMap<&'static str, u64>,
@@ -617,34 +655,48 @@ fn flag_for_match(mut requests: Vec<Value>, submitted: &[Submission]) -> Vec<Val
     requests
 }
 
-/// Shortest prefill first: each owner's lookup of its `waiting` requests, in order. A request's
-/// prompt and namespace go with its first lookup only (`sent`, by owner: what the owner's last
-/// lookup named, which is what the owner keeps); a long queue's prompts are millions of tokens.
-fn lookup_queries(waiting: &[Value], live: &BTreeMap<(u64, u64), Submission>, sent: &mut [HashSet<(u64, u64)>; OWNERS])
+/// The packet entry that names `item`'s request `id` to its `owner` for a lookup or a match, with
+/// its prompt and namespace when it `sends` them: the owner has them from then on.
+fn prefix_query(owner: usize, id: &Value, item: &Submission, sends: bool) -> Value {
+    let mut query = json!({"owner": owner, "request": id});
+    if sends {
+        query["prompt"] = pack(&item.ids);
+        query["cache_salt"] = salt(item);
+    }
+    query
+}
+
+/// The time the slowest owner spent on the lookup or the matches it answers in `replies`; the
+/// rest of the exchange is the pipes and the packets.
+fn slowest_owner(replies: &[Value]) -> u64 {
+    replies.iter().filter_map(|reply| reply["busy_ns"].as_u64()).max().unwrap_or(0)
+}
+
+/// The request's prefix-cache namespace on the wire.
+fn salt(item: &Submission) -> Value {
+    item.request.get("cache_salt").cloned().unwrap_or(Value::Null)
+}
+
+/// Shortest prefill first: each owner's lookup of its `waiting` requests, in order, with the
+/// prompts it does not have (`sent`); a long queue's prompts are millions of tokens.
+fn lookup_queries(waiting: &[Value], live: &BTreeMap<(u64, u64), Submission>, sent: &mut SentPrompts)
     -> R<Vec<(usize, Vec<Value>)>> {
-    // Per owner: its queries and the requests they name.
-    type Lookups = (usize, Vec<Value>, HashSet<(u64, u64)>);
-    let mut owners: Vec<Lookups> = Vec::new();
+    let mut owners: Vec<(usize, Vec<(u64, u64)>)> = Vec::new();
     for entry in waiting {
         let owner = entry["owner"].as_u64().map(|owner| owner as usize).filter(|&owner| owner < OWNERS)
             .ok_or("prefix lookup owner absent")?;
         let key = identity(&entry["request"])?;
-        let item = live.get(&key).ok_or("the planner asked to look up a request that is not live")?;
-        let mut query = json!({"owner": owner, "request": entry["request"]});
-        if !sent[owner].contains(&key) {
-            query["prompt"] = json!(&*item.ids);
-            query["cache_salt"] = item.request.get("cache_salt").cloned().unwrap_or(Value::Null);
+        if !live.contains_key(&key) {
+            return Err("the planner asked to look up a request that is not live".into());
         }
-        match owners.iter_mut().find(|(o, ..)| *o == owner) {
-            Some((_, queries, named)) => {
-                queries.push(query);
-                named.insert(key);
-            }
-            None => owners.push((owner, vec![query], HashSet::from([key]))),
+        match owners.iter_mut().find(|(o, _)| *o == owner) {
+            Some((_, named)) => named.push(key),
+            None => owners.push((owner, vec![key])),
         }
     }
-    Ok(owners.into_iter().map(|(owner, queries, named)| {
-        sent[owner] = named;
+    Ok(owners.into_iter().map(|(owner, named)| {
+        let queries = sent.look_up(owner, &named).into_iter().zip(&named)
+            .map(|(sends, key)| prefix_query(owner, &json!({"epoch": key.0, "ordinal": key.1}), &live[key], sends)).collect();
         (owner, queries)
     }).collect())
 }
@@ -820,6 +872,9 @@ impl Batcher {
                 return Err("Continuous Pro worker slot geometry differs".into());
             }
         }
+        let owner_caches = std::array::from_fn(|owner| OwnerCache {
+            kv_pages: begun[owner]["kv_pages"].as_u64().unwrap_or(0), ..OwnerCache::default()
+        });
         let started = monotonic_ns();
         let capture = workers.broadcast(
             "prime_b32_slot_graph", "prime_b32_slot_graph",
@@ -861,13 +916,13 @@ impl Batcher {
         stats.insert("fused_step".into(), json!(ig_engine::pro_host::settings::on("R2_PRO_FUSED_STEP")));
         stats.insert("startup_capture_ns".into(), json!((finished - started) as u64));
         Ok(Self {
-            workers, planner, replay_started: None, prefix_stats: vec![Value::Null; OWNERS],
+            workers, owner_caches, lookup_counted: HashSet::new(), planner, replay_started: None, prefix_stats: vec![Value::Null; OWNERS],
             fused_step: ig_engine::pro_host::settings::on("R2_PRO_FUSED_STEP"), lap_at: None,
             idle_delayed: false,
             idle_delay: ig_engine::pro_host::settings::var("R2_PRO_IDLE_DELAY_MS").and_then(|ms| ms.parse().ok()).map(Duration::from_millis), laps: Vec::new(), deferred_commit: None, continue_granted: None, pending_retire: None, continuation_blocked: false, long_room_short: Vec::new(), publisher, held: Vec::new(), deferred_arrivals: Vec::new(),
             graph_max_replays: limits[0], cfg, source, observe,
             graph_receipt: None, graph_episode_replays: 0, graph_episode_positions: 0, capture_step: Some(capture_step),
-            graph_start: None, live: BTreeMap::new(), prefix_matched: HashMap::new(), looked_up: Default::default(), finished_held: HashMap::new(), last_step: Value::Null, stats,
+            graph_start: None, live: BTreeMap::new(), prefix_matched: HashMap::new(), sent_prompts: SentPrompts::default(), finished_held: HashMap::new(), last_step: Value::Null, stats,
             counters: HashMap::new(),
         })
     }
@@ -916,6 +971,11 @@ impl Batcher {
     /// [`SCHEDULER_COUNTERS`].
     pub fn prefix_counters(&self) -> Vec<(&'static str, u64)> {
         exported_counters(&self.counters)
+    }
+
+    /// Each owner's KV pages and prefix-cache lookups, for `/metrics`.
+    pub fn owner_caches(&self) -> [OwnerCache; OWNERS] {
+        self.owner_caches
     }
 
     /// Serving-time HBM budget dips over all ranks so far.
@@ -978,7 +1038,7 @@ impl Batcher {
             .map(|(owner, owned)| (*owner, object(vec![("wire_schema", json!(WIRE)), ("step", step.clone()),
                                                        ("slots", json!(owned))])))
             .collect();
-        let replies = self.workers.exchange("retire_slots", "slots_retired", &fields, EXCHANGE_TIMEOUT)?;
+        let replies = self.workers.exchange("retire_slots", "slots_retired", fields, EXCHANGE_TIMEOUT)?;
         for ((owner, owned), reply) in owners.iter().zip(&replies) {
             if reply["owner"].as_u64() != Some(*owner as u64) || reply["step"] != *step || reply["slots"] != json!(owned) {
                 return Err("Native worker retired a different slot".into());
@@ -1274,7 +1334,7 @@ impl Batcher {
     /// Retire the slots `events` end, after committed `step`; `committed` is that step's plan
     /// when the caller has it (a live verify episode takes only retirements of its spans).
     fn retire(&mut self, events: &[Value], step: &Value, committed: Option<&Value>) -> R<()> {
-        let (slots, finished_tokens) = retirements(events, &self.live, &mut self.finished_held, prefix_cache())?;
+        let (slots, finished_tokens) = retirements(events, &self.live, &mut self.finished_held, &mut self.sent_prompts, prefix_cache())?;
         for item in slots.iter().flat_map(|(_, owned)| owned) {
             // Its owner's retirement releases or finishes the match.
             self.prefix_matched.remove(&identity(&item["request"])?);
@@ -1415,6 +1475,8 @@ impl Batcher {
                             ("prefix_host_load_probe_mismatches", "host_load_probe_mismatches"),
                             ("prefix_host_load_start_probes", "host_load_start_probes"),
                             ("prefix_host_load_late_starts", "host_load_late_starts"),
+                            ("prefix_host_load_room_ns", "host_load_room_ns"),
+                            ("prefix_host_load_room_wait_ns", "host_load_room_wait_ns"),
                             ("prefix_disk_prefetched_tokens", "disk_prefetched_tokens"),
                             ("prefix_disk_prefetch_unfulfilled_tokens", "disk_prefetch_unfulfilled_tokens"),
                             ("prefix_disk_backup_pages", "disk_backup_pages"),
@@ -1468,6 +1530,11 @@ impl Batcher {
     /// step. Once this returns, the owners can match the request again.
     fn release_unstarted_matches(&mut self, events: &[Value]) -> R<()> {
         let owners = unstarted_releases(events, &mut self.prefix_matched)?;
+        for (owner, requests) in &owners {
+            for request in requests {
+                self.sent_prompts.leave(*owner, identity(request)?);
+            }
+        }
         if owners.is_empty() {
             return Ok(());
         }
@@ -1483,7 +1550,7 @@ impl Batcher {
         let fields: Vec<(usize, Map<String, Value>)> = owners.iter()
             .map(|(owner, requests)| (*owner, object(vec![("wire_schema", json!(WIRE)), ("requests", json!(requests))])))
             .collect();
-        let replies = self.workers.exchange("release_prefix_matches", "prefix_matches_released", &fields, EXCHANGE_TIMEOUT)?;
+        let replies = self.workers.exchange("release_prefix_matches", "prefix_matches_released", fields, EXCHANGE_TIMEOUT)?;
         for ((owner, requests), reply) in owners.iter().zip(&replies) {
             if reply["owner"].as_u64() != Some(*owner as u64) || reply["requests"] != json!(requests) {
                 return Err("Native worker released other prefix matches".into());
@@ -1506,11 +1573,10 @@ impl Batcher {
             self.bump("prefix_episode_finishes", 1);
         }
         // A request the planner refused (`null`) is not matched.
+        let sent = &mut self.sent_prompts;
         let queries: Vec<Value> = ids.iter().zip(submitted).filter(|(id, item)| !id.is_null() && needs_prefix_match(item))
-            .map(|(id, item)| json!({
-                "owner": item.owner(), "request": id, "prompt": &*item.ids,
-                "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null),
-            })).collect();
+            .map(|(id, item)| Ok(prefix_query(item.owner(), id, item, sent.match_request(item.owner(), identity(id)?))))
+            .collect::<R<_>>()?;
         let (matched_requests, matched_tokens) = (queries.len() as u64,
             ids.iter().zip(submitted).filter(|(id, item)| !id.is_null() && needs_prefix_match(item))
                 .map(|(_, item)| item.ids.len() as u64).sum::<u64>());
@@ -1521,6 +1587,7 @@ impl Batcher {
         let replies = self.exchange_prefix_matches(queries)?;
         let mut cached_tokens = 0u64;
         let mut hits: Vec<(Value, u32)> = Vec::new();
+        let mut device_hits: HashMap<(u64, u64), u64> = HashMap::new();
         for reply in &replies {
             let owner = reply["owner"].as_u64().ok_or("prefix match reply owner absent")?;
             for hit in reply["hits"].as_array().ok_or("prefix match hits absent")? {
@@ -1534,12 +1601,18 @@ impl Batcher {
                     cached_tokens += cached;
                     self.bump("prefix_hits", 1);
                     hits.push((hit["request"].clone(), cached as u32));
+                    device_hits.insert(identity(&hit["request"])?, device_hit(hit));
                 }
             }
         }
         for (id, item) in ids.iter().zip(submitted) {
             let tokens = hits.iter().find(|(request, _)| request == id).map_or(0, |(_, cached)| *cached);
             item.deliver(Event::Cached { tokens });
+            if !id.is_null() && needs_prefix_match(item) {
+                let key = identity(id)?;
+                count_lookup(&mut self.owner_caches[item.owner()], &mut self.lookup_counted, key, item.ids.len(),
+                             device_hits.get(&key).copied().unwrap_or(0));
+            }
         }
         self.publish_prefix_stats();
         self.bump("prefix_matched_requests", matched_requests);
@@ -1582,15 +1655,17 @@ impl Batcher {
             self.end_laps(false);
             self.release_held(true)?;
             self.flush_commit()?;
-            let replies = self.workers.exchange("match_prefix", "prefix_matched", &fields, EXCHANGE_TIMEOUT)?;
-            for ((owner, _), reply) in fields.iter().zip(&replies) {
-                if reply["owner"].as_u64() != Some(*owner as u64) {
+            let owners: Vec<usize> = fields.iter().map(|(owner, _)| *owner).collect();
+            let replies = self.workers.exchange("match_prefix", "prefix_matched", fields, EXCHANGE_TIMEOUT)?;
+            for (owner, reply) in owners.into_iter().zip(&replies) {
+                if reply["owner"].as_u64() != Some(owner as u64) {
                     return Err("Native worker answered another owner's prefix match".into());
                 }
             }
             replies
         };
         self.bump("prefix_match_broadcast_ns", (monotonic_ns() - broadcast) as u64);
+        self.bump("prefix_match_worker_ns", slowest_owner(&replies));
         for reply in &replies {
             if let Some(owner) = reply["owner"].as_u64().filter(|&owner| (owner as usize) < OWNERS) {
                 self.prefix_stats[owner as usize] = reply["cache_stats"].clone();
@@ -1613,17 +1688,22 @@ impl Batcher {
             self.finish_graph()?;
             self.bump("prefix_wave_episode_finishes", 1);
         }
-        let fields: Vec<(usize, Map<String, Value>)> = lookup_queries(waiting, &self.live, &mut self.looked_up)?.into_iter()
+        let fields: Vec<(usize, Map<String, Value>)> = lookup_queries(waiting, &self.live, &mut self.sent_prompts)?.into_iter()
             .map(|(owner, owned)| (owner, object(vec![("wire_schema", json!(WIRE)), ("requests", json!(owned))])))
             .collect();
         // As `exchange_prefix_matches`: the pending publications and a deferred commit go first.
         self.end_laps(false);
         self.release_held(true)?;
         self.flush_commit()?;
-        let replies = self.workers.exchange("look_up_prefixes", "prefixes_looked_up", &fields, EXCHANGE_TIMEOUT)?;
+        let owners: Vec<usize> = fields.iter().map(|(owner, _)| *owner).collect();
+        let exchange = monotonic_ns();
+        self.bump("prefix_lookup_settle_ns", (exchange - started) as u64);
+        let replies = self.workers.exchange("look_up_prefixes", "prefixes_looked_up", fields, EXCHANGE_TIMEOUT)?;
+        self.bump("prefix_lookup_exchange_ns", (monotonic_ns() - exchange) as u64);
+        self.bump("prefix_lookup_worker_ns", slowest_owner(&replies));
         let mut prefixes: Vec<Value> = Vec::with_capacity(waiting.len());
-        for ((owner, _), reply) in fields.iter().zip(&replies) {
-            if reply["owner"].as_u64() != Some(*owner as u64) {
+        for (owner, reply) in owners.into_iter().zip(&replies) {
+            if reply["owner"].as_u64() != Some(owner as u64) {
                 return Err("Native worker answered another owner's prefix lookup".into());
             }
             for hit in reply["hits"].as_array().ok_or("prefix lookup hits absent")? {
@@ -1639,6 +1719,22 @@ impl Batcher {
         self.bump("prefix_lookup_requests", waiting.len() as u64);
         self.bump("prefix_lookup_ns", (monotonic_ns() - started) as u64);
         Ok(pending)
+    }
+
+    /// Step trace: a row for each request the planned pass admitted (`lane`: the starvation lane
+    /// promoted it), and one with a prefill step's prompt rows by owner.
+    fn trace_admissions(&mut self, result: &Value) {
+        let Some(out) = self.observe.step_trace.as_mut() else { return };
+        let (now, step) = (monotonic_ns() as u64, &result["plan"]["id"]["ordinal"]);
+        for row in result["admitted"].as_array().into_iter().flatten() {
+            let _ = writeln!(out, "{}", json!({"t": now, "phase": "admitted", "step": step, "rank": row["owner"],
+                "request": row["request"]["ordinal"], "wait_ms": row["wait_ms"], "uncached_rows": row["uncached_rows"],
+                "lane": row["lane"]}));
+        }
+        if let Some(rows) = result["prefill"].as_object() {
+            let _ = writeln!(out, "{}", json!({"t": now, "phase": "prefill_rows", "step": step,
+                "prefill_rows": rows["prefill_rows"], "lane_rows": rows["lane_rows"]}));
+        }
     }
 
     /// Prefix cache: the pass the planner stopped (`plan` answered with `match`) admits these
@@ -1661,18 +1757,15 @@ impl Batcher {
                 .ok_or("the planner asked to match a request that is not live")?;
             matched_tokens += item.ids.len() as u64;
             let owner = entry["owner"].as_u64().ok_or("prefix match owner absent")? as usize;
-            self.prefix_matched.insert(identity(&entry["request"])?, owner);
-            queries.push(json!({
-                "owner": entry["owner"], "request": entry["request"], "prompt": &*item.ids,
-                "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null),
-            }));
+            let key = identity(&entry["request"])?;
+            self.prefix_matched.insert(key, owner);
+            queries.push(prefix_query(owner, &entry["request"], item, self.sent_prompts.match_request(owner, key)));
         }
         let replies = self.exchange_prefix_matches(queries)?;
-        let cached_of = |request: &Value| replies.iter()
+        let hit_of = |request: &Value| replies.iter()
             .flat_map(|reply| reply["hits"].as_array().into_iter().flatten())
-            .find(|hit| hit["request"] == *request)
-            .and_then(|hit| hit["cached_tokens"].as_u64())
-            .unwrap_or(0);
+            .find(|hit| hit["request"] == *request);
+        let cached_of = |request: &Value| hit_of(request).and_then(|hit| hit["cached_tokens"].as_u64()).unwrap_or(0);
         let prefixes: Vec<Value> = pending.iter()
             .map(|entry| json!({"owner": entry["owner"], "request": entry["request"], "cached": cached_of(&entry["request"])}))
             .collect();
@@ -1689,8 +1782,12 @@ impl Batcher {
                 cached_tokens += tokens;
                 self.bump("prefix_hits", 1);
             }
-            let item = self.live.get(&identity(&prefix["request"])?).ok_or("matched request is not live")?;
+            let key = identity(&prefix["request"])?;
+            let item = self.live.get(&key).ok_or("matched request is not live")?;
             item.deliver(Event::Cached { tokens: tokens as u32 });
+            let owner = prefix["owner"].as_u64().ok_or("prefix match owner absent")? as usize;
+            let on_device = if tokens > 0 { hit_of(&prefix["request"]).map_or(0, device_hit) } else { 0 };
+            count_lookup(&mut self.owner_caches[owner], &mut self.lookup_counted, key, item.ids.len(), on_device);
         }
         self.publish_prefix_stats();
         self.bump("prefix_wave_matches", 1);
@@ -1740,6 +1837,7 @@ impl Batcher {
             }
             if finish.is_some() {
                 let item = self.live.remove(&key).expect("live request present");
+                self.lookup_counted.remove(&key);
                 if let Source::Live(shared) = &self.source {
                     shared.counts.lock().unwrap()[item.owner()] -= 1;
                 }
@@ -2171,7 +2269,7 @@ impl Batcher {
             self.bump("prefix_chain_breaks", 1);
             return Ok(None);
         }
-        let requests: Vec<Value> = submitted.iter().map(|item| item.request.clone()).collect();
+        let requests: Vec<Value> = submitted.iter().map(planner_request).collect();
         let started = monotonic_ns();
         let result = self.planner.exchange("prefill_future", object(vec![("step", step.clone()), ("requests", json!(requests))]))?;
         self.bump("planner_future_ns", (monotonic_ns() - started) as u64);
@@ -2272,6 +2370,11 @@ impl Batcher {
         if done.len() != OWNERS || done.iter().enumerate().any(|(owner, reply)|
             reply["owner"].as_u64() != Some(owner as u64) || reply["plan_sha256"].as_str() != Some(digest)) {
             return Err("Native worker completion identity differs".into());
+        }
+        for (cache, reply) in self.owner_caches.iter_mut().zip(done) {
+            if let Some(used) = reply["kv_used"].as_u64() {
+                cache.kv_used = used;
+            }
         }
         let completions = Value::Array(done.iter().map(|reply| reply["completion"].clone()).collect());
         let deferring = self.fused_step && graph && future.is_none();
@@ -2560,7 +2663,7 @@ impl Batcher {
                 return Err("replay diverged: the cancel list differs".into());
             }
             self.record_call(&submitted, &cancel);
-            let requests: Vec<Value> = submitted.iter().map(|item| item.request.clone()).collect();
+            let requests: Vec<Value> = submitted.iter().map(planner_request).collect();
             let cancel_json: Vec<Value> = cancel.iter().map(|key| json!({"epoch": key.0, "ordinal": key.1})).collect();
             self.lap("t_submissions_ns");
             let started = monotonic_ns();
@@ -2609,7 +2712,8 @@ impl Batcher {
                 let row = json!({"t": now as u64, "phase": "planned", "step": result["plan"]["id"]["ordinal"],
                                  "drain_ns": (started - drain_started) as u64, "planner_ns": (now - started) as u64,
                                  "submitted": submitted.len(), "live": self.live.len(),
-                                 "admission": result["admission"], "waiting": result["waiting"]});
+                                 "admission": result["admission"], "waiting": result["waiting"],
+                                 "owners": result["owners"]});
                 let _ = writeln!(out, "{row}");
             }
             let (ids, rejected) = match &presubmitted {
@@ -2646,7 +2750,7 @@ impl Batcher {
                     self.match_wave(&pending)?;
                 }
                 let resumed = self.planner.exchange("plan_resume", Map::new())?;
-                for key in ["plan", "waiting", "admission"] {
+                for key in ["plan", "waiting", "owners", "admission", "admitted", "prefill"] {
                     result[key] = resumed[key].clone();
                 }
                 self.lap("t_prefix_wave_ns");
@@ -2661,6 +2765,7 @@ impl Batcher {
             if let Some(count) = result["requeued_unstarted"].as_u64() {
                 self.counters.insert("requeued_unstarted", count);
             }
+            self.trace_admissions(&result);
             let mut plan = result["plan"].clone();
             if !plan.is_null() {
                 self.attach_masks(&mut plan, continuation)?;
@@ -2699,6 +2804,7 @@ impl Batcher {
     pub fn fail_all(&mut self, message: &str) {
         let mut failed: Vec<Submission> = std::mem::take(&mut self.live).into_values().collect();
         self.finished_held.clear();
+        self.lookup_counted.clear();
         if let Source::Live(shared) = &self.source {
             *shared.failure.lock().unwrap() = Some(message.to_string());
             while let Ok(Some(item)) = shared.get_nowait() {
@@ -2722,22 +2828,27 @@ impl Batcher {
     }
 }
 
-/// Form B: a finished request's committed tokens for its owner's tree: the
-/// prompt and every output token but the last (sampled, never fed), with the
-/// outputs of `events` that are not published yet. None once the request has
+/// Form B: a finished request's committed tokens for its owner's tree: the prompt and the output
+/// tokens it was fed.
+struct Finished {
+    prompt: Arc<Vec<i64>>,
+    output: Vec<i64>,
+    cache_salt: Value,
+}
+
+/// The committed tokens of `request`: its prompt and every output token but the last (sampled,
+/// never fed), with the outputs of `events` that are not published yet. None once the request has
 /// left `live`.
-fn finished_tokens(live: &BTreeMap<(u64, u64), Submission>, events: &[Value], request: &Value) -> R<Option<Value>> {
+fn finished_tokens(live: &BTreeMap<(u64, u64), Submission>, events: &[Value], request: &Value) -> R<Option<Finished>> {
     let key = identity(request)?;
     let Some(item) = live.get(&key) else { return Ok(None) };
-    let mut outputs = item.tokens.clone();
-    outputs.extend(events.iter().filter(|row| row["request"] == *request).filter_map(|row| row["token"].as_i64()));
-    outputs.pop();
-    let tokens: Vec<i64> = item.ids.iter().copied().chain(outputs).collect();
-    if tokens.iter().any(|&token| u32::try_from(token).is_err()) {
+    let mut output = item.tokens.clone();
+    output.extend(events.iter().filter(|row| row["request"] == *request).filter_map(|row| row["token"].as_i64()));
+    output.pop();
+    if item.ids.iter().chain(&output).any(|&token| u32::try_from(token).is_err()) {
         return Ok(None);
     }
-    Ok(Some(json!({"tokens": tokens, "prompt_len": item.ids.len(),
-                   "cache_salt": item.request.get("cache_salt").cloned().unwrap_or(Value::Null)})))
+    Ok(Some(Finished { prompt: item.ids.clone(), output, cache_salt: salt(item) }))
 }
 
 /// The slot retirements `events` carry, by owner, and the count of finished
@@ -2748,9 +2859,10 @@ fn finished_tokens(live: &BTreeMap<(u64, u64), Submission>, events: &[Value], re
 /// with the continuation's completion, a later step) keeps its tokens in `held`
 /// for that retirement. So every finish reaches its owner's tree, as SGLang's
 /// finish insert, which reads the request's own tokens. A cancellation carries
-/// none and drops what was held.
-fn retirements(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Value>, cache: bool)
-    -> R<(ByOwner, u64)> {
+/// none and drops what was held. The prompt goes along only to an owner that does
+/// not have it (`sent`): a whole prompt, which no lookup or match named.
+fn retirements(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Finished>,
+               sent: &mut SentPrompts, cache: bool) -> R<(ByOwner, u64)> {
     let mut slots: ByOwner = Vec::new();
     let mut finished_count = 0u64;
     for row in events {
@@ -2771,14 +2883,16 @@ fn retirements(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: 
         let owner = slot["owner"].as_u64().ok_or("retire slot owner absent")? as usize;
         let mut item = json!({"request": row["request"], "slot": slot});
         let kept = held.remove(&key);
+        let has_prompt = sent.leave(owner, key);
         if cache && !cancelled {
             let finished = match kept {
                 Some(finished) => Some(finished),
                 None => finished_tokens(live, events, &row["request"])?,
             };
             if let Some(finished) = finished {
-                finished_count += finished["tokens"].as_array().map_or(0, |tokens| tokens.len() as u64);
-                item["finished"] = finished;
+                finished_count += (finished.prompt.len() + finished.output.len()) as u64;
+                item["finished"] = FinishedTokens::wire(&finished.output,
+                    (!has_prompt).then_some((&finished.prompt[..], &finished.cache_salt)));
             }
         }
         match slots.iter_mut().find(|(o, _)| *o == owner) {
@@ -2791,7 +2905,7 @@ fn retirements(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: 
 
 /// A prefill chain publishes each step's events before its finishes retire
 /// (when the chain ends): keep their committed tokens for that retirement.
-fn hold_finished(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Value>, cache: bool) -> R<()> {
+fn hold_finished(events: &[Value], live: &BTreeMap<(u64, u64), Submission>, held: &mut HashMap<(u64, u64), Finished>, cache: bool) -> R<()> {
     if !cache {
         return Ok(());
     }
@@ -2824,6 +2938,26 @@ mod tests {
         (request, live)
     }
 
+    /// The committed tokens, prompt length and namespace of a retirement that carries its prompt.
+    fn committed(item: &Value) -> (Vec<u32>, usize, Option<String>) {
+        serde_json::from_value::<FinishedTokens>(item["finished"].clone()).unwrap().join(None).unwrap()
+    }
+
+    /// A finish carries its prompt only to an owner that never got it: after a match the
+    /// retirement holds the output tokens alone, and the owner's next one starts afresh.
+    #[test]
+    fn a_retirement_leaves_out_a_prompt_its_owner_has() {
+        let (request, live) = finish_fixture();
+        let (mut held, mut sent) = (HashMap::new(), SentPrompts::default());
+        let slot = json!({"owner": 2, "index": 5, "generation": 1});
+        let finish = vec![json!({"request": request, "slot": slot, "token": 11, "finish": "length", "release": false})];
+        assert!(sent.match_request(2, (1, 7)));
+        let (slots, count) = retirements(&finish, &live, &mut held, &mut sent, true).unwrap();
+        assert_eq!((slots[0].1[0]["finished"].clone(), count), (json!({"output": pack(&[10])}), 4));
+        let (slots, _) = retirements(&finish, &live, &mut held, &mut sent, true).unwrap();
+        assert_eq!(committed(&slots[0].1[0]), (vec![1, 2, 3, 10], 3, None));
+    }
+
     /// A request that finishes inside a continued step: its finish (no slot) is published and the
     /// request leaves `live` in that step, and its slot retires only with the continuation's
     /// completion, a later step. That retirement still hands the owner's tree the committed tokens
@@ -2832,19 +2966,18 @@ mod tests {
     #[test]
     fn a_finish_inside_a_continued_step_reaches_the_tree_when_its_slot_retires() {
         let (request, mut live) = finish_fixture();
-        let mut held = HashMap::new();
+        let (mut held, mut sent) = (HashMap::new(), SentPrompts::default());
         let finish = vec![json!({"request": request, "slot": null, "token": 11, "finish": "stop", "release": false})];
-        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
+        let (slots, count) = retirements(&finish, &live, &mut held, &mut sent, true).unwrap();
         assert!(slots.is_empty() && count == 0, "nothing retires in the finishing step");
         live.remove(&(1, 7));
         let slot = json!({"owner": 2, "index": 5, "generation": 1});
         let release = vec![json!({"request": request, "slot": slot, "token": null, "finish": "stop", "release": true})];
-        let (slots, count) = retirements(&release, &live, &mut held, true).unwrap();
+        let (slots, count) = retirements(&release, &live, &mut held, &mut sent, true).unwrap();
         assert_eq!(slots.len(), 1);
         assert_eq!(slots[0].0, 2);
         let item = &slots[0].1[0];
-        assert_eq!(item["finished"]["tokens"], json!([1, 2, 3, 10]), "{item}");
-        assert_eq!(item["finished"]["prompt_len"], 3);
+        assert_eq!(committed(item), (vec![1, 2, 3, 10], 3, None));
         assert_eq!(count, 4);
         assert!(held.is_empty());
     }
@@ -2854,13 +2987,13 @@ mod tests {
     #[test]
     fn a_finish_inside_a_prefill_chain_reaches_the_tree_at_the_chains_end() {
         let (request, mut live) = finish_fixture();
-        let mut held = HashMap::new();
+        let (mut held, mut sent) = (HashMap::new(), SentPrompts::default());
         let slot = json!({"owner": 2, "index": 5, "generation": 1});
         let finish = vec![json!({"request": request, "slot": slot, "token": 11, "finish": "length", "release": false})];
         hold_finished(&finish, &live, &mut held, true).unwrap();
         live.remove(&(1, 7));
-        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
-        assert_eq!(slots[0].1[0]["finished"]["tokens"], json!([1, 2, 3, 10]));
+        let (slots, count) = retirements(&finish, &live, &mut held, &mut sent, true).unwrap();
+        assert_eq!(committed(&slots[0].1[0]), (vec![1, 2, 3, 10], 3, None));
         assert_eq!(count, 4);
         assert!(held.is_empty());
     }
@@ -2872,23 +3005,23 @@ mod tests {
     fn ordinary_finishes_cancellations_and_the_cache_off_are_unchanged() {
         let (request, live) = finish_fixture();
         let slot = json!({"owner": 2, "index": 5, "generation": 1});
-        let mut held = HashMap::new();
+        let (mut held, mut sent) = (HashMap::new(), SentPrompts::default());
         let finish = vec![json!({"request": request, "slot": slot, "token": 11, "finish": "stop", "release": false})];
-        let (slots, count) = retirements(&finish, &live, &mut held, true).unwrap();
-        assert_eq!(slots[0].1[0]["finished"]["tokens"], json!([1, 2, 3, 10]));
+        let (slots, count) = retirements(&finish, &live, &mut held, &mut sent, true).unwrap();
+        assert_eq!(committed(&slots[0].1[0]), (vec![1, 2, 3, 10], 3, None));
         assert_eq!(count, 4);
         assert!(held.is_empty());
-        held.insert((1, 7), json!({"tokens": [9]}));
+        held.insert((1, 7), Finished { prompt: Arc::new(vec![9]), output: Vec::new(), cache_salt: Value::Null });
         let cancel = vec![json!({"request": request, "slot": slot, "token": null, "finish": "cancelled", "release": true})];
-        let (slots, count) = retirements(&cancel, &live, &mut held, true).unwrap();
+        let (slots, count) = retirements(&cancel, &live, &mut held, &mut sent, true).unwrap();
         assert!(slots[0].1[0].get("finished").is_none());
         assert_eq!(count, 0);
         assert!(held.is_empty(), "a cancellation drops what was held");
         let unslotted = vec![json!({"request": request, "slot": null, "token": 11, "finish": "stop", "release": false})];
-        let (slots, _) = retirements(&unslotted, &live, &mut held, false).unwrap();
+        let (slots, _) = retirements(&unslotted, &live, &mut held, &mut sent, false).unwrap();
         hold_finished(&finish, &live, &mut held, false).unwrap();
         assert!(slots.is_empty() && held.is_empty());
-        let (slots, count) = retirements(&finish, &live, &mut held, false).unwrap();
+        let (slots, count) = retirements(&finish, &live, &mut held, &mut sent, false).unwrap();
         assert!(slots[0].1[0].get("finished").is_none() && count == 0);
     }
 
@@ -2906,10 +3039,10 @@ mod tests {
             queries.iter().map(|(owner, owned)| (*owner, owned.iter()
                 .map(|query| (query["request"]["ordinal"].as_u64().unwrap(), query.get("prompt").is_some())).collect())).collect()
         };
-        let mut sent: [HashSet<(u64, u64)>; OWNERS] = Default::default();
+        let mut sent = SentPrompts::default();
         let first = lookup_queries(&[entry(2, 8), entry(2, 7), entry(5, 9)], &live, &mut sent).unwrap();
         assert_eq!(with_prompt(&first), [(2, vec![(8, true), (7, true)]), (5, vec![(9, true)])]);
-        assert_eq!((first[0].1[1]["prompt"].clone(), first[0].1[1]["cache_salt"].clone()), (json!([1, 2]), json!("tenant")));
+        assert_eq!((first[0].1[1]["prompt"].clone(), first[0].1[1]["cache_salt"].clone()), (pack(&[1, 2]), json!("tenant")));
         // Request 8 left owner 2's queue; owner 5 is not asked and keeps what it has.
         let second = lookup_queries(&[entry(2, 7)], &live, &mut sent).unwrap();
         assert_eq!(with_prompt(&second), [(2, vec![(7, false)])]);
@@ -2977,6 +3110,21 @@ mod tests {
 
     /// The owners whose completion reports no long room; without the report (the long prefix
     /// cache off) every owner has room, and the counters of the last line of defence are exported.
+    /// `/metrics` counts a prefix lookup as vLLM: once per request, its whole prompt, and the hit
+    /// on the device only (what the host tier loads back is not in it).
+    #[test]
+    fn a_request_is_looked_up_once_and_hits_on_the_device() {
+        let (mut owner, mut counted) = (OwnerCache::default(), HashSet::new());
+        let hit = json!({"cached_tokens": 1280, "host_tokens": 512});
+        assert_eq!((device_hit(&hit), device_hit(&json!({"cached_tokens": 1280})), device_hit(&json!({}))), (768, 1280, 0));
+        count_lookup(&mut owner, &mut counted, (1, 7), 1500, device_hit(&hit));
+        count_lookup(&mut owner, &mut counted, (1, 8), 300, 0);
+        assert_eq!((owner.queried_tokens, owner.hit_tokens), (1800, 768));
+        // Matched again after a retraction: a longer hit now, and nothing counted.
+        count_lookup(&mut owner, &mut counted, (1, 7), 1500, 1280);
+        assert_eq!((owner.queried_tokens, owner.hit_tokens), (1800, 768));
+    }
+
     #[test]
     fn completions_without_long_room_name_their_owners() {
         let done = |reports: [Option<bool>; OWNERS]| -> Vec<Value> {

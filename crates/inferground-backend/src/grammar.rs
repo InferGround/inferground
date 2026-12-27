@@ -11,6 +11,9 @@
 //! The concrete matcher (llguidance) lives in the frontend; backends only see
 //! this object-safe trait.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 /// Per-request constrained-decoding state machine.
 ///
 /// `Send` is the only thread requirement: a backend may move a matcher to, or
@@ -73,6 +76,14 @@ pub trait GrammarMatcher: Send {
 
     /// Number of `u32` words of the bitmap (`ceil(vocab / 32)`).
     fn vocab_words(&self) -> usize;
+
+    /// For a constraint that waits for the end of the reasoning: a flag that
+    /// turns true once an accepted token has started it. The frontend reads it
+    /// after the request, to report a constraint that never started. `None`:
+    /// the constraint covers the output from its first token.
+    fn started(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
 }
 
 /// Owned matcher moved into a request.

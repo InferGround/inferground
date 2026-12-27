@@ -229,7 +229,7 @@ required_max = 900086
 # prompts that pool.
 long_prompt_tokens = 24000
 unstarted = { at_once = 8, prompt_tokens = 10000, within_s = 1.0 }
-queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+queue_gauge = true
 fatal_log = ["HY4_CAPACITY_FRONT_FAILURE", "CAPACITY_WORKER_FATAL", "identity changed", "identities differ from the plan",
              "completed prefix identity, generation, extent or actual pool disagrees", "ranks disagree on the step epoch",
              "step sync region", "step sync: generation", "declared the group failed",
@@ -253,7 +253,7 @@ required = [
   { name = "disk tier read-back after a restart", metric = "inferground:hy4_prefix_disk_prefetched_tokens_total", stage = "cache (cache.disk_restart), correctness (cache_equiv.disk)" },
 ]
 gaps = [
-  { name = "cancel while waiting on the worker", where = "serve_scheduler.rs cancel -> Cancelled::Retired", note = "no counter; num_queue_reqs is always 0 on this model" },
+  { name = "cancel while waiting on the worker", where = "serve_scheduler.rs cancel -> Cancelled::Retired", note = "no counter; the queued point asks num_queue_reqs > 0" },
   { name = "cancel after admission before the first prefill chunk", where = "serve_scheduler.rs cancel (Deferred); capacity_cache.rs finish (covered < protected)", note = "no counter" },
   { name = "cancel of an image request waiting for its encode", where = "capacity_service.rs set_held; serve_vision.rs forget", note = "no counter" },
   { name = "cancel mid prefill / mid decode", where = "serve_scheduler.rs retire_finished_with_tokens", note = "no counter" },

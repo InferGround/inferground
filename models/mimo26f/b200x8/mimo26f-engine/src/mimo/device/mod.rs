@@ -13,6 +13,7 @@
 pub mod accept;
 pub mod backend;
 pub mod cuda;
+pub mod delayer;
 mod cuda_s2;
 pub use cuda_s2::{cubin_dir, cubins_served};
 mod cuda_s3;
@@ -20,6 +21,7 @@ mod cuda_s4;
 pub mod fa4;
 pub mod fake;
 pub mod ffi;
+pub mod host_tier;
 pub mod kit;
 pub mod mtp;
 pub mod prefix;
@@ -658,6 +660,12 @@ pub trait Device {
     fn top_p_renorm(&mut self, _probs: DevPtr, _rows: usize, _vocab: usize, _top_p: DevPtr, _out: DevPtr) -> Result<()> {
         Err(crate::Error::new(format!("{}: no top-p renormalization", self.name())))
     }
+    /// The sampling crate's `min_p_renorm_probs`, in place on `rows` fp32 probability rows `[rows, vocab]` with
+    /// fp32 `min_p` `[rows]`: the tokens below `min_p` times the row's largest probability get 0 and the rest
+    /// are renormalized; a row with `min_p` 0 is not written. On the device, no synchronization.
+    fn min_p_renorm(&mut self, _probs: DevPtr, _rows: usize, _vocab: usize, _min_p: DevPtr) -> Result<()> {
+        Err(crate::Error::new(format!("{}: no min-p renormalization", self.name())))
+    }
     /// Timing: enqueues on the device's stream a device-side pad of about `cycles` clock cycles, so that the
     /// events around the work queued after it time the device's work rather than the host's launch: torch's
     /// `at::cuda::sleep` (the kernel of `torch.cuda._sleep`, from the kit's libtorch_cuda, on torch's current
@@ -718,6 +726,14 @@ pub trait Device {
         } else {
             Err(crate::Error::new(format!("{}: one graph only", self.name())))
         }
+    }
+    /// The copier of the prefix cache's host tier ([`host_tier`]) over the rank's KV pools `regions`
+    /// ([`s5::S5Rank::host_regions`]): `ga_pages` full-attention host pages and `swa_units` sliding-window host
+    /// units (with the draft heads' pages when `mtp`), pinned now. A device without host-tier copies answers
+    /// [`host_tier::CopierError::Unsupported`] and the rank runs the device tier alone;
+    /// [`host_tier::CopierError::Pin`] asks for a smaller tier ([`host_tier::pin_host_tier`]).
+    fn host_copier(&mut self, _regions: &host_tier::HostRegions, _ga_pages: u32, _swa_units: u32, _mtp: bool) -> std::result::Result<host_tier::AnyCopier, host_tier::CopierError> {
+        Err(host_tier::CopierError::Unsupported(format!("{}: no host tier copies", self.name())))
     }
 }
 

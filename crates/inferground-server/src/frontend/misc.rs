@@ -44,7 +44,7 @@ pub(crate) async fn tokenize<B: ModelBackend>(State(app): State<Arc<App<B>>>, bo
     let enc = |text: &str, special: bool| codec.encode(text, special).map_err(|e| e.to_string());
     let tokens: Result<Value, String> = if v.get("messages").is_some_and(|m| m.is_array()) {
         // Rendered exactly like a chat request (tools, kwargs, generation prompt).
-        codec.render_chat(&v).map_err(|e| e.to_string()).map(|r| json!(r.token_ids))
+        super::codec::render_chat_blocking(codec, v.clone()).await.1.map_err(|e| e.to_string()).map(|r| json!(r.token_ids))
     } else {
         match v.get("prompt") {
             Some(Value::String(s)) => enc(s, add_special.unwrap_or(true)).map(|t| json!(t)),
@@ -219,6 +219,23 @@ pub(crate) async fn metrics<B: ModelBackend>(State(app): State<Arc<App<B>>>) -> 
         return error_response(404, "metrics are disabled (--enable-metrics false)");
     }
     let mut backend = app.backend.metrics();
+    if let Some(cache) = app.format.codec.tokenize_cache() {
+        let st = cache.stats();
+        let sample = |name, help, kind, value: u64| inferground_backend::MetricSample { name, help, kind, labels: Vec::new(), value: value as f64 };
+        use inferground_backend::MetricKind::{Counter, Gauge};
+        backend.samples.extend([
+            sample("tokenize_cache_hit_tokens_total", "Chat prompt tokens taken from the tokenize cache.", Counter, st.hit_tokens),
+            sample("tokenize_cache_miss_tokens_total", "Chat prompt tokens tokenized while the cache was on.", Counter, st.miss_tokens),
+            sample(
+                "tokenize_cache_mismatch_total",
+                "Sampled full tokenizations that differed from the cached result (each turns the cache off).",
+                Counter,
+                st.mismatches,
+            ),
+            sample("tokenize_cache_bytes", "Bytes the tokenize cache holds.", Gauge, st.bytes),
+            sample("tokenize_cache_active", "1 while the tokenize cache serves requests.", Gauge, u64::from(st.active)),
+        ]);
+    }
     if let Some(router) = &app.router {
         backend.samples.extend(router.in_flight().into_iter().enumerate().map(|(rank, n)| inferground_backend::MetricSample {
             name: "router_in_flight",
@@ -228,7 +245,14 @@ pub(crate) async fn metrics<B: ModelBackend>(State(app): State<Arc<App<B>>>) -> 
             value: n as f64,
         }));
     }
-    let body = app.metrics.render(&app.opts.served_model_name, &app.backend.load(), &backend);
+    let cache = app.backend.cache_stats();
+    let body = app.metrics.render(
+        &app.opts.served_model_name,
+        &app.backend.load(),
+        &backend,
+        cache.as_deref(),
+        app.opts.metrics_compat,
+    );
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], body).into_response()
 }
 

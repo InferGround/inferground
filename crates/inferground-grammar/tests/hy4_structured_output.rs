@@ -4,6 +4,7 @@
 //! `IG_PARITY_HY4_DIR` names the checkpoint directory.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use inferground_grammar::gate::ReasoningGate;
 use inferground_grammar::{GrammarCompiler, GrammarSpec};
@@ -35,7 +36,7 @@ fn json_schema_follows_the_hy4_reasoning_block() {
     assert_eq!(think_end, 120030);
     let eos = c.eos_tokens()[0];
     let brace = c.text_token("{").unwrap();
-    let mut gate = ReasoningGate::new(c.compile(&GrammarSpec::JsonSchema(SCHEMA.into())).unwrap(), vec![think_end], true);
+    let mut gate = ReasoningGate::new(c.compile(&GrammarSpec::JsonSchema(SCHEMA.into())).unwrap(), Arc::new(c.reasoning_markers("</think:opensource>", None)), true);
     // Reasoning: free, the end tag included.
     let word = c.text_token("plan").unwrap();
     assert!(allowed(&gate, word) && allowed(&gate, think_end) && allowed(&gate, eos));
@@ -60,7 +61,7 @@ fn without_reasoning_the_schema_applies_from_the_first_token() {
     let Some(c) = compiler() else { return };
     let think_end = c.special_token("</think:opensource>").unwrap();
     // reasoning_effort no_think: the prompt already closed the block.
-    let gate = ReasoningGate::new(c.compile(&GrammarSpec::JsonObject).unwrap(), vec![think_end], false);
+    let gate = ReasoningGate::new(c.compile(&GrammarSpec::JsonObject).unwrap(), Arc::new(c.reasoning_markers("</think:opensource>", None)), false);
     assert!(gate.in_generation());
     assert!(allowed(&gate, c.text_token("{").unwrap()));
     assert!(!allowed(&gate, think_end) && !allowed(&gate, c.text_token("plan").unwrap()));

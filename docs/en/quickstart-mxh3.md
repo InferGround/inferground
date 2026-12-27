@@ -210,6 +210,25 @@ A `uri` may be a path on the server host, `file://`, `http(s)://`, or a `data:` 
 are fetched by default; if untrusted clients can reach the server, set `mxh3.remote_media = false`
 and `mxh3.local_media_root` (see [api-mxh3.md](api-mxh3.md#6-differences-from-sglang-0523)).
 
+### Outputs on another machine
+
+The same request gives the same MP4, byte for byte, when it is repeated on one machine in the same state. For
+requests with image or video inputs (`fl2va`, `ref2va`), do not count on that on another machine, or after the
+number of active NVLink links per GPU has changed: the content of the video and its sound can drift.
+Text-to-video requests (`t2va`) were not affected in our tests.
+
+The number of links per GPU decides how many channels NCCL uses: 32 with 18 links and 34 with 17 links on our
+node. The channels decide in which order the values of the 8 GPUs are added up, and in floating point another
+order gives slightly different sums. SGLang uses NCCL in the same way, and its outputs change too.
+
+We saw this on one of our own nodes, where one link of each GPU was turned off between 2026-12-13 and
+2026-12-25. After that, all outputs with image or video inputs differed from the earlier ones, with the
+2026.12.14 build as well as the 2026.12.28 one; the frames we looked at were of normal quality. SGLang
+0.5.23 changed on the same requests, and its new outputs equal ours byte for byte. When NCCL chose its
+channels as for 18 links again, our outputs of all eight `ref2va` test cases were the earlier files, byte for
+byte. We did not repeat that check for `fl2va`. To compare two servers, run both on the same machine in the
+same state.
+
 ## 5. Check the installation
 
 ```bash

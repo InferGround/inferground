@@ -308,6 +308,9 @@ pub struct RankPrefixCache {
     /// What the matches of `reserve_continued` added to the cache's match counters: a
     /// request's own prefix matched again, not a hit of its own, so the counters leave it out.
     rematched: Rematched,
+    /// Prompt tokens of the admitted requests, each whole and once (vLLM's prefix-cache queries;
+    /// the cache's own `match_input_tokens` counts the matched keys, which are shorter).
+    queried_tokens: u64,
 }
 
 /// The match counters of the continued captures' second matches (`RankPrefixCache::rematched`).
@@ -338,7 +341,7 @@ impl RankPrefixCache {
     pub fn new(pages: u32, state_slots: u32) -> Result<Self, String> {
         let pool = Arc::new(CachePool::new(pages, state_slots));
         let cache = PrefixCache::new(cache_config(None), Arc::clone(&pool), None, LocalOnly).map_err(error)?;
-        Ok(Self { cache, pool, entries: HashMap::new(), salts: HashMap::new(), generated: HashMap::new(), host: false, storage: false, rematched: Rematched::default() })
+        Ok(Self { cache, pool, entries: HashMap::new(), salts: HashMap::new(), generated: HashMap::new(), host: false, storage: false, rematched: Rematched::default(), queried_tokens: 0 })
     }
 
     /// A cache with a write-through host tier of `host.pages` pages and `host.state_slots`
@@ -417,7 +420,7 @@ impl RankPrefixCache {
                 Err(failure) => eprintln!("dsv41f prefix cache: DISK_TIER off ({}: {failure}); the memory tiers run alone", disk.dir.display()),
             }
         }
-        Ok(Self { cache, pool, entries: HashMap::new(), salts: HashMap::new(), generated: HashMap::new(), host: true, storage, rematched: Rematched::default() })
+        Ok(Self { cache, pool, entries: HashMap::new(), salts: HashMap::new(), generated: HashMap::new(), host: true, storage, rematched: Rematched::default(), queried_tokens: 0 })
     }
 
     /// Issue the queued load-backs and make the model stream wait for them (the install of a
@@ -502,6 +505,7 @@ impl RankPrefixCache {
     pub fn tier_counters(&self) -> crate::ipc::CacheTierCounters {
         let c = self.counters();
         crate::ipc::CacheTierCounters {
+            queried_tokens: self.queried_tokens,
             device_hit_tokens: c.cached_tokens_device,
             host_hit_tokens: c.cached_tokens_host,
             host_backup_tokens: c.backup_tokens,
@@ -578,6 +582,7 @@ impl RankPrefixCache {
             .filter(|&b| b > hit && point.is_some_and(|p| b < p));
         self.entries.insert(rid, Entry { salt: salt.map(str::to_owned), prompt: prompt.to_vec(), state, hit_pages: hit_pages.clone(), capture: None });
         self.salts.insert(rid, salt.map(str::to_owned));
+        self.queried_tokens += prompt.len() as u64;
         Ok(Admission { hit, pages: hit_pages, state_slot, snapshot_point: point, branch_point })
     }
 
@@ -926,6 +931,7 @@ impl ds41f_cli::serve_rank::PrefixIndex for RankPrefixCache {
     fn counters(&self) -> ds41f_cli::serve_rank::PrefixCacheCounters {
         let c = RankPrefixCache::tier_counters(self);
         ds41f_cli::serve_rank::PrefixCacheCounters {
+            queried_tokens: c.queried_tokens,
             device_hit_tokens: c.device_hit_tokens,
             host_hit_tokens: c.host_hit_tokens,
             host_backup_tokens: c.host_backup_tokens,
@@ -1182,6 +1188,7 @@ mod tests {
                    (before.match_requests, before.match_input_tokens, before.cached_tokens_device),
                    "the second match is not a hit of its own");
         assert_eq!(cache.tier_counters().device_hit_tokens, after.cached_tokens_device);
+        assert_eq!(cache.tier_counters().queried_tokens, 2 * 4096, "each prompt whole, once");
         cache.commit_capture(2).unwrap();
         cache.finish(2).unwrap();
         assert_eq!(cache.held_locks(), 0);

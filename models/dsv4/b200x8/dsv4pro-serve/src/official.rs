@@ -192,6 +192,24 @@ pub const RECIPE_SWITCHES: &[(&str, &str, Disposition)] = &[
     // SGLang): waiting requests are admitted, and residents' prefill planned, in order of the
     // prompt rows past their matched prefix, the oldest started prefill keeping one chunk a pass.
     ("IG_PRO_SHORTEST_PREFILL_FIRST", "1", Feature("shortest_prefill_first")),
+    // SGLang's aging of that order (`--shortest-prefill-aging-factor`): each prompt row an owner
+    // prefills while a request waits lowers its place by this many rows, so shorter prompts pass
+    // it over for a bounded time. 0 (the default, SGLang's): no aging; read only with
+    // shortest_prefill_first.
+    ("IG_PRO_SHORTEST_PREFILL_AGING_FACTOR", "{}", Sched("shortest_prefill_aging_factor")),
+    // With that aging: the prompt rows an owner prefills after a request arrives before its aging
+    // starts. 0 (the default, as SGLang): at once; above 0 only with a factor above 0.
+    ("IG_PRO_SHORTEST_PREFILL_AGING_GRACE_TOKENS", "{}", Sched("shortest_prefill_aging_grace_tokens")),
+    // Chunk sharing (the planner only, with the prefix cache): shorter prompts that do not fit a
+    // prefill pass whole take chunks beside a started longer one instead of waiting until it
+    // ends, and a release of the prefill delayer waits for a pass that can use it. On by default;
+    // it delays the first token of prompts with much uncached work.
+    ("IG_PRO_PREFILL_CHUNK_SHARING", "1", Feature("prefill_chunk_sharing")),
+    // The starvation lane of shortest prefill first (the planner only): a request that has waited
+    // this many seconds and fits is admitted ahead of the order and takes at most this share of
+    // its rank's prompt rows ahead of the others. Off by default (0 s).
+    ("IG_PRO_STARVATION_LANE_WAIT_S", "{}", Feature("starvation_lane_wait_s")),
+    ("IG_PRO_STARVATION_LANE_SHARE", "{}", Feature("starvation_lane_share")),
     // Long context: the long region's book pages per owner (the planner admits requests past the
     // short context against it, the workers allocate it; 0 keeps the short context only), the
     // decode passes between two long prefill chunks (0: no limit) and, with the long prefill
@@ -491,10 +509,17 @@ pub fn resolve_late_binding(sched: &mut ConfigTable) -> bool {
 /// the table gets `shortest_prefill_first = false`, whatever it said. The merged table does not
 /// say whether `true` was written or is the default (on), so `true` without the prefix cache is
 /// not refused. Returns whether it switched the key. `validate`, `launch_plan` and
-/// `derived_config` all call it, as they call [`resolve_late_binding`].
+/// `derived_config` all call it, as they call [`resolve_late_binding`]. `prefill_chunk_sharing`,
+/// which acts with the prefix cache only, goes off with it in the same way.
 pub fn resolve_shortest_prefill_first(sched: &mut ConfigTable) -> bool {
-    let on = |key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    if on("prefix_cache") || !on("shortest_prefill_first") {
+    let on = |sched: &ConfigTable, key: &str| sched.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if on(sched, "prefix_cache") {
+        return false;
+    }
+    if on(sched, "prefill_chunk_sharing") {
+        sched.insert("prefill_chunk_sharing".into(), false.into());
+    }
+    if !on(sched, "shortest_prefill_first") {
         return false;
     }
     sched.insert("shortest_prefill_first".into(), false.into());
@@ -503,7 +528,7 @@ pub fn resolve_shortest_prefill_first(sched: &mut ConfigTable) -> bool {
 
 /// `Backend::derived_config` for shortest prefill first: the value in effect, `_source` "auto"
 /// when [`resolve_shortest_prefill_first`] turned it off, else "set" (the defaults or the user's
-/// table), and why.
+/// table), and why; and `prefill_chunk_sharing` in effect.
 pub fn derived_shortest_prefill_first(sched: &ConfigTable) -> ConfigTable {
     let mut merged = crate::profile::sched_defaults();
     merged.extend(sched.clone());
@@ -519,6 +544,7 @@ pub fn derived_shortest_prefill_first(sched: &ConfigTable) -> ConfigTable {
     out.insert("shortest_prefill_first".into(), value);
     out.insert("shortest_prefill_first_source".into(), (if switched { "auto" } else { "set" }).into());
     out.insert("shortest_prefill_first_basis".into(), basis.into());
+    out.insert("prefill_chunk_sharing".into(), merged.get("prefill_chunk_sharing").cloned().unwrap_or(serde_json::Value::Null));
     out
 }
 
@@ -541,23 +567,67 @@ pub fn derived_late_binding(sched: &ConfigTable) -> ConfigTable {
     out
 }
 
-/// The whole-prompt wave keys a user's table leaves out, before it is merged with the defaults
-/// (8 and 4): `full_wave_decode_every` becomes 0 when the table sets `no_mixed_steps = false`
-/// (the rule needs no_mixed_steps), and `full_wave_decode_passes` becomes 1 when `every` is then 0
-/// (more passes need a pass count). A table written before these defaults (`no_mixed_steps =
-/// false`, or `full_wave_decode_every = 0` alone) so starts as it did; only values the table sets
-/// itself can conflict. Returns why it filled a key, if it did. `validate`, `launch_plan` and
-/// `derived_config` all call it on the user's table, so the workers, the checks and
-/// `--print-config` agree.
+/// The continuation of sampled requests without their drafts: `verify_continue_sampled` continues
+/// steps whose sampled requests verify drafts, so with `sampled_drafts = false` it has nothing to
+/// act on, and the planner refuses it (`enable_verify_continue_sampled`). The table gets
+/// `verify_continue_sampled = false` then, whatever it said, as [`resolve_late_binding`] does: the
+/// merged table does not say whether `true` was written or is the default. Returns whether it
+/// switched the key. `validate`, `launch_plan` and `derived_config` all call it.
+pub fn resolve_sampled_continuation(sched: &mut ConfigTable) -> bool {
+    let is = |key: &str, value: bool| sched.get(key).and_then(serde_json::Value::as_bool) == Some(value);
+    if !(is("sampled_drafts", false) && is("verify_continue_sampled", true)) {
+        return false;
+    }
+    sched.insert("verify_continue_sampled".into(), false.into());
+    true
+}
+
+/// `Backend::derived_config` for the continuation of sampled requests: the value in effect,
+/// `_source` "auto" when [`resolve_sampled_continuation`] turned it off, else "set" (the defaults
+/// or the user's table), and why.
+pub fn derived_sampled_continuation(sched: &ConfigTable) -> ConfigTable {
+    let mut merged = crate::profile::sched_defaults();
+    merged.extend(sched.clone());
+    let switched = resolve_sampled_continuation(&mut merged);
+    let basis = if switched {
+        "sampled_drafts = false: the verify continuation of sampled requests needs their drafts"
+    } else {
+        "as set"
+    };
+    let mut out = ConfigTable::new();
+    out.insert("verify_continue_sampled".into(), merged.get("verify_continue_sampled").cloned().unwrap_or(serde_json::Value::Null));
+    out.insert("verify_continue_sampled_source".into(), (if switched { "auto" } else { "set" }).into());
+    out.insert("verify_continue_sampled_basis".into(), basis.into());
+    out
+}
+
+/// The whole-prompt wave keys a table leaves alone (8 and 4 by default): `full_wave_decode_every`
+/// becomes 0 when the table sets `no_mixed_steps = false` (the rule needs no_mixed_steps), and
+/// `full_wave_decode_passes` becomes 1 when `every` is then 0 (more passes need a pass count).
+/// `long_prefill_interval` (16) becomes 0 with `no_mixed_steps = false` in the same way: it spaces
+/// the long prefill steps that no_mixed_steps keeps apart from decode steps.
+/// Left alone means out of the table or at the default: the front end hands over the merged table,
+/// in which a key nobody wrote stands at its default. So `no_mixed_steps = false` or
+/// `full_wave_decode_every = 0` starts by itself; only another value the table sets can conflict.
+/// Returns why it filled a key, if it did. `validate`, `launch_plan` and `derived_config` all call
+/// it, so the workers, the checks and `--print-config` agree.
 pub fn fill_full_wave_keys(user: &mut ConfigTable) -> Option<&'static str> {
     let mut why = None;
-    if !user.contains_key("full_wave_decode_every")
+    let defaults = crate::profile::sched_defaults();
+    let left_alone = |user: &ConfigTable, key: &str| user.get(key).is_none_or(|value| defaults.get(key) == Some(value));
+    if left_alone(user, "full_wave_decode_every")
         && user.get("no_mixed_steps").and_then(serde_json::Value::as_bool) == Some(false)
     {
         user.insert("full_wave_decode_every".into(), 0.into());
         why = Some("no_mixed_steps = false: whole-prompt waves decode in groups only under no_mixed_steps");
     }
-    if !user.contains_key("full_wave_decode_passes")
+    if left_alone(user, "long_prefill_interval")
+        && user.get("no_mixed_steps").and_then(serde_json::Value::as_bool) == Some(false)
+    {
+        user.insert("long_prefill_interval".into(), 0.into());
+        why = why.or(Some("no_mixed_steps = false: a long prefill chunk rides the mixed steps, with no interval"));
+    }
+    if left_alone(user, "full_wave_decode_passes")
         && user.get("full_wave_decode_every").and_then(serde_json::Value::as_u64) == Some(0)
     {
         user.insert("full_wave_decode_passes".into(), 1.into());
@@ -575,7 +645,7 @@ pub fn derived_full_wave(sched: &ConfigTable) -> ConfigTable {
     let mut merged = crate::profile::sched_defaults();
     merged.extend(user);
     let mut out = ConfigTable::new();
-    for key in ["full_wave_decode_every", "full_wave_decode_passes"] {
+    for key in ["full_wave_decode_every", "full_wave_decode_passes", "long_prefill_interval"] {
         out.insert(key.into(), merged.get(key).cloned().unwrap_or(serde_json::Value::Null));
     }
     out.insert("full_wave_decode_source".into(), (if filled.is_some() { "auto" } else { "set" }).into());
@@ -741,6 +811,7 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     merged.extend(user);
     resolve_variable_cuts(&mut merged);
     resolve_late_binding(&mut merged);
+    resolve_sampled_continuation(&mut merged);
     resolve_shortest_prefill_first(&mut merged);
     resolve_long_prefix_cache(&mut merged);
     worker_env(&merged, None)?;
@@ -785,6 +856,15 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
                                 not {rows} (set variable_unpadded_tails = false for {rows} rows)"));
         }
     }
+    // The workers' and the planner's own rules for two more pairs, likewise refused with the keys.
+    if on("varlen_prefill") && !on("paged_compressor_state") {
+        return Err("scheduler key varlen_prefill = true needs paged_compressor_state = true \
+                    (set varlen_prefill = false to set paged_compressor_state = false)".into());
+    }
+    if on("variable_span_buckets") && !on("variable_packed_prepare") {
+        return Err("scheduler key variable_span_buckets = true needs variable_packed_prepare = true \
+                    (set variable_span_buckets = false to set variable_packed_prepare = false)".into());
+    }
     // D3's prerequisite (on by default): the grammar continuation rides the verify continuation.
     if on("verify_continue_grammar") {
         for needed in ["verify_continue", "nextn_mtp", "verify_graph"] {
@@ -813,6 +893,31 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     if on("varlen_fused_query") && !on("varlen_prefill") {
         return Err("scheduler key varlen_fused_query = true needs varlen_prefill = true \
                     (set varlen_fused_query = false to set varlen_prefill = false)".into());
+    }
+    // Shortest prefill first's aging (0 by default: none): a finite factor of at least 0, above 0
+    // only where shortest prefill first is in effect (with the prefix cache).
+    let aging = &merged["shortest_prefill_aging_factor"];
+    match aging.as_f64() {
+        Some(factor) if factor.is_finite() && factor >= 0.0 => {
+            if factor > 0.0 && !on("shortest_prefill_first") {
+                return Err(format!("scheduler key shortest_prefill_aging_factor = {aging} needs shortest prefill first \
+                                    (prefix_cache = true, shortest_prefill_first not false)"));
+            }
+        }
+        _ => return Err(format!("scheduler key shortest_prefill_aging_factor = {aging}: expected a number of at least 0")),
+    }
+    // Its grace (0 by default: none): a whole number of prompt rows, above 0 only with a factor
+    // above 0.
+    let grace = &merged["shortest_prefill_aging_grace_tokens"];
+    match grace.as_u64() {
+        Some(rows) => {
+            if rows > 0 && !aging.as_f64().is_some_and(|factor| factor > 0.0) {
+                return Err(format!("scheduler key shortest_prefill_aging_grace_tokens = {grace} needs \
+                                    shortest_prefill_aging_factor above 0"));
+            }
+        }
+        None => return Err(format!("scheduler key shortest_prefill_aging_grace_tokens = {grace}: \
+                                    expected a whole number of at least 0")),
     }
     // Whole-prompt waves decoding every K passes (8 by default; 0: off): a planner rule of no_mixed_steps.
     let every = &merged["full_wave_decode_every"];
@@ -856,6 +961,26 @@ pub fn validate(sched: &ConfigTable) -> Result<(), String> {
     if interval.as_u64().is_none() {
         return Err(format!("scheduler key long_prefill_interval = {interval}: expected a pass count (0: no limit)"));
     }
+    if interval.as_u64() != Some(0) && !on("no_mixed_steps") {
+        return Err(format!("scheduler key long_prefill_interval = {interval} needs no_mixed_steps = true \
+                            (set long_prefill_interval = 0 to set no_mixed_steps = false)"));
+    }
+    let (wait, share) = (&merged["starvation_lane_wait_s"], &merged["starvation_lane_share"]);
+    let (Some(seconds), Some(of)) = (wait.as_f64(), share.as_f64()) else {
+        return Err(format!("scheduler keys starvation_lane_wait_s = {wait}, starvation_lane_share = {share}: expected numbers"));
+    };
+    let lane = ig_engine::pro_starvation_lane::StarvationLane::new(seconds, of)
+        .map_err(|error| format!("scheduler keys starvation_lane_wait_s = {wait}, starvation_lane_share = {share}: {error}"))?;
+    if lane.is_some() && !on("shortest_prefill_first") {
+        return Err("scheduler key starvation_lane_wait_s > 0 needs shortest_prefill_first = true and prefix_cache = true".into());
+    }
+    let sharing = &merged["prefill_chunk_sharing"];
+    if !sharing.is_boolean() {
+        return Err(format!("scheduler key prefill_chunk_sharing = {sharing}: expected true or false"));
+    }
+    if lane.is_some() && !on("prefill_chunk_sharing") {
+        return Err("scheduler key starvation_lane_wait_s > 0 needs prefill_chunk_sharing = true".into());
+    }
     let wait = &merged["long_block_wait"];
     if !wait.as_u64().is_some_and(|passes| passes >= 1) {
         return Err(format!("scheduler key long_block_wait = {wait}: expected a pass count of at least 1"));
@@ -878,7 +1003,12 @@ pub fn worker_env(sched: &ConfigTable, topology: Option<&Topology>) -> Result<Ve
         && key(sched, "max_context", "geometry")?.as_u64() == Some(OFFICIAL_MAX_CONTEXT);
     let (main_cpus, serve_cpu) = pinning(sched, topology)?;
     let mut env = Vec::new();
+    // With the starvation lane off its share says nothing, so neither variable is set.
+    let lane_off = key(sched, "starvation_lane_wait_s", "IG_PRO_STARVATION_LANE_WAIT_S")?.as_f64() == Some(0.0);
     for &(name, value, disposition) in RECIPE_SWITCHES {
+        if lane_off && matches!(disposition, Feature("starvation_lane_wait_s" | "starvation_lane_share")) {
+            continue;
+        }
         match disposition {
             AlwaysOn => env.push((name, value.to_string())),
             Geometry if geometry => env.push((name, value.to_string())),
@@ -1108,7 +1238,8 @@ mod tests {
 
     #[test]
     fn defaults_reproduce_every_official_switch_that_is_not_dropped() {
-        // As the launch resolves them: without the prefix cache, shortest prefill first is off.
+        // As the launch resolves them: without the prefix cache, shortest prefill first and
+        // prefill chunk sharing are off.
         let mut official = defaults();
         resolve_shortest_prefill_first(&mut official);
         let env = worker_env(&official, Some(&b200x8())).unwrap();
@@ -1227,6 +1358,48 @@ mod tests {
         assert!(!on(&sched, "IG_PRO_SAMPLED_DRAFTS"));
     }
 
+    /// `sampled_drafts = false` starts by itself: the continuation that needs those drafts goes off
+    /// with it, in the merged table the front end hands over too, and `--print-config` says why.
+    #[test]
+    fn sampled_drafts_off_takes_their_continuation_with_it() {
+        let has = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_sampled_continuation(&mut merged);
+            serve_env(&merged, None).unwrap().iter().any(|(n, v)| *n == "R2_PRO_VERIFY_CONTINUE_SAMPLED" && v == "1")
+        };
+        let derived = |table: &ConfigTable| {
+            let d = derived_sampled_continuation(table);
+            (d["verify_continue_sampled"].as_bool(), d["verify_continue_sampled_source"].as_str().map(str::to_owned))
+        };
+        assert!(has(&ConfigTable::new()), "on by default");
+        assert_eq!(derived(&ConfigTable::new()), (Some(true), Some("set".into())));
+        for mut table in [ConfigTable::new(), defaults()] {
+            table.insert("sampled_drafts".into(), false.into());
+            assert_eq!(validate(&table), Ok(()));
+            assert!(!has(&table));
+            assert_eq!(derived(&table), (Some(false), Some("auto".into())));
+            table.insert("verify_continue_sampled".into(), false.into());
+            assert_eq!(derived(&table), (Some(false), Some("set".into())));
+        }
+        let mut alone = ConfigTable::new();
+        alone.insert("verify_continue_sampled".into(), false.into());
+        assert_eq!(validate(&alone), Ok(()), "the continuation off with the drafts on");
+    }
+
+    /// The merged table (every key at its default but the one written) resolves as the user's own.
+    #[test]
+    fn the_wave_keys_follow_in_the_merged_table_too() {
+        for (key, value) in [("no_mixed_steps", serde_json::Value::from(false)), ("full_wave_decode_every", 0.into())] {
+            let mut merged = defaults();
+            merged.insert(key.into(), value);
+            assert_eq!(validate(&merged), Ok(()), "{key}");
+            let derived = derived_full_wave(&merged);
+            assert_eq!((derived["full_wave_decode_every"].as_u64(), derived["full_wave_decode_passes"].as_u64(),
+                        derived["full_wave_decode_source"].as_str()), (Some(0), Some(1), Some("auto")), "{key}");
+        }
+    }
+
     /// The draw fan-out, the queued layers' relaxed drains, the wide slots' prebuild and the
     /// bonus draws from the graph's logits reach the workers by default, and each key turns its
     /// own switch off alone.
@@ -1273,6 +1446,56 @@ mod tests {
     }
 
     #[test]
+    fn the_starvation_lane_is_off_by_default_and_needs_shortest_prefill_first() {
+        let lane_env = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_shortest_prefill_first(&mut merged);
+            worker_env(&merged, Some(&b200x8())).unwrap().into_iter()
+                .filter(|(n, _)| n.starts_with("IG_PRO_STARVATION_LANE")).collect::<Vec<_>>()
+        };
+        let mut sched = ConfigTable::new();
+        assert!(lane_env(&sched).is_empty());
+        // The official method runs without the prefix cache, so without shortest prefill first.
+        sched.insert("starvation_lane_wait_s".into(), 40.into());
+        assert!(validate(&sched).unwrap_err().contains("needs shortest_prefill_first"));
+        sched.insert("prefix_cache".into(), true.into());
+        assert_eq!(validate(&sched), Ok(()));
+        assert_eq!(lane_env(&sched), [("IG_PRO_STARVATION_LANE_WAIT_S", "40".to_owned()), ("IG_PRO_STARVATION_LANE_SHARE", "0.125".to_owned())]);
+        for (name, bad) in [("starvation_lane_share", serde_json::json!(0)), ("starvation_lane_share", serde_json::json!(2)),
+                            ("starvation_lane_wait_s", serde_json::json!("soon")), ("starvation_lane_wait_s", serde_json::json!(-1))] {
+            let mut sched = sched.clone();
+            sched.insert(name.into(), bad.clone());
+            assert!(validate(&sched).unwrap_err().contains(name), "{name} {bad}");
+        }
+        sched.insert("prefill_chunk_sharing".into(), false.into());
+        assert!(validate(&sched).unwrap_err().contains("needs prefill_chunk_sharing"));
+    }
+
+    #[test]
+    fn prefill_chunk_sharing_is_on_by_default_and_a_boolean() {
+        let switch = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_shortest_prefill_first(&mut merged);
+            worker_env(&merged, Some(&b200x8())).unwrap().into_iter()
+                .find(|(n, _)| *n == "IG_PRO_PREFILL_CHUNK_SHARING").map(|(_, v)| v)
+        };
+        let mut sched = ConfigTable::new();
+        // Off without the prefix cache, where it does nothing: the official run stays as it was.
+        assert_eq!(switch(&sched), None);
+        assert_eq!(derived_shortest_prefill_first(&sched)["prefill_chunk_sharing"], serde_json::Value::Bool(false));
+        sched.insert("prefix_cache".into(), true.into());
+        assert_eq!(switch(&sched).as_deref(), Some("1"));
+        assert_eq!(derived_shortest_prefill_first(&sched)["prefill_chunk_sharing"], serde_json::Value::Bool(true));
+        sched.insert("prefill_chunk_sharing".into(), false.into());
+        assert_eq!(validate(&sched), Ok(()));
+        assert_eq!(switch(&sched), None);
+        sched.insert("prefill_chunk_sharing".into(), 0.into());
+        assert!(validate(&sched).unwrap_err().contains("prefill_chunk_sharing"));
+    }
+
+    #[test]
     fn shortest_prefill_first_is_on_by_default_with_the_prefix_cache_only() {
         let on = |table: &ConfigTable| {
             let mut merged = defaults();
@@ -1310,6 +1533,58 @@ mod tests {
         cached.insert("shortest_prefill_first".into(), false.into());
         assert!(!on(&cached));
         assert_eq!(derived(&cached), (Some(false), set));
+    }
+
+    #[test]
+    fn the_aging_factor_is_a_number_of_at_least_0_and_above_0_needs_shortest_prefill_first() {
+        let factor = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_shortest_prefill_first(&mut merged);
+            worker_env(&merged, Some(&b200x8())).unwrap().iter()
+                .find(|(n, _)| *n == "IG_PRO_SHORTEST_PREFILL_AGING_FACTOR").map(|(_, v)| v.clone())
+        };
+        let with = |pairs: &[(&str, serde_json::Value)]| -> ConfigTable {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        };
+        // 0 by default (no aging), with or without the prefix cache.
+        assert_eq!(defaults()["shortest_prefill_aging_factor"].as_f64(), Some(0.0));
+        assert_eq!(factor(&ConfigTable::new()).as_deref(), Some("0.0"));
+        assert_eq!(validate(&with(&[("prefix_cache", true.into())])), Ok(()));
+        // A factor with the prefix cache, as a float or an integer.
+        let aged = with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", 0.1.into())]);
+        assert_eq!(validate(&aged), Ok(()));
+        assert_eq!(factor(&aged).as_deref(), Some("0.1"));
+        assert_eq!(validate(&with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", 1.into())])), Ok(()));
+        // Refused: a factor where shortest prefill first is not in effect, below 0, not a number.
+        for table in [with(&[("shortest_prefill_aging_factor", 0.1.into())]),
+                      with(&[("prefix_cache", true.into()), ("shortest_prefill_first", false.into()),
+                             ("shortest_prefill_aging_factor", 0.1.into())]),
+                      with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", (-0.1).into())]),
+                      with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", "0.1".into())])] {
+            assert!(validate(&table).unwrap_err().contains("shortest_prefill_aging_factor"), "{table:?}");
+        }
+        // Its grace: 0 by default; above 0 with a factor above 0, as a whole number of rows.
+        let grace = |table: &ConfigTable| {
+            let mut merged = defaults();
+            merged.extend(table.clone());
+            resolve_shortest_prefill_first(&mut merged);
+            worker_env(&merged, Some(&b200x8())).unwrap().iter()
+                .find(|(n, _)| *n == "IG_PRO_SHORTEST_PREFILL_AGING_GRACE_TOKENS").map(|(_, v)| v.clone())
+        };
+        assert_eq!(defaults()["shortest_prefill_aging_grace_tokens"].as_u64(), Some(0));
+        assert_eq!(grace(&ConfigTable::new()).as_deref(), Some("0"));
+        let graced = with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", 1.into()),
+                            ("shortest_prefill_aging_grace_tokens", 100_000.into())]);
+        assert_eq!(validate(&graced), Ok(()));
+        assert_eq!(grace(&graced).as_deref(), Some("100000"));
+        for table in [with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_grace_tokens", 100_000.into())]),
+                      with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", 1.into()),
+                             ("shortest_prefill_aging_grace_tokens", (-1).into())]),
+                      with(&[("prefix_cache", true.into()), ("shortest_prefill_aging_factor", 1.into()),
+                             ("shortest_prefill_aging_grace_tokens", 1.5.into())])] {
+            assert!(validate(&table).unwrap_err().contains("shortest_prefill_aging_grace_tokens"), "{table:?}");
+        }
     }
 
     #[test]
@@ -1658,8 +1933,8 @@ mod tests {
         assert_eq!(with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 1.into())]), Ok(()));
         assert_eq!(with(&[("full_wave_decode_every", 0.into())]), Ok(()));
         assert_eq!(with(&[("no_mixed_steps", false.into()), ("full_wave_decode_every", 0.into())]), Ok(()));
-        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_every", 8.into())]).unwrap_err();
-        assert!(refused.contains("full_wave_decode_every = 8 needs no_mixed_steps = true")
+        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_every", 6.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_every = 6 needs no_mixed_steps = true")
                 && refused.contains("set full_wave_decode_every = 0"), "{refused}");
         for bad in [serde_json::Value::from(1001), "8".into(), (-1).into(), true.into()] {
             assert!(with(&[("full_wave_decode_every", bad.clone())]).unwrap_err().contains("full_wave_decode_every"), "{bad}");
@@ -1680,12 +1955,12 @@ mod tests {
         let with = |pairs: &[(&str, serde_json::Value)]| validate(&pairs.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
         assert_eq!(with(&[("full_wave_decode_every", 8.into()), ("full_wave_decode_passes", 4.into())]), Ok(()));
         assert_eq!(with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 1.into())]), Ok(()));
-        let refused = with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 4.into())]).unwrap_err();
-        assert!(refused.contains("full_wave_decode_passes = 4 needs full_wave_decode_every > 0")
+        let refused = with(&[("full_wave_decode_every", 0.into()), ("full_wave_decode_passes", 3.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_passes = 3 needs full_wave_decode_every > 0")
                 && refused.contains("set full_wave_decode_passes = 1"), "{refused}");
         // Set by the table itself, with no_mixed_steps = false (which leaves K at 0): refused too.
-        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_passes", 4.into())]).unwrap_err();
-        assert!(refused.contains("full_wave_decode_passes = 4 needs full_wave_decode_every > 0"), "{refused}");
+        let refused = with(&[("no_mixed_steps", false.into()), ("full_wave_decode_passes", 3.into())]).unwrap_err();
+        assert!(refused.contains("full_wave_decode_passes = 3 needs full_wave_decode_every > 0"), "{refused}");
         for bad in [serde_json::Value::from(0), 65.into(), "4".into(), (-1).into(), true.into()] {
             let pairs = [("full_wave_decode_every", 8.into()), ("full_wave_decode_passes", bad.clone())];
             assert!(with(&pairs).unwrap_err().contains("full_wave_decode_passes"), "{bad}");
@@ -1713,8 +1988,12 @@ mod tests {
         assert_eq!(derived["full_wave_decode_every"], serde_json::Value::from(0));
         assert_eq!(derived["full_wave_decode_passes"], serde_json::Value::from(1));
         assert_eq!(derived["full_wave_decode_source"], "auto");
-        user.insert("full_wave_decode_every".into(), 8.into());
-        assert!(validate(&user).unwrap_err().contains("full_wave_decode_every = 8 needs no_mixed_steps = true"));
+        assert_eq!(derived["long_prefill_interval"], serde_json::Value::from(0));
+        let mut interval = user.clone();
+        interval.insert("long_prefill_interval".into(), 8.into());
+        assert!(validate(&interval).unwrap_err().contains("long_prefill_interval = 8 needs no_mixed_steps = true"));
+        user.insert("full_wave_decode_every".into(), 6.into());
+        assert!(validate(&user).unwrap_err().contains("full_wave_decode_every = 6 needs no_mixed_steps = true"));
     }
 
     /// A table that turns the rule off with `full_wave_decode_every = 0` alone, as before the

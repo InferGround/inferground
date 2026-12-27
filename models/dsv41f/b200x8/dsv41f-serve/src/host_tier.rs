@@ -385,12 +385,15 @@ pub struct TierPlan {
     pub log: Vec<String>,
 }
 
+/// Why a requested disk tier is off when no host tier is built.
+const DISK_NEEDS_HOST: &str = "the disk tier needs the host tier (--kv-host-cache-size)";
+
 /// The tiers in effect for `--kv-host-cache-size` (`host_bytes`, the deployment total, split
 /// over `ranks`), `--kv-disk-cache-dir` / `--kv-disk-cache-size` and `[scheduler]
 /// prefix_cache_mb`. The host and disk tiers sit behind the device tier: with the prefix
 /// cache off they are not in effect (logged, not refused, so the default host size never
-/// stops a start-up). A disk tier needs the host tier and an absolute directory. Host pages are
-/// `page_bytes` each.
+/// stops a start-up). A disk tier without a host tier is off too ([`DISK_NEEDS_HOST`], logged as a
+/// warning, as GLM-5.3 and Hy4 do); its directory must be absolute. Host pages are `page_bytes` each.
 pub fn plan_tiers(
     host_bytes: u64,
     disk_dir: Option<&std::path::Path>,
@@ -417,9 +420,6 @@ pub fn plan_tiers(
         if !dir.is_absolute() {
             return Err(format!("--kv-disk-cache-dir must be an absolute path, not {}", dir.display()));
         }
-        if host_bytes == 0 {
-            return Err("the disk cache tier needs the host tier (--kv-host-cache-size above 0)".into());
-        }
     }
     let per_rank = host_bytes / u64::from(ranks.max(1));
     let mut log = vec![match host_split(per_rank, page_bytes) {
@@ -431,6 +431,14 @@ pub fn plan_tiers(
         None => "dsv41f cache tiers: no host tier (--kv-host-cache-size 0)".to_string(),
     }];
     let per_rank = if host_split(per_rank, page_bytes).is_some() { per_rank } else { 0 };
+    let disk = if per_rank > 0 {
+        disk
+    } else {
+        if disk.is_some() {
+            log.push(format!("dsv41f: warning: the disk KV tier is off: {DISK_NEEDS_HOST}"));
+        }
+        None
+    };
     if let Some(dir) = disk {
         log.push(format!("dsv41f cache tiers: disk {} with {:.1} GiB per rank, shared by the {ranks} ranks", dir.display(), gib(disk_bytes)));
     }
@@ -469,7 +477,8 @@ pub fn cache_tiers_table(
                 (Some(_), _) => None,
                 (None, None) => Some("no --kv-disk-cache-dir".to_string()),
                 (None, Some(_)) if !prefix_cache => Some("prefix_cache is off".to_string()),
-                (None, Some(_)) => Some("--kv-disk-cache-size is 0".to_string()),
+                (None, Some(_)) if disk_bytes == 0 => Some("--kv-disk-cache-size is 0".to_string()),
+                (None, Some(_)) => Some(DISK_NEEDS_HOST.to_string()),
             };
             (plan.host_bytes_per_rank, host_off, plan.disk, disk_off)
         }
@@ -782,7 +791,15 @@ mod tests {
         assert_eq!(on.disk, Some((Path::new("/data/kv").to_path_buf(), 64 << 30)), "the whole cap per rank");
         let host_only = plan_tiers(64 << 30, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap();
         assert_eq!((host_only.host_bytes_per_rank, host_only.disk), (8 << 30, None));
-        assert!(plan_tiers(0, Some(Path::new("/data/kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).is_err(), "disk without host");
+        // No host tier, by size 0 or by a size below one page group per rank: the disk tier is off
+        // with a warning and the server starts.
+        for host_bytes in [0, 1 << 20] {
+            let no_host = plan_tiers(host_bytes, Some(Path::new("/data/kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap();
+            assert_eq!((no_host.host_bytes_per_rank, no_host.disk), (0, None), "{host_bytes}");
+            assert_eq!(no_host.log.iter().filter(|l| l.contains("warning") && l.contains(DISK_NEEDS_HOST)).count(), 1, "{:?}", no_host.log);
+        }
+        assert!(!host_only.log.iter().any(|l| l.contains("warning")), "no disk asked for, no warning");
+        assert!(plan_tiers(0, Some(Path::new("kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).is_err(), "relative directory, no host");
         assert!(plan_tiers(64 << 30, Some(Path::new("kv")), 64 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED).is_err(), "relative directory");
         assert_eq!(plan_tiers(0, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED).unwrap().host_bytes_per_rank, 0);
     }
@@ -813,9 +830,14 @@ mod tests {
         assert_eq!((off["prefix_cache"].as_bool(), off["host_bytes_per_rank"].as_u64()), (Some(false), Some(0)));
         assert_eq!(off["host_off_reason"], "prefix_cache is off");
         assert_eq!((off["disk_dir"].is_null(), off["disk_off_reason"].as_str()), (true, Some("prefix_cache is off")));
-        let no_host = cache_tiers_table(0, Some(dir), 2 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED);
-        assert_eq!(no_host["host_bytes_per_rank"], 0);
-        assert!(no_host["disk_off_reason"].as_str().unwrap().contains("needs the host tier"));
+        for host_bytes in [0, 1 << 20] {
+            let no_host = cache_tiers_table(host_bytes, Some(dir), 2 << 30, 1024, 8, PAGE_BYTES_INTERLEAVED);
+            assert_eq!(no_host["host_bytes_per_rank"], 0);
+            assert!(no_host["disk_dir"].is_null() && no_host["disk_bytes"].is_null());
+            assert_eq!(no_host["disk_off_reason"], DISK_NEEDS_HOST);
+        }
+        let no_size = cache_tiers_table(64 << 30, Some(dir), 0, 1024, 8, PAGE_BYTES_INTERLEAVED);
+        assert_eq!(no_size["disk_off_reason"], "--kv-disk-cache-size is 0");
         let no_disk = cache_tiers_table(64 << 30, None, 0, 1024, 8, PAGE_BYTES_INTERLEAVED);
         assert_eq!(no_disk["disk_off_reason"], "no --kv-disk-cache-dir");
     }

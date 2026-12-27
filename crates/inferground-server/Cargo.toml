@@ -35,6 +35,8 @@ base64 = "0.22"
 sha2 = "0.10"
 openai-protocol = "=1.0.0"
 validator = "0.20"
+# Anchor search when cutting prompts into cached chunks (already in the tree via tokenizers).
+aho-corasick = "1.1"
 
 [dev-dependencies]
 # Router-level tests (ServiceExt::oneshot); already in the tree through axum.

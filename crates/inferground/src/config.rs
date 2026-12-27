@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use inferground_backend::{ConfigTable, ModelProfile};
 use inferground_cache::host_size::{self, HostMemory};
-use inferground_server::frontend::FORCED_TOOL_BLOCK_EOS_KEY;
+use inferground_server::frontend::{MetricsCompat, FORCED_TOOL_BLOCK_EOS_KEY};
 use inferground_server::frontend::router_keys::{self, RouterConfig};
 
 /// Options shared by `serve` and `prepare`.
@@ -71,6 +71,14 @@ pub struct ServeArgs {
     /// Expose Prometheus metrics on /metrics [default: true].
     #[arg(long, env = "INFERGROUND_ENABLE_METRICS")]
     pub enable_metrics: Option<bool>,
+    /// Other servers' metric names /metrics also exposes, comma-separated:
+    /// `vllm`, `sglang`, or `none` [default: vllm].
+    #[arg(long, env = "INFERGROUND_METRICS_COMPAT")]
+    pub metrics_compat: Option<String>,
+    /// Memory for the chat prompt tokenize cache, e.g. 1G; 0 turns it off
+    /// [default: 0].
+    #[arg(long, env = "INFERGROUND_TOKENIZE_CACHE_SIZE", value_parser = parse_size)]
+    pub tokenize_cache_size: Option<u64>,
     /// Log one line per request [default: false].
     #[arg(long, env = "INFERGROUND_LOG_REQUESTS")]
     pub log_requests: Option<bool>,
@@ -114,6 +122,10 @@ pub struct Resolved {
     pub kv_disk_cache_dir: Option<PathBuf>,
     pub kv_disk_cache_bytes: u64,
     pub enable_metrics: bool,
+    /// Other servers' metric names `/metrics` also exposes.
+    pub metrics_compat: MetricsCompat,
+    /// Bytes of the chat prompt tokenize cache (0: off).
+    pub tokenize_cache_bytes: u64,
     pub log_requests: bool,
     pub shutdown_timeout: Duration,
     pub auto_prepare: bool,
@@ -179,6 +191,8 @@ const FILE_KEYS: &[&str] = &[
     "kv-disk-cache-dir",
     "kv-disk-cache-size",
     "enable-metrics",
+    "metrics-compat",
+    "tokenize-cache-size",
     "log-requests",
     "shutdown-timeout",
 ];
@@ -252,6 +266,21 @@ impl FileConfig {
             None => Ok(None),
             Some(toml::Value::Integer(i)) => Ok(Some(*i)),
             Some(v) => bail!("config `{k}`: expected an integer, got {v}"),
+        }
+    }
+
+    fn str_list(&self, k: &str) -> Result<Option<Vec<String>>> {
+        match self.table.get(k) {
+            None => Ok(None),
+            Some(toml::Value::Array(a)) => a
+                .iter()
+                .map(|v| match v {
+                    toml::Value::String(s) => Ok(s.clone()),
+                    v => bail!("config `{k}`: expected strings, got {v}"),
+                })
+                .collect::<Result<Vec<_>>>()
+                .map(Some),
+            Some(v) => bail!("config `{k}`: expected an array of strings, got {v}"),
         }
     }
 
@@ -553,6 +582,15 @@ pub fn resolve_with(
         kv_disk_cache_dir: disk_dir,
         kv_disk_cache_bytes: disk_bytes,
         enable_metrics: args.enable_metrics.or(file.bool("enable-metrics")?).unwrap_or(true),
+        metrics_compat: match &args.metrics_compat {
+            Some(list) => MetricsCompat::parse(list.split(',')),
+            None => match file.str_list("metrics-compat")? {
+                Some(list) => MetricsCompat::parse(list.iter().map(String::as_str)),
+                None => Ok(MetricsCompat::default()),
+            },
+        }
+        .map_err(|e| anyhow::anyhow!("metrics-compat: {e}"))?,
+        tokenize_cache_bytes: args.tokenize_cache_size.or(file.size("tokenize-cache-size")?).unwrap_or(0),
         log_requests: args.log_requests.or(file.bool("log-requests")?).unwrap_or(false),
         shutdown_timeout: args
             .shutdown_timeout
@@ -763,6 +801,32 @@ mod layer_tests {
 
     fn user(text: &str) -> FileConfig {
         FileConfig::parse(text, "test", FILE_KEYS, true).unwrap()
+    }
+
+    #[test]
+    fn metrics_compat_defaults_to_vllm_and_follows_cli_then_file() {
+        let none = FileConfig::default();
+        assert_eq!(resolve(&ServeArgs::default(), &none, &profile()).unwrap().metrics_compat, MetricsCompat::default());
+        let file = user("metrics-compat = [\"sglang\"]\n");
+        let sglang = MetricsCompat { vllm: false, sglang: true };
+        assert_eq!(resolve(&ServeArgs::default(), &file, &profile()).unwrap().metrics_compat, sglang);
+        let cli = |v: &str| ServeArgs { metrics_compat: Some(v.into()), ..Default::default() };
+        assert_eq!(resolve(&cli("none"), &file, &profile()).unwrap().metrics_compat, MetricsCompat::NONE);
+        assert_eq!(resolve(&ServeArgs::default(), &user("metrics-compat = []\n"), &profile()).unwrap().metrics_compat, MetricsCompat::NONE);
+        let e = resolve(&cli("vllm,trtllm"), &none, &profile()).unwrap_err().to_string();
+        assert!(e.contains("metrics-compat") && e.contains("trtllm"), "{e}");
+        let e = resolve(&ServeArgs::default(), &user("metrics-compat = \"vllm\"\n"), &profile()).unwrap_err().to_string();
+        assert!(e.contains("expected an array of strings"), "{e}");
+    }
+
+    #[test]
+    fn tokenize_cache_is_off_unless_sized() {
+        let none = FileConfig::default();
+        assert_eq!(resolve(&ServeArgs::default(), &none, &profile()).unwrap().tokenize_cache_bytes, 0);
+        let file = user("tokenize-cache-size = \"1G\"\n");
+        assert_eq!(resolve(&ServeArgs::default(), &file, &profile()).unwrap().tokenize_cache_bytes, GIB);
+        let cli = ServeArgs { tokenize_cache_size: Some(0), ..Default::default() };
+        assert_eq!(resolve(&cli, &file, &profile()).unwrap().tokenize_cache_bytes, 0);
     }
 
     #[test]

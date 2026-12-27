@@ -1,0 +1,16 @@
+# Hy4-Flash kernel group deepep as a release asset (scripts/oss/release-assets.py pack), written
+# by scripts/hy4f/write-asset-specs.py from the built tree. The version is a content digest:
+# the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (29 files).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
+[[asset]]
+name = "deepep"
+version = "eb843a54d6f2"
+license = "MIT AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSES/DeepEP.LICENSE", "LICENSES/NCCL.LICENSE"]
+regenerate = "scripts/hy4f/build-kernel-groups.sh"
+dest = "hy4f/deepep"
+kind = "kernel"
+toolchain = {"deepep" = "099d5f2"}

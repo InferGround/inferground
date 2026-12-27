@@ -224,8 +224,9 @@ tokens ...`):
   verify graph, and requests with `presence_penalty` / `frequency_penalty` / `repetition_penalty` with the
   penalties applied per draft position. Measured on 8x B200 with 8K-token prompts and 1K output tokens at
   256 concurrent requests: greedy 8,654 output tokens/s, T=1 sampling 6,474 (median of three runs,
-  6,423-6,695; SGLang on the same machine: 6,885), greedy with `frequency_penalty` 0.5 5,351. The `[scheduler]` keys `sampled_drafts` and
-  `penalty_drafts` (both `true` by default) turn the drafts off for those requests.
+  6,423-6,695; SGLang on the same machine: 6,885), greedy with `frequency_penalty` 0.5 5,351. Set to `false`, the `[scheduler]` keys `sampled_drafts` and
+  `penalty_drafts` (both `true` by default) turn the drafts off for those requests; `sampled_drafts = false` also turns
+  off `verify_continue_sampled`, which needs them (`serve --print-config` shows it under `derived`).
 - **A burst of whole prompts trades some throughput for a sooner first token.** When a wave of
   8192-token prompts arrives at once, the server decodes 4 passes after every 8 prefill passes of the
   wave (`[scheduler] full_wave_decode_every = 8` and `full_wave_decode_passes = 4`, the defaults)
@@ -234,7 +235,8 @@ tokens ...`):
   8K-token prompts, 1K output tokens): median time to first token 3.57 s instead of 7.96 s, median
   time per output token 26.3 ms instead of 21.7 ms, output throughput 8,499 instead of 8,595 tokens/s
   (-1.1%). For the previous behavior, in the `--config` file (the passes then default to 1;
-  `no_mixed_steps = false` turns both off too, and `serve --print-config` shows the values in effect
+  `no_mixed_steps = false` turns both off too, and
+  `long_prefill_interval` with them, and `serve --print-config` shows the values in effect
   under `derived`):
 
   ```toml
@@ -251,8 +253,29 @@ tokens ...`):
   request prefilled on its own gave bit-identical tokens and top-20 logprobs over 32 output tokens
   whether the server was idle or decoding 15 other requests. SGLang's default configuration also
   returns different outputs when the batch changes.
+- **Prompts of more than 4,096 tokens may not repeat bit for bit.** The sparse attention keeps 1,024
+  compressed entries of 4 tokens each, so past 4,096 tokens it has to choose. Run on its own, the GPU
+  kernel that chooses returned the same entries every time but in a changing order, and the order of a
+  sum changes its rounding; this is the likely cause. Measured on 8x B200, each prompt sent four times
+  on an otherwise idle server without cache hits (`max_tokens` 1, `temperature` 0): the 24 prompts of
+  3,000 to 4,080 tokens gave bit-identical top-20 logprobs every time, and none of the 56 prompts of
+  4,120 to 8,180 tokens did. For those, the logprobs of the likely tokens moved by about 0.16 on average
+  between runs, and 17 of the 56 did not return the same first token all four times. SGLang 0.5.23,
+  which has the same kernel, did the same on the same prompts: none of the 56 bit-identical, 0.16 on
+  average, 14 of 56.
 - **`logit_bias` values are clamped.** Values beyond [-100, 100] are clamped to the range by the OpenAI
   frontend instead of being refused.
+- **What `/metrics` reports per GPU for load balancers.** `vllm:kv_cache_usage_perc`,
+  `vllm:prefix_cache_queries_total`, `vllm:prefix_cache_hits_total` and `vllm:cache_config_info` (and
+  the same names under `inferground:`, see [metrics](metrics.md)) count as vLLM 0.35 does. The usage is
+  the share of a GPU's KV pages, 256 positions each, over its short and long-context regions, that its
+  running requests hold; a page several requests share counts once, and cached pages that no running
+  request reads count as free. It is as of the GPU's last step, and 0 when the GPU has no request. A
+  request is looked up once, when it is admitted, with its whole prompt; matching it again after it was
+  taken out of its slot adds nothing. Hits are tokens found in GPU memory: what the host or disk tier
+  supplies is not in them (`dsv4pro_prefix_host_hit_tokens_total` counts it). Prompts of exactly 8,192
+  tokens skip the lookup and are in neither counter. With the prefix cache off, the default, both
+  counters are present and stay 0.
 - **The prefix cache and its host and disk tiers are off by default.** `[scheduler] prefix_cache = true`
   (in the `--config` file) keeps finished and prefilled prompts on the GPU for later requests, and
   `--kv-host-cache-size` adds a host-memory tier behind it. Turn them on together for workloads whose
@@ -273,6 +296,31 @@ tokens ...`):
   vacant slots across workers and does not yet run with the prefix cache, so the mixed-load throughput
   it adds is lost with the cache on (it is part of the cost below). `--print-config` shows the value
   in effect and why under `derived` (`late_binding`, `late_binding_source`, `late_binding_basis`).
+  With the cache on, the waiting requests with the least uncached prompt are prefilled first
+  (`shortest_prefill_first`, on by default; SGLang's policy of that name). A steady stream of short
+  prompts can then hold a longer one back without end; `shortest_prefill_aging_factor` (SGLang's
+  `--shortest-prefill-aging-factor`; default 0, no aging) bounds that wait: for the order, a waiting
+  request's uncached prompt counts as shorter by the factor times the prompt tokens its worker has
+  prefilled since it arrived. A factor above 0 needs shortest prefill first in effect.
+  `shortest_prefill_aging_grace_tokens` (default 0) holds the aging back until the worker has
+  prefilled that many prompt tokens since the request arrived, so that the order stays shortest
+  first for all but the requests that have waited longest; a grace above 0 needs a factor above 0.
+  `prefill_chunk_sharing` (on by default, with the prefix cache only) decides what happens to short
+  prompts that arrive while a long one is being prefilled. On, they take a share of every prefill
+  step beside it, and the long prompt keeps at least 128 tokens a step. Off, a prompt that does not
+  fit the step whole waits until the long one is done. On long multi-turn conversations at high
+  concurrency, turning it on raises total throughput and cuts the wait for the first token of most
+  requests. The cost falls on new prompts with more than 64,000 uncached tokens: their first token and
+  their last one come later. The [performance page](../../models/dsv4/b200x8/PERFORMANCE.md) has the
+  figures of each release. Turn it off when the first token of such long new prompts matters more to
+  you than throughput and the wait of short ones:
+
+  ```toml
+  [scheduler]
+  prefix_cache = true
+  prefill_chunk_sharing = false
+  ```
+
   The host tier is split evenly over the eight workers and pinned at startup. `--kv-host-cache-size`
   takes a size (for example `--kv-host-cache-size 64G`) or
   `auto`, which takes half of the host memory left after the model's own use and 64 GiB, at most
@@ -305,7 +353,15 @@ tokens ...`):
   With it off (the default) each prefill step gives a prompt as many of its remaining tokens as the
   step has room for (`[scheduler] whole_spans_without_prefix_cache`, on by default). With it on, prompts
   are cut at 1024 tokens, then 512, then the rest, so a request that hits a cached prefix ending at a cut
-  computes exactly as the uncached prompt does. Measured on 8x B200 with testkit's mixed load, the cache-off
+  computes exactly as the uncached prompt does (to the bit up to 4,096 tokens, see above). After a hit
+  that ends anywhere else, or on pages a reply left in the cache, the prompt has been computed in other
+  pieces than in the uncached run
+  (a reply's tokens one step at a time), and that changes the rounding: logprobs differ, and a close first
+  token can change. Measured on 8x B200 with 64 prompts of 2,700 to 3,015 tokens (`max_tokens` 1,
+  `temperature` 0): hits at a cut gave bit-identical top-20 logprobs; hits elsewhere moved the logprobs of
+  the likely tokens by 0.15 to 0.19 on average and changed 10 to 17 of the 64 first tokens. SGLang's cache
+  hits differ from its uncached runs by a similar amount.
+  Measured on 8x B200 with testkit's mixed load, the cache-off
   cuts give about 5% more output on its soak phase and up to 2.5% more on its interactive phases, with a
   median time to first token about 5-11% longer on two of the interactive phases. `--print-config`
   shows the cuts in effect under `derived`.

@@ -1,0 +1,54 @@
+prefix cache on, before the first request
+rank 0: kv 0/5240 queries 1000 hits 0 block_size 256
+rank 1: kv 0/5240 queries 1001 hits 256 block_size 256
+rank 2: kv 0/5240 queries 1002 hits 512 block_size 256
+rank 3: kv 0/5240 queries 1003 hits 768 block_size 256
+rank 4: kv 0/5240 queries 1004 hits 1024 block_size 256
+rank 5: kv 0/5240 queries 1005 hits 1280 block_size 256
+rank 6: kv 0/5240 queries 1006 hits 1536 block_size 256
+rank 7: kv 0/5240 queries 1007 hits 1792 block_size 256
+two requests on rank 0, one on rank 5
+rank 0: kv 6/5240 queries 1000 hits 0 block_size 256
+rank 1: kv 0/5240 queries 1001 hits 256 block_size 256
+rank 2: kv 0/5240 queries 1002 hits 512 block_size 256
+rank 3: kv 0/5240 queries 1003 hits 768 block_size 256
+rank 4: kv 0/5240 queries 1004 hits 1024 block_size 256
+rank 5: kv 3/5240 queries 1005 hits 1280 block_size 256
+rank 6: kv 0/5240 queries 1006 hits 1536 block_size 256
+rank 7: kv 0/5240 queries 1007 hits 1792 block_size 256
+idle again
+rank 0: kv 0/5240 queries 1000 hits 0 block_size 256
+rank 1: kv 0/5240 queries 1001 hits 256 block_size 256
+rank 2: kv 0/5240 queries 1002 hits 512 block_size 256
+rank 3: kv 0/5240 queries 1003 hits 768 block_size 256
+rank 4: kv 0/5240 queries 1004 hits 1024 block_size 256
+rank 5: kv 0/5240 queries 1005 hits 1280 block_size 256
+rank 6: kv 0/5240 queries 1006 hits 1536 block_size 256
+rank 7: kv 0/5240 queries 1007 hits 1792 block_size 256
+prefix cache off, before the first request
+rank 0: kv 0/5240 queries 0 hits 0 block_size 256
+rank 1: kv 0/5240 queries 0 hits 0 block_size 256
+rank 2: kv 0/5240 queries 0 hits 0 block_size 256
+rank 3: kv 0/5240 queries 0 hits 0 block_size 256
+rank 4: kv 0/5240 queries 0 hits 0 block_size 256
+rank 5: kv 0/5240 queries 0 hits 0 block_size 256
+rank 6: kv 0/5240 queries 0 hits 0 block_size 256
+rank 7: kv 0/5240 queries 0 hits 0 block_size 256
+two requests on rank 0, one on rank 5
+rank 0: kv 6/5240 queries 0 hits 0 block_size 256
+rank 1: kv 0/5240 queries 0 hits 0 block_size 256
+rank 2: kv 0/5240 queries 0 hits 0 block_size 256
+rank 3: kv 0/5240 queries 0 hits 0 block_size 256
+rank 4: kv 0/5240 queries 0 hits 0 block_size 256
+rank 5: kv 3/5240 queries 0 hits 0 block_size 256
+rank 6: kv 0/5240 queries 0 hits 0 block_size 256
+rank 7: kv 0/5240 queries 0 hits 0 block_size 256
+idle again
+rank 0: kv 0/5240 queries 0 hits 0 block_size 256
+rank 1: kv 0/5240 queries 0 hits 0 block_size 256
+rank 2: kv 0/5240 queries 0 hits 0 block_size 256
+rank 3: kv 0/5240 queries 0 hits 0 block_size 256
+rank 4: kv 0/5240 queries 0 hits 0 block_size 256
+rank 5: kv 0/5240 queries 0 hits 0 block_size 256
+rank 6: kv 0/5240 queries 0 hits 0 block_size 256
+rank 7: kv 0/5240 queries 0 hits 0 block_size 256

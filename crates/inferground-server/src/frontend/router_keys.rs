@@ -9,7 +9,8 @@
 //! `--balance-rel-threshold`, `--eviction-interval` and `--max-tree-size`,
 //! checked with upstream's ranges (sgl-model-gateway v0.5.22
 //! `src/config/validation.rs:161-191`), and `router_capacity_divert`, which
-//! upstream has no counterpart of.
+//! upstream has no counterpart of, nor has `router_prefill_backlog` (its DP
+//! controller's `total_tokens` method is the nearest).
 //!
 //! The keys are accepted and shown (`--print-config`, `/get_server_info`)
 //! on every build, but they are ignored without DP routing: a backend with
@@ -39,6 +40,12 @@ pub const ROUTER_MAX_TREE_SIZE_KEY: &str = "router_max_tree_size";
 /// limit while another rank has room (true, the default). false keeps only
 /// the imbalance rule, as upstream's router.
 pub const ROUTER_CAPACITY_DIVERT_KEY: &str = "router_capacity_divert";
+/// Whether requests below the match threshold (and matches diverted from a
+/// full rank) go to the rank with the least prefill still to do, as the
+/// backend reports it, before comparing in-flight counts. false (the
+/// default) compares in-flight counts alone, as upstream's router; a
+/// backend that reports no backlog routes the same either way.
+pub const ROUTER_PREFILL_BACKLOG_KEY: &str = "router_prefill_backlog";
 
 /// Declared by a model profile only, in its scheduler defaults (never a
 /// setting a user may write): the `router_cache_threshold` default to use
@@ -85,13 +92,14 @@ pub fn derived_cache_threshold(v: &Value) -> Result<f32, String> {
 }
 
 /// Every router key.
-pub const ROUTER_KEYS: [&str; 6] = [
+pub const ROUTER_KEYS: [&str; 7] = [
     ROUTER_CACHE_THRESHOLD_KEY,
     ROUTER_BALANCE_ABS_THRESHOLD_KEY,
     ROUTER_BALANCE_REL_THRESHOLD_KEY,
     ROUTER_EVICTION_INTERVAL_SECS_KEY,
     ROUTER_MAX_TREE_SIZE_KEY,
     ROUTER_CAPACITY_DIVERT_KEY,
+    ROUTER_PREFILL_BACKLOG_KEY,
 ];
 
 /// An `f32` as the JSON number it prints as (0.3, not 0.30000001192...).
@@ -107,6 +115,7 @@ pub fn show_router_config(c: &RouterConfig, table: &mut ConfigTable) {
     table.insert(ROUTER_EVICTION_INTERVAL_SECS_KEY.into(), c.eviction_interval_secs.into());
     table.insert(ROUTER_MAX_TREE_SIZE_KEY.into(), (c.max_tree_size as u64).into());
     table.insert(ROUTER_CAPACITY_DIVERT_KEY.into(), c.capacity_divert.into());
+    table.insert(ROUTER_PREFILL_BACKLOG_KEY.into(), c.backlog_balance.into());
 }
 
 /// Remove the router keys from a resolved scheduler table and check them.
@@ -163,6 +172,10 @@ pub fn take_router_config(table: &mut ConfigTable) -> Result<RouterConfig, Strin
         c.capacity_divert =
             v.as_bool().ok_or_else(|| format!("[scheduler] `{ROUTER_CAPACITY_DIVERT_KEY}` must be true or false, got {v}"))?;
     }
+    if let Some(v) = table.remove(ROUTER_PREFILL_BACKLOG_KEY) {
+        c.backlog_balance =
+            v.as_bool().ok_or_else(|| format!("[scheduler] `{ROUTER_PREFILL_BACKLOG_KEY}` must be true or false, got {v}"))?;
+    }
     Ok(c)
 }
 
@@ -210,11 +223,25 @@ mod tests {
                 eviction_interval_secs: 30,
                 max_tree_size: 10000,
                 capacity_divert: true,
+                backlog_balance: false,
             }
         );
         let mut shown = ConfigTable::new();
         show_router_config(&c, &mut shown);
         assert_eq!(shown[ROUTER_CACHE_THRESHOLD_KEY], json!(0.5));
+    }
+
+    #[test]
+    fn the_prefill_backlog_key_is_a_bool_and_off_by_default() {
+        let mut shown = ConfigTable::new();
+        show_router_config(&RouterConfig::default(), &mut shown);
+        assert_eq!(shown[ROUTER_PREFILL_BACKLOG_KEY], json!(false));
+        let mut t = table(&[(ROUTER_PREFILL_BACKLOG_KEY, json!(true))]);
+        assert!(take_router_config(&mut t).unwrap().backlog_balance);
+        assert!(t.is_empty());
+        let mut t = table(&[(ROUTER_PREFILL_BACKLOG_KEY, json!(1))]);
+        let err = take_router_config(&mut t).unwrap_err();
+        assert!(err.contains(ROUTER_PREFILL_BACKLOG_KEY), "{err}");
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! - `max_positions` (optional, the model's by default): the longest prompt plus output served;
 //! - `last_layer` (optional, default 47): the last MoE layer run; fewer layers only for CPU rehearsals.
 
+use crate::mimo::device::serve::QueuePolicy;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -155,6 +156,16 @@ pub struct RankPlan {
     pub swa_keys: usize,
     /// SGLang's `--prefill-decode-interval` (0, the default, writes no key, as `mtp`).
     pub prefill_interval: usize,
+    /// SGLang's `--schedule-policy` (`fcfs`, the default, writes no key).
+    pub policy: QueuePolicy,
+    /// SGLang's prefill delayer: the passes a prompt waits at most (0, the default, writes no key), and the low
+    /// watermark in thousandths of the KV pools (0: none).
+    pub delay_passes: usize,
+    pub delay_watermark_permille: usize,
+    /// The prefix cache's host tier per rank: full-attention host pages and sliding-window host units
+    /// ([`crate::mimo::device::host_tier::plan_tiers`]; 0, the default, writes no key, as `mtp`).
+    pub host_ga_pages: usize,
+    pub host_swa_units: usize,
 }
 
 /// The sizes served: 32 requests per rank (256 in all, as the competitor's `--max-running-requests 256`); a
@@ -175,6 +186,11 @@ pub const SERVE_PLAN: RankPlan = RankPlan {
     mtp: false,
     swa_keys: crate::mimo::layer0::SWA_KEYS,
     prefill_interval: 0,
+    policy: QueuePolicy::Fcfs,
+    delay_passes: 0,
+    delay_watermark_permille: 0,
+    host_ga_pages: 0,
+    host_swa_units: 0,
 };
 
 /// The front end's limits.
@@ -272,7 +288,26 @@ pub fn rank_config(layout: &KitLayout, plan: &RankPlan, rank: usize, rdv: &Path,
     if plan.prefill_interval > 0 {
         c["prefill_decode_interval"] = json!(plan.prefill_interval);
     }
+    if plan.policy != QueuePolicy::Fcfs {
+        c["schedule_policy"] = json!(plan.policy.name());
+    }
+    if plan.delay_passes > 0 {
+        c["prefill_delayer_max_delay_passes"] = json!(plan.delay_passes);
+        if plan.delay_watermark_permille > 0 {
+            c["prefill_delayer_low_watermark"] = json!(plan.delay_watermark_permille as f64 / 1000.0);
+        }
+    }
+    if plan.host_ga_pages > 0 {
+        c["host_ga_pages"] = json!(plan.host_ga_pages);
+        c["host_swa_units"] = json!(plan.host_swa_units);
+    }
     c
+}
+
+/// What a host tier of `bytes` (all ranks) adds to the start-up limits: a second per 2 GiB. Pinning 1,532 GiB took
+/// 285 s, about 5 GiB/s, on a host whose page cache had to give way first.
+pub fn host_tier_start_allowance(bytes: u64) -> Duration {
+    Duration::from_secs(bytes.div_ceil(2 << 30))
 }
 
 /// The tokens the front end lets one rank hold: the positions served, rounded up to whole pages, at most the
@@ -373,6 +408,13 @@ mod tests {
     }
 
     #[test]
+    fn the_start_limits_grow_with_the_host_tier() {
+        let gib = 1u64 << 30;
+        let secs = |bytes| host_tier_start_allowance(bytes).as_secs();
+        assert_eq!((secs(0), secs(1), secs(2 * gib), secs(1532 * gib)), (0, 1, 1, 766));
+    }
+
+    #[test]
     fn a_kit_layout_names_its_files_and_bounds_the_positions() {
         let l = KitLayout::from_value(&fake(json!({}))).unwrap();
         assert_eq!((l.device, l.max_positions, l.last_layer, l.deepgemm_cache.clone()), (false, 4096, FULL_LAST_LAYER, None));
@@ -451,6 +493,36 @@ mod tests {
             x["prefill_decode_interval"] = bad.clone();
             assert!(crate::mimo::serve_worker::RankConfig::parse(&x).is_err(), "{bad}");
         }
+        // The order of the queue the same way.
+        assert!(c.get("schedule_policy").is_none());
+        let policy = |v: &Value| crate::mimo::serve_worker::RankConfig::parse(v).map(|r| r.policy);
+        assert_eq!(policy(&c).unwrap(), QueuePolicy::Fcfs);
+        let short = rank_config(&layout, &RankPlan { policy: QueuePolicy::ShortestPrefill, ..SERVE_PLAN }, 0, Path::new("/r"), Path::new("/w"));
+        assert_eq!((short["schedule_policy"].as_str(), policy(&short).unwrap()), (Some("shortest-prefill-first"), QueuePolicy::ShortestPrefill));
+        for bad in [json!("lpm"), json!(1)] {
+            let mut x = short.clone();
+            x["schedule_policy"] = bad.clone();
+            assert!(policy(&x).is_err(), "{bad}");
+        }
+        // The prefill delayer the same way.
+        assert!(c.get("prefill_delayer_max_delay_passes").is_none() && c.get("prefill_delayer_low_watermark").is_none());
+        let parse = |v: &Value| crate::mimo::serve_worker::RankConfig::parse(v).map(|r| (r.delay_passes, r.delay_watermark));
+        assert_eq!(parse(&c).unwrap(), (0, None));
+        let config = |plan: RankPlan| rank_config(&layout, &plan, 0, Path::new("/r"), Path::new("/w"));
+        let d30 = config(RankPlan { delay_passes: 30, ..SERVE_PLAN });
+        assert_eq!(parse(&d30).unwrap(), (30, None));
+        assert_eq!(parse(&config(RankPlan { delay_passes: 30, delay_watermark_permille: 250, ..SERVE_PLAN })).unwrap(), (30, Some(0.25)));
+        assert_eq!(config(RankPlan { delay_watermark_permille: 250, ..SERVE_PLAN }), config(SERVE_PLAN));
+        for (key, bad) in [
+            ("prefill_delayer_max_delay_passes", json!(1001)),
+            ("prefill_delayer_max_delay_passes", json!("30")),
+            ("prefill_delayer_low_watermark", json!(1.5)),
+            ("prefill_delayer_low_watermark", json!(true)),
+        ] {
+            let mut x = d30.clone();
+            x[key] = bad.clone();
+            assert!(parse(&x).is_err(), "{key} {bad}");
+        }
         assert!(c["kit"].is_null());
         let w = &p.spec.workers[3];
         assert_eq!(w.command[..2], ["/bin/ig".to_string(), "worker".to_string()]);
@@ -483,6 +555,20 @@ mod tests {
         assert!(prepare(&layout, &small, &front, Path::new("/w"), Path::new("/bin/ig"), &[], &run, &inherited).is_err());
         assert!(prepare(&layout, &SERVE_PLAN, &front, Path::new("/w"), Path::new("/bin/ig"), &[], Path::new("rel"), &inherited).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_host_tier_keys_are_written_only_with_a_host_tier() {
+        let layout = KitLayout::from_value(&fake(json!({}))).unwrap();
+        let off = rank_config(&layout, &RankPlan { prefix_cache: true, ..SERVE_PLAN }, 0, Path::new("/r"), Path::new("/w"));
+        assert!(off.get("host_ga_pages").is_none() && off.get("host_swa_units").is_none());
+        let c = crate::mimo::serve_worker::RankConfig::parse(&off).unwrap();
+        assert_eq!((c.host_ga_pages, c.host_swa_units), (0, 0));
+        let plan = RankPlan { prefix_cache: true, host_ga_pages: 16_384, host_swa_units: 1_024, ..SERVE_PLAN };
+        let on = rank_config(&layout, &plan, 0, Path::new("/r"), Path::new("/w"));
+        assert_eq!((on["host_ga_pages"].as_u64(), on["host_swa_units"].as_u64()), (Some(16_384), Some(1_024)));
+        let c = crate::mimo::serve_worker::RankConfig::parse(&on).unwrap();
+        assert_eq!((c.host_ga_pages, c.host_swa_units), (16_384, 1_024));
     }
 
     #[test]

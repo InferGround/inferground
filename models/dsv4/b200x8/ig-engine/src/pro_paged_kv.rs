@@ -1440,6 +1440,20 @@ impl PagedKv {
         std::array::from_fn(|index| self.pools[index].free.len()).into()
     }
 
+    /// The owner's KV pages: the full-attention book pages (one per 256 positions, shared by C4
+    /// and C128) of the short and the long region. The SWA pages, a fixed window per slot, are
+    /// not among them.
+    pub fn kv_pages(&self) -> usize {
+        self.short_region_pages(CachePool::C4) + self.long_pages
+    }
+
+    /// The [`Self::kv_pages`] in use by requests, as vLLM's KV cache usage counts them: neither
+    /// free nor cached with nobody reading them. `evictable` is the page count the prefix-cache
+    /// tree could give back now (0 without one); a cached page several requests share counts once.
+    pub fn kv_pages_used(&self, evictable: usize) -> usize {
+        (self.kv_pages() - self.available().c4 - self.long_available()).saturating_sub(evictable)
+    }
+
     /// Stage one owner's portion of a real planner step, including idle owners.
     pub fn prepare(&mut self, plan: &RankLocalStepPlan) -> Result<()> {
         let owner = self.config.owner;

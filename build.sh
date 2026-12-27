@@ -29,7 +29,7 @@ usage() {
   cat <<'USAGE'
 usage: ./build.sh --model MODEL --hw HW [options]
 
-  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | mxh3 | mimo26f | mock (CPU protocol tests only)
+  --model MODEL     glm53 | dsv4pro | dsv41f | hy4 | hy4f | mxh3 | mimo26f | glm53f | mock (CPU protocol tests only)
   --hw HW           b200x8
   --profile P       release (default; the only profile for timing) | release-fast | dev
   --mirror DIR      look for artifacts in DIR before the network
@@ -105,13 +105,15 @@ case "$MODEL" in
   dsv4pro) SERVE_DIR="models/dsv4/b200x8/dsv4pro-serve" ;;
   dsv41f) SERVE_DIR="models/dsv41f/b200x8/dsv41f-serve" ;;
   hy4) SERVE_DIR="models/hy4/b200x8/hy4-serve" ;;
+  hy4f) SERVE_DIR="models/hy4f/b200x8/hy4f-serve" ;;
   # MiniMax-H3 (video): its binary comes from its own sub-workspace (SUBWS below), not from
   # crates/inferground, because the video service does not run on the language-model backend.
   mxh3) SERVE_DIR="models/mxh3/b200x8/mxh3-serve" ;;
   mock) SERVE_DIR="" ;;
   mimo26f) SERVE_DIR="models/mimo26f/b200x8/mimo26f-serve" ;;
-  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4, mxh3, mimo26f or mock)" ;;
-  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, mxh3, mimo26f, mock)" ;;
+  glm53f) SERVE_DIR="models/glm53f/b200x8/glm53f-serve" ;;
+  "") usage >&2; die "--model is required (glm53, dsv4pro, dsv41f, hy4, hy4f, mxh3, mimo26f, glm53f or mock)" ;;
+  *) die "unknown model '$MODEL' (valid: glm53, dsv4pro, dsv41f, hy4, hy4f, mxh3, mimo26f, glm53f, mock)" ;;
 esac
 case "$HW" in
   b200x8) ;;
@@ -340,6 +342,16 @@ if [[ "$MODEL" == glm53 && "$FETCH" == 1 ]] && grep -qx 'IG_GLM53_NORM=generate'
     --flashinfer "$SRC_DIR/glm53/flashinfer-python" --out "$OUT/inferground-kernels/glm53/norm" \
     || die "generating the glm53 norm kernels failed"
 fi # glm53 norm kernels
+
+# glm53f norm kernels: with [build] env IG_GLM53F_NORM = "generate" in glm53f's kernels.toml
+# (glm53f tools/norm-switch.py), glm53f's tools/norm-generate.py builds the glm53f norm group
+# (CuTe DSL objects compiled without a GPU, pinned; glm53f adapter) into glm53f/norm.
+if [[ "$MODEL" == glm53f && "$FETCH" == 1 ]] && grep -qx 'IG_GLM53F_NORM=generate' "$SRC_DIR/build.switches"; then
+  command -v python3.12 >/dev/null || die "glm53f norm generation needs Python 3.12 (python3.12 not found)"
+  python3.12 -I models/glm53f/b200x8/glm53f-serve/tools/norm-generate.py --wheels "$SRC_DIR/glm53f-cute-dsl" \
+    --flashinfer "$SRC_DIR/glm53f/flashinfer-python" --out "$OUT/inferground-kernels/glm53f/norm" \
+    || die "generating the glm53f norm kernels failed"
+fi # glm53f norm kernels
 
 # --- binary ------------------------------------------------------------------
 # Release builds carry no host paths (release and release-fast; dev builds keep

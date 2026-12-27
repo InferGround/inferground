@@ -11,6 +11,10 @@ cubin/cubins/*.cubin (87 files), lib/libTrtLlmGen.a, lib/libTrtLlmGenFmhaLib.a
   upstream kernelMetaInfo.h. Copyright (c) NVIDIA CORPORATION & AFFILIATES.
   Licensed under the Apache License, Version 2.0; see TensorRT-LLM.LICENSE.
 
+  The two archives hold code of two header libraries NVIDIA compiled into them:
+  nlohmann/json 3.11.3 (MIT; see nlohmann-json.LICENSE) and NVIDIA jitify
+  (BSD-3-Clause; see jitify.LICENSE).
+
 cubin/kernelMetaInfo.h
   The upstream TensorRT-LLM table of the same commit (TLLM_GEN_VERSION
   "6457118c-dirty"), trimmed to the rows of the 87 cubins above; the rows and

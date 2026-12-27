@@ -3047,6 +3047,24 @@ fn a_long_prompt_waits_while_its_owners_long_region_is_held() {
     run_until(&mut scheduler, 400, |scheduler| scheduler.waiting_counts()[0] == 0);
 }
 
+#[test]
+fn owner_loads_count_residents_prefills_and_long_pages() {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(71, 8).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    scheduler.enable_long_requests(100).unwrap();
+    // 42 pages for each 20,000-row prompt and 6 for its output estimate; 81 for the 30,000-row one.
+    scheduler.submit(0, vec![1; 20_000], 2000).unwrap();
+    scheduler.submit(0, vec![2; 20_000], 2000).unwrap();
+    scheduler.submit(0, vec![3; 30_000], 16).unwrap();
+    assert_eq!(scheduler.owner_loads()[0], OwnerLoad(0, 0, 0, 48), "the queue's front, nothing admitted");
+    assert_eq!(scheduler.owner_loads()[1], OwnerLoad::default());
+    run_until(&mut scheduler, 400, |scheduler| scheduler.resident_counts()[0] == 2);
+    let loads = scheduler.owner_loads()[0];
+    // Admission weighs pages, not prefill progress: both residents still prefill.
+    assert_eq!((loads.0, loads.1, loads.3), (2, 2, 81), "{loads:?}: the 81-page request waits at the front");
+    assert!(loads.2 >= scheduler.long_used_pages()[0] && loads.2 <= 2 * 48, "{loads:?}");
+}
+
 /// Complete passes until `done` holds, at most `passes`.
 fn run_until(scheduler: &mut ProScheduler, passes: usize, done: impl Fn(&ProScheduler) -> bool) {
     for _ in 0..passes {
@@ -4263,10 +4281,14 @@ fn shortest_prefill_first_orders_requests_waiting_for_their_match_by_the_lookup(
     }
 }
 
+/// One owner's spans of a pass: (request, positions).
+type OwnerSpans = Vec<(RequestId, std::ops::Range<usize>)>;
+
 /// The release variable settings (8192 full prefill, 1024 variable rows, tail padding without
-/// its rows, span buckets): a 4000-row prompt that ran one chunk, then three short prompts; the
-/// next pass's spans on owner 0 (request, positions).
-fn spans_after_a_started_prompt(spf: bool) -> (Vec<(RequestId, std::ops::Range<usize>)>, [RequestId; 4]) {
+/// its rows, span buckets): a 4000-row prompt that ran one chunk, then prompts of `shorter`
+/// rows; the next pass's spans on owner 0 (request, positions), the started prompt's id and
+/// the others'. `sharing`: chunk sharing.
+fn spans_after_a_started_prompt(spf: bool, sharing: bool, shorter: &[usize]) -> (OwnerSpans, RequestId, Vec<RequestId>) {
     let mut scheduler = ProScheduler::new_full_prefill_8192(84, 8).unwrap();
     scheduler.enable_variable_full_prefill().unwrap();
     scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
@@ -4276,27 +4298,264 @@ fn spans_after_a_started_prompt(spf: bool) -> (Vec<(RequestId, std::ops::Range<u
     if spf {
         scheduler.enable_shortest_prefill_first().unwrap();
     }
+    if sharing {
+        scheduler.enable_prefill_chunk_sharing().unwrap();
+    }
     let prompt = |len: usize, seed: i32| (0..len as i32).map(|t| 100 + (t + seed) % 50).collect::<Vec<_>>();
     let long = scheduler.submit(0, prompt(4000, 0), 3).unwrap();
     let first = no_mix_kinds(&mut scheduler, 1);
     assert_eq!(first[0].ranks[0].sequences[0].positions, 0..1024);
-    let short = [300, 400, 500].map(|len| scheduler.submit(0, prompt(len, len as i32), 3).unwrap());
+    let short = shorter.iter().map(|&len| scheduler.submit(0, prompt(len, len as i32), 3).unwrap()).collect();
     let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
     let spans = plan.ranks[0].sequences.iter().map(|span| (span.request, span.positions.clone())).collect();
-    (spans, [long, short[0], short[1], short[2]])
+    (spans, long, short)
 }
 
 #[test]
 fn shortest_prefill_first_plans_short_prompts_first_and_the_started_one_keeps_a_chunk() {
-    // Off: the started prompt, the oldest, takes the pass's 1024 rows.
-    let (spans, [long, ..]) = spans_after_a_started_prompt(false);
-    assert_eq!(spans, vec![(long, 1024..2048)]);
-    // On: 300 and 400 rows whole, then the started prompt (the 500-row prompt would leave it
-    // fewer than 128 rows), then what is left for the 500-row prompt.
-    let (spans, [long, a, b, c]) = spans_after_a_started_prompt(true);
-    assert_eq!(spans[..2], [(a, 0..300), (b, 0..400)]);
-    assert_eq!(spans[2].0, long);
-    assert!(spans[2].1.start == 1024 && spans[2].1.len() >= 128, "{spans:?}");
-    assert!(spans[3..].iter().all(|(id, positions)| *id == c && positions.start == 0), "{spans:?}");
+    // Off: the started prompt, the oldest, takes the pass's 1024 rows, with chunk sharing too.
+    for sharing in [false, true] {
+        let (spans, long, _) = spans_after_a_started_prompt(false, sharing, &[300, 400, 500]);
+        assert_eq!(spans, vec![(long, 1024..2048)]);
+    }
+    // On, without chunk sharing: 300 and 400 rows whole, then the started prompt (the 500-row
+    // prompt would leave it fewer than 128 rows), then what is left for the 500-row prompt.
+    let (spans, long, short) = spans_after_a_started_prompt(true, false, &[300, 400, 500]);
+    assert_eq!(spans[..2], [(short[0], 0..300), (short[1], 0..400)]);
+    assert!(spans[2].0 == long && spans[2].1.start == 1024 && spans[2].1.len() >= 128, "{spans:?}");
+    assert!(spans[3..].iter().all(|(id, positions)| *id == short[2] && positions.start == 0), "{spans:?}");
+    // With it: 300 and 400 rows whole, then a chunk of the 500-row prompt within what the started
+    // prompt keeps (128 rows), then the started prompt with what is left.
+    let (spans, long, short) = spans_after_a_started_prompt(true, true, &[300, 400, 500]);
+    assert_eq!(spans[..2], [(short[0], 0..300), (short[1], 0..400)]);
+    assert!(spans[2].0 == short[2] && spans[2].1.start == 0 && !spans[2].1.is_empty(), "{spans:?}");
+    assert!(spans[3].0 == long && spans[3].1.start == 1024 && spans[3].1.len() >= 128, "{spans:?}");
+    assert_eq!(spans.len(), 4, "{spans:?}");
     assert!(spans.iter().map(|(_, positions)| positions.len()).sum::<usize>() <= 1024, "{spans:?}");
+}
+
+/// Shortest prefill first's aging, one slot: a 190-row prompt, then a 66-row prompt more each
+/// pass (each done at its prefill); the pass that admits the 190-row prompt.
+fn pass_admitting_the_longer_prompt(aging: Option<f64>, grace: u64) -> Option<usize> {
+    let config = Config { slots_per_owner: 1, max_waiting_per_owner: 64, max_context: 9216, prefill_tokens_per_owner: 8192 };
+    let mut scheduler = ProScheduler::new(config, 91).unwrap();
+    scheduler.enable_shortest_prefill_first().unwrap();
+    if let Some(factor) = aging {
+        scheduler.enable_shortest_prefill_aging(factor).unwrap();
+        scheduler.set_shortest_prefill_aging_grace(grace).unwrap();
+    }
+    let prompt = |len: usize, seed: usize| (0..len).map(|t| 100 + ((t + seed) % 50) as i32).collect::<Vec<_>>();
+    let longer = scheduler.submit(0, prompt(190, 0), 1).unwrap();
+    scheduler.submit(0, prompt(66, 1), 1).unwrap();
+    for pass in 0..200 {
+        scheduler.submit(0, prompt(66, pass + 2), 1).unwrap();
+        let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap().unwrap();
+        if plan.ranks[0].sequences.iter().any(|span| span.request == longer) {
+            return Some(pass);
+        }
+        scheduler.mark_dispatched(plan.id).unwrap();
+        scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    }
+    None
+}
+
+#[test]
+fn aging_bounds_how_long_shorter_prompts_pass_a_request_over() {
+    // Without aging the 66-row prompts pass the 190-row one over for good.
+    assert_eq!(pass_admitting_the_longer_prompt(None, 0), None);
+    // With it, each prefilled row lowers its place by the factor: 190 - 0.1 * 66 * n falls below
+    // the older waiting 66-row prompt's 66 - 0.1 * 66 at pass 20, and below 0 at pass 3 with 1.
+    assert_eq!(pass_admitting_the_longer_prompt(Some(0.1), 0), Some(20));
+    assert_eq!(pass_admitting_the_longer_prompt(Some(1.0), 0), Some(3));
+    // A grace of 660 rows (ten 66-row prompts) holds the aging back: the waiting 66-row prompt,
+    // within its grace, keeps 66, and 190 - (66 * n - 660) falls below it at pass 12.
+    assert_eq!(pass_admitting_the_longer_prompt(Some(1.0), 660), Some(12));
+}
+
+#[test]
+fn shortest_prefill_aging_needs_the_policy_a_factor_above_0_and_no_requests_yet() {
+    let config = Config { slots_per_owner: 1, max_waiting_per_owner: 8, max_context: 9216, prefill_tokens_per_owner: 8192 };
+    let mut scheduler = ProScheduler::new(config, 91).unwrap();
+    assert_eq!(scheduler.enable_shortest_prefill_aging(0.1), Err(ScheduleError::InvalidConfig), "no policy");
+    scheduler.enable_shortest_prefill_first().unwrap();
+    for factor in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+        assert_eq!(scheduler.enable_shortest_prefill_aging(factor), Err(ScheduleError::InvalidConfig), "{factor}");
+    }
+    scheduler.submit(0, vec![101; 8], 2).unwrap();
+    assert_eq!(scheduler.enable_shortest_prefill_aging(0.1), Err(ScheduleError::InvalidConfig), "after a request");
+    let mut fresh = ProScheduler::new(config, 91).unwrap();
+    fresh.enable_shortest_prefill_first().unwrap();
+    // A grace needs aging first.
+    assert_eq!(fresh.set_shortest_prefill_aging_grace(660), Err(ScheduleError::InvalidConfig), "grace without aging");
+    fresh.enable_shortest_prefill_aging(0.1).unwrap();
+    fresh.set_shortest_prefill_aging_grace(660).unwrap();
+    fresh.submit(0, vec![101; 8], 2).unwrap();
+    assert_eq!(fresh.set_shortest_prefill_aging_grace(0), Err(ScheduleError::InvalidConfig), "grace after a request");
+}
+
+#[test]
+fn chunk_sharing_chunks_shorter_prompts_that_do_not_fit_whole_beside_the_started_one() {
+    // Without shortest prefill first, or without chunk sharing, the started prompt takes the
+    // pass's 1024 rows.
+    for (spf, sharing) in [(false, false), (false, true), (true, false)] {
+        let (spans, long, _) = spans_after_a_started_prompt(spf, sharing, &[1500, 2500]);
+        assert_eq!(spans, vec![(long, 1024..2048)], "{spf} {sharing}");
+    }
+    // With both: the shorter prompts (each longer than the 896 rows the started prompt leaves)
+    // take a chunk from their start in order, and the started prompt still takes at least 128 rows.
+    let (spans, long, short) = spans_after_a_started_prompt(true, true, &[1500, 2500]);
+    assert_eq!(spans.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![short[0], short[1], long], "{spans:?}");
+    assert!(spans[..2].iter().all(|(_, positions)| positions.start == 0 && !positions.is_empty()), "{spans:?}");
+    assert!(spans[2].1.start == 1024 && spans[2].1.len() >= 128, "{spans:?}");
+    assert!(spans.iter().map(|(_, positions)| positions.len()).sum::<usize>() <= 1024, "{spans:?}");
+}
+
+fn lane_settings(wait_s: f64) -> ProScheduler {
+    let mut scheduler = ProScheduler::new_full_prefill_8192(84, 64).unwrap();
+    scheduler.enable_variable_full_prefill().unwrap();
+    scheduler.enable_variable_tail_padding_with_diag(None).unwrap();
+    scheduler.enable_variable_prefill_rows(1024).unwrap();
+    scheduler.enable_variable_whole_spans().unwrap();
+    scheduler.enable_no_mixed_steps().unwrap();
+    scheduler.enable_shortest_prefill_first().unwrap();
+    scheduler.enable_prefill_chunk_sharing().unwrap();
+    if let Some(lane) = StarvationLane::new(wait_s, 0.125).unwrap() {
+        scheduler.enable_starvation_lane(lane).unwrap();
+    }
+    scheduler
+}
+
+/// A pass's plan (completed), what it admitted and its prompt rows.
+type LanePass = (Option<Arc<RankLocalStepPlan>>, Vec<Admission>, Option<PrefillRows>);
+
+/// One pass as the planner runs it, a second after the last.
+fn lane_pass(scheduler: &mut ProScheduler, second: u64) -> LanePass {
+    scheduler.set_clock(second * 1_000_000_000);
+    scheduler.promote_waiting();
+    let plan = scheduler.prepare_rank_local_step([true; DP_OWNERS]).unwrap();
+    if let Some(plan) = &plan {
+        scheduler.mark_dispatched(plan.id).unwrap();
+        scheduler.complete_step(plan.id, &completion_batches(plan.id, &plan.ranks, 90)).unwrap();
+    }
+    (plan, scheduler.take_admissions(), scheduler.take_prefill_rows())
+}
+
+/// Shorter prompts keep the queue full while `long` prompts of 5000 rows wait on owner 0: the
+/// long prompts, and every pass.
+fn overload(wait_s: f64, long: usize, seconds: u64) -> (Vec<RequestId>, Vec<LanePass>) {
+    let mut scheduler = lane_settings(wait_s);
+    let ids: Vec<RequestId> = (0..long).map(|_| scheduler.submit(0, vec![7; 5000], 2).unwrap()).collect();
+    let passes = (0..seconds).map(|second| {
+        while scheduler.waiting_counts()[0] < 24 + long {
+            let len = 300 + (second as usize * 37) % 900;
+            scheduler.submit(0, vec![101; len], 2).unwrap();
+        }
+        lane_pass(&mut scheduler, second)
+    }).collect();
+    (ids, passes)
+}
+
+#[test]
+fn a_request_past_the_lane_wait_goes_into_the_next_prefill_step() {
+    let (long, off) = overload(0.0, 1, 400);
+    assert!(off.iter().all(|(_, admitted, _)| admitted.iter().all(|row| row.request != long[0] && !row.lane)),
+            "without the lane shorter prompts pass it over for good");
+    let (long, on) = overload(40.0, 1, 400);
+    let at = on.iter().position(|(_, admitted, _)| admitted.iter().any(|row| row.request == long[0])).expect("it is admitted");
+    let row = on[at].1.iter().find(|row| row.request == long[0]).unwrap();
+    assert!(row.lane && (40_000..=42_000).contains(&row.wait_ms) && row.uncached_rows == 5000, "{row:?}");
+    let next = on[at..].iter().filter_map(|(plan, ..)| plan.as_ref()).find(|plan| plan.mode == RankLocalMode::Prefill).unwrap();
+    assert!(next.ranks[0].sequences.iter().any(|span| span.request == long[0] && !span.positions.is_empty()));
+    let end = on.iter().position(|(plan, ..)| plan.as_ref().is_some_and(|plan| plan.ranks[0].sequences.iter()
+        .any(|span| span.request == long[0] && span.positions.end == 5000)));
+    assert!(end.is_some(), "its prompt ends");
+}
+
+#[test]
+fn the_lane_holds_one_request_a_rank_within_its_share_of_the_rows() {
+    let (long, passes) = overload(40.0, 4, 900);
+    let mut running: Option<RequestId> = None;
+    let mut promoted = 0;
+    let mut rows = Vec::new();
+    for (plan, admitted, prefill) in &passes {
+        for row in admitted.iter().filter(|row| row.lane) {
+            assert_eq!(running, None, "one at a time");
+            running = Some(row.request);
+            promoted += 1;
+        }
+        let Some(plan) = plan.as_ref().filter(|plan| plan.mode == RankLocalMode::Prefill) else {
+            assert!(prefill.is_none());
+            continue;
+        };
+        let spans = &plan.ranks[0].sequences;
+        let of = |id: Option<RequestId>| spans.iter().filter(|span| Some(span.request) == id).map(|span| span.positions.len()).sum::<usize>();
+        let total: usize = spans.iter().map(|span| span.positions.len()).sum();
+        let prefill = prefill.expect("a prefill step reports its rows");
+        assert!(total <= 1024);
+        assert_eq!(prefill.prefill_rows[0], total);
+        assert!(prefill.lane_rows[0] <= of(running), "{prefill:?}");
+        // Past its share it takes only what the others left: here they always fill the step.
+        assert_eq!(of(running), prefill.lane_rows[0], "{prefill:?}");
+        rows.push((total, prefill.lane_rows[0]));
+        if spans.iter().any(|span| Some(span.request) == running && span.sample) {
+            running = None;
+        }
+    }
+    assert!(promoted >= 2 && long.iter().any(|id| passes.iter().any(|(_, admitted, _)| admitted.iter().any(|row| row.request == *id && row.lane))));
+    for from in 0..rows.len() {
+        let (mut total, mut lane) = (0, 0);
+        for &(step, ahead) in &rows[from..] {
+            (total, lane) = (total + step, lane + ahead);
+            assert!(lane as f64 <= 0.125 * total as f64 + 1024.0, "from {from}: {lane} of {total}");
+        }
+    }
+}
+
+/// `requests` on owner 0 at their second, pass by pass: the plans.
+fn lane_plans(mut scheduler: ProScheduler, requests: &[(u64, usize, usize)], seconds: u64) -> Vec<Option<Arc<RankLocalStepPlan>>> {
+    (0..seconds).map(|second| {
+        for &(_, len, output) in requests.iter().filter(|(at, ..)| *at == second) {
+            scheduler.submit(0, vec![101; len], output).unwrap();
+        }
+        let (plan, admitted, _) = lane_pass(&mut scheduler, second);
+        assert!(admitted.iter().all(|row| !row.lane));
+        plan
+    }).collect()
+}
+
+#[test]
+fn the_lane_changes_nothing_until_a_request_that_fits_has_waited() {
+    // Nobody waits 40 s.
+    let requests: Vec<(u64, usize, usize)> = (0..60).map(|at| (at, 100 + (at as usize * 137) % 400, 5)).collect();
+    assert_eq!(lane_plans(lane_settings(40.0), &requests, 200), lane_plans(lane_settings(0.0), &requests, 200));
+    // One does, but the long region has no pages for it beside the resident long request: it
+    // holds nothing up.
+    let mut requests: Vec<(u64, usize, usize)> = (1..90).map(|at| (at, 200, 3)).collect();
+    requests.extend([(0, 12_000, 400), (30, 12_000, 400)]);
+    let long = |wait_s: f64| {
+        let mut scheduler = lane_settings(wait_s);
+        scheduler.enable_long_requests(crate::pro_geometry::long_pages_at(12_000 + 402) + 4).unwrap();
+        scheduler
+    };
+    let plans = lane_plans(long(40.0), &requests, 200);
+    assert_eq!(plans, lane_plans(long(0.0), &requests, 200));
+    assert!(plans.iter().flatten().all(|plan| plan.ranks[0].sequences.iter().all(|span| span.request.ordinal != 32)),
+            "the second long request waits");
+}
+
+#[test]
+fn the_lane_needs_shortest_prefill_first_and_chunk_sharing() {
+    let lane = StarvationLane::new(40.0, 0.125).unwrap().unwrap();
+    assert_eq!(planner(2, 4).enable_starvation_lane(lane), Err(ScheduleError::InvalidConfig));
+    let mut scheduler = planner(2, 4);
+    scheduler.enable_shortest_prefill_first().unwrap();
+    assert_eq!(scheduler.enable_starvation_lane(lane), Err(ScheduleError::InvalidConfig), "no chunk sharing");
+    scheduler.enable_prefill_chunk_sharing().unwrap();
+    assert_eq!(scheduler.enable_starvation_lane(lane), Ok(()));
+    scheduler.submit(0, vec![101; 8], 2).unwrap();
+    assert_eq!(scheduler.enable_prefill_chunk_sharing(), Err(ScheduleError::InvalidConfig), "after a request");
+    assert_eq!(StarvationLane::new(0.0, 0.125), Ok(None));
+    for (wait, share) in [(-1.0, 0.125), (f64::NAN, 0.125), (40.0, 0.0), (40.0, 1.5), (40.0, f64::NAN)] {
+        assert!(StarvationLane::new(wait, share).is_err(), "{wait} {share}");
+    }
 }

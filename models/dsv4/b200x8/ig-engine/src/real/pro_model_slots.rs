@@ -1602,13 +1602,14 @@ impl ProModel {
 
     /// Prefix cache: match a request's prompt in this owner's
     /// prefix-cache tree and lock the hit before the request is admitted.
-    /// Returns the 256-aligned hit length (0 on a miss or with the cache off).
-    pub fn match_prefix(&mut self, request: RequestId, salt: Option<&str>, prompt: &[u32]) -> Result<usize> {
+    /// Returns the 256-aligned hit length (0 on a miss or with the cache off) and its last part
+    /// that came from the host tier.
+    pub fn match_prefix(&mut self, request: RequestId, salt: Option<&str>, prompt: &[u32]) -> Result<(usize, usize)> {
         self.owner.check()?;
         let packed = self.slot_epoch.as_mut().and_then(|state| state.packed.as_mut())
             .ok_or("Pro prefix match needs a packed slot epoch")?;
         let Some(cache) = packed.prefix_cache.as_mut() else {
-            return Ok(0);
+            return Ok((0, 0));
         };
         if request.epoch != self.epoch {
             return Err("Pro prefix match for another epoch".into());
@@ -1616,7 +1617,7 @@ impl ProModel {
         // A host-tier hit is loaded back before the prefill,
         // so it counts like a device hit.
         let hit = cache.admit(request.ordinal, salt, prompt, &mut packed.pages)?;
-        Ok((hit.device_len + hit.host_len) as usize)
+        Ok(((hit.device_len + hit.host_len) as usize, hit.host_len as usize))
     }
 
     /// Prefix cache: the hit [`Self::match_prefix`] would give each waiting request's prompt
@@ -1697,6 +1698,18 @@ impl ProModel {
             .then(|| std::sync::Arc::clone(&packed.long_room))
     }
 
+    /// Where each completed step of a graph or verify episode notes the owner's KV pages in use
+    /// (also inside a B32 episode), for the worker to report with the completion.
+    pub fn kv_used_note(&self) -> Option<super::packed_slots::KvUsed> {
+        Some(std::sync::Arc::clone(&self.slot_epoch.as_ref()?.packed.as_ref()?.kv_used))
+    }
+
+    /// This owner's KV pages in use by requests and in total, now; `None` outside a packed epoch.
+    pub fn kv_pages(&self) -> Option<(usize, usize)> {
+        let packed = self.slot_epoch.as_ref()?.packed.as_ref()?;
+        Some((super::packed_slots::kv_pages_used(&packed.pages, packed.prefix_cache.as_ref()), packed.pages.kv_pages()))
+    }
+
     /// Form B: note a finished request's committed tokens (see
     /// [`Self::prefix_finished_sink`]). Ignored with the cache off.
     pub fn note_finished_tokens(
@@ -1761,6 +1774,8 @@ impl ProModel {
             "host_load_probe_mismatches": stats.loads.probe_mismatches,
             "host_load_start_probes": stats.loads.start_probes,
             "host_load_late_starts": stats.loads.late_starts,
+            "host_load_room_ns": stats.loads.room_ns,
+            "host_load_room_wait_ns": stats.loads.room_wait_ns,
         });
         if let (Some(all), serde_json::Value::Object(loads)) = (json.as_object_mut(), loads) {
             all.extend(loads);
@@ -1993,7 +2008,7 @@ pub fn note_finished(
     ) -> Result<()> {
         let (mut state, first) = self.begin_b32_graph_witness(id, live.is_some())?;
         let packed = state.packed.as_mut().expect("validated graph witness pages");
-        let super::packed_slots::PackedEpoch { pages: packed_pages, prefix_cache, long_room, .. } = packed;
+        let super::packed_slots::PackedEpoch { pages: packed_pages, prefix_cache, long_room, kv_used, .. } = packed;
         let owner = self.rank.rank();
         let context = self.max_context;
         let result = (|| {
@@ -2015,6 +2030,7 @@ pub fn note_finished(
                     loop {
                         let local = graph_slot_completion(&plan, owner, tokens)?;
                         super::packed_slots::note_long_room(pages, prefix_cache.as_mut(), long_room)?;
+                        kv_used.store(super::packed_slots::kv_pages_used(pages, prefix_cache.as_ref()), std::sync::atomic::Ordering::SeqCst);
                         let wait = graph.take_overlap_wait();
                         let completed = if let Some(wait) = wait.as_ref() {
                             B32WitnessEvent::CompletedWithOverlap { completion: &local, wait }
@@ -4692,6 +4708,7 @@ mod cancel_tests {
                 pages, pending: None, finished: Default::default(),
                 prefix_cache: Some(crate::pro_prefix_cache::ProPrefixCache::new(false).unwrap()),
                 long_room: super::super::packed_slots::long_room_flag(),
+                kv_used: Default::default(),
             };
             Self { packed, cursors: vec![SlotCursor::default(); MAX_PLANNER_SLOTS_PER_OWNER], texts: None }
         }

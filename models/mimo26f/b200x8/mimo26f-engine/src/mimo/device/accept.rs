@@ -10,10 +10,13 @@
 //! - Any other batch takes, for every row: `softmax(logits / T)` (the shim; a greedy request's temperature is
 //!   1 and its top-k 1), `top_k_renorm_prob` when some request has a top-k (SGLang's `need_top_k_sampling`:
 //!   `top_k != 1 << 30`), `top_p_renorm_prob` when some request has a top-p below 1, then the JIT
-//!   `tree_speculative_sampling_target_only` with `draft_probs` zeros and both thresholds 1.0. `min_p` is not
-//!   applied in the verify (the competitor's verify does not read it). By default the top-k is the sampling
-//!   crate's deterministic radix top-k and the top-p the competitor's own FlashInfer 0.7.2 AIR top-p with
-//!   `is_deterministic` true ([`Renorm`]).
+//!   `tree_speculative_sampling_target_only` with `draft_probs` zeros and both thresholds 1.0. By default the
+//!   top-k is the sampling crate's deterministic radix top-k and the top-p the competitor's own FlashInfer
+//!   0.7.2 AIR top-p with `is_deterministic` true ([`Renorm`]).
+//! - Unlike the competitor's verify, which does not read `min_p`: when some request has a `min_p` above 0, its
+//!   rows are cut to the `min_p` support and renormalized after the top-p ([`Device::min_p_renorm`]), the
+//!   support the row sampler draws its first token from. The rows of the other requests are not written, and
+//!   without such a request nothing is launched.
 //! - The coins are SGLang's seeded verify coins (`_seeded_verify_coins`): `murmur_hash32(seed, seq_len, col)`
 //!   for columns 0..=4 over `u32::MAX`, cast to fp32 and clamped below 1; column 4 is the final draw's coin.
 //!   `seq_len` is the bonus token's position. The competitor uses these with a request seed and `torch.rand`
@@ -69,16 +72,18 @@ pub struct AcceptSampling {
     /// `TOP_K_ALL` for none; 1 for a greedy request in a sampled batch.
     pub top_k: i32,
     pub top_p: f32,
+    /// 0 for none.
+    pub min_p: f32,
     /// The rejection coins of the four rows and the final draw's coin.
     pub coins: [f32; CHAIN],
     pub final_coin: f32,
 }
 
 impl AcceptSampling {
-    /// A greedy request inside a batch that samples (SGLang: temperature 1, top-k 1, top-p 1); its coins
+    /// A greedy request inside a batch that samples (SGLang: temperature 1, top-k 1, top-p 1, no min-p); its coins
     /// cannot change its walk (its probabilities are one-hot).
     pub fn greedy(coins: [f32; CHAIN], final_coin: f32) -> AcceptSampling {
-        AcceptSampling { temperature: 1.0, top_k: 1, top_p: 1.0, coins, final_coin }
+        AcceptSampling { temperature: 1.0, top_k: 1, top_p: 1.0, min_p: 0.0, coins, final_coin }
     }
 }
 
@@ -248,6 +253,8 @@ pub struct AcceptTrace {
     pub probs: Option<DevPtr>,
     pub top_k: Option<DevPtr>,
     pub top_p: Option<DevPtr>,
+    /// After the `min_p` cut, which runs in place: the last of the buffers above.
+    pub min_p: Option<DevPtr>,
 }
 
 /// Which library runs the top-k and top-p renormalizations of a sampled accept.
@@ -361,13 +368,14 @@ struct FiBufs {
     top_p: Option<(DevPtr, usize, bool)>,
 }
 
-/// The buffers of a sampled accept: per-row temperatures, the top-k and top-p of the requests that cut (none:
-/// that renormalization does not run), the softmax and renormalization outputs, the zero draft probabilities
+/// The buffers of a sampled accept: per-row temperatures, the top-k, top-p and min-p of the requests that cut
+/// (none: that renormalization does not run), the softmax and renormalization outputs, the zero draft probabilities
 /// and the coins.
 struct SampledBufs {
     temps: DevPtr,
     top_k: Option<DevPtr>,
     top_p: Option<DevPtr>,
+    min_p: Option<DevPtr>,
     probs: DevPtr,
     top_k_out: DevPtr,
     top_p_out: DevPtr,
@@ -474,25 +482,24 @@ pub fn accept_stage<D: Device>(dev: &mut D, vocab: usize, reqs: &[AcceptReq]) ->
             None
         };
         let top_p = if s.iter().any(|x| x.top_p != 1.0) { Some(upload(dev, &per_row(&|x| x.top_p))?) } else { None };
+        let min_p = if s.iter().any(|x| x.min_p > 0.0) { Some(upload(dev, &per_row(&|x| x.min_p))?) } else { None };
         let coins = upload(dev, &s.iter().flat_map(|x| x.coins).flat_map(f32::to_le_bytes).collect::<Vec<u8>>())?;
         let finals = upload(dev, &s.iter().flat_map(|x| x.final_coin.to_le_bytes()).collect::<Vec<u8>>())?;
         let probs = dev.alloc(rows * vocab * 4)?;
         let top_k_out = if top_k.is_some() { dev.alloc(rows * vocab * 4)? } else { 0 };
         let top_p_out = if top_p.is_some() { dev.alloc(rows * vocab * 4)? } else { 0 };
         let draft = dev.alloc(rows * vocab * 4)?;
-        (None, Some(SampledBufs { temps, top_k, top_p, probs, top_k_out, top_p_out, draft, coins, finals }))
+        (None, Some(SampledBufs { temps, top_k, top_p, min_p, probs, top_k_out, top_p_out, draft, coins, finals }))
     };
-    // The logprobs: an all-greedy batch is not divided by temperatures (SGLang's), which is a division by 1.
+    // The logprobs are of `logits / T`, the row sampler's, whatever the batch: SGLang does not divide an
+    // all-greedy batch, where a request with top-k 1 may still have a temperature other than 1.
     let asked: Vec<usize> = (0..b).filter(|&i| reqs[i].logprobs).collect();
     let logprobs = if asked.is_empty() {
         None
     } else {
         let index: Vec<i64> = asked.iter().flat_map(|&i| (0..CHAIN).map(move |j| (i * CHAIN + j) as i64)).collect();
         let m = index.len();
-        let host_temps: Vec<f32> = asked
-            .iter()
-            .flat_map(|&i| std::iter::repeat_n(if greedy { 1.0f32 } else { reqs[i].sampling.map_or(1.0, |s| s.temperature) }, CHAIN))
-            .collect();
+        let host_temps: Vec<f32> = asked.iter().flat_map(|&i| std::iter::repeat_n(reqs[i].sampling.map_or(1.0, |s| s.temperature), CHAIN)).collect();
         let temps: Vec<u8> = host_temps.iter().flat_map(|t| t.to_le_bytes()).collect();
         let (index, temps) = (upload_i64(dev, &index)?, upload(dev, &temps)?);
         let (chosen, values, ids) = (dev.alloc(m * 4)?, dev.alloc(m * TOP_LOGPROBS * 4)?, dev.alloc(m * TOP_LOGPROBS * 8)?);
@@ -707,6 +714,10 @@ impl AcceptStage {
             probs = s.top_p_out;
             tr.top_p = Some(probs);
         }
+        if let Some(m) = s.min_p {
+            dev.min_p_renorm(probs, rows, vocab, m)?;
+            tr.min_p = Some(probs);
+        }
         dev.memset_zero(s.draft, rows * vocab * 4)?;
         let probs3 = [b, CHAIN, vocab];
         let args = head(&[tensor(s.coins, Dt::F32, &shape), tensor(s.finals, Dt::F32, &[b]), tensor(probs, Dt::F32, &probs3), tensor(s.draft, Dt::F32, &probs3), Arg::Float(1.0), Arg::Float(1.0)]);
@@ -862,9 +873,75 @@ mod tests {
         assert_eq!(greedy[0].accept_index, [0, 1, 2, -1]);
         assert_eq!(greedy[1].predict, [0, 0, 0, 0]);
         // A batch that samples walks every row with the sampling kernel; near one-hot rows give the same walk.
-        let t1 = AcceptSampling { temperature: 1.0, top_k: TOP_K_ALL, top_p: 1.0, coins: [0.5; CHAIN], final_coin: 0.5 };
+        let t1 = AcceptSampling { temperature: 1.0, top_k: TOP_K_ALL, top_p: 1.0, min_p: 0.0, coins: [0.5; CHAIN], final_coin: 0.5 };
         let sampled = walk([None, Some(t1)]);
         assert_eq!(sampled.iter().map(|x| x.tokens.clone()).collect::<Vec<_>>(), vec![vec![5, 6, 7], vec![0]]);
+    }
+
+    /// `min_p` after the top-k and the top-p: the rows of a request that has one hold the distribution the row
+    /// sampler draws from, every token it commits is in that support whatever the coins, and nothing else in the
+    /// batch changes, bit for bit. Without one nothing is launched.
+    #[test]
+    fn min_p_cuts_the_rows_of_the_requests_that_have_one() {
+        use crate::mimo::sampler::{host_filter, host_softmax, RowSampling};
+        let vocab = 16;
+        // Distinct values a third apart, in another order on every row.
+        let logits: Vec<f32> = (0..8 * vocab).map(|i| ((i % vocab * 5 + i / vocab * 3) % vocab) as f32 / 3.0).collect();
+        let row = |r: usize| &logits[r * vocab..(r + 1) * vocab];
+        let seeds = 0..60u64;
+        // The rows the tree sampling reads, both requests' outcomes and the renormalization calls.
+        let run = |min_p: [f32; 2], top_k: i32, top_p: f32, seed: u64| {
+            let mut dev = crate::mimo::device::fake::FakeDevice::new();
+            dev.symmetric = true;
+            dev.log_calls = true;
+            let at = upload(&mut dev, &logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            // Drafts over the whole vocabulary, so that every `min_p` below meets drafts outside its support.
+            let reqs = [0, 1].map(|i| {
+                let (coins, final_coin) = seeded_coins(seed, i as u64);
+                let d = |j: u64| ((seed * 7 + j * 3 + i as u64) % vocab as u64) as i64;
+                let s = AcceptSampling { temperature: 0.8, top_k, top_p, min_p: min_p[i], coins, final_coin };
+                AcceptReq { candidates: [0, d(1), d(2), d(3)], sampling: Some(s), ..AcceptReq::default() }
+            });
+            let mut tr = AcceptTrace::default();
+            let got = accept(&mut dev, at, vocab, &reqs, Some(&mut tr)).unwrap();
+            let last = tr.top_p.or(tr.top_k).or(tr.probs).unwrap();
+            assert_eq!(tr.min_p, min_p.iter().any(|&m| m > 0.0).then_some(last));
+            let calls = dev.call_log.iter().filter(|v| v["call"] == "min_p_renorm").count();
+            (download_f32(&mut dev, last, 8 * vocab).unwrap(), got, calls)
+        };
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+        for (top_k, top_p) in [(TOP_K_ALL, 1.0f32), (9, 1.0), (TOP_K_ALL, 0.95), (12, 0.97)] {
+            let plain: Vec<_> = seeds.clone().map(|seed| run([0.0; 2], top_k, top_p, seed)).collect();
+            assert!(plain.iter().all(|p| p.2 == 0));
+            for min_p in [0.0f32, 0.05, 0.5, 1.0] {
+                let s = RowSampling { temperature: 0.8, top_p, top_k: if top_k == TOP_K_ALL { -1 } else { top_k }, min_p, seed: 0 };
+                let want: Vec<Vec<f32>> = (0..4).map(|r| host_filter(&host_softmax(row(r), 0.8), &s)).collect();
+                let (mut outside, mut accepted) = (0, 0);
+                for (seed, base) in seeds.clone().zip(&plain) {
+                    let (probs, got, calls) = run([min_p, 0.0], top_k, top_p, seed);
+                    assert_eq!(calls, usize::from(min_p > 0.0));
+                    assert_eq!((bits(&probs[4 * vocab..]), &got[1]), (bits(&base.0[4 * vocab..]), &base.1[1]), "the request without min_p");
+                    if min_p == 0.0 {
+                        assert_eq!((bits(&probs), &got), (bits(&base.0), &base.1));
+                    }
+                    for (r, want) in want.iter().enumerate() {
+                        for (t, (&p, &w)) in probs[r * vocab..(r + 1) * vocab].iter().zip(want).enumerate() {
+                            assert_eq!(p > 0.0, w > 0.0, "min_p {min_p} top-k {top_k} top-p {top_p}: row {r} token {t}");
+                            assert!((p - w).abs() < 1e-5, "min_p {min_p}: row {r} token {t}: {p} against {w}");
+                        }
+                    }
+                    let inside = |a: &Accepted| a.tokens.iter().enumerate().all(|(r, &t)| want[r][t as usize] > 0.0);
+                    assert!(inside(&got[0]), "min_p {min_p}: {:?}", got[0]);
+                    outside += usize::from(!inside(&base.1[0]));
+                    accepted += got[0].correct;
+                }
+                // The same requests without min_p leave the support, so the check above can fail.
+                if min_p >= 0.5 || (min_p > 0.0 && top_k == TOP_K_ALL && top_p == 1.0) {
+                    assert!(outside > 0, "min_p {min_p} top-k {top_k} top-p {top_p}");
+                }
+                assert!(accepted > 0, "min_p {min_p}: no draft accepted");
+            }
+        }
     }
 
     #[test]
@@ -888,7 +965,7 @@ mod tests {
             let bytes = peaked(&[5, 6, 7, 1, 0, 2, 2, 2], vocab);
             let logits = dev.alloc(bytes.len()).unwrap();
             dev.upload(logits, &bytes).unwrap();
-            let s = AcceptSampling { temperature: 2.0, top_k: 3, top_p: 0.9, coins: [0.5; CHAIN], final_coin: 0.5 };
+            let s = AcceptSampling { temperature: 2.0, top_k: 3, top_p: 0.9, min_p: 0.0, coins: [0.5; CHAIN], final_coin: 0.5 };
             let reqs = [
                 AcceptReq { candidates: [9, 5, 6, 2], sampling: Some(s), ..AcceptReq::default() },
                 AcceptReq { candidates: [4, 3, 2, 2], sampling: Some(AcceptSampling { top_k: TOP_K_ALL, ..s }), ..AcceptReq::default() },

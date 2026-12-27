@@ -26,10 +26,8 @@ use hy4_kernels::fp8_layout::{scale_shape, validate_block_shapes};
 use hy4_kernels::DeviceBuf;
 
 use crate::weights::{
-    ExpertProj, LoadPlan, PlanCounters, PlanEntry, TensorRole, EXPECTED_BF16_INDEXER_WEIGHTS,
-    EXPECTED_BF16_LINEAR_WEIGHTS, EXPECTED_BF16_SHARED_WEIGHTS, EXPECTED_CHECKPOINT_SCALES,
-    EXPECTED_INDEX_ENTRIES, EXPECTED_QUANTIZED_WEIGHTS, EXPECTED_SKIPPED_ENTRIES,
-    EXPECTED_TOTAL_TENSORS, EXPECTED_UNQUANTIZED_WEIGHTS, EXPECTED_WEIGHTS, SCALE_SUFFIX,
+    ExpertProj, LoadPlan, PlanCounters, PlanEntry, RevertSet, TensorRole, EXPECTED_CHECKPOINT_SCALES,
+    EXPECTED_INDEX_ENTRIES, EXPECTED_SKIPPED_ENTRIES, EXPECTED_TOTAL_TENSORS, EXPECTED_WEIGHTS, SCALE_SUFFIX,
 };
 use crate::{Error, MemoryBudget, Result};
 
@@ -928,32 +926,46 @@ impl StreamingPolicy {
 /// (`weights::BF16_REVERT`): 393 dense/attention projections (239 of them the checkpoint's BF16),
 /// 42 indexer projections and 231 shared-expert projections in all. A label the table leaves at 0
 /// (as shipped: `bf16.linear`, `bf16.indexer` and `fp8.shared_expert`) is listed with 0 and absent
-/// from a plan's counters.
-pub const EXPECTED_BY_LABEL: &[(&str, usize)] = &[
-    ("bf16.embed", 1),
-    ("bf16.indexer", EXPECTED_BF16_INDEXER_WEIGHTS),
-    ("bf16.indexer.weights_proj", 21),
-    ("bf16.kv_b", 78),
-    ("bf16.linear", EXPECTED_BF16_LINEAR_WEIGHTS),
-    ("bf16.lm_head", 1),
-    ("bf16.norm", 355),
-    ("bf16.router", 77),
-    ("bf16.shared_expert", EXPECTED_BF16_SHARED_WEIGHTS),
-    ("f32.hc", 468),
-    ("f32.hc_head", 3),
-    ("f32.router_bias", 77),
-    ("f32.sink", 78),
-    ("fp8.expert", 59_136),
-    ("fp8.indexer", 42 - EXPECTED_BF16_INDEXER_WEIGHTS),
-    ("fp8.linear", 393 - EXPECTED_BF16_LINEAR_WEIGHTS),
-    ("fp8.shared_expert", 231 - EXPECTED_BF16_SHARED_WEIGHTS),
-];
+/// from a plan's counters. This is the shipped table's ([`RevertSet::Shipped`]); either set's is
+/// [`expected_by_label_in`].
+pub const EXPECTED_BY_LABEL: &[(&str, usize)] = &expected_by_label_in(RevertSet::Shipped);
 
-/// Cross-check a by-label table against `weights::registry::EXPECTED_*`.
+/// [`EXPECTED_BY_LABEL`] under the revert table of `set` (`weights::RevertSet::counts`).
+pub const fn expected_by_label_in(set: RevertSet) -> [(&'static str, usize); 17] {
+    let c = set.counts();
+    [
+        ("bf16.embed", 1),
+        ("bf16.indexer", c.indexer),
+        ("bf16.indexer.weights_proj", 21),
+        ("bf16.kv_b", 78),
+        ("bf16.linear", c.linear),
+        ("bf16.lm_head", 1),
+        ("bf16.norm", 355),
+        ("bf16.router", 77),
+        ("bf16.shared_expert", c.shared),
+        ("f32.hc", 468),
+        ("f32.hc_head", 3),
+        ("f32.router_bias", 77),
+        ("f32.sink", 78),
+        ("fp8.expert", 59_136),
+        ("fp8.indexer", 42 - c.indexer),
+        ("fp8.linear", 393 - c.linear),
+        ("fp8.shared_expert", 231 - c.shared),
+    ]
+}
+
+/// Cross-check a by-label table against `weights::registry::EXPECTED_*` (the shipped table's
+/// counts; [`check_label_table_in`] for either set).
 ///
 /// A real assertion, not a comment: the four closure equations of the inventory
 /// are computed from `table` and compared with the registry constants.
 pub fn check_label_table(table: &[(&str, usize)]) -> Result<()> {
+    check_label_table_in(RevertSet::Shipped, table)
+}
+
+/// [`check_label_table`] against the counts of the revert table of `set`.
+pub fn check_label_table_in(set: RevertSet, table: &[(&str, usize)]) -> Result<()> {
+    let counts = set.counts();
     let total: usize = table.iter().map(|(_, n)| *n).sum();
     let fp8: usize = table
         .iter()
@@ -977,14 +989,14 @@ pub fn check_label_table(table: &[(&str, usize)]) -> Result<()> {
         "sum(fp8.*)",
         fp8 as u64,
         "EXPECTED_QUANTIZED_WEIGHTS",
-        EXPECTED_QUANTIZED_WEIGHTS as u64,
+        counts.quantized() as u64,
     )?;
     relation(
         "sum(non-fp8) == EXPECTED_UNQUANTIZED_WEIGHTS",
         "sum(non-fp8)",
         high_precision as u64,
         "EXPECTED_UNQUANTIZED_WEIGHTS",
-        EXPECTED_UNQUANTIZED_WEIGHTS as u64,
+        counts.unquantized() as u64,
     )?;
     relation(
         "EXPECTED_WEIGHTS + EXPECTED_CHECKPOINT_SCALES == EXPECTED_TOTAL_TENSORS",
@@ -1008,12 +1020,15 @@ pub fn expected_by_label_selfcheck() -> Result<()> {
     check_label_table(EXPECTED_BY_LABEL)
 }
 
-/// Compare real loader counters against [`EXPECTED_BY_LABEL`] label by label.
+/// Compare real loader counters against [`EXPECTED_BY_LABEL`] label by label, under the process's
+/// revert table (`weights::active_revert_set`, the table the loader classified with:
+/// [`expected_by_label_in`]).
 ///
 /// Used by the real-weight leg of gate G-P5A1-12; the fixture leg judges the
 /// structural relations instead.
 pub fn check_by_label(counters: &PlanCounters) -> Result<()> {
-    for (label, want) in EXPECTED_BY_LABEL {
+    let expected = expected_by_label_in(crate::weights::active_revert_set());
+    for (label, want) in &expected {
         match counters.by_label.get(*label) {
             Some(got) if got == want => {}
             // A label the revert table leaves at 0 has no plan entry.
@@ -1030,14 +1045,14 @@ pub fn check_by_label(counters: &PlanCounters) -> Result<()> {
             }
         }
     }
-    let listed = EXPECTED_BY_LABEL.iter().filter(|(_, want)| *want > 0).count();
+    let listed = expected.iter().filter(|(_, want)| *want > 0).count();
     let present = counters.by_label.values().filter(|&&n| n > 0).count();
     if present != listed {
         let extra: Vec<&str> = counters
             .by_label
             .keys()
             .copied()
-            .filter(|key| !EXPECTED_BY_LABEL.iter().any(|(label, _)| label == key))
+            .filter(|key| !expected.iter().any(|(label, _)| label == key))
             .collect();
         return Err(Error::new(format!(
             "resident: by_label has {} labels, expected {} (extra: {extra:?})",
@@ -1046,4 +1061,29 @@ pub fn check_by_label(counters: &PlanCounters) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod revert_set_label_tests {
+    use super::{check_label_table, check_label_table_in, expected_by_label_in, EXPECTED_BY_LABEL};
+    use crate::weights::RevertSet;
+
+    /// Each set's by-label table closes against its own counts (and only against them): the shipped
+    /// one is [`EXPECTED_BY_LABEL`]; with `bf16_attention_inputs`, 239 `bf16.linear`, 2
+    /// `bf16.indexer` and 231 `bf16.shared_expert`, 154 `fp8.linear` (the checkpoint's FP8 o_proj and
+    /// linear_gate) and 40 `fp8.indexer` remain.
+    #[test]
+    fn each_sets_label_table_closes_against_its_counts() {
+        assert_eq!(EXPECTED_BY_LABEL, &expected_by_label_in(RevertSet::Shipped)[..]);
+        check_label_table(EXPECTED_BY_LABEL).unwrap();
+        let on = expected_by_label_in(RevertSet::AttentionInputs);
+        check_label_table_in(RevertSet::AttentionInputs, &on).unwrap();
+        assert!(check_label_table(&on).is_err() && check_label_table_in(RevertSet::AttentionInputs, EXPECTED_BY_LABEL).is_err());
+        let get = |label: &str| on.iter().find(|(l, _)| *l == label).unwrap().1;
+        assert_eq!(
+            (get("bf16.linear"), get("bf16.indexer"), get("bf16.shared_expert")),
+            (239, 2, 231)
+        );
+        assert_eq!((get("fp8.linear"), get("fp8.indexer"), get("fp8.shared_expert")), (154, 40, 0));
+    }
 }

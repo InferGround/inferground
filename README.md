@@ -13,15 +13,11 @@ on one hardware profile, with the official serving configuration compiled in.
 After the build, `inferground serve` starts an OpenAI- and Anthropic-compatible
 server. No environment variables or tuning flags are needed.
 
-> **Security:** in releases 2026.12.7 to 2026.12.21, a crafted JSON request can
-> stop the server. Upgrade to 2026.12.24; see the
-> [security advisories](https://github.com/InferGround/inferground/security/advisories).
-
-> Status: release 2026.12.24, which is 2026.12.21 with that fix (the first
-> public release was 2026.12.7). The performance figures below are those
-> published with 2026.12.21. What changed:
-> [CHANGELOG.md](CHANGELOG.md). The validated scope is listed under
-> [Validated scope](#validated-scope). Anything outside it is experimental.
+> Status: release 2026.12.28 (the first public release was 2026.12.7). What
+> changed: [CHANGELOG.md](CHANGELOG.md). Performance is compared with
+> 2026.12.21; 2026.12.24 was that release with a security fix. The validated
+> scope is listed under [Validated scope](#validated-scope). Anything outside
+> it is experimental.
 
 ## Mission
 
@@ -58,7 +54,7 @@ and one model, it aims to use as much of that hardware as possible.
 The first release supports four models on one node of 8x NVIDIA B200:
 GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash and Hy4. Release 2026.12.14
 adds MiniMax-H3, a model that generates video with audio. Release 2026.12.21
-adds MiMo-V2.6-Flash.
+adds MiMo-V2.6-Flash. Release 2026.12.28 adds Hy4-Flash and GLM-5.3-Flash.
 
 ## Design: one model, one device, one codebase
 
@@ -102,7 +98,7 @@ possible: every change to it is still O(N).
 ## How far from the limit
 
 We report two kinds of load with equal weight, both on 8x B200 with each
-model's release defaults:
+model's release defaults unless a row says otherwise:
 
 - **The [official method](#benchmark-principles)**: 256 concurrent requests
   with fixed 8,192-token prompts, a closed loop, output tokens per second.
@@ -111,85 +107,171 @@ model's release defaults:
   by turn and reuse most of their prefix, with the prefix cache on; total
   tokens per second.
 
-This release's main work was on the second: on the three models measured
-both ways, long agent conversations with the 2026.12.21 defaults run 2.0 to
-3.8 times as fast as with the 2026.12.14 defaults (same node and method,
-pre-release builds), while the official throughput held (GLM-5.3 +2.2%, the other
-three within ±2%).
+What is new in this release:
+
+- **Two new models**: Hy4-Flash at 12,747 tok/s and GLM-5.3-Flash at 14,781
+  tok/s with the official method, 1.52x and 1.24x vLLM on the same node.
+- **MiMo-V2.6-Flash has a host-memory cache tier**, which it lacked on long
+  agent conversations in 2026.12.21.
+- **The official throughput of the other five language models is unchanged**
+  (within ±2%).
+- **Other engines were measured for this release** on the same node: with the
+  official method for all seven language models, and on long agent
+  conversations for four of them.
+
+InferGround is not ahead everywhere. GLM-5.3-Flash is behind vLLM on two
+mixed loads (0.86x and 0.83x). On long agent conversations each user gets
+tokens more slowly than with SGLang on DeepSeek-V4.1-Flash (0.65x) and, with
+the defaults, on GLM-5.3 (0.81x), although total throughput is higher.
 
 ### Official method
 
-The 2026.12.14 column is the previous release, as its README gives it. In
-each row both values come from the same node and the same method; the notes
-say which node and how many runs. How the two
-bounds are estimated, and every item behind them, is on each model's
-performance page.
+All values in tok/s. The change compares the two releases measured on node A
+within two days, so it leaves out differences between nodes and dates. The
+2026.12.21 column gives that new reading, with the figure 2026.12.21's README
+published in parentheses.
 
-| Model | 2026.12.14 (tok/s) | 2026.12.21 (tok/s) | Change | Attainable bound (tok/s) | Share of the attainable bound | Theoretical bound (tok/s, reference only) |
+| Model | 2026.12.21, measured again (published) | 2026.12.28 | Change | Attainable bound | Share of the attainable bound | Theoretical bound (reference only) |
 |---|---:|---:|---:|---:|---:|---:|
-| GLM-5.3[¹](docs/en/benchmark-notes-v2026.12.21.md#o1) | 8,558 | 8,749 | +2.2% | not recomputed[¹](docs/en/benchmark-notes-v2026.12.21.md#o1) | not stated[¹](docs/en/benchmark-notes-v2026.12.21.md#o1) | 18,100 |
-| DeepSeek-V4-Pro[³](docs/en/benchmark-notes-v2026.12.21.md#o3) | 8,494 | 8,531 | flat (within ±2%)[³](docs/en/benchmark-notes-v2026.12.21.md#o3) | 8,560-8,890 (2026.12.14's) | 95-99% | 16,700 |
-| DeepSeek-V4.1-Flash[⁴](docs/en/benchmark-notes-v2026.12.21.md#o4) | 24,255 | 24,482 | flat (within ±2%)[⁴](docs/en/benchmark-notes-v2026.12.21.md#o4) | 24,460-25,750 (2026.12.7's)[⁴](docs/en/benchmark-notes-v2026.12.21.md#o4) | not recomputed[⁴](docs/en/benchmark-notes-v2026.12.21.md#o4) | 81,000 |
-| Hy4[⁷](docs/en/benchmark-notes-v2026.12.21.md#o7) | 4,285 | 4,281 | flat (within ±2%)[⁷](docs/en/benchmark-notes-v2026.12.21.md#o7) | neutral 5,060-5,200; optimistic not stated[²](docs/en/benchmark-notes-v2026.12.21.md#o2) | neutral 82-85%; optimistic not stated[²](docs/en/benchmark-notes-v2026.12.21.md#o2) | 15,859 |
-| MiMo-V2.6-Flash[⁸](docs/en/benchmark-notes-v2026.12.21.md#o8) | - | 12,542 | new model[⁸](docs/en/benchmark-notes-v2026.12.21.md#o8) | not computed | not computed | not computed |
+| GLM-5.3 | 8,838 (8,749, node B) | 8,851 | flat | not recomputed | not stated | 18,100 |
+| DeepSeek-V4-Pro | 8,468 (8,531) | 8,478 | flat | 8,560-8,890 (2026.12.14's) | 95-99% | 16,700 |
+| DeepSeek-V4.1-Flash | 24,567 (24,482) | 24,799 | flat | 24,460-25,750 (2026.12.7's) | not recomputed | 81,000 |
+| Hy4 | 4,272 (4,281) | 4,268 | flat | neutral 5,060-5,200 | 82-84% | 15,859 |
+| MiMo-V2.6-Flash | 12,010 (12,542, node B) | 12,117 | flat | not computed | not computed | not computed |
+| Hy4-Flash | - | 12,747 | new model | not computed | not computed | not computed |
+| GLM-5.3-Flash | - | 14,781 | new model | not computed | not computed | not computed |
 
-Each row compares the two releases on the same node with the same method;
-a change within ±2% is written as flat. Each superscript links
-to its note: node, runs, builds and how the bounds are estimated.
-Why the theoretical bound is out of reach today, and every note of this
-table: [benchmark notes](docs/en/benchmark-notes-v2026.12.21.md#official-method).
+- "Flat" is a change within ±2%.
+- Each value is the mean of two server starts, except GLM-5.3 (three) and
+  GLM-5.3-Flash (six). For DeepSeek-V4.1-Flash the second run after each start
+  counts, for both releases. One more GLM-5.3 start (8,791) was replaced, because
+  another job was running on the machine during its timed window.
+- DeepSeek-V4.1-Flash's row is checkpoint 1017. The 1214 checkpoint, supported
+  from this release, reads 26,787 tok/s (one start).
+
+How the two bounds are estimated is on each model's performance page; why the
+theoretical bound is out of reach today is in the
+[benchmark notes](docs/en/benchmark-notes-v2026.12.21.md#theoretical-bound).
 
 ### Long agent conversations
 
 testkit's `perf.agent` replays the AgentX corpus of recorded coding-agent
 sessions: every request re-sends the session's whole history, prompts grow
 turn by turn up to about a million tokens, and 256 sessions are in flight.
-The prefix cache is on in every engine. The figure is total tokens per second
-(prompt and output) over the measured window. Node B for every row.
+The prefix cache and a host-memory cache tier are on in every engine. Every
+row was measured on node A.
 
-| Model | 2026.12.14 defaults (total tok/s) | 2026.12.21 defaults (total tok/s) | Change | 2026.12.21 defaults (output tok/s) | Other engine on the same node, long-conversation configuration (total tok/s) | Other engine (output tok/s) | InferGround's ratio (total tok/s) |
-|---|---:|---:|---:|---:|---|---:|---:|
-| GLM-5.3[ᵃ](docs/en/benchmark-notes-v2026.12.21.md#ag-a) | 85,671 | 188,174 | +120% | 1,281 | SGLang 2544c9a 137,599 | 975 | 1.37x[ᵃ](docs/en/benchmark-notes-v2026.12.21.md#ag-a) |
-| DeepSeek-V4-Pro[ᵇ](docs/en/benchmark-notes-v2026.12.21.md#ag-b) | 104,844 | 208,066 | +98% | 1,432 | SGLang 0.5.23 165,105 | 1,356 | 1.26x[ᵇ](docs/en/benchmark-notes-v2026.12.21.md#ag-b) |
-| DeepSeek-V4.1-Flash[ᶜ](docs/en/benchmark-notes-v2026.12.21.md#ag-c) | 309,297 / 320,923 | 1,187,931 | +284% / +270% | 9,075 | SGLang nightly e45e1d0c 908,286 | 6,210 | 1.31x[ᶜ](docs/en/benchmark-notes-v2026.12.21.md#ag-c) |
-| Hy4[ᵈ](docs/en/benchmark-notes-v2026.12.21.md#ag-d) | not measured | 64,039 | - | 722 | no healthy run | - | not stated |
-| MiMo-V2.6-Flash[ᵉ](docs/en/benchmark-notes-v2026.12.21.md#ag-e) | - (new) | 53,026 | - | 390 | SGLang 0.5.23 97,806 | 822 | 0.54x |
+Total tok/s is (prompt + output tokens) / window seconds. The prompt tokens
+include those served from the prefix cache (AgentX's definition), so most of
+the total is cached input. "Per user" is the median output speed that one
+session sees.
 
-Total tok/s is (prompt + output tokens) / window seconds, the prompt tokens
-including those served from the prefix cache (AgentX's definition), so most
-of it is cached input. Ratios use total tok/s. Rows come from pre-release
-builds and windows of different lengths and are not compared with each other.
-Builds, runs and each other engine's conditions:
-[benchmark notes](docs/en/benchmark-notes-v2026.12.21.md#long-agent-conversations).
+| Model | Total tok/s | Output tok/s | Per user, tok/s | Other engine on the same node: total tok/s | Other engine: per user, tok/s | Ratio, total tok/s | Ratio, per user |
+|---|---:|---:|---:|---|---:|---:|---:|
+| GLM-5.3, defaults | 174,217 | 1,366 | 28.4 | SGLang 152,837 | 35.2 | 1.14x | 0.81x |
+| GLM-5.3, tuned | 214,219 | 1,688 | 40.2 | SGLang 152,837 | 35.2 | 1.40x | 1.14x |
+| DeepSeek-V4.1-Flash | 1,201,232 | 9,183 | 128.5 | SGLang 1,030,359 | 196.4 | 1.17x | **0.65x** |
+| GLM-5.3-Flash | 387,947 | 3,235 | 23.0 | vLLM 379,111 | 25.1 | on a par (1.02x) | 0.92x |
+| MiMo-V2.6-Flash, tuned | 257,428 (270,752 / 250,797 / 250,734) | 1,870 | 38.6 | SGLang with MTP 255,114 | 20.4 | on a par (1.01x) | 1.89x |
+| DeepSeek-V4-Pro | 254,485 | 1,870 | 35.9 | not measured again | - | not stated | - |
+| Hy4-Flash | 224,535 (211,719 / 232,441 / 229,445) | 1,490 | 30.6 | not measured | - | not stated | - |
+| Hy4 | 65,768 | 761 | 8.8 | not measured again | - | not stated | - |
+
+- InferGround's figures are the mean of two runs, or of three for
+  MiMo-V2.6-Flash and Hy4-Flash. For these two the slowest and the fastest run
+  are 8.0% and 9.8% apart, so every run is given.
+- **"Tuned" is not the default configuration.** For
+  [GLM-5.3](docs/en/quickstart-glm53.md#4-serve) it is four `[scheduler]` keys
+  that make long uncached prompts wait longer; the median time to first token
+  goes from 4.4 to 6.6 s. For
+  [MiMo-V2.6-Flash](docs/en/quickstart-mimo26f.md#recommended-for-long-agent-sessions)
+  it is the configuration recommended for this load, which costs 13% of the
+  official throughput.
+- The other rows use the release defaults with the prefix cache and the
+  host-memory tier turned on. Both are off by default, except Hy4's prefix
+  cache, which is on.
+- **GLM-5.3 with the defaults**: 172,208 and 176,225 tok/s. In the second run
+  the load generator stalled while writing its summary, after the timed window;
+  the figures were computed afterwards from its request records by the same
+  method, which gives the first run's figures exactly. The host was compacting
+  memory during both windows, more so in the second.
+- **GLM-5.3 against SGLang**: SGLang was run once for this figure and compiled
+  one kernel inside the timed window. An earlier run, with 21 kernels compiled
+  in its window, read 152,466.
+- **DeepSeek-V4.1-Flash against SGLang**: SGLang was run once, with about
+  140 GB of host cache per GPU against our 64 GiB.
+- **GLM-5.3-Flash against vLLM**: the median time to first token is shorter
+  (0.6 against 3.9 s), but the slowest requests wait longer (71 against 31 s at
+  p99).
+- **MiMo-V2.6-Flash against SGLang**: on a par on total throughput. Our
+  three runs are 1.06x, 0.98x and 0.98x SGLang's; the 1.01x is their mean, a
+  difference smaller than the one between our own runs. Each user gets tokens
+  at 1.89x the speed and the median time to first token is shorter (1.3 against
+  5.4 s), but at p90 it is 25% longer (47.5 against 38.1 s). SGLang was run
+  once.
+- Rows use windows of different lengths (15 to 45 minutes) and are not compared
+  with each other.
+
+**Why there is no change against 2026.12.21.** Its README gave GLM-5.3 188,174,
+DeepSeek-V4-Pro 208,066, DeepSeek-V4.1-Flash 1,187,931, Hy4 64,039 and
+MiMo-V2.6-Flash 53,026 total tok/s. Those runs were on node B and on
+pre-release builds, GLM-5.3's window was 13 minutes instead of 30, and
+MiMo-V2.6-Flash had no host-memory tier, so the difference to the table above
+does not measure a gain or a loss. Three ratios to SGLang published there,
+1.37x for GLM-5.3, 1.26x for DeepSeek-V4-Pro and 1.31x for
+DeepSeek-V4.1-Flash, should no longer be quoted: see
+[Corrections](CHANGELOG.md#corrections).
 
 ## Fellow travellers
 
 SGLang, vLLM, TensorRT-LLM and DeepInfer are fellow travellers on the road to
 the physical limit, and we have learned a lot from their implementations. To
-give readers a reference on the same machine, we measured them with the same
-method, each in its best configuration we found, in the same parallel layout
-(DP8 + EP8):
+give readers a reference on the same machine, we measured, with the official
+method, the engine that was fastest for each model in our earlier
+measurements, in the best configuration we found and the same parallel layout
+(DP8 + EP8). For the two new models that is vLLM, the only other engine we
+measured:
 
-| Model | Node | InferGround 2026.12.21 (tok/s) | Other open-source engines on the same node, each in its best configuration (tok/s) | InferGround's ratio to each, 2026.12.14 → 2026.12.21 |
-|---|---|---:|---|---|
-| GLM-5.3 | B | 8,749 | TensorRT-LLM 6,176; SGLang 4,892; vLLM 4,820 | 1.39x → 1.42x; 1.75x → 1.79x; 1.78x → 1.81x |
-| DeepSeek-V4-Pro | A | 8,531 | SGLang 7,474[⁵](docs/en/benchmark-notes-v2026.12.21.md#f5) | 1.137x → 1.141x |
-| DeepSeek-V4.1-Flash | A | 24,482 | DeepInfer 22,348[⁹](docs/en/benchmark-notes-v2026.12.21.md#f9) | 1.09x → 1.10x |
-| Hy4[⁶](docs/en/benchmark-notes-v2026.12.21.md#f6) | A | 4,281 | vLLM 2,613; SGLang 2,231 | 1.64x → 1.64x; 1.92x → 1.92x |
+| Model | InferGround 2026.12.28 (tok/s) | Other engine (tok/s) | Ratio, 2026.12.21 → 2026.12.28 |
+|---|---:|---|---|
+| GLM-5.3 | 8,851 | TensorRT-LLM 5,927 | 1.42x → 1.49x |
+| DeepSeek-V4-Pro | 8,478 | SGLang 7,191 | 1.14x → 1.18x |
+| DeepSeek-V4.1-Flash | 24,799 | DeepInfer 22,120 | 1.10x → 1.12x |
+| Hy4 | 4,268 | vLLM 2,622 | 1.64x → 1.63x |
+| MiMo-V2.6-Flash | 12,117 | SGLang with MTP 9,191 | 1.38x → 1.32x |
+| Hy4-Flash | 12,747 | vLLM 8,394 | new → 1.52x |
+| GLM-5.3-Flash | 14,781 | vLLM 11,932 | new → 1.24x |
 
-Each engine runs in its best configuration we found, and numbers are compared
-only within one node (A and B are two identical 8x B200 nodes). MiMo-V2.6-Flash
-and MiniMax-H3 against other engines, older readings and each row's
-conditions: [benchmark notes](docs/en/benchmark-notes-v2026.12.21.md#fellow-travellers).
+- **The ratios moved because both sides were measured again, not because
+  InferGround got faster or slower.** Its own throughput is flat (the table
+  above). This time both sides ran on node A within two days; the earlier
+  ratios used older readings, and GLM-5.3's came from node B.
+- Each other engine's figure is the mean of two server starts. TensorRT-LLM's
+  runs vary more than the others', from 5,746 to 6,331.
+- Hy4: InferGround runs some of the attention layers in FP8 that vLLM runs in
+  BF16, the checkpoint's precision, and part of the lead may come from this.
+- Engines not measured again for this release:
+  [benchmark notes of 2026.12.21](docs/en/benchmark-notes-v2026.12.21.md#fellow-travellers).
 
-With this method, all four language models run faster than any open-source
-engine we measured on the same machine. For 2026.12.14 and 2026.12.21 that
-comparison uses the other engines' readings taken for 2026.12.7, except
-DeepInfer's, which was measured again for 2026.12.14.
-That was not the goal we set; it is where the road toward the physical limit
-led. Our peers do better on some scenarios and metrics, and each performance
-page lists them in "Where the others are better"; they are all on our to-do
-list.
+With this method, InferGround is ahead of the engine measured in every row.
+That does not hold for every load:
+
+- **GLM-5.3-Flash is behind vLLM on two of five mixed loads**: 0.86x with
+  sampling at temperature 0.7, and 0.83x on a mix of long documents, tool
+  calls and structured output. On the other three it is on a par (0.98x to
+  1.00x). We plan to improve both in the next release.
+- **GLM-5.3 on the same five mixed loads** is at 1.63x to 1.93x SGLang, which
+  was run once, with one configuration.
+- On long agent conversations the picture is mixed: see
+  [the table above](#long-agent-conversations).
+
+The mixed-load and agent ratios published with earlier releases have been
+withdrawn or corrected: see [Corrections](CHANGELOG.md#corrections). Each
+performance page also lists where the other engines are better; those points
+are on our to-do list.
+
+MiniMax-H3 generates video and is measured differently: see its
+[performance page](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md).
 
 On the scale of the physical limit, every engine on that machine, ours
 included, is still far from the theoretical bound. We are all still halfway
@@ -201,10 +283,12 @@ there.
 |---|---|---|---|---|
 | GLM-5.3 | `model-glm53` | 8x B200 | `hw-b200x8` | Active |
 | DeepSeek-V4-Pro | `model-dsv4pro` | 8x B200 | `hw-b200x8` | Active |
-| DeepSeek-V4.1-Flash | `model-dsv41f` | 8x B200 | `hw-b200x8` | Active |
+| DeepSeek-V4.1-Flash (checkpoints 1017 and 1214) | `model-dsv41f` | 8x B200 | `hw-b200x8` | Active |
 | Hy4 | `model-hy4` | 8x B200 | `hw-b200x8` | Active |
 | MiniMax-H3 (video) | none: `./build.sh --model mxh3` | 8x B200 | none: `--hw b200x8` | Active |
 | MiMo-V2.6-Flash | `model-mimo26f` | 8x B200 | `hw-b200x8` | Active |
+| Hy4-Flash | `model-hy4f` | 8x B200 | `hw-b200x8` | Active |
+| GLM-5.3-Flash | `model-glm53f` | 8x B200 | `hw-b200x8` | Active |
 
 The status of each model and the release that last changed it: [MODELS.md](MODELS.md).
 
@@ -216,18 +300,23 @@ its accuracy against a reference engine on the same weights, how it compares wit
 measured on the same machine in the same layout (DP8 + EP8), its distance to the hardware limit and the
 planned work, with the commands to reproduce every number:
 
-| Model | 2026.12.21 | Previous release |
+| Model | 2026.12.28 | Previous release |
 |---|---|---|
-| GLM-5.3 | [PERFORMANCE-v2026.12.21.md](models/glm53/b200x8/PERFORMANCE-v2026.12.21.md) | [PERFORMANCE-v2026.12.14.md](models/glm53/b200x8/PERFORMANCE-v2026.12.14.md) |
-| DeepSeek-V4-Pro | [PERFORMANCE-v2026.12.21.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.21.md) | [PERFORMANCE-v2026.12.14.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.14.md) |
-| DeepSeek-V4.1-Flash | [PERFORMANCE-v2026.12.21.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.21.md) | [PERFORMANCE-v2026.12.14.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.14.md) |
-| Hy4 | [PERFORMANCE-v2026.12.21.md](models/hy4/b200x8/PERFORMANCE-v2026.12.21.md) | [PERFORMANCE-v2026.12.14.md](models/hy4/b200x8/PERFORMANCE-v2026.12.14.md) |
-| MiMo-V2.6-Flash | [PERFORMANCE-v2026.12.21.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.21.md) | new in 2026.12.21 |
+| GLM-5.3 | [PERFORMANCE-v2026.12.28.md](models/glm53/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/glm53/b200x8/PERFORMANCE-v2026.12.21.md) |
+| DeepSeek-V4-Pro | [PERFORMANCE-v2026.12.28.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.21.md) |
+| DeepSeek-V4.1-Flash | [PERFORMANCE-v2026.12.28.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.21.md) |
+| Hy4 | [PERFORMANCE-v2026.12.28.md](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/hy4/b200x8/PERFORMANCE-v2026.12.21.md) |
+| MiMo-V2.6-Flash | [PERFORMANCE-v2026.12.28.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.21.md) |
+| Hy4-Flash | [PERFORMANCE-v2026.12.28.md](models/hy4f/b200x8/PERFORMANCE-v2026.12.28.md) | new in 2026.12.28 |
+| GLM-5.3-Flash | [PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md) | new in 2026.12.28 |
 
-A page is frozen once its release is out; each model's `PERFORMANCE.md` lists all of them. Each
-language model's 2026.12.21 page has a section on what changed since 2026.12.14, including what got
-worse. The 6-hour soak of the 2026.12.21 build is complete for Hy4 (passed) and in progress for the
-other language models; those results go on the next release's pages.
+A page is frozen once its release is out; each model's `PERFORMANCE.md` lists all of them. The pages
+also give each model's latest 6-hour soak test, most of them on earlier builds. On this release's
+build only DeepSeek-V4-Pro was run: none of its 20,100 requests failed, and throughput after the
+load was 0.992 of that before. Used memory on one GPU grew by 1,586 MiB, over the test's limit of
+768, so the test is marked as failed. Almost all of it came in the first hour, and no GPU gained more
+than 156 MiB after that. We accept it for this release as bounded growth, though 6 hours do not show
+where the bound is.
 [docs/en/performance.md](docs/en/performance.md) describes the method the pages share, the rules for
 comparing engines and how to prepare the official corpora.
 
@@ -259,7 +348,9 @@ Per-model guides:
 [DeepSeek-V4.1-Flash](docs/en/quickstart-dsv41f.md) ·
 [Hy4](docs/en/quickstart-hy4.md) ·
 [MiniMax-H3](docs/en/quickstart-mxh3.md) ·
-[MiMo-V2.6-Flash](docs/en/quickstart-mimo26f.md).
+[MiMo-V2.6-Flash](docs/en/quickstart-mimo26f.md) ·
+[Hy4-Flash](docs/en/quickstart-hy4f.md) ·
+[GLM-5.3-Flash](docs/en/quickstart-glm53f.md).
 Building from source and in Docker: [docs/en/build.md](docs/en/build.md).
 
 ## Features
@@ -286,8 +377,9 @@ which follows SGLang's video server (`/v1/videos`): see
   graphs, FP8.
 - **Cross-request cache**: GPU prefix cache (radix tree over page hashes),
   host-memory tier and disk tier, with cache-aware routing across
-  data-parallel ranks. All three are off by default and one option turns
-  each on; they suit a shared system prompt, multi-turn chat and agents.
+  data-parallel ranks. All three are off by default (only Hy4's GPU prefix
+  cache is on), and one option turns each on; they suit a shared system prompt,
+  multi-turn chat and agents.
   Unlike SGLang and vLLM, the prefix cache is off by default: at high
   concurrency GPU memory is tight and the hit rate low, and the
   implementation still has an overhead. [docs/en/cache.md](docs/en/cache.md)
@@ -432,16 +524,20 @@ in [docs/en/performance.md](docs/en/performance.md) and each performance page.
 What the release tests of each language model cover, from its performance page
 ("Version and setup" for the defaults, "Results of this release" for the results):
 
-| | GLM-5.3 | DeepSeek-V4-Pro | DeepSeek-V4.1-Flash | Hy4 |
-|---|---|---|---|---|
-| GPUs | 8x B200, one node | 8x B200, one node | 8x B200, one node | 8x B200, one node |
-| Parallel layout | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 | DP8 + EP8 |
-| Running requests | up to 32 per GPU, 256 per node; more wait in the queue | same | same | same |
-| Concurrency measured | 256 (1, 16 and 64 carried over from 2026.12.7) | 256 (1, 16 and 64 not measured on this release) | 1, 16, 64 and 256 | 256 (1, 16 and 64 carried over from 2026.12.7) |
-| Context limit by default | 1,048,576 tokens | 1,048,576 tokens | 1,048,576 tokens | 900,086 tokens (917,110 with pooled prefill off or with speculative decoding off; 804,086 with Mega MoE on, 822,390 with Mega MoE on and pooled prefill off) |
-| Input | text | text | text and images | text and images |
-| Speculative decoding | on (MTP) | on (MTP) | on (DSpark) | on (DFly2) |
-| Prefix cache by default | off | off | off | off |
+| | GPUs and layout | Concurrency measured on this release | Context limit by default (tokens) | Input | Speculative decoding |
+|---|---|---|---:|---|---|
+| GLM-5.3 | 8x B200, DP8 + EP8 | 256 | 1,048,576 | text | on (MTP) |
+| DeepSeek-V4-Pro | 8x B200, DP8 + EP8 | 256 | 1,048,576 | text | on (MTP) |
+| DeepSeek-V4.1-Flash | 8x B200, DP8 + EP8 | 256 | 1,048,576 | text and images | on (DSpark) |
+| Hy4 | 8x B200, DP8 + EP8 | 256 | 900,086 | text and images | on (DFly2) |
+| MiMo-V2.6-Flash | 8x B200, DP8 + EP8 | 256 | 1,048,576 | text | on (MTP) |
+| Hy4-Flash | 8x B200, DP8 + EP8 | 1, 16, 64 and 256 | 1,048,566 | text and images | on (DFly2) |
+| GLM-5.3-Flash | 8x B200, DP8 + EP8 | 1, 16, 64 and 256 | 1,048,576 | text and images | on (MTP) |
+
+For every model, up to 32 requests run per GPU, 256 per node, and more wait in
+the queue. The prefix cache is off by default, except for Hy4, where it is on.
+Hy4's context limit changes
+with some options: see its [quick start](docs/en/quickstart-hy4.md).
 
 Every language model is served and tested through the OpenAI-compatible HTTP API
 with the test kit in `testkit/`; each page reports its correctness, accuracy
@@ -459,40 +555,39 @@ and what was not.
 it.** Official throughput stays as a regression gate: no change may make it
 worse. The room left is counted against the attainable bound, as each model's
 performance page defines it.
-- DeepSeek-V4-Pro is at 95-99% of its attainable bound; no more official-method
-  work is scheduled for it.
-- DeepSeek-V4.1-Flash was at 93-98% of its bound in 2026.12.7; none is
-  scheduled for it either.
-- GLM-5.3 measures above the bound worked out without Mega MoE. Once the
-  attainable bound is recomputed for this release, the same rule applies.
-- Hy4's defaults are at 82-85% of the neutral scenario. Most of the room left
-  is in turning Mega MoE and the fused iHC kernels on by default: they stay
-  off in this release because the accuracy checks did not pass, and are being
-  fixed, with 2026.12.28 as the target.
-- MiMo-V2.6-Flash: its attainable bound is worked out first, then the same
-  rule applies.
+- DeepSeek-V4-Pro is at 95-99% of its attainable bound, and
+  DeepSeek-V4.1-Flash was at 93-98% of its bound in 2026.12.7. No more
+  official-method work is scheduled for either.
+- GLM-5.3 measures above the bound worked out without Mega MoE; the bound has
+  not been recomputed yet.
+- Hy4's defaults are at 82-84% of the neutral scenario. We had planned to turn
+  Mega MoE and the fused iHC kernels on by default in this release. They stay
+  off: a new option that serves the attention inputs in BF16
+  (`bf16_attention_inputs`) makes the three together 18% faster than the
+  defaults, but one accuracy check (GSM8K in the completion format) is still
+  outside its limit against vLLM, and the context limit is shorter.
+- MiMo-V2.6-Flash, Hy4-Flash and GLM-5.3-Flash: the attainable bound is worked
+  out first, then the same rule applies.
 
 The lists under "Next optimizations" on each model's performance page stay,
 for reference.
 
-**The focus moves to long agent conversations.** On this load this release
-runs 2.0 to 3.8 times as fast as the previous release's defaults, and from
-now on it counts as much as the official method:
-- MiMo-V2.6-Flash: total throughput is 0.54x SGLang's, because it has no
-  host-memory cache tier yet; 33% of prompt tokens come from the prefix cache,
-  against SGLang's 94%. Next: a host-memory tier, with the goal of not
-  trailing.
-- DeepSeek-V4-Pro: 1.26x on total throughput but only 1.06x on output. First
-  find out whether the difference comes from the two sides' prompt lengths in
-  the window or from a higher cost per output token.
-- Hy4: first get a healthy run of another engine to compare with, then judge
-  the gap.
-- GLM-5.3 and DeepSeek-V4.1-Flash: the other engines are measured again with
-  their latest release and best configuration, in the same window as ours,
-  and the ratios follow the new measurement.
-- Method: agent figures are measured on the release build, at least twice
-  each, and become part of every release's tests, on an equal footing with
-  the official method.
+**The focus is on long agent conversations and mixed loads**, which count as
+much as the official method:
+- GLM-5.3-Flash: catch up with vLLM on the two mixed loads where it is behind,
+  planned for the next release, and shorten the longest waits for a first
+  token on long agent conversations.
+- DeepSeek-V4.1-Flash: total throughput is ahead of SGLang's on long agent
+  conversations, but each user gets tokens at 0.65x the speed.
+- MiMo-V2.6-Flash: the host-memory tier planned in 2026.12.21 is in this
+  release. With it, long agent conversations are on a par with SGLang on total
+  throughput (1.01x, SGLang run once), and each user gets tokens at 1.89x the
+  speed; the time to first token at p90 is still 25% longer than SGLang's.
+- GLM-5.3 and DeepSeek-V4-Pro: with the prefix cache on, some requests can wait
+  without end under sustained extreme overload (a known limitation, see the
+  [changelog](CHANGELOG.md)).
+- DeepSeek-V4-Pro, Hy4 and Hy4-Flash: measure another engine on this load
+  under our comparison rules, then judge the gap.
 
 Between the official method and the theoretical bound lies a distance we
 cannot yet name concrete work for: dividing the tensor cores' and HBM's work
@@ -580,6 +675,7 @@ in a pull request.
 - [Performance: method, comparison rules and corpora](docs/en/performance.md)
 - [Cross-request KV cache: tiers, options, routing and cost](docs/en/cache.md)
 - [Health checks and Prometheus metrics](docs/en/metrics.md)
+- [Load balancing across servers](docs/en/load-balancing.md)
 - [Testing (correctness, accuracy, stability)](testkit/README.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) ·
   [Code of conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md)
@@ -627,13 +723,14 @@ code ported from or derived from other open-source projects; their notices
 are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Model weights are not
 part of this repository and are subject to their own licenses.
 
-The Hy4 weights are licensed by Tencent under the Tencent Hy License 1.0.
-It is derived from the Apache License 2.0 but adds commercial terms (section
-10, large-scale model-as-a-service use), so it is not the Apache License.
-You download the weights yourself from Hugging Face (`tencent/Hy4`,
-`tencent/Hy4-FP8`), ModelScope (`Tencent-Hunyuan/Hy4`) or GitCode, and your
-use of them is governed by Tencent's license. InferGround does not distribute
-the weights.
+The Hy4 and Hy4-Flash weights are licensed by Tencent under the Tencent Hy
+License 1.0. It is derived from the Apache License 2.0 but adds commercial
+terms (section 10, large-scale model-as-a-service use), so it is not the
+Apache License. You download the weights yourself from Hugging Face
+(`tencent/Hy4`, `tencent/Hy4-FP8`; Hy4-Flash: `tencent/Hy4-flash-FP8`), or
+for Hy4 also from ModelScope (`Tencent-Hunyuan/Hy4`) or GitCode, and your
+use of them is governed by Tencent's license. InferGround does not
+distribute the weights.
 
 The MiniMax-H3 weights are licensed by MiniMax under the MiniMax H3 Community
 License Agreement, which is not an open-source license. It does not cover the
@@ -648,3 +745,7 @@ The MiMo-V2.6-Flash weights are licensed by Xiaomi under the MIT License. Their
 model card also carries a usage notice, which Xiaomi states does not amend the
 license. You download the weights yourself from Hugging Face
 (`XiaomiMiMo/MiMo-V2.6-Flash-MOPD`), and InferGround does not distribute them.
+
+The GLM-5.3-Flash weights are published by Z.ai under the MIT License. You
+download them yourself from Hugging Face (`zai-org/GLM-5.3-Flash`), and
+InferGround does not distribute them.

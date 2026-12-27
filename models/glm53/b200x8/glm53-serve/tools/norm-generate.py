@@ -97,7 +97,7 @@ FLASHINFER_SOURCES = {
 }
 # The 16 pinned TVM FFI objects, in link order (symbol, width, pdl, compact, sha256).
 OBJECTS_FILE = HERE / "norm-objects.json"
-# The prebuilt asset's files (glm53-norm-16e8bf8db1f9): what a byte-identical generation gives.
+# The prebuilt asset's files (glm53-norm-57a1828dbb3e): what a byte-identical generation gives.
 PREBUILT = {
     "libnormkernels.so": "4501e1f3b0fd0f2e160962448f18d210e76d30fe6d45dc10c2ce53346125f9dd",
     "libnorm.so": "0b0306eb421186e52f0fbe0f27a291af42baf5e94f2ea25f3b346e8d0eb2348d",

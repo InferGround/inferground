@@ -10,7 +10,7 @@ FA4 kernels (flash-attn-4, written in NVIDIA's CuTe DSL) when `libd41f_fa4.so` i
 |---|---|
 | `gen_fa4.py` | the host-side harvest of DeepInfer's call, reduced to the three calls that create FA4's three compile keys; the call itself is DeepInfer's (`flash_attn.cute.interface._flash_attn_fwd`, arguments as in `vit.py:107-122`) |
 | `fa4_entry.cc` | written here: TVM-FFI glue that calls the three generated functions (their 25-argument signature is printed in each generated object's own argument check) |
-| `requirements-fa4.txt` | the 24 wheels the generator needs, pinned by version and SHA-256 (installed `--no-deps --require-hashes`): flash-attn-4 4.0.0b36 and nvidia-cutlass-dsl 4.8.0 (cu13) as in the environment DeepInfer's baselines ran in; torch 2.14.1 as its CPU build (fake tensors only: the same kernels byte for byte, without CUDA's native libraries); no cu12 flavour |
+| `requirements-fa4.txt` | the 24 wheels the generator needs, pinned by version and SHA-256 (installed `--no-deps --require-hashes`): flash-attn-4 4.0.0b36 and nvidia-cutlass-dsl 4.8.0 (cu13) as in the environment DeepInfer's baselines ran in; torch 2.14.1 as its CPU build (fake tensors only: the same kernels byte for byte, without CUDA's native libraries); setuptools 84.2.1, newer than in that environment for its security fixes (the same objects byte for byte); no cu12 flavour |
 | `fa4-wheels.toml` | the same wheels as build inputs of `build.sh --fa4 on` (fetch-artifacts, `--extra-manifest`; `--mirror` / `--offline` work; the kernel stamp is unchanged); build-fa4.sh checks it agrees with `requirements-fa4.txt` |
 | `expected-fatbins.sha256` | the SHA-256 of the three fatbins the GPU check ran |
 

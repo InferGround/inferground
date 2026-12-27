@@ -11,6 +11,8 @@
 //! - `stop`: stop-id sets and the finish rule shared with the planner.
 //! - `cache_spec`: Pro pool components and sidecars for the shared cache
 //!   framework.
+//! - `malloc`: returns the serving process's free heap memory to the system and
+//!   samples it for `/metrics` (Linux only).
 //! - `sampling`: per-row device sampling parameters and the kernel ABI.
 //! - `prepare`: run-artifact inventory (K/W/R) and the `Prepare` impl.
 pub mod backend;
@@ -22,6 +24,8 @@ pub mod kernels;
 #[cfg(target_os = "linux")]
 pub mod launch;
 pub use ig_engine::pro_host_tier::kv_alloc;
+#[cfg(target_os = "linux")]
+pub mod malloc;
 pub mod official;
 pub mod prepare;
 pub mod profile;

@@ -59,3 +59,11 @@ def test_default_engram_has_no_shared_memory(tmp_path):
     p = _run(tmp_path, ENG, VLLM_AGENT_SPEC="off", VLLM_AGENT_OFFLOAD_GIB="8", VLLM_MOCK_WORKER="/bin/false")
     line = next(l for l in p.stderr.splitlines() if l.startswith(f"{ENG} vllm agent:"))
     assert 'engram={"cpu_offload":true}' in line and "spec=off" in line and "dp_shared_memory" not in line
+
+
+def test_router_retries_values(tmp_path):
+    # AgentX's router settings disable retries; VLLM_ROUTER_RETRIES=1 leaves the flag out
+    p = _run(tmp_path, ENG, VLLM_ROUTER_RETRIES="2")
+    assert p.returncode == 2 and "VLLM_ROUTER_RETRIES: 0 or 1" in p.stderr
+    text = LAUNCH.read_text()
+    assert "0) RETRY=--disable-retries" in text and "--request-timeout-secs 14400 $RETRY" in text

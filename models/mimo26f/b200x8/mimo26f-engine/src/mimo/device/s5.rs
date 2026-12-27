@@ -598,6 +598,10 @@ impl Exchange {
     pub fn rounds(&self) -> u64 {
         self.round
     }
+
+    pub fn rank(&self) -> usize {
+        self.rank
+    }
 }
 
 impl Drop for Exchange {
@@ -1011,6 +1015,16 @@ impl<'a, D: Device + Comm> S5Rank<'a, D> {
             list.as_array_mut().expect("array").push(json!(m));
         }
         out
+    }
+
+    /// The KV pools the prefix cache's host tier copies pages of ([`super::host_tier::HostRegions`]): every layer's
+    /// own pool and, with the MTP path, every draft head's (indexed by the sliding-window pages).
+    pub fn host_regions(&self) -> Result<super::host_tier::HostRegions> {
+        let heads = match self.mtp.as_deref() {
+            Some(m) => (0..super::mtp::MTP_HEADS).map(|k| m.heads.pool(k)).collect::<Result<Vec<_>>>()?,
+            None => Vec::new(),
+        };
+        super::host_tier::HostRegions::new(&self.s2.layer_kv, self.s2.l0.cfg.pool_pages, self.s2.cfg.swa_pool_pages, &heads).map_err(err)
     }
 
     fn count(&mut self, class: &str) {

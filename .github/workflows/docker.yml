@@ -33,18 +33,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [glm53, dsv4pro, dsv41f, hy4, mxh3]
-        # A GLM-5.3 image holds libfmha.so, and a Hy4 image libfmha.so and libhy4_vit.so, which
+        model: [glm53, dsv4pro, dsv41f, hy4, hy4f, mxh3, mimo26f, glm53f]
+        # A GLM-5.3 or GLM-5.3-Flash image holds libfmha.so, a Hy4 image libfmha.so and libhy4_vit.so, and a
+        # Hy4-Flash image libfmha.so and libhy4f_vit.so, which
         # build.sh compiles on the build machine from the user's FlashInfer download and which
         # InferGround does not publish: these images are built and checked here, but never pushed.
         # Users build them themselves (docs/en/build.md). A MiniMax-H3 image holds the CuTe DSL
-        # runtime (NVIDIA proprietary) and ffmpeg (GPL) the build downloads: the same applies.
+        # runtime (NVIDIA proprietary) and ffmpeg (GPL) the build downloads, and a MiMo-V2.6-Flash
+        # image that runtime: the same applies.
         include:
           - model: glm53
             publish: false
           - model: hy4
             publish: false
+          - model: hy4f
+            publish: false
           - model: mxh3
+            publish: false
+          - model: mimo26f
+            publish: false
+          - model: glm53f
             publish: false
     steps:
       - uses: actions/checkout@v4

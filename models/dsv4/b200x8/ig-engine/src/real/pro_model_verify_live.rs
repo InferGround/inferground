@@ -241,6 +241,7 @@ impl ProModel {
                 // The long prefix cache: room for every resident's next steps, reported with
                 // this completion (the serving layer ends the episode without it).
                 packed.note_long_room()?;
+                packed.note_kv_used();
                 timing.mark(1);
                 // R2 D-3e (`IG_PRO_VERIFY_EARLY_COMMIT=1`): report the completion and
                 // commit it locally while the coordinator plans; the eight-owner

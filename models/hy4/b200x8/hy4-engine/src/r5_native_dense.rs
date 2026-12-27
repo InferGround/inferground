@@ -1,6 +1,7 @@
 //! Rank-owned, prepacked SGLang DeepGEMM projections for the GLM-5.3 trunk.
 use crate::forward_device::{r5_widen_on_decode_stream, sync_kernel_writes};
 use crate::r4_qualified_library::{Identity, Module};
+use crate::weights::RevertSet;
 use crate::{Error, Result};
 use hy4_kernels::hy4::{elementwise, r4_group_rows};
 use hy4_kernels::host::{DeviceBuf, Event, Stream, current_device_index, d2d_2d_async, d2d_async};
@@ -98,14 +99,20 @@ pub(crate) const fn role_family(layer: u16, role: Role) -> Option<crate::weights
     }
 }
 
-/// Whether `role` of `layer` is a BF16 bank: the revert table serves its checkpoint tensors at BF16
-/// (`weights::reverted`), every other packed role is an FP8 pack.
-pub(crate) const fn role_is_bf16(layer: u16, role: Role) -> bool {
-    role_is_bf16_in(crate::weights::BF16_REVERT, layer, role)
+/// Whether `role` of `layer` is a BF16 bank: the process's revert table
+/// (`weights::active_revert_set`) serves its checkpoint tensors at BF16 (`weights::reverted`), every
+/// other packed role is an FP8 pack.
+pub(crate) fn role_is_bf16(layer: u16, role: Role) -> bool {
+    role_is_bf16_in(crate::weights::active_revert_set(), layer, role)
 }
 
-/// [`role_is_bf16`] under another revert `table`.
-pub(crate) const fn role_is_bf16_in(table: &[crate::weights::Bf16Revert], layer: u16, role: Role) -> bool {
+/// [`role_is_bf16`] under the revert table of `set`.
+pub(crate) const fn role_is_bf16_in(set: RevertSet, layer: u16, role: Role) -> bool {
+    role_is_bf16_in_table(set.table(), layer, role)
+}
+
+/// [`role_is_bf16`] under any revert `table` (the measured startups' table among them).
+pub(crate) const fn role_is_bf16_in_table(table: &[crate::weights::Bf16Revert], layer: u16, role: Role) -> bool {
     // The draft model's keys (DFly2, 78 and up) are FP8 packs, whatever the revert table says.
     if layer as u32 >= crate::hy4_contract::LAYERS {
         return false;
@@ -116,25 +123,22 @@ pub(crate) const fn role_is_bf16_in(table: &[crate::weights::Bf16Revert], layer:
     }
 }
 
-/// The capacity path's bank for Hy4: every packed role of every layer, a BF16 bank of the
-/// checkpoint's weight ([`bf16_bank_bytes`]) where the revert table serves it at BF16, an FP8 pack
-/// ([`packed_bytes`]) everywhere else. The dense layer's BF16 SwiGLU input rows are a view of the
-/// MoE owner's gate/up workspace ([`Runtime::adopt_dense_gate_up`]), not part of the bank. With
-/// every role an FP8 pack it is 23,180,470,272 B (21.59 GiB; without linear_gate it was 14.22 GiB,
-/// under the former fixed 20 GiB, which linear_gate exceeds); the BF16 banks add
-/// [`bf16_bank_extra_bytes`] (the table as shipped, the shared experts' GateUp and Down on layers 1
-/// to 77: 2,883,944,448 B, 26,064,414,720 B in all).
-const fn hy4_bank_bytes() -> usize {
-    bank_bytes_with(true)
+/// The capacity path's bank for Hy4 under the revert table of `set`: every packed role of every
+/// layer, a BF16 bank of the checkpoint's weight ([`bf16_bank_bytes`]) where the table serves it at
+/// BF16 (`bf16`), an FP8 pack ([`packed_bytes`]) everywhere else (every role with `bf16` false). The
+/// dense layer's BF16 SwiGLU input rows are a view of the MoE owner's gate/up workspace
+/// ([`Runtime::adopt_dense_gate_up`]), not part of the bank. With every role an FP8 pack it is
+/// 23,180,470,272 B (21.59 GiB; without linear_gate it was 14.22 GiB, under the former fixed 20 GiB,
+/// which linear_gate exceeds); the BF16 banks add [`bf16_bank_extra_bytes_in`] (the shipped table, the
+/// shared experts' GateUp and Down on layers 1 to 77: 2,883,944,448 B, 26,064,414,720 B in all; the
+/// attention-inputs table, every BF16 role of layer 0 and QkvA, QueryB and the shared experts on layers 1
+/// to 77: 7,273,584,640 B, 30,454,054,912 B in all).
+const fn bank_bytes_in(set: RevertSet, bf16: bool) -> usize {
+    bank_bytes_in_table(set.table(), bf16)
 }
 
-/// The bank with the revert table's BF16 banks (`bf16`) or with every role an FP8 pack.
-const fn bank_bytes_with(bf16: bool) -> usize {
-    bank_bytes_in(crate::weights::BF16_REVERT, bf16)
-}
-
-/// [`bank_bytes_with`] under another revert `table`.
-const fn bank_bytes_in(table: &[crate::weights::Bf16Revert], bf16: bool) -> usize {
+/// [`bank_bytes_in`] under any revert `table`.
+const fn bank_bytes_in_table(table: &[crate::weights::Bf16Revert], bf16: bool) -> usize {
     use crate::hy4_contract as c;
     let mut total = 0;
     let mut layer = 0u16;
@@ -143,8 +147,11 @@ const fn bank_bytes_in(table: &[crate::weights::Bf16Revert], bf16: bool) -> usiz
         while r < PACKED_ROLES.len() {
             let role = PACKED_ROLES[r];
             if let Some((n, k)) = bank_shape(layer, role) {
-                total +=
-                    if bf16 && role_is_bf16_in(table, layer, role) { bf16_bank_bytes(n, k) } else { packed_bytes(n, k) };
+                total += if bf16 && role_is_bf16_in_table(table, layer, role) {
+                    bf16_bank_bytes(n, k)
+                } else {
+                    packed_bytes(n, k)
+                };
             }
             r += 1;
         }
@@ -153,25 +160,21 @@ const fn bank_bytes_in(table: &[crate::weights::Bf16Revert], bf16: bool) -> usiz
     total
 }
 
-/// What the revert table's BF16 banks hold beyond the FP8 packs of the same roles, per rank.
-pub(crate) const fn bf16_bank_extra_bytes() -> usize {
-    bf16_bank_extra_bytes_in(crate::weights::BF16_REVERT)
-}
-
-/// [`bf16_bank_extra_bytes`] under another revert `table`.
-pub(crate) const fn bf16_bank_extra_bytes_in(table: &[crate::weights::Bf16Revert]) -> usize {
-    bank_bytes_in(table, true) - bank_bytes_in(table, false)
+/// What the BF16 banks of the revert table of `set` hold beyond the FP8 packs of the same roles, per
+/// rank (computed at compile time for both sets).
+pub(crate) const fn bf16_bank_extra_bytes_in(set: RevertSet) -> usize {
+    BF16_BANK_EXTRA[set.index()]
 }
 
 /// How many (layer, role) banks a revert `table` holds at BF16 (the shipped table: the shared
 /// experts' GateUp and Down on layers 1 to 77, 154 banks).
-pub(crate) const fn bf16_bank_count_in(table: &[crate::weights::Bf16Revert]) -> usize {
+pub(crate) const fn bf16_bank_count_in_table(table: &[crate::weights::Bf16Revert]) -> usize {
     let mut count = 0;
     let mut layer = 0u16;
     while (layer as u32) < crate::hy4_contract::LAYERS {
         let mut r = 0;
         while r < PACKED_ROLES.len() {
-            if role_is_bf16_in(table, layer, PACKED_ROLES[r]) {
+            if role_is_bf16_in_table(table, layer, PACKED_ROLES[r]) {
                 count += 1;
             }
             r += 1;
@@ -181,15 +184,25 @@ pub(crate) const fn bf16_bank_count_in(table: &[crate::weights::Bf16Revert]) -> 
     count
 }
 
-/// The device bytes of every BF16 bank (their weights; the SwiGLU input buffer not included).
-pub(crate) const fn bf16_bank_total_bytes() -> usize {
+/// The device bytes of every BF16 bank of the process's revert table (their weights; the SwiGLU input
+/// buffer not included).
+pub(crate) fn bf16_bank_total_bytes() -> usize {
+    bf16_bank_total_bytes_in(crate::weights::active_revert_set())
+}
+
+/// [`bf16_bank_total_bytes`] under the revert table of `set` (computed at compile time).
+pub(crate) const fn bf16_bank_total_bytes_in(set: RevertSet) -> usize {
+    BF16_BANK_TOTAL[set.index()]
+}
+
+const fn bf16_bank_total_of(set: RevertSet) -> usize {
     let mut total = 0;
     let mut layer = 0u16;
     while (layer as u32) < crate::hy4_contract::LAYERS {
         let mut r = 0;
         while r < PACKED_ROLES.len() {
             let role = PACKED_ROLES[r];
-            if let (Some((n, k)), true) = (bank_shape(layer, role), role_is_bf16(layer, role)) {
+            if let (Some((n, k)), true) = (bank_shape(layer, role), role_is_bf16_in(set, layer, role)) {
                 total += bf16_bank_bytes(n, k);
             }
             r += 1;
@@ -199,14 +212,32 @@ pub(crate) const fn bf16_bank_total_bytes() -> usize {
     total
 }
 
-/// Every (layer, role) the revert table holds as a BF16 bank.
+/// Every (layer, role) the process's revert table holds as a BF16 bank.
 pub(crate) fn bf16_banks() -> Vec<(u16, Role)> {
+    bf16_banks_in(crate::weights::active_revert_set())
+}
+
+/// [`bf16_banks`] under the revert table of `set`.
+pub(crate) fn bf16_banks_in(set: RevertSet) -> Vec<(u16, Role)> {
     (0..crate::hy4_contract::LAYERS as u16)
         .flat_map(|layer| PACKED_ROLES.into_iter().map(move |role| (layer, role)))
-        .filter(|&(layer, role)| role_is_bf16(layer, role))
+        .filter(|&(layer, role)| role_is_bf16_in(set, layer, role))
         .collect()
 }
-const BANK_BUDGET: usize = hy4_bank_bytes();
+
+/// The target's bank budget under the revert table of `set` ([`bank_bytes_in`] with its BF16 banks),
+/// computed at compile time for both sets.
+const fn bank_budget(set: RevertSet) -> usize {
+    BANK_BUDGET[set.index()]
+}
+const BANK_BUDGET: [usize; 2] =
+    [bank_bytes_in(RevertSet::Shipped, true), bank_bytes_in(RevertSet::AttentionInputs, true)];
+const BF16_BANK_EXTRA: [usize; 2] = [
+    bank_bytes_in(RevertSet::Shipped, true) - bank_bytes_in(RevertSet::Shipped, false),
+    bank_bytes_in(RevertSet::AttentionInputs, true) - bank_bytes_in(RevertSet::AttentionInputs, false),
+];
+const BF16_BANK_TOTAL: [usize; 2] =
+    [bf16_bank_total_of(RevertSet::Shipped), bf16_bank_total_of(RevertSet::AttentionInputs)];
 
 /// The roles DFly2 packs on each of its five draft layers (keys 78 to 82): the target's attention
 /// roles and a dense MLP (gate and up packed apart, as on the target's dense layer 0).
@@ -276,7 +307,7 @@ pub(crate) const fn dfly_bank_bytes() -> usize {
     total
 }
 
-/// The DFly2 banks' own budget, apart from the target's [`BANK_BUDGET`] (with DFly2 off nothing is
+/// The DFly2 banks' own budget, apart from the target's [`bank_budget`] (with DFly2 off nothing is
 /// packed against it).
 const DFLY_BANK_BUDGET: usize = dfly_bank_bytes();
 const _: () = assert!(DFLY_BANK_BUDGET == 3_243_088_896);
@@ -1146,7 +1177,7 @@ impl Runtime {
             .checked_add(added)
             .ok_or_else(|| error("weight budget overflow"))?;
         let dfly_total = self.dfly_bytes + if dfly { added } else { 0 };
-        if total - dfly_total > BANK_BUDGET || dfly_total > DFLY_BANK_BUDGET {
+        if total - dfly_total > bank_budget(crate::weights::active_revert_set()) || dfly_total > DFLY_BANK_BUDGET {
             return Err(error("resident packed projection budget exceeded"));
         }
         let merged = if split {
@@ -1227,7 +1258,7 @@ impl Runtime {
 
     /// Hold `role` of `layer` as a BF16 bank: the checkpoint's BF16 weight copied as it is (byte
     /// copies only, a split role's parts in order), no FP8 pack. Only the roles the revert table
-    /// serves at BF16 ([`role_is_bf16`], `weights::BF16_REVERT`), after [`Self::configure_bf16_gemm`];
+    /// serves at BF16 ([`role_is_bf16`], `weights::active_revert_set`), after [`Self::configure_bf16_gemm`];
     /// every launch of the bank is DeepGEMM's deterministic BF16 GEMM at its (n, k), which must be
     /// one of the GEMM's BF16-out shapes.
     pub(super) fn pack_bf16(
@@ -1261,7 +1292,7 @@ impl Runtime {
             .bank_bytes
             .checked_add(weight.bytes())
             .ok_or_else(|| error("weight budget overflow"))?;
-        if total - self.dfly_bytes > BANK_BUDGET {
+        if total - self.dfly_bytes > bank_budget(crate::weights::active_revert_set()) {
             return Err(error("resident packed projection budget exceeded"));
         }
         let mut offset = 0;
@@ -2340,19 +2371,29 @@ mod capacity_projection_tests {
 #[cfg(test)]
 mod bank_budget_tests {
     use super::{
-        bank_bytes_with, bank_shape, bf16_bank_bytes, bf16_bank_extra_bytes, bf16_bank_total_bytes, bf16_banks,
-        bf16_pack_geometry_ok, bf16_parts_ok, bf16_role_parts, packed_bytes, pack_geometry_ok, role_is_bf16, Role,
-        BANK_BUDGET, PACKED_ROLES,
+        bank_budget, bank_bytes_in, bank_shape, bf16_bank_bytes, bf16_bank_extra_bytes_in, bf16_bank_total_bytes,
+        bf16_bank_total_bytes_in, bf16_banks, bf16_banks_in, bf16_pack_geometry_ok, bf16_parts_ok, bf16_role_parts,
+        packed_bytes, pack_geometry_ok, role_is_bf16, role_is_bf16_in, Role, PACKED_ROLES,
     };
+    use crate::weights::RevertSet;
 
     /// One role of a layer: whether it is a split role, and its checkpoint parts `[n, k]`.
     type RoleParts = (Role, bool, Vec<(usize, usize)>);
 
     /// The budget is Hy4's bank, recounted role by role the way the capacity path packs it
-    /// (capacity_nn's role list): the revert table's roles as BF16 banks, every other one as an FP8
-    /// pack; every geometry passes its pack's own check.
+    /// (capacity_nn's role list): each set's revert table's roles as BF16 banks, every other one as an
+    /// FP8 pack; every geometry passes its pack's own check.
     #[test]
     fn the_bank_budget_is_hy4s_packed_projections() {
+        for set in RevertSet::ALL {
+            bank_budget_recounted(set);
+        }
+        // The process's set (the shipped one in a test process) is what the packs check against.
+        assert_eq!(crate::weights::active_revert_set(), RevertSet::Shipped);
+        assert_eq!((bf16_banks(), bf16_bank_total_bytes()), (bf16_banks_in(RevertSet::Shipped), 5_813_305_344));
+    }
+
+    fn bank_budget_recounted(set: RevertSet) {
         use crate::hy4_contract as c;
         let mut total = 0usize;
         for layer in 0..c::LAYERS as u16 {
@@ -2383,9 +2424,12 @@ mod bank_budget_tests {
                 let k = parts[0].1;
                 assert_eq!(bank_shape(layer, role), Some((n, k)), "layer {layer} {role:?}");
                 assert_eq!(bf16_role_parts(layer, role).unwrap(), parts, "layer {layer} {role:?}");
-                if role_is_bf16(layer, role) {
+                if role_is_bf16_in(set, layer, role) {
                     let geometry: Vec<_> = parts.iter().map(|&(n, k)| (n, k, n * k * 2)).collect();
-                    assert!(bf16_pack_geometry_ok(layer, role, &geometry), "layer {layer} {role:?} {parts:?}");
+                    assert!(bf16_parts_ok(layer, role, &geometry), "{set:?} layer {layer} {role:?} {parts:?}");
+                    if set == RevertSet::Shipped {
+                        assert!(bf16_pack_geometry_ok(layer, role, &geometry), "layer {layer} {role:?} {parts:?}");
+                    }
                     total += bf16_bank_bytes(n, k);
                 } else {
                     let geometry: Vec<_> =
@@ -2395,14 +2439,15 @@ mod bank_budget_tests {
                 }
             }
         }
-        assert_eq!(BANK_BUDGET, total);
+        assert_eq!(bank_budget(set), total, "{set:?}");
         // Every role an FP8 pack (the former bank without the dense SwiGLU input rows, 301,989,888 B,
         // now a view of the MoE workspace); the BF16 banks add their difference.
-        assert_eq!(bank_bytes_with(false), 23_482_460_160 - 301_989_888);
-        assert_eq!(BANK_BUDGET, bank_bytes_with(false) + bf16_bank_extra_bytes());
+        assert_eq!(bank_bytes_in(set, false), 23_482_460_160 - 301_989_888);
+        assert_eq!(bank_budget(set), bank_bytes_in(set, false) + bf16_bank_extra_bytes_in(set));
+        assert_eq!(bank_budget(set), bank_bytes_in(set, true));
         // linear_gate's 78 projections are what took the bank past the former fixed 20 GiB.
         let gate = c::LAYERS as usize * packed_bytes(16384, 6144);
-        assert!(bank_bytes_with(false) - gate < 20 << 30 && BANK_BUDGET > 20 << 30);
+        assert!(bank_bytes_in(set, false) - gate < 20 << 30 && bank_budget(set) > 20 << 30);
     }
 
     /// The table as shipped: the shared experts' GateUp and Down on layers 1 to 77 are the BF16
@@ -2424,11 +2469,49 @@ mod bank_budget_tests {
         for role in [Role::Down, Role::DenseGate, Role::DenseUp] {
             assert!(!role_is_bf16(0, role), "the dense layer's {role:?} stays FP8");
         }
-        assert_eq!((bf16_bank_total_bytes(), bf16_bank_extra_bytes()), (5_813_305_344, 2_883_944_448));
-        assert_eq!(bf16_bank_total_bytes() - bf16_bank_extra_bytes(), 2_929_360_896);
+        let shipped = RevertSet::Shipped;
+        assert_eq!((bf16_bank_total_bytes_in(shipped), bf16_bank_extra_bytes_in(shipped)), (5_813_305_344, 2_883_944_448));
+        assert_eq!(bf16_bank_total_bytes_in(shipped) - bf16_bank_extra_bytes_in(shipped), 2_929_360_896);
         // Each shared expert's 37,453,824 B.
         assert_eq!(2_883_944_448usize, 77 * 37_453_824);
-        assert_eq!(BANK_BUDGET, 26_064_414_720);
+        assert_eq!(bank_budget(shipped), 26_064_414_720);
+    }
+
+    /// `[scheduler] bf16_attention_inputs = true`: every packed role of layer 0 (q_a with kv_a, q_b,
+    /// o_proj, linear_gate, the dense gate, up and down, the index query) and QkvA, QueryB and the
+    /// shared experts' GateUp and Down on layers 1 to 77 are BF16 banks: 14,661,713,920 B of weights
+    /// where their FP8 packs took 7,388,129,280 B, 7,273,584,640 B more (4,389,640,192 B more than the
+    /// shipped table); o_proj and linear_gate of layers 1 to 77 stay FP8 packs (the checkpoint's FP8).
+    #[test]
+    fn the_attention_inputs_table_holds_layer_0_and_the_attention_inputs_as_bf16_banks() {
+        let set = RevertSet::AttentionInputs;
+        let mut want = vec![
+            (0, Role::QkvA),
+            (0, Role::QueryB),
+            (0, Role::AttentionOut),
+            (0, Role::AttentionGate),
+            (0, Role::Down),
+            (0, Role::DenseGate),
+            (0, Role::DenseUp),
+            (0, Role::IndexQuery),
+        ];
+        for layer in 1..crate::hy4_contract::LAYERS as u16 {
+            want.extend([(layer, Role::QkvA), (layer, Role::QueryB), (layer, Role::Down), (layer, Role::GateUp)]);
+        }
+        assert_eq!(bf16_banks_in(set), want);
+        for layer in 1..crate::hy4_contract::LAYERS as u16 {
+            for role in [Role::AttentionOut, Role::AttentionGate, Role::IndexQuery] {
+                assert!(!role_is_bf16_in(set, layer, role), "layer {layer} {role:?} stays FP8");
+            }
+        }
+        assert_eq!((bf16_bank_total_bytes_in(set), bf16_bank_extra_bytes_in(set)), (14_661_713_920, 7_273_584_640));
+        assert_eq!(bf16_bank_total_bytes_in(set) - bf16_bank_extra_bytes_in(set), 7_388_129_280);
+        assert_eq!(bf16_bank_extra_bytes_in(set) - bf16_bank_extra_bytes_in(RevertSet::Shipped), 4_389_640_192);
+        assert_eq!(bank_budget(set), 30_454_054_912);
+        // The DFly2 keys stay FP8 packs under either table.
+        for key in 78..84 {
+            assert!(PACKED_ROLES.iter().all(|&role| !role_is_bf16_in(set, key, role)), "key {key}");
+        }
     }
 
     /// Every packed role of every layer has a BF16-out shape the GEMM takes, so any revert table

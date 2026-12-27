@@ -596,6 +596,14 @@ def scrape(ctx) -> dict[str, float]:
     return out
 
 
+def write_scrapes(path: Path, before: dict, after: dict) -> None:
+    """agent.<point>.metrics.json: the server's /metrics summed by family just before and just after the
+    point, and their difference for each family in both (counters, histogram sums and counts; a gauge's
+    difference means little). Front-end counters such as the tokenize cache's are read from here."""
+    delta = {k: after[k] - before[k] for k in after if k in before}
+    path.write_text(json.dumps({"before": before, "after": after, "delta": delta}, sort_keys=True) + "\n")
+
+
 def acceptance_length(before: dict, after: dict) -> tuple[float | None, str]:
     """(1 + accepted draft tokens / verifications, source) from two scrapes."""
     d = {k: after.get(k, 0.0) - before.get(k, 0.0) for k in after}
@@ -848,6 +856,133 @@ def agent_budget(ctx) -> float:
     return point_seconds(ctx)[1] * (1 if ctx.options.get("perf.agent_point") else len(_specs(ctx)))
 
 
+# ---------------------------------------------------------------------------- kernel caches in the window
+
+# A health condition of every measured point (both sides alike): no kernel is compiled inside the timed
+# window. Some engines print nothing when they compile after start-up (a JIT that fills its cache on a
+# first use), so the check reads the kernel caches themselves: any file written into one of them between
+# the window's first request start and its last request end is a compile inside the window. A kernel
+# loaded from an existing cache entry for the first time writes nothing and is not seen here; DeepGEMM's
+# loader does touch the entry's empty `.committed` marker then, so an empty marker counts only when a file
+# beside it was written inside the window too (a compile writes the kernel, then the marker).
+# The caches: the directories these variables name in the server's environment (its process and every
+# descendant), the defaults under each process's HOME, and perf.agent_kernel_cache_dirs.
+KERNEL_CACHE_VARS = {"TRITON_CACHE_DIR": "", "TORCHINDUCTOR_CACHE_DIR": "", "TVM_FFI_CACHE_DIR": "",
+                     "DG_JIT_CACHE_DIR": "", "EP_JIT_CACHE_DIR": "", "SGL_DG_CACHE_DIR": "",
+                     "SGLANG_DG_CACHE_DIR": "", "CUDA_CACHE_PATH": "", "CUTE_DSL_CACHE_DIR": "",
+                     "TILELANG_CACHE_DIR": "", "FLASHINFER_WORKSPACE_BASE": ".cache/flashinfer",
+                     "XDG_CACHE_HOME": ("flashinfer", "tvm-ffi", "torch/kernels", "sglang", "tilelang", "vllm")}
+KERNEL_CACHE_HOME = (".triton/cache", ".cache/flashinfer", ".cache/tvm-ffi", ".cache/torch/kernels",
+                     ".cache/sglang", ".cache/tilelang", ".cache/vllm", ".deep_gemm", ".nv/ComputeCache")
+KERNEL_SCAN_MAX = 500_000    # entries walked at most (the result says when it stopped short)
+
+
+def _environ(pid: int) -> dict[str, str]:
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return {}
+    return dict(kv.split("=", 1) for kv in raw.decode("utf-8", "replace").split("\0") if "=" in kv)
+
+
+def _uid_name(pid: int) -> str | None:
+    try:
+        import pwd
+        return pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name
+    except (OSError, KeyError, ImportError):
+        return None
+
+
+def kernel_cache_dirs(envs: list[dict[str, str]], users: list[str], extra=()) -> list[str]:
+    """The kernel cache directories of a server whose processes have these environments (existing
+    directories only, nested ones folded into their parent)."""
+    out = set()
+    for env in envs:
+        home = env.get("HOME")
+        for var, sub in KERNEL_CACHE_VARS.items():
+            v = env.get(var)
+            if not v:
+                continue
+            subs = sub if isinstance(sub, tuple) else (sub,)
+            out.update(os.path.join(v, x) if x else v for x in subs)
+        if home:
+            out.update(os.path.join(home, x) for x in KERNEL_CACHE_HOME)
+    out.update(f"/tmp/torchinductor_{u}" for u in users if u)
+    out.update(str(x) for x in extra if x)
+    dirs = sorted(os.path.realpath(d) for d in out if os.path.isdir(d))
+    return [d for d in dirs if not any(d != p and d.startswith(p.rstrip("/") + "/") for p in dirs)]
+
+
+def server_kernel_dirs(ctx) -> tuple[list[str], str]:
+    """(directories, how) for the server under test: its process tree's environments when testkit
+    launched it, otherwise only perf.agent_kernel_cache_dirs."""
+    extra = _opt(ctx, "perf.agent_kernel_cache_dirs", "") or ""
+    extra = [x.strip() for x in (extra.split(",") if isinstance(extra, str) else extra) if str(x).strip()]
+    srv = getattr(ctx, "server", None)
+    pid = getattr(srv, "pid", None) if srv is not None and ctx.managed else None
+    pid = pid() if callable(pid) else pid
+    if not pid:
+        return kernel_cache_dirs([], [], extra), "not a testkit-launched server: perf.agent_kernel_cache_dirs only"
+    from testkit.launch import descendants
+    pids = [pid] + list(descendants(pid))
+    envs = [e for e in (_environ(p) for p in pids) if e]
+    users = sorted({u for u in (_uid_name(p) for p in pids) if u})
+    return kernel_cache_dirs(envs, users, extra), f"environments of {len(envs)} server processes"
+
+
+def files_written_between(dirs: list[str], t0_ns: int, t1_ns: int, cap: int = KERNEL_SCAN_MAX) -> dict:
+    """Files under ``dirs`` whose modification time falls in [t0_ns, t1_ns] (lock files left out, and
+    markers of entries that were only loaded; `loaded` counts those)."""
+    hits, seen, stack, short, markers = [], 0, list(dirs), False, []
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                seen += 1
+                if seen > cap:
+                    short, stack = True, []
+                    break
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file(follow_symlinks=False) and not e.name.endswith(".lock"):
+                        st = e.stat(follow_symlinks=False)
+                        if t0_ns <= st.st_mtime_ns <= t1_ns:
+                            (markers if e.name == ".committed" and st.st_size == 0 else hits).append(e.path)
+                except OSError:
+                    continue
+    written = {os.path.dirname(h) for h in hits}
+    loaded = [m for m in markers if os.path.dirname(m) not in written]
+    hits = sorted(hits + [m for m in markers if os.path.dirname(m) in written])
+    return {"n": len(hits), "examples": hits[:10], "loaded": len(loaded), "entries_walked": seen, "stopped_short": short}
+
+
+def kernel_cache_check(ctx, dirs: list[str], how: str, records: list[dict]) -> dict:
+    """The window's kernel cache writes of one point."""
+    ok = [r for r in records if (r.get("metadata") or {}).get("request_start_ns") and r["metadata"].get("request_end_ns")]
+    if not ok:
+        return {"checked": False, "why": "no request with start and end in the window", "dirs": dirs, "how": how}
+    t0 = min(r["metadata"]["request_start_ns"] for r in ok)
+    t1 = max(r["metadata"]["request_end_ns"] for r in ok)
+    if not dirs:
+        return {"checked": False, "why": "no kernel cache directory found", "dirs": [], "how": how}
+    return {"checked": True, "dirs": dirs, "how": how, "window_ns": [t0, t1], **files_written_between(dirs, t0, t1)}
+
+
+def kernel_cache_unhealthy(kc: dict | None, max_files: int) -> str | None:
+    """Why a point is unhealthy for compiles in its window, or None (also when the check could not run,
+    which the result records as unchecked; max_files < 0 makes it report-only)."""
+    if not kc or not kc.get("checked") or max_files < 0 or kc["n"] <= max_files:
+        return None
+    return (f"{kc['n']} kernel cache file(s) written inside the timed window (a compile after warm-up), "
+            f"e.g. {kc['examples'][:3]}: the warm-up must cover every kernel the window uses")
+
+
 @case("perf.agent", requires=("perf.agent_points",), order=6, budget=agent_budget)
 def agent(ctx):
     """AgentX trace replay per concurrency point: throughput, TTFT p50 / p90 and interactivity not
@@ -893,6 +1028,9 @@ def agent(ctx):
     host_bytes = str(_opt(ctx, "perf.agent_host_tier_bytes", 0))
     golden = _opt(ctx, "perf.agent_golden_al", None)
     routing = dp_routing(ctx)
+    # files allowed in the window's kernel caches (default none; < 0 report only). A CPU rehearsal's mock
+    # build compiles nothing, and other processes on a shared host may write those caches: report only.
+    kjit_max = int(_opt(ctx, "perf.agent_kernel_cache_files_max", -1 if pc_how.startswith("mock build") else 0))
     n_check = int(_opt(ctx, "perf.agent_start_check", 0))
     if n_check:
         if n_check < 3:
@@ -921,6 +1059,7 @@ def agent(ctx):
             ctx.restart(list(ctx.server.extra_args), list(ctx.server.drop_args))
         art = ctx.art_dir / f"agent.{name}"
         argv = harness_argv(ctx, home, conc, duration, art)
+        kdirs, kdirs_how = server_kernel_dirs(ctx)
         before = scrape(ctx)
         slog = server_log(ctx)
         slog_at = slog.stat().st_size if slog else 0
@@ -942,13 +1081,16 @@ def agent(ctx):
             retries.append({"log": hlog.name, "reason": "harness start-up race (worker without its dataset)"})
             shutil.rmtree(art, ignore_errors=True)
         after = scrape(ctx)
+        write_scrapes(ctx.art_dir / f"agent.{name}.metrics.json", before, after)
         vram_used = vram.stop()
         (ctx.art_dir / f"agent.{name}.command.txt").write_text(shlex.join(argv).replace(
             ctx.client.api_key or "\0", "<api-key>") + "\n")
         export = art / "profile_export.jsonl"
         if rc != 0 or not export.is_file():
             raise InfraError(f"point {name}: harness exited {rc} (log artifacts/agent.{name}.harness.log)")
-        s = summarise(read_records(export), nb)
+        recs = read_records(export)
+        s = summarise(recs, nb)
+        s["kernel_cache_in_window"] = kernel_cache_check(ctx, kdirs, kdirs_how, recs)
         al, al_how = acceptance_length(before, after)
         run_log = read_from(slog, slog_at)
         al_log = log_acceptance(run_log)
@@ -971,7 +1113,8 @@ def agent(ctx):
             raise InfraError(f"point {name} invalid: client dispatch lag p99 {lag99} s > {lag_max} s "
                              f"(the client may be the bottleneck; harness CPU {usage})")
         check(s.get("ok"), f"point {name}: no successful profiling request")
-        why_bad = followup_unhealthy(s.get("followup_hit"), fh_min)
+        why_bad = followup_unhealthy(s.get("followup_hit"), fh_min) or \
+            kernel_cache_unhealthy(s.get("kernel_cache_in_window"), kjit_max)
         if why_bad:
             raise InfraError(f"point {name} unhealthy: {why_bad}")
         extra = {"method": METHOD, "concurrency": conc, "duration_s": duration, "batch_count": nb,
@@ -984,14 +1127,16 @@ def agent(ctx):
                               extra={**extra, "batches": s["batches"][m], "acceptance_length": al,
                                      "cache_hit_usage": s["cache_hit_usage"], "failed_share": s["failed_share"],
                                      "cache_hit_by_session": s["cache_hit_by_session"], "dp_routing": routing,
-                                     "followup_hit": s["followup_hit"]})
+                                     "followup_hit": s["followup_hit"],
+                                     "kernel_cache_in_window": s["kernel_cache_in_window"]})
         if ctx.mode not in ("baseline", "prewarm"):
             ref_host = all_specs[specs[name]["compare_with"]]["reference_host_tier"] or host_bytes
             refs, why = _references(ctx, specs[name]["compare_with"], {**extra, "host_tier_bytes": str(ref_host)})
             if not refs:
                 missing[name] = why
             for eng, ref in refs:
-                why_ref = followup_unhealthy(ref["total_tok_per_s"].get("followup_hit"), fh_min)
+                why_ref = followup_unhealthy(ref["total_tok_per_s"].get("followup_hit"), fh_min) or \
+                    kernel_cache_unhealthy(ref["total_tok_per_s"].get("kernel_cache_in_window"), kjit_max)
                 if why_ref:
                     missing[name] = f"reference {eng} unhealthy: {why_ref}"
                     continue

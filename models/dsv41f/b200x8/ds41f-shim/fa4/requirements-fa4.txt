@@ -2,6 +2,8 @@
 # --require-hashes, at the versions the tested kernels were generated with (flash-attn-4 4.0.0b36 and nvidia-cutlass-dsl 4.8.0,
 # as in the environment DeepInfer's baselines ran in). torch is the CPU build (fake tensors only; same kernels byte for byte,
 # without CUDA's native libraries); nvidia-cutlass-dsl-libs-cu12 is left out so the DSL can only pick its cu13 flavour.
+# setuptools is newer than in that environment, for its security fixes (GHSA-h35f-9h28-mq5c, GHSA-xmj3-9gf7-h52w); the
+# generated objects are the same byte for byte.
 # The same wheels and hashes are fa4-wheels.toml (what build.sh --fa4 on fetches); build-fa4.sh checks the two agree.
 # Downloaded by the user under each package's licence; the nvidia-cutlass-dsl packages are under the NVIDIA Software
 # License Agreement. Python 3.12, x86_64 manylinux.
@@ -43,8 +45,8 @@ dill==0.4.1 \
     --hash=sha256:1e1ce33e978ae97fcfcff5638477032b801c46c7c65cf717f95fbc2248f79a9d
 typing_extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
-setuptools==81.0.0 \
-    --hash=sha256:fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
 tabulate==0.10.0 \
     --hash=sha256:f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3
 tqdm==4.70.1 \

@@ -1,0 +1,120 @@
+# HELP inferground:requests_total Requests by route and HTTP status.
+# TYPE inferground:requests_total counter
+inferground:requests_total{model_name="m",route="chat",status="200"} 1
+inferground:requests_total{model_name="m",route="chat",status="400"} 1
+# HELP inferground:prompt_tokens_total Prompt tokens processed.
+# TYPE inferground:prompt_tokens_total counter
+inferground:prompt_tokens_total{model_name="m"} 100
+# HELP inferground:generation_tokens_total Tokens generated.
+# TYPE inferground:generation_tokens_total counter
+inferground:generation_tokens_total{model_name="m"} 20
+# HELP inferground:prompt_tokens_cached_total Prompt tokens served from any cache tier.
+# TYPE inferground:prompt_tokens_cached_total counter
+inferground:prompt_tokens_cached_total{model_name="m"} 30
+# HELP inferground:aborted_requests_total Requests aborted (stop string, abort API, shutdown).
+# TYPE inferground:aborted_requests_total counter
+inferground:aborted_requests_total{model_name="m"} 1
+# HELP inferground:client_disconnects_total Requests cancelled because the client went away.
+# TYPE inferground:client_disconnects_total counter
+inferground:client_disconnects_total{model_name="m"} 2
+# HELP inferground:num_running_reqs Running requests.
+# TYPE inferground:num_running_reqs gauge
+inferground:num_running_reqs{model_name="m"} 3
+# HELP inferground:num_queue_reqs Queued requests.
+# TYPE inferground:num_queue_reqs gauge
+inferground:num_queue_reqs{model_name="m"} 3
+# HELP inferground:kv_used_pages KV pages in use per DP rank.
+# TYPE inferground:kv_used_pages gauge
+inferground:kv_used_pages{model_name="m",rank="0"} 40
+inferground:kv_used_pages{model_name="m",rank="1"} 0
+# HELP inferground:time_to_first_token_seconds Time to first token.
+# TYPE inferground:time_to_first_token_seconds histogram
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.001"} 0
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.005"} 0
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.01"} 0
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.02"} 0
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.04"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.06"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.08"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.1"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.25"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.5"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="0.75"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="1"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="2.5"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="5"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="7.5"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="10"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="20"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="40"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="80"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="160"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="640"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="2560"} 1
+inferground:time_to_first_token_seconds_bucket{model_name="m",le="+Inf"} 1
+inferground:time_to_first_token_seconds_sum{model_name="m"} 0.03
+inferground:time_to_first_token_seconds_count{model_name="m"} 1
+# HELP inferground:inter_token_latency_seconds Inter-token latency.
+# TYPE inferground:inter_token_latency_seconds histogram
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.001"} 0
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.005"} 0
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.01"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.02"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.04"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.06"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.08"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.1"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.25"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.5"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="0.75"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="1"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="2.5"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="5"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="7.5"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="10"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="20"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="40"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="80"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="160"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="640"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="2560"} 1
+inferground:inter_token_latency_seconds_bucket{model_name="m",le="+Inf"} 1
+inferground:inter_token_latency_seconds_sum{model_name="m"} 0.007
+inferground:inter_token_latency_seconds_count{model_name="m"} 1
+# HELP inferground:e2e_request_latency_seconds End-to-end request latency.
+# TYPE inferground:e2e_request_latency_seconds histogram
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.001"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.005"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.01"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.02"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.04"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.06"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.08"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.1"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.25"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.5"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="0.75"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="1"} 0
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="2.5"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="5"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="7.5"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="10"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="20"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="40"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="80"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="160"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="640"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="2560"} 1
+inferground:e2e_request_latency_seconds_bucket{model_name="m",le="+Inf"} 1
+inferground:e2e_request_latency_seconds_sum{model_name="m"} 1.5
+inferground:e2e_request_latency_seconds_count{model_name="m"} 1
+# HELP inferground:a_total h
+# TYPE inferground:a_total counter
+inferground:a_total{model_name="m",rank="0"} 0
+inferground:a_total{model_name="m",rank="1"} 1
+inferground:a_total{model_name="m",rank="2"} 2
+# HELP inferground:b_total h
+# TYPE inferground:b_total counter
+inferground:b_total{model_name="m",rank="0"} 10
+inferground:b_total{model_name="m",rank="1"} 11
+inferground:b_total{model_name="m",rank="2"} 12

@@ -23,7 +23,7 @@
 //! caller needs; nothing retries, degrades silently, or returns a partial plan.
 
 use crate::resident::ResidencyPlan;
-use crate::weights::ExpertProj;
+use crate::weights::{ExpertProj, RevertSet};
 use crate::ROUTED_TOP_K;
 
 /// Experts per MoE layer (the official checkpoint's routed experts per layer).
@@ -62,21 +62,35 @@ pub const EP8_PER_CARD_BYTES: u64 = EP8_STREAMED_TOTAL / 8;
 /// them: the BF16 linears cast to FP8 at load, except the revert table's, `weights::BF16_REVERT`,
 /// served at the checkpoint's BF16), the source of the non-expert difference below. Measured twice
 /// with every BF16 linear cast, by the e1 budget leg and by an independent scan of the checkpoint's
-/// shards (772,943,325,364 B); the revert table adds [`EP8_BF16_REVERT_EXTRA_BYTES`].
-pub const EP8_MODEL_BYTES_TOTAL: u64 = 772_943_325_364 + EP8_BF16_REVERT_EXTRA_BYTES;
+/// shards (772,943,325,364 B); the revert table adds [`EP8_BF16_REVERT_EXTRA_BYTES`]. The constants
+/// `EP8_MODEL_BYTES_TOTAL`, `EP8_BF16_REVERT_EXTRA_BYTES`, `EP8_NON_EXPERT_BYTES` and
+/// `EP8_PER_CARD_WEIGHTS` are the shipped table's; [`ep8_model_bytes_total`] and its siblings give
+/// either set's.
+pub const EP8_MODEL_BYTES_TOTAL: u64 = ep8_model_bytes_total(RevertSet::Shipped);
 /// What serving the revert table's linears at the checkpoint's BF16 adds to the served bytes: per
 /// tensor `[n, k]`, `2 n k - (n k + 4 ceil(n / 128) ceil(k / 128))`
-/// (`weights::reverted_extra_bytes`; as shipped, the shared experts' 231: 2,905,943,040 B). Every one
-/// of them
-/// is replicated (no reverted family is a routed expert).
-pub const EP8_BF16_REVERT_EXTRA_BYTES: u64 = crate::weights::reverted_extra_bytes();
+/// (`weights::reverted_extra_bytes_in`; as shipped, the shared experts' 231: 2,905,943,040 B; with
+/// `bf16_attention_inputs`, 7,329,845,952 B). Every one of them is replicated (no reverted family is
+/// a routed expert).
+pub const EP8_BF16_REVERT_EXTRA_BYTES: u64 = RevertSet::Shipped.extra_bytes();
 /// The non-expert (replicated) resident set: the model total minus the streamed
 /// expert bytes. One copy on every card.
-pub const EP8_NON_EXPERT_BYTES: u64 =
-    EP8_MODEL_BYTES_TOTAL - EP8_STREAMED_TOTAL;
+pub const EP8_NON_EXPERT_BYTES: u64 = ep8_non_expert_bytes(RevertSet::Shipped);
 /// Per-card weight total: experts plus one non-expert copy.
-pub const EP8_PER_CARD_WEIGHTS: u64 =
-    EP8_PER_CARD_BYTES + EP8_NON_EXPERT_BYTES;
+pub const EP8_PER_CARD_WEIGHTS: u64 = ep8_per_card_weights(RevertSet::Shipped);
+
+/// [`EP8_MODEL_BYTES_TOTAL`] under the revert table of `set`.
+pub const fn ep8_model_bytes_total(set: RevertSet) -> u64 {
+    772_943_325_364 + set.extra_bytes()
+}
+/// [`EP8_NON_EXPERT_BYTES`] under the revert table of `set`.
+pub const fn ep8_non_expert_bytes(set: RevertSet) -> u64 {
+    ep8_model_bytes_total(set) - EP8_STREAMED_TOTAL
+}
+/// [`EP8_PER_CARD_WEIGHTS`] under the revert table of `set`.
+pub const fn ep8_per_card_weights(set: RevertSet) -> u64 {
+    EP8_PER_CARD_BYTES + ep8_non_expert_bytes(set)
+}
 
 /// Named failures of the plan layer. Every variant formats the exact numbers the
 /// specification's failure table requires, in English.
@@ -1188,4 +1202,30 @@ pub fn per_card_expert_bytes(streamed_total: u64, cards: u64) -> Ep8Result<u64> 
         return Err(Ep8Error::PerCardBytes { bytes: streamed_total, cards, share: streamed_total / cards.max(1) });
     }
     Ok(streamed_total / cards)
+}
+
+#[cfg(test)]
+mod revert_set_tests {
+    use super::*;
+
+    /// The served bytes follow the revert table: the shipped constants are the shipped set's, and
+    /// `bf16_attention_inputs` adds 4,423,902,912 B more replicated bytes (no reverted family is a
+    /// routed expert, so the streamed share is the same).
+    #[test]
+    fn the_served_bytes_follow_the_revert_set() {
+        let (shipped, on) = (RevertSet::Shipped, RevertSet::AttentionInputs);
+        assert_eq!(
+            (EP8_MODEL_BYTES_TOTAL, EP8_BF16_REVERT_EXTRA_BYTES, EP8_NON_EXPERT_BYTES, EP8_PER_CARD_WEIGHTS),
+            (
+                ep8_model_bytes_total(shipped),
+                shipped.extra_bytes(),
+                ep8_non_expert_bytes(shipped),
+                ep8_per_card_weights(shipped)
+            )
+        );
+        assert_eq!(EP8_NON_EXPERT_BYTES, 28_658_575_540 + 2_905_943_040);
+        assert_eq!(ep8_non_expert_bytes(on), 28_658_575_540 + 7_329_845_952);
+        assert_eq!(ep8_per_card_weights(on) - ep8_per_card_weights(shipped), 4_423_902_912);
+        assert_eq!(ep8_model_bytes_total(on) - ep8_non_expert_bytes(on), EP8_STREAMED_TOTAL);
+    }
 }

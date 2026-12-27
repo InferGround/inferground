@@ -421,6 +421,54 @@ def main():
              and all(len(top) <= 2 for top in lp["top_logprobs"]),
              status=status, text=text[:200], logprobs=lp)
 
+        # Alternatives a grammar forbids: the engine reports them as -inf, which JSON cannot carry
+        # between the processes. On both endpoints, streamed or not, the answer is complete, every
+        # value is a number, the forbidden ones are the lowest finite f32, and the server still serves afterwards.
+        def constrained_logprobs(chat, stream):
+            if chat:
+                path = "/v1/chat/completions"
+                body = dict(messages=[{"role": "user", "content": "a"}], logprobs=True, top_logprobs=5,
+                            response_format=dict(type="json_schema", json_schema=dict(name="r", schema=schema)))
+            else:
+                path, body = "/v1/completions", dict(prompt=[100], logprobs=5, json_schema=json.dumps(schema))
+            s, raw = request(port, "POST", path, dict(model=model, max_tokens=64, temperature=0.7, seed=11, stream=stream, **body))
+            raw = raw.decode(errors="replace")
+            if s != 200:
+                return s, raw[:300], []
+            if stream:
+                lines = [l[5:].strip() for l in raw.splitlines() if l.startswith("data:")]
+                if not lines or lines[-1] != "[DONE]":
+                    return s, raw[-300:], []
+                chunks = [json.loads(l) for l in lines[:-1]]
+            else:
+                chunks = [json.loads(raw)]
+            text, values = "", []
+            for choice in (c for chunk in chunks for c in chunk.get("choices", [])):
+                part = choice.get("delta" if stream else "message", {}) if chat else choice
+                text += part.get("content" if chat else "text") or ""
+                lp = choice.get("logprobs") or {}
+                for entry in lp.get("content") or []:
+                    values += [entry["logprob"], *(t["logprob"] for t in entry["top_logprobs"])]
+                values += lp.get("token_logprobs") or []
+                values += [v for top in lp.get("top_logprobs") or [] for v in top.values()]
+            return s, text, values
+
+        lowest = -3.4028234663852886e38
+        for chat in (False, True):
+            for stream in (False, True):
+                name = f"json_schema_with_logprobs_{'chat' if chat else 'completions'}_{'stream' if stream else 'whole'}"
+                status, text, values = constrained_logprobs(chat, stream)
+                try:
+                    value = json.loads(text)
+                except ValueError:
+                    value = None
+                after = request(port, "POST", "/v1/completions", dict(model=model, prompt=prompt, max_tokens=3, temperature=0))[0]
+                health = request(port, "GET", "/health")[0]
+                numbers = bool(values) and all(type(v) in (int, float) and lowest <= v <= 0 for v in values)
+                case(name, status == 200 and isinstance(value, dict) and set(value) == {"a"} and numbers and lowest in values
+                     and after == 200 and health == 200, status=status, text=text[:300], values=len(values),
+                     lowest=sum(v == lowest for v in values), after=after, health=health)
+
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         conn.request("POST", "/v1/completions", json.dumps(dict(model=model, prompt=prompt, max_tokens=1000, temperature=0,
                                                                 stream=True, ignore_eos=True)), {"Content-Type": "application/json"})
@@ -552,6 +600,55 @@ def main():
     files = sum(1 for p in disk_dir.rglob("*") if p.is_file()) if disk_dir.exists() else 0
     case("disk_tier_hits_after_a_restart", disk_first == (200, 0) and backed > 0 and disk_again == (200, 1024) and prefetched >= 1024,
          first=disk_first, backed_pages=backed, again=disk_again, prefetched=prefetched, files=files)
+
+    # A disk directory without the host tier: the server warns, leaves the disk tier off and serves.
+    no_host_dir = out / "kv-disk-no-host"
+    proc, port = start(binary, out, "serve-disk-no-host",
+                       ("--config", str(disk_cfg), "--kv-disk-cache-dir", str(no_host_dir), "--kv-disk-cache-size", "2G"))
+    try:
+        no_host_first, no_host_again = disk_request(port), disk_request(port)
+        stop(proc)
+    finally:
+        if proc.poll() is None:
+            stop(proc, signal.SIGKILL)
+    warned = "the disk KV tier is off: the disk tier needs the host tier" in (out / "serve-disk-no-host.log").read_text()
+    case("a_disk_tier_without_the_host_tier_is_off_with_a_warning",
+         warned and no_host_first == (200, 0) and no_host_again == (200, 1024) and not no_host_dir.exists(),
+         warned=warned, first=no_host_first, again=no_host_again, dir_exists=no_host_dir.exists())
+
+    # A prefill budget below the default long dispatch: the dispatch follows it above the 32K tier
+    # (print-config and the start-up log say so), the 32K tier is as before, and an explicit long
+    # dispatch above the budget is refused by both keys' names before any worker starts.
+    small = out / "small-budget.toml"
+    small.write_text("[scheduler]\nprefill_budget_tokens = 8192\n")
+    def small_budget(*extra):
+        r = subprocess.run([str(binary), "serve", "--model-path", WEIGHTS_VIEW, "--print-config", "--config", str(small), *extra],
+                           env=dict(os.environ, CUDA_VISIBLE_DEVICES=""), capture_output=True, text=True, timeout=120)
+        return {k: v for k, v in json.loads(r.stdout)["derived"].items() if k.startswith("long_dispatch_rows")}
+    shown = {"1m": small_budget(), "128k": small_budget("--max-model-len", "131072"), "32k": small_budget("--max-model-len", "32768")}
+    served = {}
+    for tag, extra in (("1m", ()), ("32k", ("--max-model-len", "32768"))):
+        proc, port = start(binary, out, f"serve-small-budget-{tag}", ("--config", str(small), *extra))
+        try:
+            served[tag] = disk_request(port)[0]
+            stop(proc)
+        finally:
+            if proc.poll() is None:
+                stop(proc, signal.SIGKILL)
+        served[tag + "_log"] = [l for l in (out / f"serve-small-budget-{tag}.log").read_text().splitlines() if "long_dispatch_rows" in l]
+    above = out / "long-dispatch-above-budget.toml"
+    above.write_text("[scheduler]\nprefill_budget_tokens = 4096\nlong_dispatch_rows = 8192\n")
+    r = subprocess.run([str(binary), "serve", "--model-path", WEIGHTS_VIEW, "--host", "127.0.0.1", "--port", str(free_port()),
+                        "--cache-dir", str(out / "cache"), "--config", str(above)],
+                       env=dict(os.environ, CUDA_VISIBLE_DEVICES=""), capture_output=True, text=True, timeout=120)
+    def lowered(length):
+        return {"long_dispatch_rows": 8192, "long_dispatch_rows_source": "auto",
+                "long_dispatch_rows_basis": f"the default 16384 is above prefill_budget_tokens 8192, max_model_len {length}"}
+    case("a_long_dispatch_follows_a_small_prefill_budget",
+         shown == {"1m": lowered(1048576), "128k": lowered(131072), "32k": {}}
+         and (served["1m"], served["32k"]) == (200, 200) and len(served["1m_log"]) == 1 and not served["32k_log"]
+         and r.returncode != 0 and "long_dispatch_rows (8192) is above prefill_budget_tokens (4096)" in r.stderr and "worker rank" not in r.stderr,
+         shown=shown, served=served, refused=r.stderr[-400:])
 
     # persistent_jit (on by default; set here explicitly): the writable JIT roots sit in
     # <--cache-dir>/dsv41f/serve-jit, survive a restart, and jit_compiles_at_serve counts

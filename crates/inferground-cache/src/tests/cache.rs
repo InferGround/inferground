@@ -1440,6 +1440,46 @@ fn state_host_tier_backs_up_and_loads_back_snapshots() {
     assert_state_settled(&s.cache, &s.alloc);
 }
 
+/// A snapshot slot whose copy to host is queued or still running is never handed
+/// to another request: its next writer would change what the host stores under
+/// the first request's hash.
+#[test]
+fn a_state_slot_is_not_reused_while_its_host_copy_runs() {
+    let mut s = state_host_cache(4);
+    s.backend.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    serve_with_snapshot(&mut s.cache, &s.alloc, &toks(0..17), Some(16));
+    // Take every other slot, so a new snapshot can only come from the cached one.
+    let mut taken = Vec::new();
+    while s.alloc.states.available_size() > 0 {
+        taken.push(s.cache.alloc_state_slot().unwrap().expect("a free slot"));
+    }
+    assert_eq!(taken.len(), 7);
+    let refused = |s: &mut StateHost, when: &str| {
+        assert_eq!(s.cache.pending_write_throughs(), 1, "{when}");
+        assert_eq!(s.cache.alloc_state_slot().unwrap(), None, "{when}: the slot went to another request");
+        assert_eq!(s.cache.evict_state_slots(1).unwrap(), 0, "{when}");
+        assert_eq!(s.cache.evict_for_alloc_components(256, 0).unwrap().0, 0, "{when}: eviction for Full KV took the node");
+        assert_eq!((s.cache.state_sizes(), s.alloc.states.in_use()), ((0, 1), 8), "{when}");
+    };
+    refused(&mut s, "copy queued");
+    s.cache.check_events().unwrap();
+    assert!(s.backend.log().iter().any(|l| l.starts_with("d2h Mamba")), "{:?}", s.backend.log());
+    refused(&mut s, "copy running");
+    s.cache.check_events().unwrap();
+    refused(&mut s, "copy still running a step later");
+    // The copy lands: the slot is the next request's, and the snapshot stays on the host.
+    s.backend.release_all();
+    s.cache.check_events().unwrap();
+    assert_eq!(s.cache.pending_write_throughs(), 0);
+    let slot = s.cache.alloc_state_slot().unwrap().expect("the copied snapshot gives way");
+    assert!(!taken.contains(&slot));
+    assert_eq!(s.host_state.available_size(), 7);
+    for slot in taken.into_iter().chain([slot]) {
+        crate::hicache::StateSlotOps::free(&*s.alloc, &slot_tensor(slot));
+    }
+    assert_state_settled(&s.cache, &s.alloc);
+}
+
 #[test]
 fn state_host_hit_needs_a_snapshot_too() {
     let mut s = state_host_cache(4);

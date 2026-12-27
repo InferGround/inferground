@@ -607,6 +607,13 @@ pub(crate) enum RankCache {
     Bigram(BigramInner),
 }
 
+/// The rank's KV pages in use, as vLLM's KV cache usage counts them: neither free nor cached with
+/// nobody reading them. A cached page several requests share counts once.
+pub(crate) fn kv_pages_used(requests: &Requests, cache: Option<&RankCache>) -> u32 {
+    let held = requests.pool_tokens().saturating_sub(requests.available_tokens()) / PAGE as u32;
+    held.saturating_sub(cache.map_or(0, RankCache::evictable_pages))
+}
+
 macro_rules! each {
     ($self:ident, $inner:ident => $body:expr) => {
         match $self {
@@ -705,6 +712,11 @@ impl RankCache {
     /// Copies still in flight (write-throughs and disk backups).
     pub(crate) fn pending(&self) -> usize {
         each!(self, c => c.pending())
+    }
+    /// Pages the cache holds on the device that no request or copy has locked: what eviction
+    /// could give back. Reads a counter the tree keeps.
+    fn evictable_pages(&self) -> u32 {
+        each!(self, c => (c.cache.device_sizes().0 / PAGE) as u32)
     }
     /// Whether a host tier (and a disk tier) is attached.
     pub(crate) fn tiers(&self) -> (bool, bool) {
@@ -1004,6 +1016,36 @@ mod tests {
         assert_eq!(cache.held_locks(), 0);
         assert_eq!(r.available_tokens(), before);
         r.check_cache_counts().unwrap();
+    }
+
+    /// The pages `/metrics` calls in use, as vLLM's KV cache usage: a request's own, and the
+    /// cached ones it reads, once however many requests read them; cached pages nobody reads
+    /// are not.
+    #[test]
+    fn cached_pages_nobody_reads_are_not_in_use() {
+        for bigram in [false, true] {
+            let mut r = requests(8192);
+            let mut cache = RankCache::new(bigram, None).unwrap();
+            let prompt: Vec<u32> = (0..300).collect();
+            assert_eq!(kv_pages_used(&r, Some(&cache)), 0, "bigram={bigram}");
+            run(&mut cache, &mut r, 1, &prompt, &[5]);
+            assert_eq!(r.available_tokens(), 8192 - 256, "bigram={bigram}: the cache holds two pages");
+            assert_eq!(kv_pages_used(&r, Some(&cache)), 0, "bigram={bigram}: nobody reads them");
+            for key in [7, 8] {
+                assert_eq!(cache.admit(key, None, &prompt, &mut r).unwrap().hit.device_len, 256);
+                assert_eq!(kv_pages_used(&r, Some(&cache)), 2, "bigram={bigram} request {key}");
+            }
+            cache.release(8, &mut r).unwrap();
+            assert_eq!(kv_pages_used(&r, Some(&cache)), 2, "bigram={bigram}: the other still reads them");
+            cache.release(7, &mut r).unwrap();
+            assert_eq!(kv_pages_used(&r, Some(&cache)), 0, "bigram={bigram}");
+        }
+        // Without a cache: what the admitted requests reserved.
+        let mut r = requests(8192);
+        r.admit_with_prefix(1, 8, 300, &[]).unwrap();
+        assert_eq!(kv_pages_used(&r, None), 3);
+        unsafe { r.retire_quiescent(1, 8) }.unwrap();
+        assert_eq!(kv_pages_used(&r, None), 0);
     }
 
     #[test]

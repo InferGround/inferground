@@ -4,7 +4,8 @@
 //! which is how client disconnects propagate (the backend stops at its next
 //! scheduling point and ends the request with `Abort`).
 
-use std::sync::atomic::Ordering;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -76,6 +77,25 @@ pub(crate) enum Step {
     Done { tail: String, logprobs: Vec<LpEntry>, finish: FinishOut, usage: Usage },
 }
 
+/// Output tokens after the end of the reasoning before a constraint that has
+/// not started counts as missing. The matcher sees a step's tokens after the
+/// client does, and never those of the last step, so a short answer proves
+/// nothing.
+const CONSTRAINT_LAG_TOKENS: u32 = 32;
+
+/// How many of the latest token ids a warning shows.
+const CONSTRAINT_TRACE_TOKENS: usize = 32;
+
+/// Checks that a constraint waiting for the end of the reasoning starts when
+/// the reasoning parser sees that end.
+struct ConstraintWatch {
+    started: Arc<AtomicBool>,
+    /// The latest token ids, until the parser is in the answer.
+    recent: VecDeque<u32>,
+    /// Output tokens when the parser reached the answer.
+    answer_at: Option<u32>,
+}
+
 /// A submitted request.
 pub(crate) struct Generation<B: ModelBackend> {
     app: Arc<App<B>>,
@@ -101,6 +121,7 @@ pub(crate) struct Generation<B: ModelBackend> {
     /// first tokens: a backend that moved the request (`EventSink::set_rank`) has
     /// the router re-key it then.
     route_key: Option<(Vec<u32>, Option<String>)>,
+    watch: Option<ConstraintWatch>,
     /// The rank the router counts this request on after a move (tests).
     pub(crate) counted_rank: Option<u16>,
 }
@@ -127,6 +148,11 @@ impl<B: ModelBackend> Generation<B> {
         let routed_rank = lease.as_ref().map(|l| l.rank());
         let route_key = lease.as_ref().map(|_| (p.input_ids.clone(), p.cache_salt.clone()));
         let (sink, stream) = event_channel(0);
+        let watch = p
+            .grammar
+            .as_ref()
+            .and_then(|g| g.started())
+            .map(|started| ConstraintWatch { started, recent: VecDeque::new(), answer_at: None });
         let req = GenRequest {
             rid,
             input_ids: p.input_ids,
@@ -168,6 +194,7 @@ impl<B: ModelBackend> Generation<B> {
             lease,
             routed_rank,
             route_key,
+            watch,
             counted_rank: routed_rank,
         })
     }
@@ -216,6 +243,11 @@ impl<B: ModelBackend> Generation<B> {
                         }
                     };
                     self.count_output(kept);
+                    if let Some(w) = self.watch.as_mut().filter(|w| w.answer_at.is_none()) {
+                        w.recent.extend(&ids[..kept]);
+                        let old = w.recent.len().saturating_sub(CONSTRAINT_TRACE_TOKENS);
+                        w.recent.drain(..old);
+                    }
                     let lps = match (self.with_logprobs, logprobs) {
                         (true, Some(lp)) => self.decode_logprobs(&lp[..kept.min(lp.len())]),
                         _ => Vec::new(),
@@ -264,6 +296,30 @@ impl<B: ModelBackend> Generation<B> {
                 }
             }
         }
+    }
+
+    /// Call after each [`next`](Self::next) with whether the reasoning parser
+    /// has reached the answer. Once the request is over, an answer whose
+    /// constraint never started is counted and logged with the token ids that
+    /// ended the reasoning.
+    pub fn check_constraint(&mut self, answering: bool) {
+        let Some(w) = &mut self.watch else { return };
+        if answering && w.answer_at.is_none() {
+            w.answer_at = Some(self.completion_tokens);
+        }
+        if !self.finished || w.started.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(answer) = w.answer_at.map(|at| self.completion_tokens - at) else { return };
+        if answer >= CONSTRAINT_LAG_TOKENS {
+            self.app.metrics.constraint_not_started.add(1);
+            eprintln!(
+                "inferground: WARN: request {}: the reasoning ended but the format constraint never started; \
+                 {answer} answer tokens are unconstrained; token ids up to the end of the reasoning: {:?}",
+                self.id, w.recent
+            );
+        }
+        self.watch = None;
     }
 
     /// Detokenize `ids` and match the stop strings. Also returns how many of the
@@ -325,6 +381,12 @@ impl<B: ModelBackend> Generation<B> {
             self.app.metrics.aborted.add(1);
         }
         self.app.metrics.e2e.observe(self.started.elapsed().as_secs_f64());
+        if let (Some(first), Some(last)) = (self.first_token, self.last_token) {
+            if self.completion_tokens > 1 {
+                let per = last.duration_since(first).as_secs_f64() / (self.completion_tokens - 1) as f64;
+                self.app.metrics.tpot.observe(per);
+            }
+        }
         Step::Done { tail: text.unwrap_or_default(), logprobs, finish: fin, usage: self.usage() }
     }
 

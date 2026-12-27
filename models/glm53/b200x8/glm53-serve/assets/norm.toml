@@ -6,12 +6,14 @@
 # Regeneration: accepted against the measured build (SASS identical function by
 # function for code); the regenerate script reads internal source bundles and is published
 # after the first release (2026.12.7).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
 [[asset]]
 name = "norm"
-version = "16e8bf8db1f9"
+version = "57a1828dbb3e"
 license = "Apache-2.0 AND BSD-3-Clause"
 files = ["libnorm.so", "libnormkernels.so", "manifest.json"]
-licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/cutlass.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/flashinfer.LICENSE"]
 regenerate = "scripts/glm53/capacity-build-norm-aot.py"
 dest = "glm53/norm"
 kind = "kernel"

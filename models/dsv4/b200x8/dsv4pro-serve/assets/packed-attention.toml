@@ -2,10 +2,10 @@
 #   scripts/oss/release-assets.py pack <this file> --model dsv4pro --stage <stage>/assets/packed-attention ...
 [[asset]]
 name = "packed-attention"
-version = "8e5a0879c6bced1e"
-license = "Apache-2.0 AND MIT AND BSD-3-Clause"
+version = "8ced6dcdd33a18e5"
+license = "Apache-2.0 AND MIT AND BSD-3-Clause AND LicenseRef-NVIDIA-CUDA-EULA AND Apache-2.0 WITH LLVM-exception"
 files = ["**/*"]
-licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-flash-mla.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/triton.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+licenses = ["models/dsv4/b200x8/dsv4pro-serve/LICENSES/InferGround.LICENSE", "NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-flash-mla.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sgl-deep-gemm.LICENSE", "LICENSES/DeepGEMM.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/cutlass.LICENSE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/triton.LICENSE", "LICENSES/pytorch.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "models/dsv4/b200x8/dsv4pro-serve/LICENSES/sglang.LICENSE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/cccl-3.0.1.LICENSE"]
 regenerate = "models/dsv4/b200x8/dsv4pro-serve/tools/collect-k-assets.py"
 dest = "dsv4pro/packed-attention"
 kind = "kernel"

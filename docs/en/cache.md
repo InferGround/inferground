@@ -2,7 +2,8 @@
 
 InferGround can keep the KV cache of earlier prompts and reuse it when a later
 request starts with the same tokens: the matched part of the prompt is not
-prefilled again. This page covers what the four models have in common: the
+prefilled again. This page covers what GLM-5.3,
+DeepSeek-V4-Pro, DeepSeek-V4.1-Flash, Hy4, Hy4-Flash and GLM-5.3-Flash have in common: the
 tiers, the options that turn them on, routing, the API and what turning the
 cache on has cost in our measurements. Each model's quickstart has the details
 of its own implementation.
@@ -28,9 +29,7 @@ document.
 
 Each tier needs the one above it. The host tier is used only with the GPU
 prefix cache on, and the disk tier only with the host tier on; without them it
-stays off and `serve --print-config` says why. On DeepSeek-V4.1-Flash with its
-prefix cache on, a disk tier without a host tier (including `auto` that came out
-below 8 GiB) stops `serve` with an error instead.
+stays off and `serve --print-config` says why.
 
 Each GPU has its own GPU prefix cache and its own share of the host tier: a
 prefix cached on one GPU does not help a request placed on another (see
@@ -46,6 +45,8 @@ tiers start empty.
 | DeepSeek-V4-Pro | `prefix_cache = true` | 96 GiB (32 GiB for the server, 64 GiB more) | Turns late binding off and changes how prompts are cut into prefill steps; see [its quickstart](quickstart-dsv4pro.md#known-limitations) |
 | DeepSeek-V4.1-Flash | `prefix_cache_mb = N` (GPU memory per GPU in MiB, at most 16384) | 688 GiB (624 GiB for the server, 64 GiB more) | Reserved at start, so it leaves less memory for running requests; also caches a finished request's output |
 | Hy4 | on by default (`prefix_cache = false` turns it off) | 128 GiB (64 GiB for the server, 64 GiB more) | Uses free pages of the KV pool; no size of its own. A host tier size you give (`1536G` for long conversations) shrinks at startup to the host memory left after the same 128 GiB |
+| Hy4-Flash | `prefix_cache = true` | 240 GiB (176 GiB for the server, 64 GiB more) | Uses free pages of the KV pool; no size of its own |
+| GLM-5.3-Flash | `prefix_cache = true` | 176 GiB (112 GiB for the server, 64 GiB more) | Makes each GPU's KV pool larger; also keeps snapshots of the linear-attention state, and a request can continue only from a position that has one. The snapshots also count toward the host and disk sizes; see [its quickstart](quickstart-glm53f.md#prefix-cache-host-memory-and-disk-tiers) |
 
 For example, the GPU prefix cache and an automatic host tier on DeepSeek-V4-Pro,
 in a file passed with `--config`:
@@ -79,9 +80,16 @@ serves without the host tier; the server does not stop.
 **Disk tier.** `--kv-disk-cache-dir` must be an absolute path, and it needs a
 non-zero `--kv-disk-cache-size`; giving only one of the two, or a relative
 path, stops `serve` with an error. Use a local NVMe filesystem and a directory
-used by nothing else. How the size limit is kept, what happens to an unusable
+used by nothing else. The size is not a hard limit: the GPUs' workers write at
+the same time, so the files can take more than it for a short time, and may stay
+slightly above it after writing stops. Leave room for that on the filesystem.
+How the size limit is kept, what happens to an unusable
 directory and whether a directory may be shared between different weights
-differ by model: see its quickstart.
+differ by model: see its quickstart. After upgrading InferGround, or changing
+the model or its KV format, clear the directory before starting the server:
+pages of another storage format are never read, do not count toward
+`--kv-disk-cache-size` and are not evicted. `serve` prints a `WARNING` line with
+their number and size when it finds any; it does not delete them.
 
 The three options are also accepted as environment variables
 (`INFERGROUND_KV_HOST_CACHE_SIZE`, `INFERGROUND_KV_DISK_CACHE_DIR`,
@@ -105,9 +113,9 @@ the fewest requests in flight.
 
 | Model | `router_cache_threshold` default |
 |---|---|
-| GLM-5.3, Hy4 | `0.3`, prefix cache on or off |
-| DeepSeek-V4-Pro | `1.0` with the prefix cache off, `0.3` with it on |
-| DeepSeek-V4.1-Flash | `1.0`, prefix cache on or off (why: [its quickstart](quickstart-dsv41f.md#request-routing)) |
+| GLM-5.3, Hy4, Hy4-Flash | `0.3`, prefix cache on or off |
+| DeepSeek-V4-Pro, GLM-5.3-Flash | `1.0` with the prefix cache off, `0.3` with it on |
+| DeepSeek-V4.1-Flash | `1.0` with the prefix cache off, `0.5` with it on (why: [its quickstart](quickstart-dsv41f.md#request-routing)) |
 
 A value in the `[scheduler]` table of the `--config` file replaces the default.
 `--print-config` shows the value in effect as `router.cache_threshold` and
@@ -154,7 +162,9 @@ Output throughput:
 | GLM-5.3 | -0.3% | -1.9% (512 GiB) | greedy +0.9%, soak +14.6% (both at concurrency 256) |
 | DeepSeek-V4-Pro | about the same, measured with the host tier (`auto`) on as well | (included in the column before) | greedy -13%, soak -16% (concurrency 256; most of it from turning late binding off and the prefill cuts, see [its quickstart](quickstart-dsv4pro.md#known-limitations)) |
 | DeepSeek-V4.1-Flash | -2.6% (`prefix_cache_mb = 1024`) | -6.0% against the prefix cache off (512 GiB), measured in another window than the column before | lower, with a less even time to first token |
-| Hy4 | not measured | -4.2% (512 GiB) | greedy +4.2% (concurrency 256), soak +32.9% (concurrency 384) |
+| Hy4 | not measured | -4.4% (512 GiB), -7.6% (1,536 GiB) | greedy +4.2% (concurrency 256), soak +32.9% (concurrency 384) |
+| Hy4-Flash | not measured | not measured | not measured |
+| GLM-5.3-Flash | not measured | not measured | not measured |
 
 Each model's quickstart and performance page give the runs behind these
 numbers, their conditions (number of runs, hit rates where they were recorded)
@@ -163,3 +173,32 @@ are most likely prefix hits on the repeated requests, but their hit counters
 were not recorded in those runs. The gain on a real workload depends on how
 much of each prompt repeats; none of these runs measures a production
 workload.
+
+## Prompt tokenize cache
+
+Separate from the KV cache above, the front end can keep the token ids of the
+chat prompts it rendered, so that the next request of a growing conversation
+(an agent loop, a long chat) tokenizes only what it added. On a 180,000-token
+prompt tokenization takes 0.15-0.4 s of one CPU core before the request reaches
+the GPUs.
+
+```bash
+inferground serve ... --tokenize-cache-size 1G
+```
+
+- Off by default (`--tokenize-cache-size 0`); the config file key is
+  `tokenize-cache-size`. It holds host memory only, at most the given size;
+  the least recently used chunks go first.
+- The prompt is cut into chunks after added tokens whose matching does not
+  depend on the text around them (role and turn markers), or after the
+  control tokens of the DeepSeek encoders, and each chunk is looked up by its
+  exact bytes. The ids are the ones the tokenizer returns for the whole
+  prompt; a tokenizer for which that cannot be shown (truncation, padding, or
+  a pre-tokenizer that treats the first split differently) is tokenized in
+  full, with a line in the log at start.
+- One request in 1,024 served with cached chunks is tokenized again in full on
+  a background thread. A difference turns the cache off for the rest of the
+  process, counts in `inferground:tokenize_cache_mismatch_total` and logs a
+  warning with the model and the first differing chunk and token.
+- Raw `/v1/completions` prompts are not cached.
+

@@ -1537,6 +1537,12 @@ impl Device for FakeDevice {
         self.symmetric
     }
 
+    /// The fake device's pools hold no bytes the host tier could copy (those past 64 MiB are not even backed):
+    /// its host tier is the memory copier, one value a page, so a CPU run drives the tier's bookkeeping end to end.
+    fn host_copier(&mut self, _regions: &super::host_tier::HostRegions, _ga_pages: u32, _swa_units: u32, _mtp: bool) -> std::result::Result<super::host_tier::AnyCopier, super::host_tier::CopierError> {
+        Ok(super::host_tier::AnyCopier::new(super::host_tier::MemoryCopier::default()))
+    }
+
     fn mtp_rotate(&mut self, r: &super::RotateLaunch) -> Result<()> {
         if self.record(FakeOp::Rotate(*r))? {
             return Ok(());
@@ -1733,6 +1739,20 @@ impl Device for FakeDevice {
             .collect();
         self.write_f32(out, &y)?;
         self.log(json!({"call": "top_p_renorm", "rows": rows, "vocab": vocab}));
+        Ok(())
+    }
+
+    fn min_p_renorm(&mut self, probs: DevPtr, rows: usize, vocab: usize, min_p: DevPtr) -> Result<()> {
+        if self.capture.is_some() {
+            return Err(err("the min-p renormalization inside the graph capture"));
+        }
+        let mut x = self.read_f32(probs, rows * vocab)?;
+        let m = self.read_f32(min_p, rows)?;
+        for (row, &m) in x.chunks_exact_mut(vocab).zip(&m) {
+            mimo26f_sampling_cuda::min_p_renorm_reference(row, m);
+        }
+        self.write_f32(probs, &x)?;
+        self.log(json!({"call": "min_p_renorm", "rows": rows, "vocab": vocab}));
         Ok(())
     }
 

@@ -1,0 +1,34 @@
+# InferGround Hy4-Flash (hy4f) sub-workspace.
+#
+# Isolated on purpose, like every model line: `hy4f-kernels` becomes a CUDA build crate once
+# device kernels land in Phase 2, and must never be folded into the root workspace, where a
+# missing CUDA toolchain would break a plain `cargo check --workspace`. The root Cargo.toml
+# excludes this directory; the `inferground` binary reaches `hy4f-serve` through an optional
+# path dependency on its model axis (feature `model-hy4f`).
+[workspace]
+resolver = "2"
+members = [
+    "hy4f-engine",
+    "hy4f-image",
+    "hy4f-kernels",
+    "hy4f-kvio-cuda",
+    "hy4f-sampling-cuda",
+    "hy4f-serve",
+    "hy4f-vit",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/InferGround/inferground"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "symbols"

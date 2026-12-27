@@ -923,6 +923,26 @@ fn a_placement_refusal_keeps_the_rest_of_the_queue_in_order() {
 /// Shortest prefill first: the pending requests are admitted by uncached prompt tokens, ties
 /// in arrival order whatever earlier orderings did, and the lookups run from the queue's tail
 /// to its head.
+/// The prefill backlog a rank reports for routing: its admitted requests' prompt past their
+/// prefix, and its queue's uncached part once looked up (the whole prompt before).
+#[test]
+fn the_prefill_backlog_counts_uncached_prompt_admitted_and_queued() {
+    let limits = Limits { active_per_rank: 2, chunk_rows: 1024, resident_tokens: 1 << 20 };
+    let mut s = RankScheduler::new(limits).unwrap();
+    for (key, len) in [(1, 5000), (2, 900), (3, 9000)] {
+        s.submit(key, prompt_of(key, len), 4);
+    }
+    assert_eq!(s.prefill_backlog(), 14_900, "nothing looked up: whole prompts");
+    s.order_pending(1, |key, _| Ok::<usize, ()>(if key == 1 { 4864 } else { 0 })).unwrap();
+    assert_eq!(s.prefill_backlog(), 136 + 900 + 9000);
+    assert_eq!(s.admit(), vec![1, 2]);
+    s.set_cached_prefix(1, 4864).unwrap();
+    assert_eq!(s.prefill_backlog(), 136 + 900 + 9000, "admitted with the same prefix: unchanged");
+    // A cancelled request has nothing left to prefill.
+    s.cancel(2);
+    assert_eq!(s.prefill_backlog(), 136 + 9000);
+}
+
 #[test]
 fn pending_requests_are_ordered_by_their_uncached_prompt() {
     let limits = Limits { active_per_rank: 2, chunk_rows: 1024, resident_tokens: 1 << 20 };
@@ -1046,5 +1066,57 @@ fn a_request_without_room_is_not_overtaken_when_admission_follows_the_prefill() 
         }
         s.retire_finished();
         assert_eq!(s.admit(), if on { vec![2, 3] } else { vec![2] });
+    }
+}
+
+/// Shortest prefill first passes a request over for as long as shorter prompts keep arriving
+/// (as in robust.lifecycle: a 190-token prompt the cache misses, behind closed loops of a
+/// 66-token one); with aging it is admitted once the rank has prefilled at most about its
+/// uncached tokens divided by the factor since it arrived.
+#[test]
+fn aging_bounds_how_long_shorter_prompts_pass_a_request_over() {
+    let limits = Limits { active_per_rank: 8, chunk_rows: 256, resident_tokens: 1 << 20 };
+    let run = |aging: Option<AgingFactor>, grace: u64| -> Option<u64> {
+        let mut s = RankScheduler::new_with(limits, 0, Policy::PrefillFirst).unwrap();
+        s.set_admit_to_prefill(true);
+        s.set_shortest_prefill_aging(aging);
+        s.set_shortest_prefill_aging_grace(grace);
+        s.submit(1, prompt_of(1, 190), 1);
+        let mut next = 2;
+        for _ in 0..400 {
+            // Four short prompts a step: more than a step of 256 rows prefills, so some always wait.
+            for _ in 0..4 {
+                s.submit(next, prompt_of(next, 66), 1);
+                next += 1;
+            }
+            s.order_pending(0, |_, _| Ok::<usize, ()>(0)).unwrap();
+            if s.admit().contains(&1) {
+                return Some(s.prefilled);
+            }
+            let plan = s.plan(Phase::Extend).unwrap();
+            s.complete(&plan, &vec![7; plan.outputs.len()]).unwrap();
+            s.retire_finished();
+        }
+        None
+    };
+    assert_eq!(run(None, 0), None);
+    assert_eq!(run(None, 5000), None);
+    let waited = run(AgingFactor::new(0.1).unwrap(), 0).expect("admitted with aging");
+    assert!(waited <= 1900, "waited {waited} prefilled tokens, more than 190 / 0.1");
+    // A larger factor admits it sooner.
+    let soon = run(AgingFactor::new(1.0).unwrap(), 0).unwrap();
+    assert!(soon < waited);
+    // A grace holds the aging back by that many prefilled tokens: no sooner than the grace, no
+    // later than the grace plus the wait without one (and a step's rows).
+    let graced = run(AgingFactor::new(1.0).unwrap(), 5000).expect("admitted after the grace");
+    assert!((5000..=5000 + soon + 256).contains(&graced), "admitted after {graced} prefilled tokens");
+}
+
+#[test]
+fn an_aging_factor_is_finite_and_not_negative() {
+    assert_eq!(AgingFactor::new(0.0), Ok(None));
+    assert_eq!(AgingFactor::new(0.01).unwrap().map(AgingFactor::get), Some(0.01));
+    for bad in [-0.1, f64::NAN, f64::INFINITY] {
+        assert!(AgingFactor::new(bad).is_err());
     }
 }

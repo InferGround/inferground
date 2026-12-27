@@ -85,7 +85,7 @@ configuration is the official one: Multi-token prediction with 3 draft tokens pl
 | `--max-model-len` | `1048576` | Longest prompt plus output. With MTP drafts on (the default) a request also reserves 4 positions past its output, so `prompt + max_tokens` can be at most 1,048,572; a longer request gets HTTP 400 naming the longest prompt that fits |
 | `--max-queued-requests` | `256` | Requests waiting beyond the running ones (32 per GPU); more get 503 |
 | `--kv-host-cache-size` | `0` (off) | Host-memory KV cache tier, total for the deployment (split across the 8 GPUs, pinned at startup); used only with the prefix cache on (see below). A size such as `64G`, or `auto`: half of the free host memory left after 128 GiB, at most 512 GiB. `serve --print-config` shows the size and where it came from. Every GPU pins its share before the server reports ready: in our runs 512 GiB added 1 to 3 minutes to startup, 1,536 GiB 2 to 13 minutes (see [PERFORMANCE-v2026.12.14.md](../../models/glm53/b200x8/PERFORMANCE-v2026.12.14.md), 2.2); with the tier on, official throughput is 1.9% lower (see [PERFORMANCE-v2026.12.7.md](../../models/glm53/b200x8/PERFORMANCE-v2026.12.7.md)) |
-| `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (the server warns and leaves the disk tier off without it): an absolute directory shared by the 8 GPUs, and the total size of its files. Keep one directory per set of weights |
+| `--kv-disk-cache-dir`, `--kv-disk-cache-size` | off | Disk KV cache tier behind the host tier, so it needs `--kv-host-cache-size` too (the server warns and leaves the disk tier off without it): an absolute directory shared by the 8 GPUs, and the total size of its files, which they can pass for a short time, so [leave room](cache.md#turning-the-tiers-on). Keep one directory per set of weights |
 | `--config FILE.toml` | none | Override any option above |
 
 The prefix cache (reuse of the KV cache of an earlier request's prompt) is off
@@ -117,7 +117,17 @@ cache). On prompts that share nothing they cost 0.9% of output throughput and
 --print-config` shows the pool and the prefill order in effect under
 `derived`, and the write policy under `cache_tiers`. Without the prefix cache
 shortest prefill first does not apply, even when `shortest_prefill_first =
-true` is written: the server starts, and `derived` shows it off. The write-back
+true` is written: the server starts, and `derived` shows it off. Under shortest
+prefill first a steady stream of short prompts can hold a longer one back
+without end; `shortest_prefill_aging_factor` (SGLang's
+`--shortest-prefill-aging-factor`; default 0, no aging) bounds that wait: for
+the order, a waiting request's uncached prompt counts as shorter by the factor
+times the prompt tokens its GPU has prefilled since it arrived. A factor above
+0 needs shortest prefill first in effect. `shortest_prefill_aging_grace_tokens`
+(default 0) holds the aging back until the GPU has prefilled that many prompt
+tokens since the request arrived, so that the order stays shortest first for
+all but the requests that have waited longest; a grace above 0 needs a factor
+above 0. The write-back
 policy applies only with the host tier (`--kv-host-cache-size`) on and the disk
 tier (`--kv-disk-cache-dir`) off; the default stays write-through otherwise, so
 that the disk tier holds every cached page across a restart. With a write-back
@@ -151,10 +161,12 @@ under `scheduler`.
 On an agentic multi-turn load (256 concurrent conversations whose prompts grow
 turn by turn up to about a million tokens, with the prefix cache and a
 1,536 GiB host tier on; 8x B200, the first 13 minutes, two runs) they raise
-total throughput from 188,174 tokens/s with the defaults to 246,409-247,737,
-1.79-1.80 times SGLang's on the same load and node instead of 1.37 times (SGLang's
-long-conversation configuration; see GLM-5.3's
-[performance pages](../../models/glm53/b200x8/PERFORMANCE.md)). The time
+total throughput from 188,174 tokens/s with the defaults to 246,409-247,737.
+Measured again for 2026.12.28 on the other node with a 30-minute window: from
+174,217 to 214,219 tokens/s, 1.14 and 1.40 times SGLang's; each user gets tokens
+at 0.81 and 1.14 times SGLang's speed. These replace the ratios this page gave
+before (see the [corrections](../../CHANGELOG.md#corrections); SGLang was run
+once). In the 13-minute runs, the time
 between tokens at p90 falls from 109 ms to 34-35 ms (median 32 to 24-25 ms),
 and the time to first token at p90 over all requests from 87 s to 53-57 s.
 The costs, from the same runs:
@@ -188,9 +200,13 @@ steps everywhere and no GPU waits on another's long-context rows. On 8x B200
 it raised official throughput by 0.8% (alternated runs, see
 [changes since 2026.12.7](../../models/glm53/b200x8/PERFORMANCE-v2026.12.14.md#26-changes-since-2026127)),
 with greedy outputs bitwise identical.
-`aligned_prefill = false` turns it off. It needs `policy = "prefill_first"`,
-the default: with `policy = "compatible"` it is off, and `aligned_prefill =
-true` is refused.
+`aligned_prefill = false` turns it off.
+
+Aligned prompts and mixed steps (`[scheduler] mixed_steps`, on by default:
+decoding requests take part in the prefill steps) belong to `policy =
+"prefill_first"`, the default. With `policy = "compatible"` both are off, even
+when `true` is written: the server starts, and `serve --print-config` shows
+them off under `derived`.
 
 The MoE layers of verify steps run DeepGEMM's Mega MoE kernel, which does the
 expert-parallel exchange, both expert GEMMs and SwiGLU in one kernel (on by
@@ -209,6 +225,41 @@ The prefill and mixed steps run the Mega MoE kernel too (on by default since
 1.41 GiB more memory per GPU and about 0.6 s more start-up.
 `GLM53_MEGA_MOE_EXTEND=0` keeps those steps on the release kernels;
 `GLM53_MEGA_MOE_VERIFY=0` turns both off.
+
+Requests with a format constraint (`response_format`, regex, EBNF) or tools need
+a mask of the allowed tokens for each step, which the server computes on the
+CPU from the tokens of the step before. Such a request takes part in every step
+(`[scheduler] grammar_overlap`, on by default since 2026.12.28): the step
+launches the model first and waits for the masks only before it samples. With it
+off, the request sits out one step while its masks are computed, so under load
+it decodes at half the rate of the other requests. The masks, and so the
+outputs' validity, are the same either way; which requests share a step differs.
+
+Measured on 8x B200 with 256 concurrent requests, on against off:
+
+| Load | A fifth with a constraint or tools (mixed with chat and long documents) | A tenth with a JSON schema, the rest chat |
+|---|---|---|
+| Requests with a constraint, whole answer, median | -48% | -49% |
+| Requests with tools, whole answer, median | -47% | none in this load |
+| Total output throughput | +8.4% | +6.6% |
+| Plain chat, time per output token, median / p90 | +3.5% / +3.6% | +0.9% / +1.1% |
+| Streamed requests, time to first token, median | 80 to 82 ms | 73 to 74 ms |
+| Streamed requests, time to first token, p90 | 126 to 147 ms | 81 to 82 ms |
+| Long-document requests, whole answer, median / p90 | +5.3% / +4.3% | none in this load |
+
+(Two server starts with each setting for the first load, one for the second.)
+The other requests pay because each step now serves more requests. Loads without
+a constraint or tools are not affected.
+
+To turn it off, put `grammar_overlap = false` under `[scheduler]` in a `--config`
+file, or set `GLM53_GRAMMAR_OVERLAP=0` in the server's environment. The variable,
+`0` or `1`, wins over the key; the server passes it to the eight workers itself
+and refuses any other value. `serve --print-config` shows the value in effect and
+where it comes from under `derived`.
+
+The masks are computed by `[scheduler] grammar_mask_threads` threads for each GPU
+(default 4, so 32 in all). The server does not bind them, or its other threads, to
+cores; on a host with fewer cores than that to spare, set a lower value.
 
 The server is ready when `curl http://127.0.0.1:30000/health` returns 200.
 
@@ -305,6 +356,7 @@ for the full correctness, accuracy and stability suites.
 | `CUDA_VISIBLE_DEVICES is empty` or `IG_NO_CUDA is set` at start | The shell hides the GPUs; unset both, or set `CUDA_VISIBLE_DEVICES` to the eight cards to use |
 | `GLM53_MEGA_MOE_VERIFY takes 0 (off) or 1 (on, the default)` at start | The variable holds another value; unset it (Mega MoE on) or set it to `0` (off) |
 | `GLM53_MEGA_MOE_EXTEND takes 0 (off) or 1 (on, the default with Mega MoE verify)` or `GLM53_MEGA_MOE_EXTEND=1 needs GLM53_MEGA_MOE_VERIFY on` at start | Unset `GLM53_MEGA_MOE_EXTEND` (it follows `GLM53_MEGA_MOE_VERIFY`) or set it to `0`; it cannot be on with `GLM53_MEGA_MOE_VERIFY=0` |
+| `GLM53_GRAMMAR_OVERLAP takes 0 (off) or 1 (on, the default)` at start | The variable holds another value; set it to `0` or `1`, or unset it (then `[scheduler] grammar_overlap` decides, on by default) |
 | `artifact checksum mismatch` | A cached artifact is damaged; it is rebuilt automatically, otherwise delete the directory printed in the error |
 | `kernel stamp mismatch` | The binary and `inferground-kernels/` come from different builds; rebuild |
 | 503 responses | The request queue is full; raise `--max-queued-requests` or add capacity |

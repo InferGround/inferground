@@ -16,7 +16,10 @@ if [ ! -x "$HOME_DIR/venv-1.0.14/bin/agentx" ]; then
   "$PY" -m venv "$HOME_DIR/venv-1.0.14"
   "$HOME_DIR/venv-1.0.14/bin/pip" install -q --no-deps -r "$HERE/jobs/agentx-requirements.txt"
 fi
-"$HOME_DIR/venv-1.0.14/bin/pip" check
+# the three packages the lock holds above the harness's declared ranges (see its header), and no other conflict
+if bad=$("$HOME_DIR/venv-1.0.14/bin/pip" check); then bad=; fi
+bad=$(printf '%s\n' "$bad" | grep -vE '^$|^agentx-harness 1\.0\.14 has requirement (aiohttp|huggingface-hub|pillow)[~<]' || true)
+[ -z "$bad" ] || { echo "agentx-setup: $bad" >&2; exit 1; }
 diff <(grep -v '^#' "$HERE/jobs/agentx-requirements.txt" | sort) <("$HOME_DIR/venv-1.0.14/bin/pip" freeze | sort) \
   || { echo "agentx-setup: the venv differs from jobs/agentx-requirements.txt" >&2; exit 1; }
 CUDA_VISIBLE_DEVICES="" HF_HOME="$HOME_DIR/hf-home" "$HOME_DIR/venv-1.0.14/bin/python" -c "

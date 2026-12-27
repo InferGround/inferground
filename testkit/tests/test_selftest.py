@@ -33,6 +33,9 @@ FAULTS = [
     ("tool_args_invalid", "api", "api.tools.required"),
     ("reasoning_leak", "api", "api.reasoning.split"),
     ("json_invalid", "api", "api.structured.json_schema"),
+    ("constrained_logprobs_null", "api", "api.structured.logprobs.json_schema"),
+    ("constrained_logprobs_null", "api", "api.structured.logprobs.regex"),
+    ("constrained_logprobs_crash", "api", "api.structured.logprobs.json_schema"),
     ("logprobs_unsorted", "api", "api.logprobs.chat"),
     ("stop_ignored", "api", "api.stop.string"),
     ("tokenize_mismatch", "api", "api.tokenize.roundtrip"),
@@ -133,6 +136,23 @@ def test_fault_is_caught(tk_tmp, fault, suite, case_id):
     got = {c["id"]: c["verdict"] for c in res["cases"]}
     assert got.get(case_id) == "FAIL", (fault, got, [c.get("reason") for c in res["cases"]])
     assert res["verdict"] in ("FAIL", "ERROR")
+
+
+def test_min_p_values_are_judged_one_by_one(tmp_path):
+    """correctness.min_p_values: every value gets its own prompts and its own floor."""
+    prof = tmp_path / "fake-min-p.toml"
+    prof.write_text((ROOT / "profiles" / "models" / "fake.toml").read_text()
+                    + "\n[correctness]\nmin_p_values = [0.05, 0.5, 1.0]\n")
+    for fault in (None, "min_p_first_only"):
+        out = tmp_path / f"min-p-values-{fault}"
+        _run(["run", "--model", str(prof), "--hw", "cpu", "--suite", "correctness", "--launch", "fake", "--quick",
+              *(["--fake-fault", fault] if fault else []), "--only", "correctness.sampling.min_p_multi",
+              "--out", str(out)], tmp_path)
+        c = next(c for c in _result(out)["cases"] if c["id"] == "correctness.sampling.min_p_multi")
+        by = c["metrics"]["by_min_p"]
+        assert list(by) == ["0.05", "0.5", "1.0"] and len({v["positions"] for v in by.values()}) == 1, by
+        assert c["verdict"] == ("FAIL" if fault else "PASS"), c
+        assert (by["1.0"]["violations"] >= by["0.5"]["violations"] > 0) if fault else not any(v["violations"] for v in by.values()), by
 
 
 def test_result_schema(tk_tmp):
@@ -276,7 +296,7 @@ def test_deepinfer_front_orderly_shutdown(tmp_path):
     sg, wv = _internal_paths("DEEPINFER_PY", "MODEL_PATH_DSV41F")
     env = _env(tmp_path)
     env.update(DEEPINFER_FRONT_STUB="1", DEEPINFER_FRONT_STUB_WORKER="1", CUDA_VISIBLE_DEVICES="", HF_HUB_OFFLINE="1",
-               DEEPINFER_RANK_LOG_DIR=str(tmp_path / "ranks"))
+               DEEPINFER_RANK_LOG_DIR=str(tmp_path / "ranks"), DEEPINFER_FRONT_STUB_SHM=str(tmp_path / "shm"))
     cmd = (f"{sg} jobs/internal/deepinfer_server.py --model-path {wv} --port {{port}} --served-model-name x "
            f"--recipe jobs/internal/recipes/deepinfer-dsv41f.json --examples /nonexistent --world 2")
     p = subprocess.run([PY, "-m", "testkit", "run", "--model", "dsv41f", "--hw", "cpu", "--suite", "smoke",
@@ -285,6 +305,9 @@ def test_deepinfer_front_orderly_shutdown(tmp_path):
     c = next(c for c in _result(tmp_path / "di")["cases"] if c["id"] == "smoke.shutdown")
     assert c["verdict"] == "PASS", (c, p.stdout[-2000:])
     assert c["metrics"]["exit_code"] == 0 and c["metrics"]["leftover_pids"] == 0, c
+    # The shared memory the ranks never unlinked is gone with them.
+    segs = [(tmp_path / f"shm.{r}").read_text() for r in range(2)]
+    assert all(s.startswith("psm_") for s in segs) and not [s for s in segs if os.path.exists(f"/dev/shm/{s}")], segs
 
 
 def test_ready_without_health_generate(tmp_path):

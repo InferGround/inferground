@@ -16,7 +16,7 @@
 //!     it only matches and inserts pages of requests with the same salt)
 //!   {"op":"mask","key":K,"epoch":E,"rows":["B",..]}   a constrained request's bitmasks for
 //!     the rows of its next step (its last token, then each draft), answering the
-//!     "drafts_of" of step E
+//!     "drafts_of" of step E; a "cancel" of the request answers it too
 //!   {"op":"cancel","key":K}
 //!   {"op":"stop"}
 //!   {"op":"release"}   only with `hold`: start stepping (same-plan gate)
@@ -25,7 +25,8 @@
 //!     prefix cache (host copies stay), the host tier, or both (no tier: the GPU prefix cache)
 //! Worker -> front end:
 //!   {"event":"admitted","keys":[..]}       requests that entered the ledger, in order
-//!     with the prefix cache, also "cached":[[key,tokens],..] for the requests that hit
+//!     with the prefix cache, also "cached":[[key,tokens,host],..] for the requests that hit:
+//!     the prompt tokens served from the cache, and how many of them the host tier supplied
 //!   {"event":"retired","keys":[..]}        requests whose key may be reused
 //!   {"event":"step","epoch":E,"mode":"d"|"e","rows":R,"decodes":D,"lookups":L,"items":[[key,token,done],..],
 //!    an item [key,token,true,"stop"] ends its request at the stop token `token`, which is not
@@ -33,14 +34,19 @@
 //!    [key,token,done,[logprob,[[id,logprob],..]]], and its stop item carries the stop token's
 //!    entry: [key,token,true,"stop",[logprob,[[id,logprob],..]]];
 //!    "t":[loop_start, sync_done, forward_start, forward_done],    CLOCK_MONOTONIC ns
-//!    "gpu_ms":S,"gpu_gap_ms":G}   GPU timeline span of the step and gap since the last
+//!    "kv_used":P,                 the rank's KV pages in use (cached pages nobody reads are not)
+//!    "gpu_ms":S,"gpu_gap_ms":G,   GPU timeline span of the step and gap since the last
+//!    "backlog":B}   prompt tokens the rank still has to prefill after the step (its admitted
+//!                   requests' uncached rest and its queue's uncached part)
 //!   (with GLM53_DEBUG_STEP_PROFILE=1 also "host_stage_ms", "gpu_b_ms", "gpu_ab_gap_ms";
 //!    with GLM53_DEBUG_EXTRA_DRAFTS=n also "deeper_drafts":[[key,[emitted],[drafts],[n more]],..];
 //!    with GLM53_DEBUG_VERIFY_EXTEND=1 a "d" step runs in the extend collective mode)
 //!   (GLM53_DEBUG_DRAFT_ACCEPT=n spoils drafts before verification; events are unchanged.)
 //!   With adaptive draft depth a step also has "drafts": the drafts it produced per request.
 //!   A step with constrained requests that continue also has "drafts_of":[[key,[drafts]],..]:
-//!   each waits for its "mask" frame before its next step.
+//!   each is in the next step at once, which waits for its "mask" frame only before it samples,
+//!   with the model enqueued; a step that waited so has "mask_wait_us":N, the time the wait
+//!   took. With GLM53_GRAMMAR_OVERLAP=0 each waits for its "mask" frame before its next step.
 //!   A step in which some requests could not be served (non-finite logits, a device sampling
 //!   result that is not a decision, sampling that would overflow) also has
 //!   "failed":[[key,"reason"],..]: those requests have no items in it, end with that error and
@@ -66,20 +72,23 @@
 //! its own requests, with internal ids `rank * active + slot` (disjoint across ranks) and
 //! admission sequences `rank + 8 k`, strictly increasing with `seq % 8 == rank`.
 use super::{emit, error, monotonic_ns, Chunk, Configuration, Options, Requests, Runtime};
+use super::super::capacity::LateMasks;
 use super::cache::FlushOutcome;
 use crate::forward_device::capacity_sampler::{SamplingExtras, StepExtras, StepSampling, TokenLogprob, MAX_TOP_LOGPROBS};
-use crate::serve_scheduler::{Cancelled, Census, Delivery, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops};
+use crate::serve_scheduler::{
+    AgingFactor, Cancelled, Census, Delivery, Limits, Phase, RankScheduler, Readiness, RequestSampling, Stops,
+};
 use crate::serve_sync::{
     StepSync, StepWord, DECODE_READY, EXTEND_READY, LONG_EXTEND, PARTIAL_EXTEND, RANKS, SHORT_EXTEND, STOP, WIDE_DECODE,
 };
 use crate::serving_batch::{CollectiveMode, RequestPhase};
 use crate::Result;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// Bit of `StepWord::flags`: this rank still holds admitted requests.
@@ -143,6 +152,11 @@ pub(super) struct ServiceConfig {
     /// Admit the pending requests with the least uncached prompt first, each when the next
     /// extend step has rows for it (needs `prefix_cache`).
     pub shortest_prefill_first: bool,
+    /// With `shortest_prefill_first`: SGLang's aging of that order (`None`: no aging).
+    pub shortest_prefill_aging: Option<AgingFactor>,
+    /// With that aging: the prompt tokens a rank prefills after a request arrives before its
+    /// aging starts (0: at once, as SGLang).
+    pub shortest_prefill_aging_grace: u64,
     /// The rank's device-tier cross-request prefix cache.
     /// Off: no cache call is made and every path is the measured one.
     pub prefix_cache: bool,
@@ -377,6 +391,125 @@ struct GrammarState {
     awaiting: Option<u64>,
 }
 
+/// Longest wait for a step's grammar masks before the rank fails (the front end hangs).
+const MASK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// `GLM53_GRAMMAR_OVERLAP`: a constrained request rides the step right after its last one, which
+/// takes its masks before it samples ([`Inbox::masks`]). Off, it sits steps out until they come.
+/// The launcher sets it on every worker (`serve_launch::GRAMMAR_OVERLAP`, on by default). Unset
+/// is off, for a process started some other way.
+fn grammar_overlap() -> Result<bool> {
+    match std::env::var(crate::serve_launch::GRAMMAR_OVERLAP).as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        _ => Err(error("GLM53_GRAMMAR_OVERLAP must be 0 or 1")),
+    }
+}
+
+/// A constrained request of the step in flight whose masks were not there when it was planned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Awaited {
+    request_id: u32,
+    key: u64,
+    /// The step whose "drafts_of" the masks answer.
+    epoch: u64,
+}
+
+/// The answers to a step's [`Awaited`] requests: the masks by request id, and the keys the front
+/// end cancelled instead (the client left, or the grammar refused a token).
+#[derive(Debug, Default, PartialEq)]
+struct Answers {
+    masks: Vec<(u32, Vec<Arc<[u32]>>)>,
+    cancelled: Vec<u64>,
+}
+
+/// The front end's frames: those a step deferred while it waited for its masks, then the
+/// reader's.
+struct Inbox {
+    frames: Receiver<Result<Inbound>>,
+    deferred: VecDeque<Inbound>,
+}
+impl Inbox {
+    fn new(frames: Receiver<Result<Inbound>>) -> Self {
+        Self { frames, deferred: VecDeque::new() }
+    }
+    /// The next frame in the order the front end sent them; `block`: wait for one.
+    fn next(&mut self, block: bool) -> std::result::Result<Result<Inbound>, TryRecvError> {
+        match self.deferred.pop_front() {
+            Some(frame) => Ok(Ok(frame)),
+            None if block => self.frames.recv().map_err(|_| TryRecvError::Disconnected),
+            None => self.frames.try_recv(),
+        }
+    }
+    /// Wait until every request of `awaited` has its masks or was cancelled. Every other frame
+    /// is left for the next step boundary, the cancellations too: they retire the request there.
+    fn masks(&mut self, awaited: &[Awaited], timeout: Duration) -> Result<Answers> {
+        let deadline = Instant::now() + timeout;
+        let mut left = awaited.to_vec();
+        let mut answers = Answers::default();
+        while !left.is_empty() {
+            let frame = match self.frames.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(frame) => frame?,
+                Err(RecvTimeoutError::Timeout) => {
+                    let keys: Vec<u64> = left.iter().map(|a| a.key).collect();
+                    return Err(error(format!("no grammar masks for requests {keys:?} within {timeout:?}")));
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(error("service reader ended")),
+            };
+            match frame {
+                Inbound::Mask { key, epoch, rows } => match left.iter().position(|a| a.key == key) {
+                    Some(i) if left[i].epoch == epoch => answers.masks.push((left.swap_remove(i).request_id, rows)),
+                    Some(_) => return Err(error("a mask frame for a step its request does not wait on")),
+                    None => self.deferred.push_back(Inbound::Mask { key, epoch, rows }),
+                },
+                Inbound::Cancel { key } => {
+                    if let Some(i) = left.iter().position(|a| a.key == key) {
+                        answers.cancelled.push(left.swap_remove(i).key);
+                    }
+                    self.deferred.push_back(Inbound::Cancel { key });
+                }
+                // Stop cancels every request.
+                Inbound::Stop => {
+                    answers.cancelled.extend(left.drain(..).map(|a| a.key));
+                    self.deferred.push_back(Inbound::Stop);
+                }
+                other => self.deferred.push_back(other),
+            }
+        }
+        Ok(answers)
+    }
+}
+
+/// The masks a planned request still waits for, when the step may take them late.
+fn awaited(state: &HashMap<u64, ExtrasState>, key: u64, request_id: u32, overlap: bool) -> Option<Awaited> {
+    let grammar = state.get(&key)?.grammar.as_ref().filter(|g| overlap && g.masks.is_none())?;
+    grammar.awaiting.map(|epoch| Awaited { request_id, key, epoch })
+}
+
+/// After a step: the constrained requests that continue wait for the masks of their next one,
+/// which the front end computes over their emitted tokens and these drafts ("drafts_of").
+/// Without `overlap` they stay out of the plans until then.
+fn ask_masks(
+    scheduler: &mut RankScheduler,
+    state: &mut HashMap<u64, ExtrasState>,
+    keys: impl Iterator<Item = u64>,
+    epoch: u64,
+    overlap: bool,
+) -> Vec<Value> {
+    let mut asked = Vec::new();
+    for key in keys {
+        let Some(g) = state.get_mut(&key).and_then(|e| e.grammar.as_mut()) else { continue };
+        if let Some(next) = scheduler.next_drafts(key) {
+            asked.push(json!([key, next]));
+            g.awaiting = Some(epoch);
+            if !overlap {
+                scheduler.set_held(key, true);
+            }
+        }
+    }
+    asked
+}
+
 /// One step's sampling of the output request `key` (`None`: greedy).
 fn step_sampling(
     scheduler: &RankScheduler,
@@ -385,6 +518,7 @@ fn step_sampling(
     key: u64,
     slot: u32,
     skip_grammar: bool,
+    late: bool,
 ) -> Result<Option<StepSampling>> {
     let Some(sampling) = scheduler.sampling_of(key) else { return Ok(None) };
     let Some((stops, output)) = scheduler.output_of(key) else { return Ok(None) };
@@ -403,6 +537,7 @@ fn step_sampling(
             e.reset |= penalized;
             e.recorded = produced;
             let grammar = match &mut e.grammar {
+                Some(g) if late => g.masks.take().unwrap_or_default(),
                 Some(g) => g.masks.take().ok_or_else(|| error("a constrained request was planned without its masks"))?,
                 None => Vec::new(),
             };
@@ -720,6 +855,50 @@ fn kv_format(kv: &crate::forward_device::capacity_l2::cuda::DeviceKv) -> String 
     format!("{mla}-mla576-idx{}", kv.groups[1].row_bytes)
 }
 
+/// The limits of a rank's scheduler.
+fn limits(options: &Options) -> Limits {
+    Limits {
+        active_per_rank: options.active_per_rank as usize,
+        chunk_rows: options.chunk_rows,
+        resident_tokens: u64::from(options.resident_tokens),
+    }
+}
+
+/// The scheduler of a rank, with every rule between its settings; no GPU. The launcher builds
+/// one too, to refuse a configuration before any worker starts (`check_settings`).
+pub(super) fn scheduler_of(options: &Options, service: &ServiceConfig) -> Result<RankScheduler> {
+    let drafts = drafts(options);
+    let mut scheduler = RankScheduler::new_with(limits(options), drafts, service.policy).map_err(error)?;
+    scheduler.set_decode_after(service.decode_after).map_err(error)?;
+    scheduler.set_prefill_decode_interval(service.prefill_decode_interval).map_err(error)?;
+    scheduler.set_interval_fill(service.prefill_interval_fill).map_err(error)?;
+    scheduler.set_interval_long_prompt(service.prefill_interval_long_prompt).map_err(error)?;
+    scheduler.set_interval_min_decode(service.prefill_interval_min_decode).map_err(error)?;
+    scheduler.set_prefill_delay(service.prefill_delay).map_err(error)?;
+    scheduler.set_mixed(service.mixed_steps).map_err(error)?;
+    scheduler.set_aligned_prefill(service.aligned_prefill).map_err(error)?;
+    scheduler.set_admit_to_prefill(service.shortest_prefill_first);
+    scheduler.set_shortest_prefill_aging(service.shortest_prefill_aging);
+    scheduler.set_shortest_prefill_aging_grace(service.shortest_prefill_aging_grace);
+    scheduler.set_lookup_drafts(service.lookup_drafts).map_err(error)?;
+    scheduler.set_adaptive_drafts(service.adaptive_drafts).map_err(error)?;
+    // Wide verify: verify rows take the extend path only as they do in mixed steps.
+    let (widest, active) = (crate::serving_batch::MAX_DECODE_ROWS, options.active_per_rank);
+    let sequences = (active as usize).min(32);
+    if (1 + drafts) * sequences > widest && !service.mixed_steps {
+        // Mixed steps belong to prefill-first: under `compatible` the policy is the key to change.
+        let needs = match service.policy {
+            crate::serve_scheduler::Policy::PrefillFirst => "mixed_steps = true",
+            crate::serve_scheduler::Policy::Compatible => "policy = \"prefill_first\" with mixed_steps = true",
+        };
+        return Err(error(format!(
+            "mtp_drafts = {drafts} with active_per_rank = {active} needs {needs}, or mtp_drafts of {} or less: a verify step would have more than {widest} rows",
+            widest / sequences - 1
+        )));
+    }
+    Ok(scheduler)
+}
+
 fn run(
     config: &Configuration,
     service: &ServiceConfig,
@@ -730,33 +909,12 @@ fn run(
     writer: &mut impl Write,
 ) -> Result<()> {
     let options = config.options;
-    let limits = Limits {
-        active_per_rank: options.active_per_rank as usize,
-        chunk_rows: options.chunk_rows,
-        resident_tokens: u64::from(options.resident_tokens),
-    };
-    let drafts = drafts(&options);
-    let mut scheduler = RankScheduler::new_with(limits, drafts, service.policy).map_err(error)?;
-    scheduler.set_decode_after(service.decode_after).map_err(error)?;
-    scheduler.set_prefill_decode_interval(service.prefill_decode_interval).map_err(error)?;
-    scheduler.set_interval_fill(service.prefill_interval_fill).map_err(error)?;
-    scheduler.set_interval_long_prompt(service.prefill_interval_long_prompt).map_err(error)?;
-    scheduler.set_interval_min_decode(service.prefill_interval_min_decode).map_err(error)?;
-    scheduler.set_prefill_delay(service.prefill_delay).map_err(error)?;
-    scheduler.set_mixed(service.mixed_steps).map_err(error)?;
-    scheduler.set_aligned_prefill(service.aligned_prefill).map_err(error)?;
-    scheduler.set_admit_to_prefill(service.shortest_prefill_first);
-    scheduler.set_lookup_drafts(service.lookup_drafts).map_err(error)?;
-    scheduler.set_adaptive_drafts(service.adaptive_drafts).map_err(error)?;
+    let limits = limits(&options);
+    let mut scheduler = scheduler_of(&options, service)?;
+    // Debug-only measurements, from this process's environment.
     scheduler.set_unverified_drafts(super::super::capacity::extra_drafts());
     scheduler.set_draft_accept(super::super::capacity::draft_accept());
     scheduler.set_first_chunk(super::super::capacity::first_chunk()).map_err(error)?;
-    // Wide verify: verify rows take the extend path only as they do in mixed steps.
-    if (1 + drafts) * (options.active_per_rank as usize).min(32) > crate::serving_batch::MAX_DECODE_ROWS
-        && !service.mixed_steps
-    {
-        return Err(error("more than three MTP drafts per request need mixed steps"));
-    }
     let mut ledger = Ledger::new(options.rank, options.active_per_rank);
     let mut cache = if service.prefix_cache {
         // The host tier was pinned before the ready event (`startup_host_tier`).
@@ -793,7 +951,11 @@ fn run(
     let neutral = Arc::new(SamplingExtras::default());
     // Negative control of the constrained-decoding gate: masks are received but not applied.
     let skip_grammar = std::env::var_os("GLM53_DEBUG_GRAMMAR_SKIP_MASK").is_some_and(|v| v == "1");
-    let inbound = reader();
+    let overlap = grammar_overlap()?;
+    if overlap {
+        eprintln!("{} rank={} on", crate::serve_launch::GRAMMAR_OVERLAP, options.rank);
+    }
+    let mut inbound = Inbox::new(reader());
     let mut stopping = false;
     let mut held = service.hold;
     // Debug-only nsys window (measurement stages): the CUDA profiler runs from the first
@@ -806,12 +968,7 @@ fn run(
         let mut retired = Vec::new();
         let intake = std::time::Instant::now();
         loop {
-            let next = if held {
-                inbound.recv().map_err(|_| TryRecvError::Disconnected)
-            } else {
-                inbound.try_recv()
-            };
-            match next {
+            match inbound.next(held) {
                 Ok(Ok(Inbound::Flush { device, host })) => {
                     // Every page the tree holds is unlocked once no request is known here; the
                     // copies in flight land first (at most FLUSH_WAIT).
@@ -945,7 +1102,7 @@ fn run(
                 ordered_at = Some(epoch);
             }
         }
-        let mut hits: Vec<(u64, u32)> = Vec::new();
+        let mut hits: Vec<(u64, u32, u32)> = Vec::new();
         let admitted = if stopping {
             Vec::new()
         } else {
@@ -966,7 +1123,7 @@ fn run(
                 }
                 clock.time(Boundary::Attach, || ledger.admit_cached(runtime, requests, key, reserved, &hit.blocks))?;
                 if hit.cached() > 0 {
-                    hits.push((key, hit.cached()));
+                    hits.push((key, hit.cached(), hit.hit.host_len));
                 }
                 Ok(true)
             })?
@@ -975,13 +1132,14 @@ fn run(
             clock.time(Boundary::Load, || cache.start_loads())?;
         }
         let mut cached = Vec::new();
-        for (key, prefix) in hits {
+        for (key, prefix, host) in hits {
             scheduler.set_cached_prefix(key, prefix as usize).map_err(error)?;
-            cached.push(json!([key, prefix]));
+            cached.push(json!([key, prefix, host]));
         }
         if !admitted.is_empty() {
             let mut event = json!({"event":"admitted","keys":admitted});
-            if !cached.is_empty() {
+            // With the prefix cache on, also without a hit: each of these prompts was looked up.
+            if cache.is_some() {
                 event["cached"] = json!(cached);
             }
             emit(writer, &event)?;
@@ -1086,11 +1244,14 @@ fn run(
         // Device sampling: the step's sampling requests; none in a greedy
         // step, which then runs exactly as measured.
         let mut step = Vec::new();
+        let mut late: Vec<Awaited> = Vec::new();
         for &k in &plan.outputs {
             if scheduler.sampling_of(k).is_some() {
                 let id = ledger.id(k)?;
                 let slot = id - u32::from(ledger.rank) * ledger.active;
-                if let Some(s) = step_sampling(&scheduler, &mut extras_state, &neutral, k, slot, skip_grammar)? {
+                let waits = awaited(&extras_state, k, id, overlap);
+                late.extend(waits);
+                if let Some(s) = step_sampling(&scheduler, &mut extras_state, &neutral, k, slot, skip_grammar, waits.is_some())? {
                     step.push((id, s));
                 }
             }
@@ -1110,14 +1271,25 @@ fn run(
         if let Some(cache) = cache.as_ref().filter(|_| prompt_rows) {
             cache.check_prompt_step()?;
         }
-        let forward_start = monotonic_ns();
-        let output = if options.mtp {
-            let drafts = u8::try_from(step_drafts).map_err(error)?;
-            runtime.forward_drafts(plan.epoch, requests, &chunks, mode, &outputs, false, &next, drafts)?
-        } else {
-            runtime.forward(plan.epoch, requests, &chunks, mode, &outputs, false, &next)?
+        // The masks this step takes late, and how long it waited for them.
+        let (mut cancelled, mut mask_wait) = (Vec::new(), Duration::ZERO);
+        let mut wait = || {
+            let asked = Instant::now();
+            let answers = inbound.masks(&late, MASK_TIMEOUT)?;
+            mask_wait = asked.elapsed();
+            cancelled = answers.cancelled;
+            Ok(if skip_grammar { Vec::new() } else { answers.masks })
         };
+        let wait: Option<&mut LateMasks<'_>> = if late.is_empty() { None } else { Some(&mut wait) };
+        let depth = if options.mtp { u8::try_from(step_drafts).map_err(error)? } else { options.mtp_drafts };
+        let forward_start = monotonic_ns();
+        let output = runtime.forward_drafts(plan.epoch, requests, &chunks, mode, &outputs, false, &next, depth, wait)?;
         let forward_done = monotonic_ns();
+        // Cancelled while the step ran: it sampled them without masks, so nothing of it is
+        // delivered; they retire at the next step boundary.
+        for &key in &cancelled {
+            scheduler.cancel(key);
+        }
         if profile.is_some_and(|(_, last)| last == plan.epoch) {
             super::profiler(false)?;
         }
@@ -1184,20 +1356,8 @@ fn run(
             _ => None,
         };
         let deliveries = scheduler.complete_emitted(&plan, &emitted, drafts.as_deref()).map_err(error)?;
-        // Constrained requests that continue wait for the masks of their next step, computed
-        // by the front end over their emitted tokens and these drafts.
-        let mut drafts_of = Vec::new();
-        for &k in &plan.outputs {
-            if failed.iter().any(|f| f[0] == k) {
-                continue;
-            }
-            let Some(g) = extras_state.get_mut(&k).and_then(|e| e.grammar.as_mut()) else { continue };
-            if let Some(next) = scheduler.next_drafts(k) {
-                drafts_of.push(json!([k, next]));
-                g.awaiting = Some(plan.epoch);
-                scheduler.set_held(k, true);
-            }
-        }
+        let continuing = plan.outputs.iter().copied().filter(|&k| !failed.iter().any(|f| f[0] == k));
+        let drafts_of = ask_masks(&mut scheduler, &mut extras_state, continuing, plan.epoch, overlap);
         // Logprobs of the requests that asked for them, consumed in delivery order.
         let mut logprobs: HashMap<u64, std::collections::VecDeque<TokenLogprob>> = HashMap::new();
         for (request_id, values) in &output.logprobs {
@@ -1208,11 +1368,13 @@ fn run(
         let mode = if phase == Phase::Extend { "e" } else { "d" };
         let mut event = json!({"event":"step","epoch":plan.epoch,"mode":mode,"rows":rows,"decodes":decodes,"lookups":plan.lookups,"tokens":tokens,"items":items,
             "t":[loop_start, sync_done, forward_start, forward_done],
+            "kv_used":super::cache::kv_pages_used(requests, cache.as_ref()),
             "gpu_ms":output.gpu_ms,"gpu_gap_ms":output.gpu_gap_ms,
             "host_enqueue_ms":output.host_enqueue_ms,
             "host_enqueue_cpu_ms":output.host_enqueue_cpu_ms,
             "verify_graph":output.verify_graph,
-            "verify_graph_b":output.verify_graph_b});
+            "verify_graph_b":output.verify_graph_b,
+            "backlog":scheduler.prefill_backlog()});
         // Debug-only step profile (the host critical path): host stages and the second
         // draft's GPU span and gap.
         if !failed.is_empty() {
@@ -1245,6 +1407,9 @@ fn run(
         }
         if !drafts_of.is_empty() {
             event["drafts_of"] = json!(drafts_of);
+        }
+        if !late.is_empty() {
+            event["mask_wait_us"] = json!(mask_wait.as_micros() as u64);
         }
         if super::super::capacity::step_profile() {
             event["host_stage_ms"] = json!(output.host_stage_ms);
@@ -1407,23 +1572,23 @@ mod tests {
         state.insert(6, ExtrasState { extras: penalized.clone(), recorded: 0, reset: false, grammar: None });
         let neutral = Arc::new(SamplingExtras::default());
         // Before any output: the slot is cleared, both rows of min_new are masked.
-        let first = step_sampling(&s, &mut state, &neutral, 6, 2, false).unwrap().unwrap().extras.unwrap();
+        let first = step_sampling(&s, &mut state, &neutral, 6, 2, false, false).unwrap().unwrap().extras.unwrap();
         assert_eq!((first.reset, first.committed.clone(), first.masked.clone(), first.masked_rows), (true, vec![], vec![9], 2));
         // A plain sampled request has no extras at all.
-        assert_eq!(step_sampling(&s, &mut state, &neutral, 7, 3, false).unwrap().unwrap().extras, None);
+        assert_eq!(step_sampling(&s, &mut state, &neutral, 7, 3, false, false).unwrap().unwrap().extras, None);
         let p = s.plan(Phase::Extend).unwrap();
         assert!(p.outputs.contains(&6));
         let emitted: Vec<Vec<u32>> = p.outputs.iter().map(|&k| vec![if k == 6 { 4 } else { 5 }]).collect();
         let drafts = vec![vec![1; p.drafts]; p.outputs.len()];
         s.complete_emitted(&p, &emitted, Some(&drafts)).unwrap();
         // One output: recorded once, no second reset, one masked row left.
-        let next = step_sampling(&s, &mut state, &neutral, 6, 2, false).unwrap().unwrap().extras.unwrap();
+        let next = step_sampling(&s, &mut state, &neutral, 6, 2, false, false).unwrap().unwrap().extras.unwrap();
         assert_eq!((next.reset, next.committed.clone(), next.masked_rows), (false, vec![4], 1));
-        let again = step_sampling(&s, &mut state, &neutral, 6, 2, false).unwrap().unwrap().extras.unwrap();
+        let again = step_sampling(&s, &mut state, &neutral, 6, 2, false, false).unwrap().unwrap().extras.unwrap();
         assert!(again.committed.is_empty());
         // Greedy requests take no sampling.
         s.submit_with(8, (0..10).collect(), 4, Stops::none());
-        assert!(step_sampling(&s, &mut state, &neutral, 8, 1, false).unwrap().is_none());
+        assert!(step_sampling(&s, &mut state, &neutral, 8, 1, false, false).unwrap().is_none());
     }
 
     #[test]
@@ -1442,6 +1607,142 @@ mod tests {
         let sampled = r#""sampling":{"temperature":1.0,"top_p":1.0,"top_k":1,"min_p":0.0,"seed":0}"#;
         assert!(ok(format!(r#"{{"op":"submit","key":3,"input_ids":[1],"max_new_tokens":4,{sampled},"grammar":"{row}"}}"#)));
         assert!(!ok(format!(r#"{{"op":"submit","key":3,"input_ids":[1],"max_new_tokens":4,"grammar":"{row}"}}"#)));
+    }
+
+    fn mask(key: u64, epoch: u64, word: u32) -> Inbound {
+        Inbound::Mask { key, epoch, rows: vec![vec![word].into()] }
+    }
+    fn inbox(frames: Vec<Inbound>) -> (std::sync::mpsc::Sender<Result<Inbound>>, Inbox) {
+        let (tx, rx) = channel();
+        frames.into_iter().for_each(|f| tx.send(Ok(f)).unwrap());
+        (tx, Inbox::new(rx))
+    }
+    /// The frames an inbox hands out next, by name and key.
+    fn drained(inbox: &mut Inbox) -> Vec<(&'static str, u64)> {
+        std::iter::from_fn(|| inbox.next(false).ok().map(|f| f.unwrap()))
+            .map(|f| match f {
+                Inbound::Mask { key, .. } => ("mask", key),
+                Inbound::Cancel { key } => ("cancel", key),
+                Inbound::Submit { key, .. } => ("submit", key),
+                Inbound::Stop => ("stop", 0),
+                Inbound::Release => ("release", 0),
+                Inbound::Flush { .. } => ("flush", 0),
+            })
+            .collect()
+    }
+    fn waiting(request_id: u32, key: u64, epoch: u64) -> Awaited {
+        Awaited { request_id, key, epoch }
+    }
+    const SOON: Duration = Duration::from_millis(20);
+
+    #[test]
+    fn a_step_takes_its_late_masks_and_leaves_every_other_frame_in_order() {
+        let submit = parse_inbound(&json!({"op":"submit","key":9,"input_ids":[1],"max_new_tokens":1})).unwrap();
+        // Request 8 is constrained too, but not in this step: its masks are for a later one.
+        let frames = vec![submit, mask(8, 4, 80), mask(7, 5, 70), Inbound::Cancel { key: 3 }, mask(6, 4, 60), mask(5, 5, 50)];
+        let (_tx, mut inbox) = inbox(frames);
+        let answers = inbox.masks(&[waiting(16, 6, 4), waiting(17, 7, 5)], SOON).unwrap();
+        assert_eq!(answers.cancelled, Vec::<u64>::new());
+        assert_eq!(answers.masks, vec![(17, vec![vec![70].into()]), (16, vec![vec![60].into()])]);
+        assert_eq!(drained(&mut inbox), vec![("submit", 9), ("mask", 8), ("cancel", 3), ("mask", 5)]);
+    }
+
+    #[test]
+    fn a_cancelled_request_gets_no_late_mask_and_retires_at_the_next_boundary() {
+        // The client left, or the grammar refused a token: the front end sends no masks then.
+        let (_tx, mut inbox) = inbox(vec![Inbound::Cancel { key: 6 }, mask(7, 5, 70)]);
+        let answers = inbox.masks(&[waiting(16, 6, 5), waiting(17, 7, 5)], SOON).unwrap();
+        assert_eq!(answers, Answers { masks: vec![(17, vec![vec![70].into()])], cancelled: vec![6] });
+        assert_eq!(drained(&mut inbox), vec![("cancel", 6)]);
+    }
+
+    #[test]
+    fn stop_answers_every_request_that_waits_for_masks() {
+        let (_tx, mut inbox) = inbox(vec![mask(7, 5, 70), Inbound::Stop]);
+        let answers = inbox.masks(&[waiting(16, 6, 5), waiting(17, 7, 5), waiting(18, 8, 5)], SOON).unwrap();
+        assert_eq!((answers.masks.len(), { let mut c = answers.cancelled; c.sort_unstable(); c }), (1, vec![6, 8]));
+        assert_eq!(drained(&mut inbox), vec![("stop", 0)]);
+    }
+
+    #[test]
+    fn late_masks_that_do_not_come_or_answer_another_step_fail_the_rank() {
+        let (_tx, mut silent) = inbox(vec![mask(7, 5, 70)]);
+        let e = silent.masks(&[waiting(16, 6, 5), waiting(17, 7, 5)], SOON).unwrap_err().to_string();
+        assert!(e.contains("no grammar masks for requests [6]"), "{e}");
+        let (_tx, mut stale) = inbox(vec![mask(6, 4, 60)]);
+        assert!(stale.masks(&[waiting(16, 6, 5)], SOON).is_err());
+        let (tx, mut ended) = inbox(Vec::new());
+        drop(tx);
+        let e = ended.masks(&[waiting(16, 6, 5)], SOON).unwrap_err().to_string();
+        assert!(e.contains("service reader ended"), "{e}");
+        let (tx, mut broken) = inbox(Vec::new());
+        tx.send(Err(error("front end disconnected"))).unwrap();
+        let e = broken.masks(&[waiting(16, 6, 5)], SOON).unwrap_err().to_string();
+        assert!(e.contains("front end disconnected"), "{e}");
+    }
+
+    /// Two requests, 6 constrained and 7 not, through a prompt step and the steps after it.
+    #[test]
+    fn with_overlap_a_constrained_request_is_in_every_step_and_without_it_sits_out() {
+        use crate::serve_scheduler::Limits;
+        let limits = Limits { active_per_rank: 4, chunk_rows: 64, resident_tokens: 1024 };
+        let sampling = RequestSampling { temperature: 1.0, top_p: 1.0, top_k: 1, min_p: 0.0, seed: 0 };
+        let neutral = Arc::new(SamplingExtras::default());
+        let row = |word: u32| -> Arc<[u32]> { vec![word].into() };
+        for overlap in [true, false] {
+            let mut s = RankScheduler::new_with_mtp(limits, true).unwrap();
+            s.submit_sampled(6, (0..10).collect(), 100, Stops::none(), Some(sampling));
+            s.submit_with(7, (0..10).collect(), 100, Stops::none());
+            s.admit();
+            let first = GrammarState { masks: Some(vec![row(1)]), awaiting: None };
+            let mut state =
+                HashMap::from([(6, ExtrasState { extras: neutral.clone(), recorded: 0, reset: false, grammar: Some(first) })]);
+            // The masks of the first position came with the request: never late.
+            assert_eq!(awaited(&state, 6, 0, overlap), None);
+            let g = step_sampling(&s, &mut state, &neutral, 6, 0, false, false).unwrap().unwrap().extras.unwrap().grammar;
+            assert_eq!(g, vec![row(1)]);
+            // One prompt per step; only the constrained request asks for masks.
+            let p = s.plan(Phase::Extend).unwrap();
+            assert_eq!(p.outputs, vec![6]);
+            s.complete_emitted(&p, &[vec![4]], Some(&[vec![1; p.drafts]])).unwrap();
+            let asked = ask_masks(&mut s, &mut state, p.outputs.iter().copied(), p.epoch, overlap);
+            assert_eq!(asked, vec![json!([6, vec![1; p.drafts]])]);
+            let r = s.plan(Phase::Extend).unwrap();
+            assert_eq!(r.outputs, vec![7]);
+            s.complete_emitted(&r, &[vec![5]], Some(&[vec![1; r.drafts]])).unwrap();
+            assert!(ask_masks(&mut s, &mut state, r.outputs.iter().copied(), r.epoch, overlap).is_empty());
+            // The next step, before any mask came.
+            let q = s.plan(Phase::Decode).unwrap();
+            assert_eq!(q.outputs, if overlap { vec![6, 7] } else { vec![7] });
+            assert_eq!(awaited(&state, 6, 2, overlap), overlap.then(|| waiting(2, 6, p.epoch)));
+            // A step that must have its masks refuses to plan without them.
+            assert!(step_sampling(&s, &mut state, &neutral, 6, 0, false, false).is_err());
+            if !overlap {
+                continue;
+            }
+            let late = step_sampling(&s, &mut state, &neutral, 6, 0, false, true).unwrap().unwrap().extras.unwrap();
+            assert!(late.grammar.is_empty());
+            // Cancelled while the step ran: nothing of it is delivered, no further masks are asked for.
+            s.cancel(6);
+            let done = s.complete_emitted(&q, &[vec![8], vec![9]], Some(&[vec![1; q.drafts], vec![1; q.drafts]])).unwrap();
+            assert_eq!(done.iter().map(|d| (d.key, d.token)).collect::<Vec<_>>(), vec![(7, 9)]);
+            assert!(ask_masks(&mut s, &mut state, q.outputs.iter().copied(), q.epoch, overlap).is_empty());
+            assert_eq!(s.cancel(6), Cancelled::Unknown); // its frame, at the next boundary
+            assert_eq!(s.retire_finished(), vec![6]);
+        }
+    }
+
+    /// Masks that came before the step was planned are used as they are.
+    #[test]
+    fn masks_that_are_already_there_are_not_waited_for() {
+        let g = |masks: Option<u32>| {
+            let masks = masks.map(|w| vec![vec![w].into()]);
+            let awaiting = masks.is_none().then_some(3);
+            ExtrasState { extras: Arc::default(), recorded: 0, reset: false, grammar: Some(GrammarState { masks, awaiting }) }
+        };
+        let plain = ExtrasState { extras: Arc::default(), recorded: 0, reset: false, grammar: None };
+        let state = HashMap::from([(1, g(Some(9))), (2, g(None)), (3, plain)]);
+        assert_eq!([1, 2, 3, 4].map(|k| awaited(&state, k, 0, true)), [None, Some(waiting(0, 2, 3)), None, None]);
     }
 
     #[test]

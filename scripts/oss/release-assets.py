@@ -381,10 +381,10 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 # Libraries the build compiles on the user's machine from the user's FlashInfer download
-# (decided 11-28): GLM-5.3's and Hy4's trtllm-gen FMHA host module and Hy4's vision attention.
-# No release asset may carry them; `pack` refuses them and upload-plan blocks an archive that
-# holds one.
-BUILT_ON_USER_MACHINE = ("libfmha.so", "libhy4_vit.so")
+# (decided 11-28): the trtllm-gen FMHA host module of GLM-5.3, Hy4, Hy4-Flash and GLM-5.3-Flash, and the
+# vision libraries of Hy4 and Hy4-Flash. No release asset may carry them; `pack` refuses them and
+# upload-plan blocks an archive that holds one.
+BUILT_ON_USER_MACHINE = ("libfmha.so", "libhy4_vit.so", "libhy4f_vit.so")
 
 
 def built_on_user_machine(member: str) -> bool:
@@ -556,8 +556,10 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         check("stale lock sha blocks the upload",
               any("differs from" in x for x in probs) and any("SHA256SUMS" in x for x in probs))
         # A library the build compiles on the user's machine: pack refuses it, upload-plan blocks it.
-        check("built on the user's machine: libfmha.so and libhy4_vit.so (.so.N, their .json record), nothing else",
+        check("built on the user's machine: libfmha.so, libhy4_vit.so, libhy4f_vit.so (.so.N, their .json record), nothing else",
               built_on_user_machine("glm53-sdk-x/libfmha.so") and built_on_user_machine("vit/libhy4_vit.so")
+              and built_on_user_machine("hy4f/vit/libhy4f_vit.so") and built_on_user_machine("vit/libhy4f_vit.so.json")
+              and built_on_user_machine("glm53f/sdk/libfmha.so") and built_on_user_machine("glm53f/sdk/libfmha.so.json")
               and built_on_user_machine("libfmha.so.1") and built_on_user_machine("vit/libhy4_vit.so.json")
               and built_on_user_machine("sdk/libfmha.json") and not built_on_user_machine("libframe.so")
               and not built_on_user_machine("manifest.json")

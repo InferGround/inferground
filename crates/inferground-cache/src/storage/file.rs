@@ -29,15 +29,23 @@
 //! into place, so the page on disk is always one writer's whole page. A page
 //! another rank removed, or one cut short, reads as a miss.
 //!
+//! Leftovers: a process killed in the middle of a write leaves its temporary
+//! file behind. `open` removes such files of its own storage format: those
+//! no process holds the lock of (a writer locks its temporary file until the
+//! rename) and that are older than [`TMP_MIN_AGE`]. Page files of another
+//! storage format are outside the size limit; `open` counts them and says so,
+//! and leaves them alone, since another server may be using them.
+//!
 //! Integration rule: ranks may share a directory only if every pool's page
 //! bytes for a prefix are the same on every rank. A pool split across ranks
 //! (state sharded by head, for example) needs one directory per rank or the
 //! rank in the format tag; otherwise one rank reads another's slice.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use super::evictor::{EvictionConfig, LruFileEvictor};
 
@@ -46,6 +54,25 @@ use super::evictor::{EvictionConfig, LruFileEvictor};
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 use super::{PoolQuery, StorageBackend, StorageHit};
 use crate::spec::PoolHitPolicy;
+
+/// Temporary files younger than this are never removed: the file may belong to
+/// a writer that has created it and not locked it yet, or to a release that
+/// did not lock.
+pub const TMP_MIN_AGE: Duration = Duration::from_secs(600);
+
+/// Hex digits of a page hash, which every page file's name starts with.
+const HASH_HEX: usize = 64;
+
+/// What `open` found in the directory besides this format's page files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Leftovers {
+    /// This format's abandoned temporary files, removed.
+    pub removed_tmp: usize,
+    /// Page files of other storage formats, kept: outside the size limit and
+    /// never evicted by this backend.
+    pub other_format_files: usize,
+    pub other_format_bytes: u64,
+}
 
 /// Configuration of the file backend.
 #[derive(Clone, Debug)]
@@ -61,6 +88,10 @@ pub struct FileBackend {
     dir: PathBuf,
     suffix: String,
     evictor: LruFileEvictor,
+    leftovers: Leftovers,
+    /// The directory, locked by the backend that reported its leftovers, so the
+    /// ranks sharing it report once.
+    _reporter: Option<fs::File>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +109,79 @@ fn valid_tag(tag: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
 }
 
+/// Remove `suffix`'s abandoned temporary files and count the page files of
+/// other formats (names `<hash>...bin`; anything else in the directory is not
+/// a page file and is ignored).
+fn sweep(dir: &Path, suffix: &str) -> Leftovers {
+    let mut found = Leftovers::default();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some(stem) = name.strip_suffix(".tmp") {
+            if name.starts_with('.') && stem.ends_with(suffix) && remove_if_abandoned(&e.path()) {
+                found.removed_tmp += 1;
+            }
+        } else if let Some(stem) = name.strip_suffix(".bin")
+            && !stem.ends_with(suffix)
+            && stem.len() > HASH_HEX
+            && stem.as_bytes()[..HASH_HEX].iter().all(u8::is_ascii_hexdigit)
+            && let Ok(meta) = e.metadata()
+        {
+            found.other_format_files += 1;
+            found.other_format_bytes += meta.len();
+        }
+    }
+    found
+}
+
+/// Remove the temporary file at `path` if it is old enough and no process
+/// holds its lock. Any doubt (no lock support, an unreadable time) keeps it.
+fn remove_if_abandoned(path: &Path) -> bool {
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let old = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= TMP_MIN_AGE));
+    old && file.try_lock().is_ok() && fs::remove_file(path).is_ok()
+}
+
+/// Print one line about page files of other formats. The backend that prints
+/// keeps the directory locked (the returned file), so the other ranks of the
+/// server stay quiet.
+fn report(dir: &Path, found: &Leftovers) -> Option<fs::File> {
+    if found.other_format_files == 0 {
+        return None;
+    }
+    let lock = fs::File::open(dir).ok();
+    if let Some(Err(fs::TryLockError::WouldBlock)) = lock.as_ref().map(fs::File::try_lock) {
+        return None;
+    }
+    eprintln!(
+        "WARNING: disk cache directory {} holds {} page files ({:.1} GiB) of another storage format (another release, \
+         model or KV format). They do not count toward --kv-disk-cache-size and are never evicted. If no other server \
+         uses this directory, stop the server and delete them.",
+        dir.display(),
+        found.other_format_files,
+        found.other_format_bytes as f64 / (1u64 << 30) as f64
+    );
+    lock
+}
+
+/// Write `src` to `tmp`, locked until it has its final name, so `sweep` never
+/// takes a file being written for an abandoned one.
+fn write_page_file(tmp: &Path, path: &Path, src: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create(tmp)?;
+    // A filesystem without locks: `sweep` cannot lock there either and keeps the file.
+    let _ = file.try_lock();
+    file.write_all(src)?;
+    fs::rename(tmp, path)
+}
+
 impl FileBackend {
     pub fn open(config: FileStorageConfig) -> Result<Self, FileStorageError> {
         if !valid_tag(&config.format_tag) {
@@ -85,11 +189,15 @@ impl FileBackend {
         }
         fs::create_dir_all(&config.dir).map_err(|e| FileStorageError::Dir(config.dir.clone(), e))?;
         let suffix = format!("_{}", config.format_tag);
+        let leftovers = sweep(&config.dir, &suffix);
+        let reporter = report(&config.dir, &leftovers);
         let evictor = LruFileEvictor::new(&config.dir, &suffix, config.eviction);
         Ok(FileBackend {
             dir: config.dir,
             suffix,
             evictor,
+            leftovers,
+            _reporter: reporter,
         })
     }
 
@@ -107,6 +215,11 @@ impl FileBackend {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// What `open` found besides this format's page files.
+    pub fn leftovers(&self) -> Leftovers {
+        self.leftovers
     }
 
     /// Bytes of page files this backend tracks (when eviction is configured).
@@ -166,8 +279,7 @@ impl StorageBackend for FileBackend {
             TMP_COUNTER.fetch_add(1, Ordering::Relaxed),
             stem
         ));
-        let written = fs::write(&tmp, src).and_then(|()| fs::rename(&tmp, &path));
-        match written {
+        match write_page_file(&tmp, &path, src) {
             Ok(()) => {
                 self.evictor.commit(&stem);
                 true

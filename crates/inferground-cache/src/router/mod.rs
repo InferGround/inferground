@@ -41,6 +41,11 @@
 //!    (`capacity_divert`, on by default; off keeps upstream's rule);
 //! 3. otherwise pick the least-loaded healthy rank (random among ties).
 //!
+//! With `backlog_balance` on and a backlog from the backend (see
+//! [`CacheAwareRouter::select_rank_with_backlog`]), the least-loaded picks of
+//! steps 2 and 3 compare each rank's prefill backlog first and its in-flight
+//! count second; step 1 still compares in-flight counts, as upstream.
+//!
 //! The selected rank is recorded in the tree, and a background task trims
 //! each rank's share of the tree to `max_tree_size` tree-key characters.
 //! The serving front ends key by token ids, one character per token, so the
@@ -93,6 +98,30 @@ pub struct CacheAwareConfig {
     /// off leaves only the imbalance rule, as upstream. A conversation's
     /// next turn diverted that way starts on a rank without its prefix.
     pub capacity_divert: bool,
+    /// Requests below the match threshold, and matches diverted by
+    /// `capacity_divert`, go to the rank with the fewest uncached prompt
+    /// tokens still to prefill, then the fewest in flight, when the caller
+    /// passes a backlog ([`CacheAwareRouter::select_rank_with_backlog`]).
+    /// Off (the default) keeps the in-flight count alone, as upstream.
+    pub backlog_balance: bool,
+}
+
+/// One rank's prefill backlog as the backend last reported it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Backlog {
+    /// Uncached prompt tokens the rank has yet to prefill.
+    pub tokens: u64,
+    /// Moves whenever the backend refreshes `tokens`.
+    pub epoch: u64,
+}
+
+/// Prompt tokens the router sent to one rank since the backend last
+/// refreshed its backlog (upstream DP controller: `DPBudget.dispatch` adds
+/// the request's length until the next load snapshot replaces it).
+#[derive(Clone, Copy, Debug, Default)]
+struct Pending {
+    epoch: Option<u64>,
+    tokens: u64,
 }
 
 /// Upstream's deployed tree cap: `sgl-model-gateway/src/main.rs:169-171`
@@ -113,6 +142,7 @@ impl Default for CacheAwareConfig {
             eviction_interval_secs: 120,
             max_tree_size: DEFAULT_MAX_TREE_SIZE,
             capacity_divert: true,
+            backlog_balance: false,
         }
     }
 }
@@ -169,6 +199,8 @@ pub struct CacheAwareRouter {
     num_ranks: u16,
     in_flight: InFlight,
     rank_capacity: Option<usize>,
+    /// Taken only while `in_flight` is held.
+    pending: Mutex<Vec<Pending>>,
     _eviction_task: Option<PeriodicTask>,
 }
 
@@ -219,6 +251,7 @@ impl CacheAwareRouter {
             num_ranks,
             in_flight: Arc::new(Mutex::new(vec![0; usize::from(num_ranks)])),
             rank_capacity: None,
+            pending: Mutex::new(vec![Pending::default(); usize::from(num_ranks)]),
             _eviction_task: eviction_task,
         }
     }
@@ -268,6 +301,22 @@ impl CacheAwareRouter {
         cache_salt: Option<&str>,
         healthy: &[bool],
     ) -> Option<RankLease> {
+        self.select_rank_with_backlog(key, cache_salt, healthy, None)
+    }
+
+    /// [`select_rank`](Self::select_rank) with each rank's prefill backlog
+    /// (one entry per rank). With `backlog_balance` on, the least-loaded
+    /// picks compare `tokens` plus the prompt tokens this router sent to the
+    /// rank since its `epoch` last moved, then the in-flight count. `None`,
+    /// a slice of another length, or `backlog_balance` off selects exactly
+    /// as `select_rank`.
+    pub fn select_rank_with_backlog(
+        &self,
+        key: RouteKey<'_>,
+        cache_salt: Option<&str>,
+        healthy: &[bool],
+        backlog: Option<&[Backlog]>,
+    ) -> Option<RankLease> {
         assert_eq!(healthy.len(), usize::from(self.num_ranks), "one flag per rank");
         let healthy_indices: Vec<usize> = (0..healthy.len()).filter(|&i| healthy[i]).collect();
         if healthy_indices.is_empty() {
@@ -300,7 +349,25 @@ impl CacheAwareRouter {
         });
         let matched_tenant = result.as_ref().map_or("", |r| r.tenant.as_ref());
 
+        let backlog = backlog.filter(|b| self.config.backlog_balance && b.len() == usize::from(self.num_ranks));
         let mut counts = self.in_flight.lock();
+        let mut pending = backlog.map(|_| self.pending.lock());
+        // Backlog plus what was sent since the backend last refreshed it.
+        let owed: Option<Vec<u64>> = backlog.zip(pending.as_deref_mut()).map(|(b, p)| {
+            b.iter()
+                .zip(p.iter_mut())
+                .map(|(b, p)| {
+                    if p.epoch != Some(b.epoch) {
+                        *p = Pending { epoch: Some(b.epoch), tokens: 0 };
+                    }
+                    b.tokens.saturating_add(p.tokens)
+                })
+                .collect()
+        });
+        let least_loaded = |counts: &[usize]| match &owed {
+            Some(owed) => Self::min_backlog_rank(owed, counts, &healthy_indices),
+            None => Self::min_load_rank(counts, &healthy_indices),
+        };
         // Upstream folds min/max over every worker, healthy or not.
         let (min_load, max_load) = counts
             .iter()
@@ -320,13 +387,11 @@ impl CacheAwareRouter {
                 self.config.capacity_divert && self.rank_capacity.is_some_and(|cap| counts[i] >= cap)
             };
             match idx {
-                Some(i) if full(i) && healthy_indices.iter().any(|&h| !full(h)) => {
-                    (Self::min_load_rank(&counts, &healthy_indices), false)
-                }
+                Some(i) if full(i) && healthy_indices.iter().any(|&h| !full(h)) => (least_loaded(&counts), false),
                 _ => (idx, idx.is_none()),
             }
         } else {
-            (Self::min_load_rank(&counts, &healthy_indices), false)
+            (least_loaded(&counts), false)
         };
         // The matched rank is gone or unhealthy: fall back to the first
         // healthy rank (upstream), recording nothing in the tree.
@@ -335,6 +400,22 @@ impl CacheAwareRouter {
             None => (*healthy_indices.first()?, false),
         };
         counts[idx] += 1;
+        if let Some(p) = pending.as_deref_mut() {
+            // The rank holding the matched prefix owes only the rest; any
+            // other rank, the whole prompt.
+            let len = match key {
+                RouteKey::Text(text) => text.chars().count(),
+                RouteKey::Tokens(ids) => ids.len(),
+            };
+            let matched = match &result {
+                Some(r) if record && matched_tenant == tenant(idx as u16) => {
+                    r.matched_char_count.saturating_sub(prefix_chars).min(len)
+                }
+                _ => 0,
+            };
+            p[idx].tokens = p[idx].tokens.saturating_add((len - matched) as u64);
+        }
+        drop(pending);
         drop(counts);
 
         if record && affinity {
@@ -400,6 +481,17 @@ impl CacheAwareRouter {
             .iter()
             .copied()
             .filter(|&i| loads[i] == min_load)
+            .choose(&mut rand::rng())
+    }
+
+    /// Healthy rank owing the fewest prefill tokens, then with the fewest
+    /// in flight, random among ties.
+    fn min_backlog_rank(owed: &[u64], loads: &[usize], healthy_indices: &[usize]) -> Option<usize> {
+        let min = healthy_indices.iter().map(|&i| (owed[i], loads[i])).min()?;
+        healthy_indices
+            .iter()
+            .copied()
+            .filter(|&i| (owed[i], loads[i]) == min)
             .choose(&mut rand::rng())
     }
 
@@ -501,6 +593,7 @@ mod tests {
             eviction_interval_secs: 0,
             max_tree_size: DEFAULT_MAX_TREE_SIZE,
             capacity_divert: true,
+            backlog_balance: false,
         }
     }
 
@@ -526,6 +619,7 @@ mod tests {
                 eviction_interval_secs: 0,
                 max_tree_size: 10000,
                 capacity_divert: true,
+                backlog_balance: false,
             },
         );
         let ranks = idle(2);
@@ -546,6 +640,7 @@ mod tests {
                 eviction_interval_secs: 0,
                 max_tree_size: 10000,
                 capacity_divert: true,
+                backlog_balance: false,
             },
         );
         let ranks = idle(5);
@@ -743,6 +838,7 @@ mod tests {
                 eviction_interval_secs: 120,
                 max_tree_size: 67_108_864,
                 capacity_divert: true,
+                backlog_balance: false,
             }
         );
     }
@@ -912,6 +1008,125 @@ mod tests {
         counts.sort_unstable();
         assert_eq!(counts, vec![0, 33]);
         drop(held);
+    }
+
+    fn backlog_on() -> CacheAwareConfig {
+        CacheAwareConfig { backlog_balance: true, ..no_eviction() }
+    }
+
+    fn backlog(tokens: &[u64], epoch: u64) -> Vec<Backlog> {
+        tokens.iter().map(|&tokens| Backlog { tokens, epoch }).collect()
+    }
+
+    fn pick_tokens(router: &CacheAwareRouter, ids: &[u32], b: Option<&[Backlog]>) -> RankLease {
+        router.select_rank_with_backlog(RouteKey::Tokens(ids), None, &idle(router.num_ranks.into()), b).unwrap()
+    }
+
+    #[test]
+    fn backlog_balance_is_off_by_default() {
+        assert!(!CacheAwareConfig::default().backlog_balance);
+    }
+
+    #[test]
+    fn with_the_switch_off_a_backlog_changes_nothing() {
+        // Rank 0 has fewer in flight but by far the larger backlog: the
+        // in-flight count still decides, exactly as without a backlog.
+        let router = CacheAwareRouter::new(2, no_eviction());
+        let _held = load(&router, 1, 2);
+        let b = backlog(&[1_000_000, 0], 1);
+        for i in 0..20u32 {
+            let ids: Vec<u32> = (0..64).map(|t| t + i * 1000).collect();
+            assert_eq!(pick_tokens(&router, &ids, Some(&b)).rank(), 0);
+        }
+    }
+
+    #[test]
+    fn without_a_backlog_the_switch_selects_as_before() {
+        let router = CacheAwareRouter::new(2, backlog_on());
+        let _held = load(&router, 1, 2);
+        let ids: Vec<u32> = (0..64).collect();
+        assert_eq!(pick_tokens(&router, &ids, None).rank(), 0);
+        // A slice of the wrong length is ignored too.
+        let short = backlog(&[0], 1);
+        let ids: Vec<u32> = (100..164).collect();
+        assert_eq!(pick_tokens(&router, &ids, Some(&short)).rank(), 0);
+    }
+
+    #[test]
+    fn a_low_match_request_goes_to_the_rank_owing_the_least_prefill() {
+        let router = CacheAwareRouter::new(3, backlog_on());
+        let _held = load(&router, 2, 3);
+        let b = backlog(&[40_000, 9_000, 0], 1);
+        // Rank 2 has the most in flight but nothing left to prefill.
+        let ids: Vec<u32> = (0..64).collect();
+        assert_eq!(pick_tokens(&router, &ids, Some(&b)).rank(), 2);
+    }
+
+    #[test]
+    fn equal_backlogs_fall_back_to_the_in_flight_count() {
+        let router = CacheAwareRouter::new(2, backlog_on());
+        let _held = load(&router, 0, 1);
+        let b = backlog(&[0, 0], 1);
+        let ids: Vec<u32> = (0..64).collect();
+        assert_eq!(pick_tokens(&router, &ids, Some(&b)).rank(), 1);
+    }
+
+    #[test]
+    fn requests_sent_before_a_refresh_count_against_their_rank() {
+        let router = CacheAwareRouter::new(2, backlog_on());
+        let b = backlog(&[0, 0], 7);
+        let long: Vec<u32> = (0..40_000).collect();
+        let first = pick_tokens(&router, &long, Some(&b));
+        // Same epoch: the 40k tokens just sent still count, so the next long
+        // prompt goes to the other rank even after the first one finished.
+        let r0 = first.rank();
+        drop(first);
+        let other: Vec<u32> = (100_000..140_000).collect();
+        assert_eq!(pick_tokens(&router, &other, Some(&b)).rank(), 1 - r0);
+        // A new epoch replaces the router's estimate with the backend's figure.
+        let mut fresh = backlog(&[0, 0], 8);
+        fresh[usize::from(r0)].tokens = 0;
+        fresh[usize::from(1 - r0)].tokens = 5;
+        let third: Vec<u32> = (200_000..200_064).collect();
+        assert_eq!(pick_tokens(&router, &third, Some(&fresh)).rank(), r0);
+    }
+
+    #[test]
+    fn the_rank_holding_a_match_owes_only_the_unmatched_rest() {
+        let router = CacheAwareRouter::new(2, backlog_on());
+        let b = backlog(&[0, 0], 1);
+        let prompt: Vec<u32> = (0..1000).collect();
+        let owner = pick_tokens(&router, &prompt, Some(&b)).rank();
+        // The same prompt extended by 10 tokens matches the owner: it owes
+        // 1000 (first request) + 10 (the rest of the second).
+        let longer: Vec<u32> = (0..1010).collect();
+        assert_eq!(pick_tokens(&router, &longer, Some(&b)).rank(), owner);
+        let owed = router.pending.lock()[usize::from(owner)].tokens;
+        assert_eq!(owed, 1010);
+    }
+
+    #[test]
+    fn a_diverted_match_also_goes_by_backlog() {
+        let router = CacheAwareRouter::new(3, backlog_on()).with_rank_capacity(1);
+        let b0 = backlog(&[0, 0, 0], 1);
+        let first = pick_tokens(&router, &(0..64).collect::<Vec<u32>>(), Some(&b0));
+        let owner = usize::from(first.rank());
+        let others: Vec<usize> = (0..3).filter(|&r| r != owner).collect();
+        let mut b = backlog(&[0, 0, 0], 2);
+        b[others[0]].tokens = 50_000;
+        let again = pick_tokens(&router, &(0..64).collect::<Vec<u32>>(), Some(&b));
+        assert_eq!(usize::from(again.rank()), others[1]);
+    }
+
+    #[test]
+    fn the_imbalance_rule_still_compares_in_flight_counts() {
+        let router = CacheAwareRouter::new(2, backlog_on());
+        let _held = load(&router, 1, 40);
+        // Rank 0 owes far more prefill, but rank 1 is 40 requests ahead:
+        // imbalance picks rank 0 as upstream.
+        let b = backlog(&[1_000_000, 0], 1);
+        let ids: Vec<u32> = (0..64).collect();
+        assert_eq!(pick_tokens(&router, &ids, Some(&b)).rank(), 0);
     }
 
     #[test]

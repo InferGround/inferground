@@ -9,6 +9,7 @@
 //! artifacts live is a [`Layout`]; `prepare` writes it, and until then it can name the
 //! measured bundles directly.
 use crate::serve_front::{Spec, WorkerSpec, RANKS};
+use crate::weights::RevertSet;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -104,6 +105,16 @@ pub struct Defaults {
     /// up the bytes it adds ([`with_mega_moe`], [`MEGA_MOE_ADDED_BYTES`]). On sets `HY4_MEGA_MOE=1` for every worker
     /// ([`prepare_launch`]). Outputs are not bitwise equal to off.
     pub mega_moe: bool,
+    /// The checkpoint's BF16 attention-input linears served at BF16 (hy4-serve `[scheduler]
+    /// bf16_attention_inputs`, off by default): the revert table `weights::BF16_REVERT_ATTENTION_INPUTS`
+    /// (layer 0's ten BF16 linears and its indexer, q_a, kv_a and q_b on every layer, the shared
+    /// experts) instead of `weights::BF16_REVERT` (the shared experts). Its BF16 banks hold more bytes,
+    /// so the default pool of every mode is that table's ([`default_pool_in`], [`revert_set`]), held
+    /// to that table's floors ([`min_served_context`], [`dfly_min_resident_tokens`]). Apply it first
+    /// ([`with_bf16_attention_inputs`]). On writes the rank configuration's `bf16_attention_inputs`,
+    /// which makes every worker serve that table (`weights::select_revert_set`); off writes no key, so
+    /// a configuration with it off is byte for byte the one before the switch.
+    pub bf16_attention_inputs: bool,
     pub sync_timeout_ms: u64,
     /// Front end: requests submitted but not admitted before `Busy` (the CLI's `--max-queued-requests`).
     pub queue_capacity: usize,
@@ -241,7 +252,7 @@ pub const MEGA_MEASURED_BYTES: [u64; 2] = [4_734_169_088, 4_850_712_576];
 pub const MEASURED_TABLE: &[crate::weights::Bf16Revert] =
     &[crate::weights::Bf16Revert { first: 1, last: 77, families: &[crate::weights::Bf16Family::SharedExperts] }];
 /// Per BF16 bank beyond [`MEASURED_TABLE`]'s, what a table's banks take from the slack beyond their
-/// bytes (`r5_native_dense::bf16_bank_extra_bytes`), rounded up to 64 KiB: 512 KiB. Measured with
+/// bytes (`r5_native_dense::bf16_bank_extra_bytes_in`), rounded up to 64 KiB: 512 KiB. Measured with
 /// 162 more banks (every layer's QkvA and QueryB, all of layer 0's), with Mega MoE and pooled
 /// prefill on: 79,390,720 B with DFly2 on and 81,487,872 B with it off, 503,012 B a bank at most.
 /// The allocations' 2 MiB rounding accounts for at most 51,118,080 B of it, and the torch cache's
@@ -263,7 +274,7 @@ pub const fn round_to_tier(tokens: u32, tier: u32) -> u32 {
 
 /// `hw-b200x8`'s KV pool per rank, in tokens, by default: [`resident_tokens_for`] the bytes the BF16
 /// banks of the revert table (`weights::BF16_REVERT`) hold beyond the FP8 packs of the same roles
-/// (`r5_native_dense::bf16_bank_extra_bytes`) and the bytes freed before the cache opens
+/// (`r5_native_dense::bf16_bank_extra_bytes_in`) and the bytes freed before the cache opens
 /// ([`WORKSPACE_SAVINGS`] plus [`EMPTY_CACHE_RETURNED`]), rounded down to [`KV_POOL_TIER`]. Those two
 /// constants are where a measured return and a round tier are set; nothing else changes with them.
 /// For the shipped table (the shared experts' GateUp and Down on layers 1 to 77, 2,883,944,448 B)
@@ -279,7 +290,7 @@ pub const fn round_to_tier(tokens: u32, tier: u32) -> u32 {
 /// at the full pool.
 pub const B200X8_RESIDENT_TOKENS: u32 = round_to_tier(
     resident_tokens_for(
-        crate::r5_native_dense::bf16_bank_extra_bytes() as u64,
+        crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64,
         WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED,
     ),
     KV_POOL_TIER,
@@ -329,8 +340,24 @@ pub const fn default_step_rows(dfly: bool) -> u32 {
 }
 
 /// The least served context of a launch on its default pool ([`context_limit`]): a machine step
-/// rows whose overflow reserve takes it lower is refused ([`with_step_rows`]).
+/// rows whose overflow reserve takes it lower is refused ([`with_step_rows`]). The shipped revert
+/// table's floor; with `bf16_attention_inputs` on it is [`MIN_SERVED_CONTEXT_ATTENTION_INPUTS`]
+/// ([`min_served_context`]).
 pub const MIN_SERVED_CONTEXT: u32 = 900_000;
+/// [`MIN_SERVED_CONTEXT`] with `bf16_attention_inputs` on ([`Defaults::bf16_attention_inputs`]): that
+/// table's BF16 banks hold 4,389,640,192 B more per rank, which the default pool gives up (91,776
+/// tokens with DFly2 on at its default step rows: 825,344, a served context of 825,334). The floor is
+/// lowered for that table only, to 800,000, never for the shipped one; a configuration below it is
+/// refused, never clamped.
+pub const MIN_SERVED_CONTEXT_ATTENTION_INPUTS: u32 = 800_000;
+/// The served-context floor of the revert table of `set`: [`MIN_SERVED_CONTEXT`] for the shipped
+/// table, [`MIN_SERVED_CONTEXT_ATTENTION_INPUTS`] for the attention-inputs table.
+pub const fn min_served_context(set: RevertSet) -> u32 {
+    match set {
+        RevertSet::Shipped => MIN_SERVED_CONTEXT,
+        RevertSet::AttentionInputs => MIN_SERVED_CONTEXT_ATTENTION_INPUTS,
+    }
+}
 /// The draft model's device bytes per rank with DFly2 on, before the cache opens: its weights
 /// (`capacity_dfly_weights::DFLY_WEIGHT_BYTES`, 3,390,113,024 B: dense FP8 packs with `eh_proj` cast
 /// to FP8, the absorbed `kv_b` banks, norms, sinks).
@@ -356,6 +383,18 @@ const _: () = assert!(DFLY_VERIFY_ROW_BYTES == 91_097_600);
 /// (1,000,064). A configuration whose formula lands below it is refused, never clamped. The pool of
 /// a launch with the overflow reserve is held to [`MIN_SERVED_CONTEXT`] instead.
 pub const DFLY_MIN_RESIDENT_TOKENS: u32 = 1_000_000_u32.div_ceil(128) * 128;
+/// [`DFLY_MIN_RESIDENT_TOKENS`] with `bf16_attention_inputs` on: 800,000 tokens (whole pages of
+/// 128), below which DFly2's own bytes may not take that table's pool (its formula gives 913,920).
+/// Lowered for that table only; the shipped table keeps 1,000,064.
+pub const DFLY_MIN_RESIDENT_TOKENS_ATTENTION_INPUTS: u32 = 800_000_u32.div_ceil(128) * 128;
+/// The DFly2 pool floor of the revert table of `set` ([`DFLY_MIN_RESIDENT_TOKENS`],
+/// [`DFLY_MIN_RESIDENT_TOKENS_ATTENTION_INPUTS`]).
+pub const fn dfly_min_resident_tokens(set: RevertSet) -> u32 {
+    match set {
+        RevertSet::Shipped => DFLY_MIN_RESIDENT_TOKENS,
+        RevertSet::AttentionInputs => DFLY_MIN_RESIDENT_TOKENS_ATTENTION_INPUTS,
+    }
+}
 /// The bytes DFly2 adds to [`B200X8_RESIDENT_TOKENS`]'s formula: its weights and verify rows (before
 /// the cache opens) and its workspace's reserve (in the startup bound), 3,837,726,464 B.
 pub const DFLY_ADDED_BYTES: u64 = DFLY_WEIGHT_BYTES + DFLY_VERIFY_ROW_BYTES + DFLY_WORKSPACE_RESERVE;
@@ -363,9 +402,14 @@ pub const DFLY_ADDED_BYTES: u64 = DFLY_WEIGHT_BYTES + DFLY_VERIFY_ROW_BYTES + DF
 /// [`KV_POOL_TIER`]: 1,006,080 with the 340 MiB reserve (1,008,000 without the verify rows). A
 /// reserve of 617 MiB or less keeps it at or above [`DFLY_MIN_RESIDENT_TOKENS`].
 pub const fn dfly_resident_tokens_formula() -> u32 {
+    dfly_resident_tokens_formula_in(RevertSet::Shipped)
+}
+/// [`dfly_resident_tokens_formula`] under the revert table of `set` (913,920 with
+/// `bf16_attention_inputs` on).
+pub const fn dfly_resident_tokens_formula_in(set: RevertSet) -> u32 {
     round_to_tier(
         resident_tokens_for(
-            crate::r5_native_dense::bf16_bank_extra_bytes() as u64 + DFLY_ADDED_BYTES,
+            crate::r5_native_dense::bf16_bank_extra_bytes_in(set) as u64 + DFLY_ADDED_BYTES,
             WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED,
         ),
         KV_POOL_TIER,
@@ -376,16 +420,16 @@ pub const fn dfly_resident_tokens_formula() -> u32 {
 /// prefill layer's overflow block for the worst routing of `step_rows`
 /// (`serve_scheduler::overflow_reserve_bytes`, none at 8,192) added, rounded down to
 /// [`KV_POOL_TIER`]. The startup bound (`capacity::cache_upper_bound`) counts the same block, so
-/// the block's allocation fits any round.
+/// the block's allocation fits any round. The shipped revert table's ([`default_pool_in`] for either).
 pub const fn default_pool(dfly: bool, step_rows: u32) -> u32 {
-    default_pool_in(crate::weights::BF16_REVERT, dfly, step_rows)
+    default_pool_in(RevertSet::Shipped, dfly, step_rows)
 }
-
-/// [`default_pool`] for another revert `table`.
-pub const fn default_pool_in(table: &[crate::weights::Bf16Revert], dfly: bool, step_rows: u32) -> u32 {
+/// [`default_pool`] under the revert table of `set`: its BF16 banks' bytes beyond the FP8 packs
+/// (`r5_native_dense::bf16_bank_extra_bytes_in`) in the formula.
+pub const fn default_pool_in(set: RevertSet, dfly: bool, step_rows: u32) -> u32 {
     round_to_tier(
         resident_tokens_for(
-            crate::r5_native_dense::bf16_bank_extra_bytes_in(table) as u64
+            crate::r5_native_dense::bf16_bank_extra_bytes_in(set) as u64
                 + if dfly { DFLY_ADDED_BYTES } else { 0 }
                 + crate::serve_scheduler::overflow_reserve_bytes(step_rows as usize),
             WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED,
@@ -406,21 +450,45 @@ const _: () = assert!(B200X8_RESIDENT_TOKENS == default_pool(false, default_step
 // such a start), and the default pool's served context holds its floor.
 const _: () = assert!(dfly_resident_tokens_formula() >= DFLY_MIN_RESIDENT_TOKENS);
 const _: () = assert!(B200X8_DFLY_RESIDENT_TOKENS - 2 * DFLY_DRAFTS as u32 >= MIN_SERVED_CONTEXT);
+// The same two floors for the attention-inputs table, against its own default pool (less pooled
+// prefill's cut, as `with_pooled_prefill` checks it), so a launch with the key on and the other
+// defaults never meets the refusal.
+const _: () = assert!(
+    dfly_resident_tokens_formula_in(RevertSet::AttentionInputs)
+        >= dfly_min_resident_tokens(RevertSet::AttentionInputs)
+);
+const _: () = assert!(
+    default_pool_in(RevertSet::AttentionInputs, true, default_step_rows(true))
+        - (crate::cp_plan::CP_SCRATCH_TOKENS + crate::cp_plan::CP_EXCHANGE_TOKENS) as u32
+        - 2 * DFLY_DRAFTS as u32
+        >= min_served_context(RevertSet::AttentionInputs)
+);
+const _: () = assert!(MIN_SERVED_CONTEXT_ATTENTION_INPUTS < MIN_SERVED_CONTEXT
+    && DFLY_MIN_RESIDENT_TOKENS_ATTENTION_INPUTS < DFLY_MIN_RESIDENT_TOKENS);
 
 /// The default pool with DFly2 on, [`B200X8_DFLY_RESIDENT_TOKENS`], or the refusal that names the
 /// numbers when DFly2's own bytes take the pool below [`DFLY_MIN_RESIDENT_TOKENS`] (the floor is
-/// never lowered).
+/// never lowered). The shipped revert table's ([`dfly_default_pool_in`] for either).
 pub fn dfly_default_pool() -> Result<u32, String> {
-    dfly_pool_from(dfly_resident_tokens_formula())?;
-    Ok(B200X8_DFLY_RESIDENT_TOKENS)
+    dfly_default_pool_in(RevertSet::Shipped)
 }
 
-fn dfly_pool_from(formula: u32) -> Result<u32, String> {
-    if formula < DFLY_MIN_RESIDENT_TOKENS {
+/// [`dfly_default_pool`] under the revert table of `set`, held to that table's floor
+/// ([`dfly_min_resident_tokens`]).
+pub fn dfly_default_pool_in(set: RevertSet) -> Result<u32, String> {
+    dfly_pool_from(set, dfly_resident_tokens_formula_in(set))?;
+    Ok(default_pool_in(set, true, default_step_rows(true)))
+}
+
+fn dfly_pool_from(set: RevertSet, formula: u32) -> Result<u32, String> {
+    let floor = dfly_min_resident_tokens(set);
+    if formula < floor {
         return Err(format!(
             "DFly2's default KV pool would be {formula} tokens per rank, below the floor of \
-             {DFLY_MIN_RESIDENT_TOKENS} (draft weights {DFLY_WEIGHT_BYTES} B, verify rows \
-             {DFLY_VERIFY_ROW_BYTES} B, workspace reserve {DFLY_WORKSPACE_RESERVE} B): the start is refused"
+             {floor} (draft weights {DFLY_WEIGHT_BYTES} B, verify rows \
+             {DFLY_VERIFY_ROW_BYTES} B, workspace reserve {DFLY_WORKSPACE_RESERVE} B, revert set {}): the start is \
+             refused",
+            set.name()
         ));
     }
     Ok(formula)
@@ -436,6 +504,7 @@ fn dfly_pool_from(formula: u32) -> Result<u32, String> {
 /// stays), and the default pool of the mode `defaults` had becomes the new mode's at its step rows
 /// ([`default_pool`]). The verify graph and lookup drafts stay off (DFly2 refuses both).
 pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Option<u32>) -> Result<Defaults, String> {
+    let set = revert_set(&defaults);
     let default_pool_before = is_default_pool(&defaults);
     if defaults.chunk_rows == default_chunk_rows(defaults.dfly) {
         defaults.chunk_rows = default_chunk_rows(on);
@@ -448,7 +517,7 @@ pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Opt
         if !(1..=DFLY_DRAFTS).contains(&usize::from(drafts)) {
             return Err(format!("DFly2 takes 1 to {DFLY_DRAFTS} drafts per request and step, not {drafts}"));
         }
-        dfly_default_pool()?;
+        dfly_default_pool_in(set)?;
         defaults.dfly = true;
         defaults.mtp_drafts = drafts;
         let dfly_pool = launch_default_pool(&defaults);
@@ -475,8 +544,8 @@ pub fn with_dfly(mut defaults: Defaults, on: bool, drafts: Option<u8>, pool: Opt
 
 /// `defaults` with `step_rows` machine step rows (`None`: unchanged): one row per rank to 8 x 4,096
 /// (`serve_scheduler::MAX_MACHINE_STEP_ROWS`); a default pool becomes the default pool at those
-/// rows ([`default_pool`]), any other pool stays. Refused when the default pool's served context
-/// falls below [`MIN_SERVED_CONTEXT`].
+/// rows ([`default_pool_in`] its revert set), any other pool stays. Refused when the default pool's
+/// served context falls below its floor ([`min_served_context`]: [`MIN_SERVED_CONTEXT`] as shipped).
 pub fn with_step_rows(mut defaults: Defaults, step_rows: Option<u32>) -> Result<Defaults, String> {
     let Some(rows) = step_rows else { return Ok(defaults) };
     let range = crate::serve_scheduler::EP_RANKS..=crate::serve_scheduler::MAX_MACHINE_STEP_ROWS;
@@ -496,14 +565,16 @@ pub fn with_step_rows(mut defaults: Defaults, step_rows: Option<u32>) -> Result<
     Ok(defaults)
 }
 
-/// A launch on its mode's default pool must serve at least [`MIN_SERVED_CONTEXT`]: the overflow
-/// reserve of its machine step rows may not take more.
+/// A launch on its mode's default pool must serve at least its revert set's floor
+/// ([`min_served_context`]: [`MIN_SERVED_CONTEXT`] as shipped, [`MIN_SERVED_CONTEXT_ATTENTION_INPUTS`]
+/// with `bf16_attention_inputs`): the overflow reserve of its machine step rows may not take more.
 fn check_served_context(defaults: &Defaults) -> Result<(), String> {
     let rows = defaults.step_rows;
-    if is_default_pool(defaults) && context_limit(defaults) < MIN_SERVED_CONTEXT {
+    let floor = min_served_context(revert_set(defaults));
+    if is_default_pool(defaults) && context_limit(defaults) < floor {
         return Err(format!(
             "[scheduler] step_rows = {rows}: the prefill overflow reserve for its worst routing ({} B, {} expert-aligned \
-             rows) leaves a KV pool of {} tokens per rank, a served context of {}, below {MIN_SERVED_CONTEXT}; lower step_rows",
+             rows) leaves a KV pool of {} tokens per rank, a served context of {}, below {floor}; lower step_rows",
             crate::serve_scheduler::overflow_reserve_bytes(rows as usize),
             crate::serve_scheduler::overflow_rows(rows as usize),
             defaults.resident_tokens,
@@ -544,15 +615,21 @@ const fn mega_cut_for() -> u32 {
     (MEGA_MOE_ADDED_BYTES.div_ceil(KV_BYTES_PER_TOKEN) as u32).div_ceil(KV_POOL_TIER) * KV_POOL_TIER
 }
 
-/// Whether `defaults` has the default pool of its switches ([`launch_default_pool`]).
+/// Whether `defaults` has the default pool of its switches and revert set ([`launch_default_pool`]).
 pub const fn is_default_pool(defaults: &Defaults) -> bool {
     defaults.resident_tokens == launch_default_pool(defaults)
 }
 
-/// The default KV pool per rank of a launch with `defaults`' speculative mode, step rows, pooled
-/// prefill and Mega MoE ([`launch_default_pool_for`]).
+/// The default KV pool per rank of a launch with `defaults`' revert set ([`revert_set`]),
+/// speculative mode, step rows, pooled prefill and Mega MoE ([`launch_default_pool_in`]).
 pub const fn launch_default_pool(defaults: &Defaults) -> u32 {
-    launch_default_pool_for(defaults.dfly, defaults.step_rows, defaults.pooled_prefill, defaults.mega_moe)
+    launch_default_pool_in(
+        revert_set(defaults),
+        defaults.dfly,
+        defaults.step_rows,
+        defaults.pooled_prefill,
+        defaults.mega_moe,
+    )
 }
 
 /// The default KV pool per rank of a launch with these switches: the released pool (the mode's
@@ -560,27 +637,27 @@ pub const fn launch_default_pool(defaults: &Defaults) -> u32 {
 /// [`mega_cut_tokens`]) or [`measured_pool`], whichever is smaller. The measured terms only ever
 /// lower a released pool: the shipped default launch (DFly2 and pooled prefill on, Mega MoE off)
 /// keeps 900,096 (the measured terms leave 905,600), and with Mega MoE on as well the pool is
-/// 804,096, not 805,376.
+/// 804,096, not 805,376. The shipped revert table's ([`launch_default_pool_in`] for either).
 pub const fn launch_default_pool_for(dfly: bool, step_rows: u32, pooled: bool, mega: bool) -> u32 {
-    launch_default_pool_in(crate::weights::BF16_REVERT, dfly, step_rows, pooled, mega)
+    launch_default_pool_in(RevertSet::Shipped, dfly, step_rows, pooled, mega)
 }
 
-/// [`launch_default_pool_for`] for another revert `table`.
+/// [`launch_default_pool_for`] under the revert table of `set`.
 pub const fn launch_default_pool_in(
-    table: &[crate::weights::Bf16Revert],
+    set: RevertSet,
     dfly: bool,
     step_rows: u32,
     pooled: bool,
     mega: bool,
 ) -> u32 {
-    let mut released = default_pool_in(table, dfly, step_rows);
+    let mut released = default_pool_in(set, dfly, step_rows);
     if pooled {
         released -= (crate::cp_plan::CP_SCRATCH_TOKENS + crate::cp_plan::CP_EXCHANGE_TOKENS) as u32;
     }
     if mega {
         released -= mega_cut_for();
     }
-    let measured = measured_pool_in(table, dfly, step_rows, pooled, mega);
+    let measured = measured_pool_in(set, dfly, step_rows, pooled, mega);
     if measured < released { measured } else { released }
 }
 
@@ -590,7 +667,7 @@ pub const fn measured_cut_tokens(defaults: &Defaults) -> u32 {
     if !is_default_pool(defaults) {
         return 0;
     }
-    let mut released = default_pool(defaults.dfly, defaults.step_rows);
+    let mut released = default_pool_in(revert_set(defaults), defaults.dfly, defaults.step_rows);
     released -= pooled_cut_tokens(defaults) + mega_cut_tokens(defaults);
     released - defaults.resident_tokens
 }
@@ -600,42 +677,88 @@ pub const fn measured_cut_tokens(defaults: &Defaults) -> u32 {
 /// revert table (`weights::BF16_REVERT`). Not capped by the cut tokens: [`launch_default_pool_for`]
 /// takes the smaller of this and the released pool.
 pub const fn measured_pool(dfly: bool, step_rows: u32, pooled: bool, mega: bool) -> u32 {
-    measured_pool_in(crate::weights::BF16_REVERT, dfly, step_rows, pooled, mega)
+    measured_pool_in(RevertSet::Shipped, dfly, step_rows, pooled, mega)
 }
 
-/// [`measured_pool`] for another revert `table`: its banks' bytes beyond the FP8 packs
+/// [`measured_pool`] under the revert table of `set`: its banks' bytes beyond the FP8 packs
 /// (`r5_native_dense::bf16_bank_extra_bytes_in`) and [`BF16_BANK_MEASURED_EXTRA`] for every bank
 /// beyond [`MEASURED_TABLE`]'s, with the measured base, DFly2, overflow, pooled prefill and Mega MoE
 /// terms.
 pub const fn measured_pool_in(
-    table: &[crate::weights::Bf16Revert],
+    set: RevertSet,
     dfly: bool,
     step_rows: u32,
     pooled: bool,
     mega: bool,
 ) -> u32 {
-    let added = measured_added_in(table, dfly, step_rows, pooled, mega);
+    let added = measured_added_in(set, dfly, step_rows, pooled, mega);
     round_to_tier(resident_tokens_for(added, WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED), KV_POOL_TIER)
 }
 
 /// The bytes [`measured_pool_in`] adds to [`VISION_ON_BOUND_AT_1M`] (beside [`KV_POOL_MARGIN`]):
-/// the table's banks and their measured extra, the measured base, and each switch's measured term.
+/// the banks of the table of `set` and their measured extra, the measured base, and each switch's
+/// measured term.
 pub const fn measured_added_in(
-    table: &[crate::weights::Bf16Revert],
+    set: RevertSet,
     dfly: bool,
     step_rows: u32,
     pooled: bool,
     mega: bool,
 ) -> u64 {
-    use crate::r5_native_dense::{bf16_bank_count_in, bf16_bank_extra_bytes_in};
-    let extra_banks = bf16_bank_count_in(table).saturating_sub(bf16_bank_count_in(MEASURED_TABLE)) as u64;
-    bf16_bank_extra_bytes_in(table) as u64
+    use crate::r5_native_dense::{bf16_bank_count_in_table, bf16_bank_extra_bytes_in};
+    let extra_banks =
+        bf16_bank_count_in_table(set.table()).saturating_sub(bf16_bank_count_in_table(MEASURED_TABLE)) as u64;
+    bf16_bank_extra_bytes_in(set) as u64
         + extra_banks * BF16_BANK_MEASURED_EXTRA
         + MEASURED_BASE_SHORTFALL
         + if dfly { DFLY_MEASURED_BYTES } else { 0 }
         + crate::serve_scheduler::overflow_reserve_bytes(step_rows as usize)
         + if pooled { POOLED_MEASURED_BYTES } else { 0 }
         + if mega { MEGA_MEASURED_BYTES[dfly as usize] } else { 0 }
+}
+
+/// The revert set a launch with `defaults` serves ([`Defaults::bf16_attention_inputs`]).
+pub const fn revert_set(defaults: &Defaults) -> RevertSet {
+    RevertSet::of(defaults.bf16_attention_inputs)
+}
+
+/// `defaults` with the BF16 attention inputs on or off ([`Defaults::bf16_attention_inputs`]): the
+/// revert set every pool of the launch is sized for and every worker serves. Applied first, before
+/// the speculative mode, the step rows, pooled prefill and Mega MoE choose the pool. A default pool
+/// (of any mode, less pooled prefill's and Mega MoE's cuts) becomes the new set's default pool; any
+/// other pool stays as named. On refuses a launch whose default pool falls below the
+/// attention-inputs table's floors ([`dfly_min_resident_tokens`], [`min_served_context`] of the pool
+/// before Mega MoE's cut, as [`with_mega_moe`] leaves it), never clamping it; off restores the shipped
+/// table and its floors.
+pub fn with_bf16_attention_inputs(mut defaults: Defaults, on: bool) -> Result<Defaults, String> {
+    if defaults.bf16_attention_inputs == on {
+        return Ok(defaults);
+    }
+    let default_pool_before = is_default_pool(&defaults);
+    defaults.bf16_attention_inputs = on;
+    let set = revert_set(&defaults);
+    if default_pool_before {
+        let cut = pooled_cut_tokens(&defaults) + mega_cut_tokens(&defaults);
+        let pool = default_pool_in(set, defaults.dfly, defaults.step_rows);
+        if pool <= cut {
+            return Err(format!(
+                "[scheduler] bf16_attention_inputs: a default KV pool of {pool} tokens per rank cannot give up the \
+                 {cut} tokens pooled prefill and Mega MoE take"
+            ));
+        }
+        defaults.resident_tokens = launch_default_pool(&defaults);
+    }
+    if defaults.dfly {
+        dfly_default_pool_in(set).map_err(|e| format!("[scheduler] bf16_attention_inputs: {e}"))?;
+    }
+    // The floor holds the pool before Mega MoE's cut, as everywhere else ([`with_mega_moe`]): a
+    // default pool is checked at the default pool with Mega MoE off.
+    let mut before_mega = Defaults { mega_moe: false, ..defaults.clone() };
+    if default_pool_before {
+        before_mega.resident_tokens = launch_default_pool(&before_mega);
+    }
+    check_served_context(&before_mega)?;
+    Ok(defaults)
 }
 
 /// `defaults` with Mega MoE on or off ([`Defaults::mega_moe`]), applied last, after the
@@ -782,6 +905,9 @@ pub fn pool_line(defaults: &Defaults, context: u32) -> String {
     if measured > 0 {
         line["measured_cut_tokens"] = json!(measured);
     }
+    if defaults.bf16_attention_inputs {
+        line["bf16_attention_inputs"] = json!(true);
+    }
     format!("HY4_KV_POOL {line}")
 }
 
@@ -801,9 +927,13 @@ const _: () = assert!(layer_dump_resident_tokens() <= B200X8_RESIDENT_TOKENS);
 /// ([`DFLY_ADDED_BYTES`]) count as in [`default_pool`], and so does the overflow reserve of the step
 /// rows. A diagnostic pool: no floor is applied to it.
 pub const fn layer_dump_resident_tokens_with(dfly: bool, step_rows: u32) -> u32 {
+    layer_dump_resident_tokens_in(RevertSet::Shipped, dfly, step_rows)
+}
+/// [`layer_dump_resident_tokens_with`] under the revert table of `set`.
+pub const fn layer_dump_resident_tokens_in(set: RevertSet, dfly: bool, step_rows: u32) -> u32 {
     round_to_tier(
         resident_tokens_for(
-            crate::r5_native_dense::bf16_bank_extra_bytes() as u64
+            crate::r5_native_dense::bf16_bank_extra_bytes_in(set) as u64
                 + if dfly { DFLY_ADDED_BYTES } else { 0 }
                 + crate::serve_scheduler::overflow_reserve_bytes(step_rows as usize),
             WORKSPACE_SAVINGS - COMBINE_SOURCE_SAVING + EMPTY_CACHE_RETURNED,
@@ -824,7 +954,8 @@ pub fn layer_dump_reaches_workers(layout: &Layout, inherited: &[(String, String)
 /// returns names the tokens given up and the bytes the shared combine source would have freed.
 pub fn yield_pool_to_layer_dump(defaults: &mut Defaults) -> String {
     let before = defaults.resident_tokens;
-    defaults.resident_tokens = before.min(layer_dump_resident_tokens_with(defaults.dfly, defaults.step_rows));
+    defaults.resident_tokens =
+        before.min(layer_dump_resident_tokens_in(revert_set(defaults), defaults.dfly, defaults.step_rows));
     format!(
         "HY4_LAYER_DUMP_POOL {}",
         json!({
@@ -968,6 +1099,9 @@ pub const B200X8: Defaults = Defaults {
     ihc_hpc: false,
     pooled_prefill: false,
     mega_moe: false,
+    // The shipped revert table (`weights::BF16_REVERT`); `[scheduler] bf16_attention_inputs = true`
+    // serves the attention-inputs table ([`with_bf16_attention_inputs`]).
+    bf16_attention_inputs: false,
     sync_timeout_ms: 120_000,
     queue_capacity: 256,
     request_timeout: Duration::from_secs(1500),
@@ -1602,6 +1736,12 @@ pub fn worker_config(
     // allocation); off writes no key, so the configuration is byte for byte the one before it.
     if defaults.pooled_prefill {
         config["pooled_prefill"] = json!(true);
+    }
+    // The BF16 attention inputs on write `bf16_attention_inputs` (the worker serves the
+    // attention-inputs revert table); off writes no key, so the configuration is byte for byte the
+    // one before the switch.
+    if defaults.bf16_attention_inputs {
+        config["bf16_attention_inputs"] = json!(true);
     }
     config
 }
@@ -2838,6 +2978,102 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         assert!(env.iter().all(|(n, _)| !n.starts_with("HY4_MOE_")));
     }
 
+    /// `bf16_attention_inputs` off is the build before the switch: the shipped revert table, its
+    /// pools (917,120 with DFly2, 1,048,576 off) and floors (900,000 and 1,000,064), and a default
+    /// launch serving 900,086 (pooled prefill on; 917,110 before its cut), 804,086 with Mega MoE on
+    /// as well (its cut and 1,280 tokens by the measured terms).
+    #[test]
+    fn bf16_attention_inputs_off_keeps_the_shipped_sizing() {
+        assert!(!B200X8.bf16_attention_inputs && revert_set(&B200X8) == RevertSet::Shipped);
+        assert_eq!(with_bf16_attention_inputs(B200X8.clone(), false).unwrap(), B200X8);
+        assert_eq!((B200X8.resident_tokens, context_limit(&B200X8)), (917_120, 917_110));
+        assert_eq!((B200X8_DFLY_RESIDENT_TOKENS, B200X8_RESIDENT_TOKENS), (917_120, 1_048_576));
+        for (dfly, rows) in [(true, 17_920), (true, 8192), (false, 8192), (false, 16_384)] {
+            assert_eq!(default_pool_in(RevertSet::Shipped, dfly, rows), default_pool(dfly, rows), "{dfly} {rows}");
+        }
+        assert_eq!(dfly_resident_tokens_formula_in(RevertSet::Shipped), 1_005_696);
+        assert_eq!(dfly_default_pool_in(RevertSet::Shipped), Ok(917_120));
+        assert_eq!(
+            (min_served_context(RevertSet::Shipped), dfly_min_resident_tokens(RevertSet::Shipped)),
+            (MIN_SERVED_CONTEXT, DFLY_MIN_RESIDENT_TOKENS)
+        );
+        assert_eq!((MIN_SERVED_CONTEXT, DFLY_MIN_RESIDENT_TOKENS), (900_000, 1_000_064));
+        let pooled = with_pooled_prefill(B200X8.clone(), true).unwrap();
+        assert_eq!(context_limit(&pooled), 900_086);
+        let launch = with_mega_moe(pooled, true).unwrap();
+        assert_eq!((launch.resident_tokens, context_limit(&launch)), (804_096, 804_086));
+        assert!(!pool_line(&launch, 804_086).contains("bf16_attention_inputs"));
+    }
+
+    /// `bf16_attention_inputs` on: the attention-inputs table's BF16 banks (4,389,640,192 B more than
+    /// the shipped table's) come out of every default pool: 825,344 tokens with DFly2 at its 17,920
+    /// step rows (a served context of 825,334), 992,640 with DFly2 off (994,560 by the formula, less
+    /// the measured terms' 512 KiB for each of its 162 banks beyond the measured table's), and a
+    /// default launch with pooled prefill serves 808,310, 710,518 with Mega MoE on as well (713,600
+    /// tokens by the cuts, 3,072 fewer by the measured terms). Its floors are the table's own,
+    /// 800,000 each, which its pools hold; the shipped floors would refuse them.
+    #[test]
+    fn bf16_attention_inputs_on_sizes_every_pool_for_its_table() {
+        let set = RevertSet::AttentionInputs;
+        let on = with_bf16_attention_inputs(B200X8.clone(), true).unwrap();
+        assert!(on.bf16_attention_inputs && revert_set(&on) == set && is_default_pool(&on));
+        assert_eq!((on.resident_tokens, context_limit(&on)), (825_344, 825_334));
+        assert_eq!(B200X8.resident_tokens - on.resident_tokens, 91_776);
+        assert_eq!(dfly_resident_tokens_formula_in(set), 913_920);
+        assert_eq!(dfly_default_pool_in(set), Ok(825_344));
+        assert_eq!((default_pool_in(set, false, 8192), default_pool_in(set, true, 8192)), (994_560, 913_920));
+        assert_eq!((min_served_context(set), dfly_min_resident_tokens(set)), (800_000, 800_000));
+        // The shipped floors refuse this table's pools; its own hold them.
+        assert!(dfly_pool_from(RevertSet::Shipped, dfly_resident_tokens_formula_in(set)).is_err());
+        assert_eq!(dfly_pool_from(set, 913_920), Ok(913_920));
+        let low = dfly_pool_from(set, 799_872).unwrap_err();
+        assert!(low.contains("below the floor of 800000") && low.contains("attention_inputs"), "{low}");
+        // The default launch: pooled prefill, then Mega MoE (hy4-serve's order).
+        let pooled = with_pooled_prefill(on.clone(), true).unwrap();
+        assert_eq!((pooled.resident_tokens, context_limit(&pooled)), (808_320, 808_310));
+        let launch = with_mega_moe(pooled.clone(), true).unwrap();
+        assert_eq!((launch.resident_tokens, context_limit(&launch)), (710_528, 710_518));
+        assert_eq!(measured_cut_tokens(&launch), 3_072);
+        let line = pool_line(&launch, 710_518);
+        assert!(is_default_pool(&launch) && line.contains("\"bf16_attention_inputs\":true"), "{line}");
+        assert!(line.contains("\"measured_cut_tokens\":3072"), "{line}");
+        // The switch on a launch whose pool the other switches already cut gives the same pool.
+        let late = with_bf16_attention_inputs(with_mega_moe(with_pooled_prefill(B200X8.clone(), true).unwrap(), true).unwrap(), true);
+        assert_eq!(late.unwrap(), launch);
+        // DFly2 off: the full pool less the table's banks and their measured extra.
+        let off = with_dfly(on.clone(), false, None, None).unwrap();
+        assert_eq!((off.resident_tokens, off.chunk_rows, off.step_rows), (992_640, CHUNK_ROWS, 8192));
+        assert_eq!(measured_cut_tokens(&off), 1_920);
+        assert_eq!(with_dfly(off, true, None, None).unwrap(), on);
+        // Step rows move the default pool of this table; a named pool stays as named.
+        let wide = with_step_rows(on.clone(), Some(8192)).unwrap();
+        assert_eq!(wide.resident_tokens, 913_920);
+        let named = with_dfly(B200X8.clone(), true, None, Some(600_064)).unwrap();
+        let named_on = with_bf16_attention_inputs(named, true).unwrap();
+        assert_eq!(named_on.resident_tokens, 600_064);
+        // Back off: the shipped pool again.
+        assert_eq!(with_bf16_attention_inputs(on.clone(), false).unwrap(), B200X8);
+        // The layer dump yields to this table's pool, never more than the default.
+        let mut dump = on.clone();
+        yield_pool_to_layer_dump(&mut dump);
+        assert_eq!(dump.resident_tokens, layer_dump_resident_tokens_in(set, true, 17_920));
+        assert!(dump.resident_tokens < on.resident_tokens);
+    }
+
+    /// The rank configuration carries `bf16_attention_inputs` only when it is on: off is byte for byte
+    /// the configuration before the switch.
+    #[test]
+    fn the_bf16_attention_inputs_key_is_written_only_when_on() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let sync = Path::new("/dev/shm/s");
+        let off = worker_config(&layout, &B200X8, 3, "s", "c", sync);
+        assert!(off.get("bf16_attention_inputs").is_none());
+        let on = with_bf16_attention_inputs(B200X8.clone(), true).unwrap();
+        let config = worker_config(&layout, &on, 3, "s", "c", sync);
+        assert_eq!(config["bf16_attention_inputs"], json!(true));
+        assert_eq!(config["resident_tokens"], json!(825_344));
+    }
+
     /// DFly2's pool: the default's formula with DFly2's bytes (weights, verify rows, the workspace's
     /// reserve), which alone never take it below its floor (1,000,000 tokens: 1,000,064 in pages; a
     /// formula below it refuses the start), and the overflow reserve of its 17,920 machine step rows
@@ -2846,7 +3082,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
     #[test]
     fn the_dfly_pool_is_the_formula_above_the_floor() {
         use crate::forward_device::capacity::{cache_upper_bound, Options};
-        let extra = crate::r5_native_dense::bf16_bank_extra_bytes() as u64;
+        let extra = crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64;
         let freed = WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED;
         assert_eq!(DFLY_MIN_RESIDENT_TOKENS, 1_000_064);
         assert_eq!(
@@ -2881,8 +3117,8 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
             round_to_tier(resident_tokens_for(extra + DFLY_WEIGHT_BYTES + DFLY_VERIFY_ROW_BYTES + reserve, freed), KV_POOL_TIER)
         };
         assert_eq!((formula(617 << 20), formula(618 << 20), formula(768 << 20)), (1_000_064, 999_936, 996_736));
-        assert_eq!(dfly_pool_from(1_000_064), Ok(1_000_064));
-        let refused = dfly_pool_from(999_936).unwrap_err();
+        assert_eq!(dfly_pool_from(RevertSet::Shipped, 1_000_064), Ok(1_000_064));
+        let refused = dfly_pool_from(RevertSet::Shipped, 999_936).unwrap_err();
         assert!(refused.contains("999936") && refused.contains("below the floor of 1000064"), "{refused}");
         // The vision-on startup bound at DFly2's pool of 8,192 machine step rows against the free
         // memory the measured run and this build's constants give: 139,220,220 B to spare, the 128
@@ -3196,8 +3432,9 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
     }
 
     /// The measured startups behind [`measured_pool`] (the table above [`MEASURED_BASE_SHORTFALL`])
-    /// and two on a larger revert table (every layer's QkvA and QueryB, all of layer 0's), each
-    /// replayed at the pool this build gives its switches: every one keeps [`KV_POOL_MARGIN`].
+    /// and two on a larger revert table (every layer's QkvA and QueryB, all of layer 0's: the
+    /// attention-inputs set's table), each replayed at the pool this build gives its switches and
+    /// revert set: every one keeps [`KV_POOL_MARGIN`].
     /// The released pools these starts ran on stay where the measured terms allow them (the
     /// shipped default among them); the larger table's two starts, which refused (DFly2 off) or
     /// fell back from pooled prefill (DFly2 on), get smaller pools.
@@ -3208,43 +3445,41 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
             Bf16Revert { first: 0, last: 0, families: &Bf16Family::ALL },
             Bf16Revert { first: 1, last: 77, families: &[Bf16Family::QkvA, Bf16Family::QueryB, Bf16Family::SharedExperts] },
         ];
-        assert_eq!(crate::weights::BF16_REVERT.len(), MEASURED_TABLE.len());
-        assert_eq!(
-            crate::r5_native_dense::bf16_bank_extra_bytes_in(MEASURED_TABLE),
-            crate::r5_native_dense::bf16_bank_extra_bytes()
-        );
-        let banks = crate::r5_native_dense::bf16_bank_count_in;
+        // The starts' tables are the two revert sets' tables, row by row.
+        assert_eq!((RevertSet::Shipped.table(), RevertSet::AttentionInputs.table()), (MEASURED_TABLE, LARGER));
+        let banks = crate::r5_native_dense::bf16_bank_count_in_table;
         assert_eq!((banks(MEASURED_TABLE), banks(LARGER)), (154, 316));
-        // (table, DFly2, pooled prefill, Mega MoE, pool the start ran on, its slack in bytes, the pool now)
-        type Start = (&'static [Bf16Revert], bool, bool, bool, u32, i64, u32);
+        // (revert set, DFly2, pooled prefill, Mega MoE, pool the start ran on, its slack in bytes, the pool now)
+        type Start = (RevertSet, bool, bool, bool, u32, i64, u32);
+        let (shipped_set, larger) = (RevertSet::Shipped, RevertSet::AttentionInputs);
         let starts: [Start; 8] = [
-            (MEASURED_TABLE, false, false, false, 1_048_576, 1_936_822_268, 1_048_576),
-            (MEASURED_TABLE, true, false, false, 917_120, 1_011_193_852, 917_120),
-            (MEASURED_TABLE, false, true, false, 1_031_552, 1_323_609_084, 1_031_552),
-            (MEASURED_TABLE, true, true, false, 900_096, 397_980_668, 900_096),
-            (MEASURED_TABLE, false, true, true, 936_832, 1_120_087_036, 936_832),
-            (MEASURED_TABLE, true, true, true, 805_376, 77_915_132, 804_096),
-            (LARGER, true, true, true, 713_600, -1_286_148, 710_528),
-            (LARGER, false, true, true, 882_816, -767_347_716, 863_872),
+            (shipped_set, false, false, false, 1_048_576, 1_936_822_268, 1_048_576),
+            (shipped_set, true, false, false, 917_120, 1_011_193_852, 917_120),
+            (shipped_set, false, true, false, 1_031_552, 1_323_609_084, 1_031_552),
+            (shipped_set, true, true, false, 900_096, 397_980_668, 900_096),
+            (shipped_set, false, true, true, 936_832, 1_120_087_036, 936_832),
+            (shipped_set, true, true, true, 805_376, 77_915_132, 804_096),
+            (larger, true, true, true, 713_600, -1_286_148, 710_528),
+            (larger, false, true, true, 882_816, -767_347_716, 863_872),
         ];
         let per = KV_BYTES_PER_TOKEN as i64;
         let available = (MEASURED_FREE_BEFORE_CACHE + WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED) as i64;
-        for (i, &(table, dfly, pooled, mega, ran, slack, expect)) in starts.iter().enumerate() {
+        for (i, &(set, dfly, pooled, mega, ran, slack, expect)) in starts.iter().enumerate() {
             let rows = default_step_rows(dfly);
             // The start ran on its released pool.
-            let mut released = default_pool_in(table, dfly, rows);
+            let mut released = default_pool_in(set, dfly, rows);
             released -= if pooled { 17_024 } else { 0 } + if mega { 94_720 } else { 0 };
             assert_eq!(released, ran, "start {i}");
-            let pool = launch_default_pool_in(table, dfly, rows, pooled, mega);
+            let pool = launch_default_pool_in(set, dfly, rows, pooled, mega);
             assert_eq!(pool, expect, "start {i}");
             let at_pool = slack + i64::from(ran) * per - i64::from(pool) * per;
             assert!(at_pool >= KV_POOL_MARGIN as i64, "start {i}: {at_pool} B of slack at {pool}");
             // The measured terms predict the shipped table's starts to the byte (the first, second,
             // third, fifth and sixth set them; the fourth is predicted) and the larger table's with
             // no more slack than it had.
-            let need = (VISION_ON_BOUND_AT_1M + measured_added_in(table, dfly, rows, pooled, mega)) as i64;
+            let need = (VISION_ON_BOUND_AT_1M + measured_added_in(set, dfly, rows, pooled, mega)) as i64;
             let predicted = available - need + (1_048_576 - i64::from(ran)) * per;
-            if table.len() == MEASURED_TABLE.len() {
+            if set == shipped_set {
                 assert_eq!(predicted, slack, "start {i}");
             } else {
                 assert!(predicted <= slack && slack - predicted < 6 << 20, "start {i}: {predicted} vs {slack}");

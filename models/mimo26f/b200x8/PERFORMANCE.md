@@ -5,7 +5,8 @@ measurements, changed defaults and corrections go into the page of the next rele
 
 | Version | Page | Status |
 |---|---|---|
-| 2026.12.21 | [PERFORMANCE-v2026.12.21.md](PERFORMANCE-v2026.12.21.md) | latest release; first release with MiMo-V2.6-Flash. The 6-hour soak of this build is in progress; its result goes on the next release's page. |
+| 2026.12.28 | [PERFORMANCE-v2026.12.28.md](PERFORMANCE-v2026.12.28.md) | latest release: official throughput, long agent conversations with the host-memory tier against SGLang, accuracy, correctness and API checks of this release |
+| 2026.12.21 | [PERFORMANCE-v2026.12.21.md](PERFORMANCE-v2026.12.21.md) | previous release |
 
 The method shared by all pages, the rules for comparing engines and how to prepare the official
 corpora are in [docs/en/performance.md](../../../docs/en/performance.md).

@@ -36,7 +36,7 @@
 #   mock       the inferground binary with the CPU mock backend (model-mock),
 #              the backend and server tests, `./build.sh --model mock
 #              --profile dev --no-fetch`, and the feature-axis negative cases
-#   glm53, dsv4pro, dsv41f, hy4, mimo26f
+#   glm53, dsv4pro, dsv41f, hy4, hy4f, mimo26f, glm53f
 #              per model: check, clippy and test of the inferground binary crate
 #              with `model-<m>,hw-b200x8` (once that feature pulls in the
 #              model's serve crate), `./build.sh --model <m> --profile dev
@@ -71,10 +71,10 @@ if [ "${CI_NICE:-1}" = 1 ] && [ -z "${CI_GATES_NICED:-}" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ONLY="tools,buildenv,scan,licenses,english,isolation,devicefree,root,mock,glm53,dsv4pro,dsv41f,hy4,mxh3,mimo26f"
+ONLY="tools,buildenv,scan,licenses,english,isolation,devicefree,root,mock,glm53,dsv4pro,dsv41f,hy4,hy4f,mxh3,mimo26f,glm53f"
 NO_RUN=0
 ALLOW_MISSING=0
-MODELS=(glm53 dsv4pro dsv41f hy4 mxh3 mimo26f)
+MODELS=(glm53 dsv4pro dsv41f hy4 hy4f mxh3 mimo26f glm53f)
 HW="hw-b200x8"
 
 while [ $# -gt 0 ]; do
@@ -173,6 +173,7 @@ if want tools; then
   gate tools-codelex python3 scripts/oss/codelex.py
   gate tools-licenses python3 scripts/oss/cargo-licenses.py --self-test
   gate tools-assets python3 scripts/oss/release-assets.py self-test
+  [ -f examples/lb/min_router.py ] && gate tools-lb-example python3 -I examples/lb/min_router.py --self-test
   gate tools-artifacts python3 scripts/oss/scan-artifacts.py --self-test
   gate tools-fetch-artifacts python3 scripts/build/fetch-artifacts-selftest.py
   gate tools-check-binary python3 scripts/build/check-binary-selftest.py
@@ -273,7 +274,7 @@ clippy_allows_of() {
 }
 
 subws_of() {
-  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; mxh3) echo models/mxh3/b200x8 ;; mimo26f) echo models/mimo26f/b200x8 ;; esac
+  case "$1" in glm53) echo models/glm53/b200x8 ;; dsv4pro) echo models/dsv4/b200x8 ;; dsv41f) echo models/dsv41f/b200x8 ;; hy4) echo models/hy4/b200x8 ;; hy4f) echo models/hy4f/b200x8 ;; mxh3) echo models/mxh3/b200x8 ;; mimo26f) echo models/mimo26f/b200x8 ;; glm53f) echo models/glm53f/b200x8 ;; esac
 }
 
 # Models whose inferground binary is built from their own sub-workspace (not on the

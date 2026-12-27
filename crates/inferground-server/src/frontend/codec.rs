@@ -40,6 +40,10 @@ pub trait TextCodec: Send + Sync {
     fn decoder(&self, prompt_ids: &[u32], skip_special_tokens: bool) -> Box<dyn TokenDecoder>;
     /// Vocabulary size (grammar bitmap width, logit_bias bound).
     fn vocab_size(&self) -> u32;
+    /// The cache chat prompts are tokenized through, if this codec has one.
+    fn tokenize_cache(&self) -> Option<&super::tokcache::TokenizeCache> {
+        None
+    }
 }
 
 /// Incremental detokenizer (the prefix/read offset scheme of vLLM and SGLang):
@@ -203,6 +207,21 @@ pub fn content_text(v: Option<&serde_json::Value>) -> String {
             .collect::<Vec<_>>()
             .join(" "),
         _ => String::new(),
+    }
+}
+
+/// Renders on a blocking thread, so a long prompt's tokenization does not hold
+/// an HTTP worker; hands the request back with the result.
+pub async fn render_chat_blocking(codec: &std::sync::Arc<dyn TextCodec>, request: serde_json::Value) -> (serde_json::Value, Result<Rendered>) {
+    let codec = codec.clone();
+    match tokio::task::spawn_blocking(move || {
+        let r = codec.render_chat(&request);
+        (request, r)
+    })
+    .await
+    {
+        Ok(out) => out,
+        Err(e) => (serde_json::Value::Null, Err(anyhow::anyhow!("render task: {e}"))),
     }
 }
 

@@ -202,12 +202,12 @@ unpack = "wheel"
 # --- the kernel groups: InferGround release assets (assets/<group>.toml) ---------------------------
 
 [[artifact]]
-# license: Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA AND MIT; InferGround release asset, see MANIFEST.json inside
 name = "jit"
 kind = "kernel"
-version = "76da41c96379"
-url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-jit-76da41c96379.tar.gz"
-sha256 = "e968b30ac398012bb6627e8ee70528bf1496dd338ddc11d7f203de3d2f395094"
+version = "5bcad0a1893d"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mimo26f-jit-5bcad0a1893d.tar.gz"
+sha256 = "d52ed97400d6a55f16dd218df5dfa5564ff71eeacd6c8449eb8894281eade277"
 dest = "mimo26f/jit"
 unpack = "tar"
 strip_components = 1

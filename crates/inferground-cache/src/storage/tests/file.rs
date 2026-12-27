@@ -353,3 +353,78 @@ fn rescans_wait_out_the_minimum_interval() {
     assert!(eager.set(&h(4), None, &[4u8; 100]));
     assert_eq!(eager.tracked_bytes(), 400, "the rescan found page 3");
 }
+
+/// An abandoned temporary file of `tag`, `age` old, as a killed writer leaves it.
+fn leave_tmp(dir: &Path, i: usize, tag: &str, age: Duration) -> (PathBuf, fs::File) {
+    let path = dir.join(format!(".4242.{i}.{}_{tag}.tmp", h(i)));
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(&[3u8; 40]).unwrap();
+    file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    (path, file)
+}
+
+#[test]
+fn opening_removes_abandoned_temporary_files_and_no_others() {
+    let dir = scratch_dir("tmp-sweep");
+    fs::create_dir_all(&dir).unwrap();
+    let old = TMP_MIN_AGE * 2;
+    let (abandoned, file) = leave_tmp(&dir, 1, "t", old);
+    drop(file);
+    // Old, but its writer is alive: it still holds the lock.
+    let (writing, writer) = leave_tmp(&dir, 2, "t", old);
+    writer.try_lock().unwrap();
+    // Too young to tell, and another format's.
+    let (young, _) = leave_tmp(&dir, 3, "t", Duration::ZERO);
+    let (other, _) = leave_tmp(&dir, 4, "u", old);
+    // Not named as this backend names its files.
+    let foreign = dir.join("notes_t.tmp");
+    fs::write(&foreign, b"x").unwrap();
+    fs::File::open(&foreign).unwrap().set_modified(std::time::SystemTime::now() - old).unwrap();
+
+    let b = backend(&dir, "t", EvictionConfig::default());
+    assert_eq!(b.leftovers(), Leftovers { removed_tmp: 1, ..Leftovers::default() });
+    assert!(!abandoned.exists());
+    assert!(writing.exists() && young.exists() && other.exists() && foreign.exists());
+    // The writer died: the next start takes its file.
+    drop(writer);
+    assert_eq!(backend(&dir, "t", EvictionConfig::default()).leftovers().removed_tmp, 1);
+    assert!(!writing.exists());
+}
+
+#[test]
+fn a_page_being_written_is_locked_until_it_has_its_name() {
+    let dir = scratch_dir("tmp-lock");
+    let b = backend(&dir, "t", EvictionConfig::default());
+    assert!(b.set(&h(1), None, &[1u8; 64]));
+    // The lock went with the writer's handle, and nothing temporary is left.
+    fs::File::open(dir.join(format!("{}_t.bin", h(1)))).unwrap().try_lock().unwrap();
+    assert_eq!(tmp_files(&dir), 0);
+}
+
+#[test]
+fn opening_counts_other_formats_reports_once_and_deletes_nothing() {
+    let dir = scratch_dir("other-format");
+    let old = backend(&dir, "m-v1", EvictionConfig::default());
+    assert!(old.set(&h(1), None, &[1u8; 100]));
+    assert!(old.set(&h(1), Some("state"), &[1u8; 20]));
+    drop(old);
+    fs::write(dir.join("README.bin"), b"not a page").unwrap();
+    // A cap smaller than the old files: they are neither counted nor evicted.
+    let cap = EvictionConfig { max_size_bytes: 60, ..EvictionConfig::default() };
+    let first = backend(&dir, "m-v2", cap);
+    let want = Leftovers { removed_tmp: 0, other_format_files: 2, other_format_bytes: 120 };
+    assert_eq!(first.leftovers(), want);
+    assert!(first.set(&h(2), None, &[2u8; 50]));
+    assert_eq!(first.tracked_bytes(), 50);
+    assert_eq!(dir_bytes(&dir), 120 + 50 + 10);
+    // Another rank finds the same and leaves the report to the first.
+    let second = backend(&dir, "m-v2", cap);
+    assert_eq!(second.leftovers(), want);
+    assert!(first._reporter.is_some() && second._reporter.is_none());
+    // Its own format alone: nothing to report.
+    let clean = scratch_dir("own-format");
+    assert!(backend(&clean, "m-v2", cap).set(&h(1), None, &[1u8; 10]));
+    let again = backend(&clean, "m-v2", cap);
+    assert_eq!(again.leftovers(), Leftovers::default());
+    assert!(again._reporter.is_none());
+}

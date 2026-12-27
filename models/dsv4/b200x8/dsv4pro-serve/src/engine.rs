@@ -15,7 +15,7 @@
 //! - the planner applies the stop rule (`ig_engine::pro_stop`: every stop id,
 //!   `min_new_tokens`, `max_new_tokens`) and retires the slot with the finish;
 //!   a stop token is not delivered.
-use crate::backend::{EngineEvent, EngineRequest, Intake, Round, StepEngine, Streamer};
+use crate::backend::{EngineEvent, EngineRequest, Intake, RankCache, Round, StepEngine, Streamer};
 use inferground_backend::{Finish, RequestId, TokenLogprob};
 use ig_engine::pro_host::serve::batcher::{self, Batcher, Event, KeyedHandler, Sink, Submission};
 use ig_engine::pro_host::serve::wire::monotonic_ns;
@@ -139,7 +139,7 @@ impl Bridge {
         if let Some(grammar) = grammar {
             self.grammars.insert(request.rid, grammar);
         }
-        let mut native = batcher::native_request_sampled(request.owner, &ids, u64::from(request.max_new_tokens),
+        let mut native = batcher::native_request_sampled(request.owner, u64::from(request.max_new_tokens),
                                                          request.stops.ids(), request.min_new_tokens, sampling.as_ref());
         // Form B: the request's prefix-cache namespace (vLLM `cache_salt`).
         if let Some(salt) = request.cache_salt.as_ref().filter(|salt| !salt.is_empty()) {
@@ -406,6 +406,19 @@ impl StepEngine for ProEngine {
         let batcher = self.batcher.as_mut().ok_or("the Pro engine has quit")?;
         let settled = batcher.settle_prefix_backups(wait).map_err(|error| error.to_string())?;
         Ok((!settled, batcher.prefix_counters()))
+    }
+
+    fn rank_caches(&self) -> Option<[RankCache; 8]> {
+        let batcher = self.batcher.as_ref()?;
+        Some(batcher.owner_caches().map(|owner| RankCache {
+            pages: owner.kv_pages,
+            used: owner.kv_used,
+            stats: inferground_backend::RankCacheStats {
+                page_tokens: ig_engine::pro_geometry::FULL_PAGE_TOKENS as u32,
+                prefix_queried_tokens: owner.queried_tokens,
+                prefix_hit_tokens: owner.hit_tokens,
+            },
+        }))
     }
 
     fn quit(&mut self) -> Result<(), String> {

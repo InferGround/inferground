@@ -100,7 +100,13 @@ fn a_declared_failure_ends_every_wait() {
             std::thread::spawn(move || {
                 let mut sync = StepSync::open(&path, rank, Duration::from_secs(60)).unwrap();
                 for g in 1..=1_000u64 {
-                    sync.exchange(word(g, rank)).unwrap();
+                    match sync.exchange(word(g, rank)) {
+                        Ok(_) => {}
+                        // Rank 3 finishes the last step and fails while this rank is between its two loads of
+                        // that step's wait: the failure ends this wait too.
+                        Err(SyncError::Fatal(3)) if g == 1_000 && rank != 3 => return Ok(Duration::ZERO),
+                        Err(e) => return Err(format!("rank {rank} generation {g}: {e}")),
+                    }
                 }
                 if rank == 3 {
                     sync.fail();

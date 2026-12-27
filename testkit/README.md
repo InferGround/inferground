@@ -208,6 +208,9 @@ What to know when testing another engine:
 1. Add `profiles/models/<model>.toml` or `profiles/hw/<hw>.toml`, copying the closest existing one
    ([the sections](REFERENCE.md#profiles)).
 2. Set `weights_sha256` from `testkit weights-id /path/to/weights`.
+   A run judges only against references recorded on the weights it serves (the id of `--model-path`):
+   other weights of the same model, such as a later checkpoint, get their own references and never
+   replace the existing ones. List other ids of the same weights in `weights_aliases`.
 3. Record the baselines of at least one reference engine with `testkit baseline`, and for `perf.official`
    one of InferGround itself.
 4. Run `testkit preflight` until it passes, then a full round as above.

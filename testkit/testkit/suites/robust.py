@@ -192,6 +192,8 @@ class Watch:
         self.latest: dict[str, float | None] = {}
         self.rows: list[dict] = []
         self.samples = 0
+        self.waiting_max: float | None = None      # num_requests_waiting, summed over the ranks
+        self.usage: tuple[float, float] | None = None   # kv_cache_usage_perc, lowest and highest of any rank
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._loop, daemon=True)
 
@@ -222,6 +224,15 @@ class Watch:
                 row = {"t": round(t, 1)}
                 for g in self.gauges:
                     row[g] = self.latest[g] = metric_value(s, g)
+                q = metric_value(s, "vllm:num_requests_waiting")
+                if q is not None:
+                    row["vllm:num_requests_waiting"] = q
+                    self.waiting_max = max(q, self.waiting_max or 0.0)
+                use = [v for k, v in s.items() if _split(k)[0] == "vllm:kv_cache_usage_perc"]
+                if use:
+                    row["vllm:kv_cache_usage_perc"] = max(use)
+                    lo, hi = self.usage or (use[0], use[0])
+                    self.usage = (min(lo, *use), max(hi, *use))
                 self.rows.append(row)
                 self.samples += 1
                 self._stop.wait(self.every)
@@ -853,6 +864,11 @@ def lifecycle(ctx):
     ctx.rec.metric("estimates", res["estimates"])
     ctx.rec.metric("overload", res["overload"])
     ctx.rec.metric("load_running", res["load_running"])
+    ctx.rec.metric("vllm_gauges", {"waiting_max": watch.waiting_max,
+                                   "kv_usage_min_max": list(watch.usage) if watch.usage else None,
+                                   "after_drain": {n: metric_value(after, n) for n in (
+                                       "vllm:num_requests_waiting", "vllm:num_requests_running",
+                                       "vllm:kv_cache_usage_perc")}})
     ctx.rec.metric("counter_deltas", deltas)
     ctx.rec.metric("unhealthy_samples", watch.unhealthy[:10])
     ctx.rec.metric("worker_processes_seen", sorted(watch.workers))
@@ -891,6 +907,11 @@ def lifecycle(ctx):
     check(not res["overload"]["unexpected"], f"unexpected statuses under overload: {res['overload']['unexpected']}")
     check(len(ok200) == len(ctl), f"control requests failed: {[c for c in ctl if c['status'] != 200][:3]}")
     check(not high, f"gauges not back after {conf['drain_s']:.0f} s: {high}")
+    # the names vLLM's dashboards read, where the server has them
+    check(not conf["queue_gauge"] or watch.waiting_max is None or watch.waiting_max > 0,
+          "vllm:num_requests_waiting stayed 0 above the running limit")
+    check(watch.usage is None or (watch.usage[0] >= 0 and watch.usage[1] <= 1),
+          f"vllm:kv_cache_usage_perc outside 0 to 1: {watch.usage}")
     check(not fatal, f"fatal server log lines: {fatal[:3]}")
     if ctx.model.get("model.bitwise_deterministic"):
         ctx.rec.gate("self_agreement_floor", agreement, op=">=", threshold=1.0, metric="control_agreement",

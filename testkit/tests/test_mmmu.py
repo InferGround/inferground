@@ -165,7 +165,7 @@ def _mmmu_request(monkeypatch, model: str) -> dict:
     rows = [{"id": f"validation_X_{i}", "question": "What is <image 1>?", "options": "['a', 'b']",
              "question_type": "multiple-choice", "answer": "A", "image_1": IMG, "extra_images": []}
             for i in range(900)]
-    ctx = SimpleNamespace(model=profiles.load_model(model), options={}, quick=False,
+    ctx = SimpleNamespace(model=profiles.load_model(model), options={}, quick=False, shared={},
                           client=Client("http://127.0.0.1:1", served_name="m"),
                           data=SimpleNamespace(jsonl=lambda name: rows),
                           rec=SimpleNamespace(metric=lambda *a, **k: None, case_id="accuracy.mmmu"),
@@ -188,6 +188,74 @@ def test_mmmu_request_reasoning_off(monkeypatch, tmp_path):
     thinker = _mmmu_request(monkeypatch, _thinking_profile(tmp_path))
     assert thinker["chat_template_kwargs"] == {"reasoning_effort": "no_think"}
     assert thinker["max_tokens"] == 256 and thinker["temperature"] == 0.0 and "top_p" not in thinker
+
+
+def _switchless_profile(tmp_path) -> str:
+    """A profile of a model that always reasons (no template switch) and gives MMMU its own budget: a
+    released profile with those settings changed."""
+    text = (ROOT / "profiles" / "models" / "dsv41f.toml").read_text()
+    old = 'reasoning = { parser = "deepseek-v41", toggle = "chat_template_kwargs.thinking", default_on = false }'
+    assert old in text and "\n[accuracy]\nthinking = false\n" in text
+    text = text.replace(old, 'reasoning = { parser = "deepseek-v41", toggle = "", default_on = true }').replace(
+        "\n[accuracy]\nthinking = false\n", "\n[accuracy]\nthinking = true\nmmmu_max_tokens = 8192\n"
+        'mmmu_chat_template_kwargs = { reasoning_effort = "low" }\n')
+    prof = tmp_path / "switchless.toml"
+    prof.write_text(text)
+    return str(prof)
+
+
+def test_mmmu_own_budget_request(monkeypatch, tmp_path):
+    """A model whose reasoning has no switch: its own budget and effort, still greedy."""
+    assert _mmmu_request(monkeypatch, _switchless_profile(tmp_path)) == {
+        "model": "m", "max_tokens": 8192, "temperature": 0.0, "chat_template_kwargs": {"reasoning_effort": "low"}}
+
+
+@pytest.mark.parametrize("cut, ref_cut, want", [(20, 0.0, None), (40, 0.0, "this run was cut"), (0, 0.06, "the reference was cut")])
+def test_mmmu_own_budget_verdict(monkeypatch, tmp_path, cut, ref_cut, want):
+    """Figures are named acc@8192 / truncated@8192, the case still meets the usual z gate, and more
+    than 5% of the replies cut before an answer on either side is an ERROR."""
+    from types import SimpleNamespace
+
+    from testkit import profiles
+    from testkit.client import Client
+    from testkit.core import InfraError
+    from testkit.suites import accuracy
+
+    rows = [{"id": f"validation_X_{i}", "question": "What is <image 1>?", "options": "['a', 'b']",
+             "question_type": "multiple-choice", "answer": "A", "image_1": IMG, "extra_images": []}
+            for i in range(900)]
+
+    def records(ctx, items, **kw):
+        done = {"ok": True, "finish": "stop", "text": "thinking\x00Answer: A"}
+        late = {"ok": True, "finish": "length", "text": "thinking\x00Answer: A, because"}   # cut after its answer
+        gone = {"ok": True, "finish": "length", "text": "still thinking\x00"}
+        return {"records": [gone] * cut + [late] * 30 + [done] * (len(items) - cut - 30)}
+
+    monkeypatch.setattr(accuracy, "run_items", records)
+    monkeypatch.setattr(accuracy, "failed", lambda res: [])
+    metrics, gates, asked = {}, [], []
+
+    def find(case_id, metric, **kw):
+        asked.append(metric)
+        return {"mean": ref_cut if metric.startswith("truncated") else 1.0, "n": 512, "stderr": 0.02,
+                "provenance": {"engine": "vllm"}}
+
+    def no_artifact(ref):
+        raise InfraError("none")
+
+    ctx = SimpleNamespace(model=profiles.load_model(_switchless_profile(tmp_path)), options={}, quick=False, shared={}, mode="run",
+                          client=Client("http://127.0.0.1:1", served_name="m"), data=SimpleNamespace(jsonl=lambda name: rows),
+                          rec=SimpleNamespace(metric=metrics.__setitem__, metrics=metrics, case_id="accuracy.mmmu",
+                                              gate=lambda *a, **k: gates.append(a)),
+                          baselines=SimpleNamespace(find=find, artifact=no_artifact), n=lambda full, quick: full,
+                          artifact=lambda *a: None, median=lambda *a: None, emit_baseline=lambda *a, **k: None)
+    if want:
+        with pytest.raises(InfraError, match=want):
+            accuracy.mmmu(ctx)
+    else:
+        accuracy.mmmu(ctx)
+    assert metrics["truncated"] == f"{cut}/512" and set(asked) == {"acc@8192", "truncated@8192"}
+    assert gates and gates[0][0] == "accuracy_tolerance_sigma" and ctx.shared == {}
 
 
 def _gsm8k_requests(monkeypatch, model: str, case: str) -> list:

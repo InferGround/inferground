@@ -224,6 +224,22 @@ pub trait ModelBackend: Send + Sync + Sized + 'static {
     /// Per-rank load, for frontend DP routing.
     fn load(&self) -> LoadSnapshot;
 
+    /// Uncached prompt tokens each DP rank still has to prefill, one entry
+    /// per rank; `None` (the default) when the backend does not track it.
+    /// The frontend calls this once per routed request while the router's
+    /// `router_prefill_backlog` is on, so it must be cheap and must not wait
+    /// on a forward step.
+    fn prefill_backlog(&self) -> Option<Vec<PrefillBacklog>> {
+        None
+    }
+
+    /// Prefix-cache counters and page size of each DP rank, one entry per
+    /// rank; `None` (the default) when the backend does not report them, and
+    /// `/metrics` then leaves those lines out. Read once per scrape.
+    fn cache_stats(&self) -> Option<Vec<RankCacheStats>> {
+        None
+    }
+
     /// Group health. Unspecified once `shutdown` has been called (a backend
     /// may report `Failed` while stopping); the frontend stops reading it as
     /// a failure from then on.
@@ -870,6 +886,31 @@ pub struct RankLoad {
     pub kv_used_pages: u64,
     /// KV pages in total.
     pub kv_total_pages: u64,
+}
+
+/// Prefill still owed by one DP rank ([`ModelBackend::prefill_backlog`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrefillBacklog {
+    /// Uncached prompt tokens not yet computed: the rest of admitted requests
+    /// whose prefill has not finished, plus the uncached part of queued
+    /// requests (the whole prompt for one not yet looked up in the prefix
+    /// cache).
+    pub tokens: u64,
+    /// Raised each time this rank's `tokens` is refreshed (for example once
+    /// per forward step). The router counts requests it sent to the rank on
+    /// top of `tokens` until the epoch moves.
+    pub epoch: u64,
+}
+
+/// Prefix-cache figures of one DP rank ([`ModelBackend::cache_stats`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RankCacheStats {
+    /// Tokens per KV page.
+    pub page_tokens: u32,
+    /// Prompt tokens looked up in the prefix cache since start (monotonic).
+    pub prefix_queried_tokens: u64,
+    /// Of those, tokens found in the cache (monotonic).
+    pub prefix_hit_tokens: u64,
 }
 
 /// Group health.

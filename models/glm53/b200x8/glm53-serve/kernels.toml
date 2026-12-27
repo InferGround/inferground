@@ -243,7 +243,7 @@ unpack = "wheel"
 # One asset per group of serve_launch::KERNEL_GROUPS, dest glm53/<group>: specs in assets/<group>.toml, entries written by scripts/oss/release-assets.py pack
 # --lock. The sdk asset leaves its 47 FMHA cubins to flashinfer-cubin above and the norm
 # asset leaves libcute_dsl_runtime.so to cutlass-dsl-cu13; the engine loads them from there.
-# norm is published only with NVIDIA's written permission for CuTe DSL generated code.
+# The norm asset holds CuTe DSL generated code (NVIDIA Software License Agreement, see LICENSES/SOURCES.md).
 
 [[artifact]]
 # license: Apache-2.0; InferGround release asset, see MANIFEST.json inside
@@ -271,9 +271,9 @@ strip_components = 1
 # license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "norm"
 kind = "kernel"
-version = "16e8bf8db1f9"
-url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-norm-16e8bf8db1f9.tar.gz"
-sha256 = "da6575c576a1f81c2d4235e709655a3c8fb5ad0c0378faba90bfced8c2d26275"
+version = "57a1828dbb3e"
+url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-norm-57a1828dbb3e.tar.gz"
+sha256 = "5122888ffe1d4dadc86639cab5d841622e1b8cca6b3178feebec2d5f3291fb98"
 dest = "glm53/norm"
 unpack = "tar"
 strip_components = 1
@@ -412,9 +412,9 @@ strip_components = 1
 # license: Apache-2.0 AND BSD-3-Clause AND MIT AND LicenseRef-NVIDIA-CUDA-EULA; InferGround release asset, see MANIFEST.json inside
 name = "prefill"
 kind = "kernel"
-version = "0fa68d443169"
-url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-prefill-0fa68d443169.tar.gz"
-sha256 = "b82253ed2f419a5c89147fdad3f44dc75ec6aa9582e689cef3d0a83b553074ba"
+version = "da475e95b357"
+url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-prefill-da475e95b357.tar.gz"
+sha256 = "352b87264af6e128c737b8740453bdd05cf1b7ef1eec2f8e5e7f6aec41514487"
 dest = "glm53/prefill"
 unpack = "tar"
 strip_components = 1
@@ -453,12 +453,12 @@ unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND BSD-3-Clause AND MIT AND Apache-2.0 WITH LLVM-exception; InferGround release asset, see MANIFEST.json inside
 name = "leaves"
 kind = "kernel"
-version = "b4a18c056976"
-url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-leaves-b4a18c056976.tar.gz"
-sha256 = "c3796b05517e21c4e8d1cc435937055d157c31b1a24f0404ab0f586a8244903f"
+version = "74e2f452056b"
+url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-leaves-74e2f452056b.tar.gz"
+sha256 = "19d51c5ea7a14037da1e30482564f2e744a5f5455975cefdd988fc19f6387a9f"
 dest = "glm53/leaves"
 unpack = "tar"
 strip_components = 1
@@ -486,12 +486,12 @@ unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: MIT; InferGround release asset, see MANIFEST.json inside
+# license: MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "deepep"
 kind = "kernel"
-version = "0aa73ed17fdf"
-url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-deepep-0aa73ed17fdf.tar.gz"
-sha256 = "da8f2b8aa4c9af2b70e66533cd0b32eff5988c32208d95a2f86aee9528109b4c"
+version = "75948c4e11df"
+url = "https://github.com/InferGround/inferground/releases/download/assets/glm53-deepep-75948c4e11df.tar.gz"
+sha256 = "ad96e2913032417a77aeb38ebc6498afd0f15f1d4bd7fff0cef228a85982ed16"
 dest = "glm53/deepep"
 unpack = "tar"
 strip_components = 1

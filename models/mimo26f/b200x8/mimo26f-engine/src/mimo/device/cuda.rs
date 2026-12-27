@@ -944,6 +944,13 @@ impl Device for CudaDevice {
         self.mtp_triton.is_some() && self.s4_loaded.is_some()
     }
 
+    /// The host tier's pools pinned now, with the copies between them and the KV pools `regions` on two side
+    /// streams ordered against this device's stream ([`super::host_tier::CudaCopier`]).
+    fn host_copier(&mut self, regions: &super::host_tier::HostRegions, ga_pages: u32, swa_units: u32, mtp: bool) -> std::result::Result<super::host_tier::AnyCopier, super::host_tier::CopierError> {
+        let copier = super::host_tier::CudaCopier::new(regions.clone(), self.raw_stream(), ga_pages, swa_units, mtp)?;
+        Ok(super::host_tier::AnyCopier::new(copier))
+    }
+
     fn mtp_rotate(&mut self, r: &super::RotateLaunch) -> Result<()> {
         super::cuda_s2::mtp_rotate(self, r)
     }
@@ -1247,6 +1254,14 @@ impl Device for CudaDevice {
             ds::top_p_renorm_probs(raw, ds::Probs { data: probs as *mut f32, rows: r, vocab: v }, top_p as *const f32, ds::Probs { data: out as *mut f32, rows: r, vocab: v })
         }
         .map_err(|e| err(format!("top-p renormalization: {e}")))
+    }
+
+    fn min_p_renorm(&mut self, probs: DevPtr, rows: usize, vocab: usize, min_p: DevPtr) -> Result<()> {
+        use mimo26f_sampling_cuda as ds;
+        let (r, v) = (u32::try_from(rows).map_err(|_| err("rows"))?, u32::try_from(vocab).map_err(|_| err("vocab"))?);
+        let raw = self.stream.as_raw();
+        unsafe { ds::min_p_renorm_probs(raw, ds::Probs { data: probs as *mut f32, rows: r, vocab: v }, min_p as *const f32) }
+            .map_err(|e| err(format!("min-p renormalization: {e}")))
     }
 
     fn timing_pad(&mut self, cycles: i64) -> Result<&'static str> {

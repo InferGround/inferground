@@ -46,6 +46,8 @@ pub struct Defaults {
     /// default) holds while any rank decodes and writes no key.
     pub prefill_interval_min_decode: Option<u32>,
     pub prefill_delay: Option<u32>,
+    /// Decoding requests ride the prefill steps (`[scheduler] mixed_steps`): a part of the
+    /// prefill-first policy, off under `compatible` (as `aligned_prefill`).
     pub mixed_steps: bool,
     /// Aligned prompt phases across the ranks (`[scheduler] aligned_prefill`): on every other
     /// extend step each rank chunks the prompts it has not started before its partly prefilled
@@ -53,6 +55,10 @@ pub struct Defaults {
     /// the prefill-first policy (the serve configuration turns it off under `compatible`); off
     /// writes no key.
     pub aligned_prefill: bool,
+    /// Constrained requests ride every step (`[scheduler] grammar_overlap`, see
+    /// [`GRAMMAR_OVERLAP`], which sets it for one launch whatever the key says). It reaches the
+    /// workers in their environment and writes no key.
+    pub grammar_overlap: bool,
     pub lookup_drafts: bool,
     /// The device-tier prefix cache (`[scheduler] prefix_cache = true`). Off by default, as in
     /// the other models: under high concurrency the GPU memory is better spent on running
@@ -68,6 +74,16 @@ pub struct Defaults {
     /// fits); glm53-serve's `defaults_with` turns it on with the prefix cache unless the key is
     /// `false`. Writes no key when off.
     pub shortest_prefill_first: bool,
+    /// With `shortest_prefill_first`: SGLang's aging of its order
+    /// (`[scheduler] shortest_prefill_aging_factor`, SGLang's `--shortest-prefill-aging-factor`):
+    /// each prompt token a rank prefills while a request waits lowers that request's rank by
+    /// this many tokens, so shorter prompts pass it over for a bounded time. `None` (0, SGLang's
+    /// default) is no aging and writes no key.
+    pub shortest_prefill_aging: Option<crate::serve_scheduler::AgingFactor>,
+    /// With that aging: the prompt tokens a rank prefills after a request arrives before its
+    /// aging starts (`[scheduler] shortest_prefill_aging_grace_tokens`); 0 (at once, as SGLang)
+    /// writes no key.
+    pub shortest_prefill_aging_grace: u64,
     /// The host tier behind the prefix cache: bytes for the whole server (`--kv-host-cache-size`,
     /// split evenly over the ranks); 0 turns it off. Only with `prefix_cache`.
     pub host_cache_bytes: u64,
@@ -117,9 +133,15 @@ pub const B200X8: Defaults = Defaults {
     // On by default: official throughput +0.8 % (3 runs against 3, alternated; mixed steps
     // 364.8 -> 363.3 ms), greedy outputs bitwise identical to the scheduler without it.
     aligned_prefill: true,
+    // On by default since 2026.12.28. 8xB200, C256, a fifth of the requests constrained or with
+    // tools, two starts per arm: those take 47 % less time and the output rate is +8.4 %; the
+    // other requests' time per output token is +3.5 %.
+    grammar_overlap: true,
     lookup_drafts: true,
     prefix_cache: false,
     shortest_prefill_first: false,
+    shortest_prefill_aging: None,
+    shortest_prefill_aging_grace: 0,
     // The server's `--kv-host-cache-size` and disk options replace these at launch.
     host_cache_bytes: 0,
     host_cache_write_policy: "write_through",
@@ -532,16 +554,20 @@ impl Layout {
     }
 }
 
-/// One rank's worker configuration (`configurations` plus the `service` block of
-/// `launch_spec`). The NCCL id comes from the front end (`GLM53_NCCL_COOKIE`).
-pub fn worker_config(
-    layout: &Layout,
-    defaults: &Defaults,
-    rank: u8,
-    session: &str,
-    source_commit: &str,
-    sync: &Path,
-) -> Value {
+/// Whether the ranks would start with these settings: the checks a worker makes of its
+/// configuration, and of the scheduler it builds from it, before it touches a GPU. An error
+/// names the key.
+pub fn check_settings(defaults: &Defaults) -> Result<(), String> {
+    crate::forward_device::capacity_worker::check_settings(&rank_settings(defaults, Path::new("/dev/shm/unused"))).map_err(|e| {
+        let text = e.to_string();
+        // The worker's own prefix says nothing here.
+        ["capacity-worker: ", "capacity-forward: "].iter().find_map(|p| text.strip_prefix(p)).unwrap_or(&text).to_owned()
+    })
+}
+
+/// The part of a rank's configuration that `defaults` decides, the same on every rank: the
+/// sizes, the drafts and the `service` block.
+fn rank_settings(defaults: &Defaults, sync: &Path) -> Map<String, Value> {
     let mut service = Map::new();
     service.insert("sync".into(), json!(sync));
     service.insert("sync_timeout_ms".into(), json!(defaults.sync_timeout_ms));
@@ -575,6 +601,12 @@ pub fn worker_config(
     }
     if defaults.shortest_prefill_first {
         service.insert("shortest_prefill_first".into(), json!(true));
+        if let Some(aging) = defaults.shortest_prefill_aging {
+            service.insert("shortest_prefill_aging_factor".into(), json!(aging.get()));
+            if defaults.shortest_prefill_aging_grace > 0 {
+                service.insert("shortest_prefill_aging_grace_tokens".into(), json!(defaults.shortest_prefill_aging_grace));
+            }
+        }
     }
     if defaults.prefix_cache {
         service.insert("prefix_cache".into(), json!(true));
@@ -596,16 +628,44 @@ pub fn worker_config(
             }
         }
     }
-    json!({
-        "version": 1, "rank": rank, "session": session, "source_commit": source_commit,
-        "checkpoint": layout.checkpoint, "artifacts": layout.artifacts(),
-        "active_per_rank": defaults.active_per_rank, "chunk_rows": defaults.chunk_rows,
-        "resident_tokens": defaults.resident_tokens, "score_bytes": defaults.score_bytes,
+    [
+        ("active_per_rank", json!(defaults.active_per_rank)),
+        ("chunk_rows", json!(defaults.chunk_rows)),
+        ("resident_tokens", json!(defaults.resident_tokens)),
+        ("score_bytes", json!(defaults.score_bytes)),
         // Without MTP the worker takes one (unused) draft count.
-        "mtp": defaults.mtp_drafts > 0, "mtp_drafts": defaults.mtp_drafts.max(1),
-        "verify_graph": defaults.verify_graph,
-        "service": Value::Object(service),
-    })
+        ("mtp", json!(defaults.mtp_drafts > 0)),
+        ("mtp_drafts", json!(defaults.mtp_drafts.max(1))),
+        ("verify_graph", json!(defaults.verify_graph)),
+        ("service", Value::Object(service)),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
+}
+
+/// One rank's worker configuration (`configurations` plus the `service` block of
+/// `launch_spec`). The NCCL id comes from the front end (`GLM53_NCCL_COOKIE`).
+pub fn worker_config(
+    layout: &Layout,
+    defaults: &Defaults,
+    rank: u8,
+    session: &str,
+    source_commit: &str,
+    sync: &Path,
+) -> Value {
+    let mut config = rank_settings(defaults, sync);
+    for (key, value) in [
+        ("version", json!(1)),
+        ("rank", json!(rank)),
+        ("session", json!(session)),
+        ("source_commit", json!(source_commit)),
+        ("checkpoint", json!(layout.checkpoint)),
+        ("artifacts", layout.artifacts()),
+    ] {
+        config.insert(key.into(), value);
+    }
+    Value::Object(config)
 }
 
 /// Variables a worker inherits from the launching process; everything else is set here.
@@ -724,12 +784,42 @@ pub fn check_mega_moe_extend(inherited: &[(String, String)]) -> Result<(), Strin
     }
 }
 
+/// The grammar-overlap switch of every rank (`capacity_service`): a constrained request rides
+/// the step right after its last one, which launches the model before it waits for the
+/// request's grammar masks, and applies them before it samples. Off, the request sits out the
+/// step its masks are computed in. `[scheduler] grammar_overlap` (on by default) decides it;
+/// the variable, when the launching environment sets it, wins over the key. The launcher sets
+/// it on every worker, so it needs no `INHERIT_ENV` entry.
+pub const GRAMMAR_OVERLAP: &str = "GLM53_GRAMMAR_OVERLAP";
+
+/// The workers' `GRAMMAR_OVERLAP`: the launcher's value when it is set, unchanged, else the
+/// configuration's (`Defaults::grammar_overlap`).
+pub fn worker_grammar_overlap(configured: bool, inherited: &[(String, String)]) -> String {
+    let set = inherited.iter().find(|(k, _)| k == GRAMMAR_OVERLAP).map(|(_, v)| v.clone());
+    set.unwrap_or_else(|| u8::from(configured).to_string())
+}
+
+/// Refuses a launch whose `GRAMMAR_OVERLAP` is set to anything but `0` or `1`, before anything
+/// is written or spawned, as `check_mega_moe_verify`.
+pub fn check_grammar_overlap(inherited: &[(String, String)]) -> Result<(), String> {
+    match inherited.iter().find(|(k, _)| k == GRAMMAR_OVERLAP).map(|(_, v)| v.as_str()) {
+        None | Some("0" | "1") => Ok(()),
+        Some(other) => Err(format!("{GRAMMAR_OVERLAP} takes 0 (off) or 1 (on, the default), not {other:?}")),
+    }
+}
+
 /// One rank's environment (`environment` of `capacity_runtime.py`): the fixed backend
 /// switches, the frozen JIT caches and the preloads. `inherited` supplies `INHERITED`, the
 /// names `INHERIT_ENV` lists and any `GLM53_DEBUG_*` switch, which is passed through (and
 /// reported by the worker), `CUDA_VISIBLE_DEVICES` (`worker_devices`), the Mega MoE
-/// verify switch (`worker_mega_moe_verify`) and the extend switch (`worker_mega_moe_extend`).
-pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> Vec<(String, String)> {
+/// verify switch (`worker_mega_moe_verify`), the extend switch (`worker_mega_moe_extend`) and
+/// the grammar-overlap switch (`worker_grammar_overlap`, which falls back to `defaults`).
+pub fn worker_env(
+    layout: &Layout,
+    defaults: &Defaults,
+    rank: u8,
+    inherited: &[(String, String)],
+) -> Vec<(String, String)> {
     let join = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(":");
     let listed = listed_names(inherited);
     let mut env: Vec<(String, String)> = inherited
@@ -737,7 +827,7 @@ pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> 
         .filter(|(k, _)| INHERITED.contains(&k.as_str()) || listed.contains(&k.as_str()) || k.starts_with("GLM53_DEBUG_"))
         .cloned()
         .collect();
-    let fixed: [(&str, String); 20] = [
+    let fixed: [(&str, String); 21] = [
         ("LD_PRELOAD", join(&layout.preloads)),
         ("LD_LIBRARY_PATH", join(&layout.library_directories)),
         ("CUDA_VISIBLE_DEVICES", worker_devices(inherited).0),
@@ -756,6 +846,7 @@ pub fn worker_env(layout: &Layout, rank: u8, inherited: &[(String, String)]) -> 
         ("GLM53_R6_BF16_MLP_INPUT", "1".into()),
         (MEGA_MOE_VERIFY, worker_mega_moe_verify(inherited)),
         (MEGA_MOE_EXTEND, worker_mega_moe_extend(inherited)),
+        (GRAMMAR_OVERLAP, worker_grammar_overlap(defaults.grammar_overlap, inherited)),
         ("GLM53_CAPACITY_RANK", rank.to_string()),
         ("RUST_BACKTRACE", "1".into()),
     ];
@@ -805,7 +896,7 @@ pub fn prepare_launch(
             "--out".to_owned(),
             run_dir.join("workers").display().to_string(),
         ]);
-        workers.push(WorkerSpec { command, env: worker_env(layout, rank, inherited), cwd: run_dir.to_owned() });
+        workers.push(WorkerSpec { command, env: worker_env(layout, defaults, rank, inherited), cwd: run_dir.to_owned() });
     }
     let spec = Spec {
         workers,
@@ -941,6 +1032,29 @@ mod tests {
     }
 
     #[test]
+    fn the_aging_factor_key_appears_only_with_aging_under_shortest_prefill_first() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let mut d = B200X8.clone();
+        assert_eq!(d.shortest_prefill_aging, None);
+        d.prefix_cache = true;
+        d.shortest_prefill_first = true;
+        let config = |d: &Defaults| worker_config(&layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"));
+        let off = config(&d);
+        assert!(off["service"].get("shortest_prefill_aging_factor").is_none());
+        d.shortest_prefill_aging = crate::serve_scheduler::AgingFactor::new(0.01).unwrap();
+        let mut on = config(&d);
+        assert_eq!(on["service"]["shortest_prefill_aging_factor"], json!(0.01));
+        assert!(on["service"].get("shortest_prefill_aging_grace_tokens").is_none());
+        d.shortest_prefill_aging_grace = 100_000;
+        let mut graced = config(&d);
+        assert_eq!(graced["service"]["shortest_prefill_aging_grace_tokens"], json!(100_000));
+        graced["service"].as_object_mut().unwrap().remove("shortest_prefill_aging_grace_tokens");
+        assert_eq!(graced, on);
+        on["service"].as_object_mut().unwrap().remove("shortest_prefill_aging_factor");
+        assert_eq!(on, off);
+    }
+
+    #[test]
     fn the_host_write_policy_key_appears_only_for_write_back_with_a_host_tier() {
         let layout = Layout::from_stage_manifest(&stage()).unwrap();
         assert_eq!(B200X8.host_cache_write_policy, "write_through");
@@ -1069,7 +1183,7 @@ mod tests {
             ("TESTKIT_RUN_ID".to_owned(), "0902c65196f5478ba327bcae5fc3ae0f".to_owned()),
             ("RUNNER_JOB".to_owned(), "job-1234".to_owned()),
         ];
-        let env = worker_env(&layout, 5, &inherited);
+        let env = worker_env(&layout, &B200X8, 5, &inherited);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("SECRET"), None);
         assert_eq!(get("PATH"), Some("/bin"));
@@ -1095,7 +1209,7 @@ mod tests {
             pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
         };
         let switch = |inherited: &[(String, String)]| -> Vec<String> {
-            worker_env(&layout, 3, inherited)
+            worker_env(&layout, &B200X8, 3, inherited)
                 .into_iter()
                 .filter(|(k, _)| k == MEGA_MOE_VERIFY)
                 .map(|(_, v)| v)
@@ -1124,13 +1238,50 @@ mod tests {
     }
 
     #[test]
+    fn grammar_overlap_is_on_by_default_and_the_environment_wins_over_the_key() {
+        let layout = Layout::from_stage_manifest(&stage()).unwrap();
+        let mut off = B200X8.clone();
+        off.grammar_overlap = false;
+        // (the key's table, the variable) -> what every worker gets.
+        let cases = [
+            (&B200X8, None, "1"),
+            (&B200X8, Some("0"), "0"),
+            (&B200X8, Some("1"), "1"),
+            (&off, None, "0"),
+            (&off, Some("0"), "0"),
+            (&off, Some("1"), "1"),
+        ];
+        for (defaults, set, want) in cases {
+            let inherited: Vec<(String, String)> =
+                set.iter().map(|v| ("GLM53_GRAMMAR_OVERLAP".to_owned(), (*v).to_string())).collect();
+            assert_eq!(check_grammar_overlap(&inherited), Ok(()));
+            let of = |env: &[(String, String)]| -> Vec<String> {
+                env.iter().filter(|(k, _)| k == GRAMMAR_OVERLAP).map(|(_, v)| v.clone()).collect()
+            };
+            assert_eq!(of(&worker_env(&layout, defaults, 3, &inherited)), [want], "{set:?}");
+            let (run, sync) = (Path::new("/run/glm"), Path::new("/dev/shm/glm"));
+            let launch = prepare_launch(&layout, defaults, Path::new("/bin/x"), &[], run, sync, "s", "c", &inherited);
+            for worker in &launch.spec.workers {
+                assert_eq!(of(&worker.env), [want], "{set:?}");
+            }
+        }
+        // The key never reaches the rank configuration.
+        let config = |d: &Defaults| worker_config(&layout, d, 0, "s", "c", Path::new("/dev/shm/glm"));
+        assert_eq!(config(&off), config(&B200X8));
+        for bad in ["", "on", "2"] {
+            let e = check_grammar_overlap(&[("GLM53_GRAMMAR_OVERLAP".to_owned(), bad.to_owned())]).unwrap_err();
+            assert!(e.contains("GLM53_GRAMMAR_OVERLAP takes 0 (off) or 1 (on, the default)"), "{e}");
+        }
+    }
+
+    #[test]
     fn mega_moe_extend_follows_mega_moe_verify_unless_set() {
         let layout = Layout::from_stage_manifest(&stage()).unwrap();
         let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
             pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
         };
         let switch = |inherited: &[(String, String)]| -> Vec<String> {
-            worker_env(&layout, 3, inherited)
+            worker_env(&layout, &B200X8, 3, inherited)
                 .into_iter()
                 .filter(|(k, _)| k == MEGA_MOE_EXTEND)
                 .map(|(_, v)| v)
@@ -1199,7 +1350,7 @@ mod tests {
         let devices = |inherited: &[(&str, &str)]| {
             let inherited: Vec<(String, String)> =
                 inherited.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-            let env = worker_env(&layout, 2, &inherited);
+            let env = worker_env(&layout, &B200X8, 2, &inherited);
             let found: Vec<&str> =
                 env.iter().filter(|(k, _)| k == "CUDA_VISIBLE_DEVICES").map(|(_, v)| v.as_str()).collect();
             assert_eq!(found.len(), 1, "{inherited:?}");
@@ -1234,7 +1385,7 @@ mod tests {
             if let Some(list) = list {
                 inherited.push((INHERIT_ENV.to_owned(), list.to_owned()));
             }
-            worker_env(&layout, 0, &inherited)
+            worker_env(&layout, &B200X8, 0, &inherited)
         };
         let get = |env: &[(String, String)], k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         // Unset or empty: no further variable.
@@ -1255,7 +1406,7 @@ mod tests {
         let mut inherited = base.clone();
         inherited.push(("OMP_NUM_THREADS".to_owned(), "64".to_owned()));
         inherited.push((INHERIT_ENV.to_owned(), "OMP_NUM_THREADS".to_owned()));
-        let env = worker_env(&layout, 0, &inherited);
+        let env = worker_env(&layout, &B200X8, 0, &inherited);
         assert_eq!(get(&env, "OMP_NUM_THREADS").as_deref(), Some("1"));
         assert_eq!(env.iter().filter(|(n, _)| n == "OMP_NUM_THREADS").count(), 1);
     }
@@ -1390,7 +1541,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
                 dir.display()
             )
         );
-        let env = worker_env(&staged, 0, &[]);
+        let env = worker_env(&staged, &B200X8, 0, &[]);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(get("GLM53_GUARD_TABLE"), Some(run.join("guard/table.tsv").display().to_string()));
         assert_eq!(get("CUDA_HOME"), Some(cuda.display().to_string()));
@@ -1428,7 +1579,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
         assert_eq!(layout.nccl_library, kernels.join("runtime/nccl/nvidia/nccl/lib/libnccl.so.2"));
         assert!(layout.library_directories.iter().all(|d| d.starts_with(&kernels)));
         assert_eq!(layout.library_directories.len(), 15);
-        let env = worker_env(&layout, 0, &[("GLM53_MOE_CUDA_ROOT".into(), "/elsewhere".into())]);
+        let env = worker_env(&layout, &B200X8, 0, &[("GLM53_MOE_CUDA_ROOT".into(), "/elsewhere".into())]);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(get("GLM53_MOE_DEEPGEMM_ROOT"), Some(g.join("deepgemm-runtime").display().to_string()));
         assert_eq!(get("GLM53_MOE_DEEP_EP_ROOT"), Some(g.join("deepep-runtime").display().to_string()));
@@ -1487,7 +1638,7 @@ auto ptr = reinterpret_cast<void*>(&barrier_impl<true, 1, 512, 1, 8, 19650000000
     fn a_measured_stage_sets_no_root_variables() {
         let layout = Layout::from_stage_manifest(&stage()).unwrap();
         assert!(layout.roots.is_none());
-        let env = worker_env(&layout, 0, &[]);
+        let env = worker_env(&layout, &B200X8, 0, &[]);
         assert!(env.iter().all(|(n, _)| !n.starts_with("GLM53_MOE_")));
     }
 

@@ -6,6 +6,7 @@
 //! The batcher's switches are read once per process, so each scenario runs the batcher in a child
 //! process of its own, and that child runs the eight workers as children over their pipes.
 use super::*;
+use ig_engine::pro_token_wire::{some_tokens, OwnerPrompts};
 use std::collections::BTreeSet;
 use std::io::BufRead;
 use std::process::{Child, Command, Stdio};
@@ -56,12 +57,31 @@ fn child_role() {
     }
 }
 
+/// One request of a lookup or a match, as the native worker reads it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    owner: usize,
+    request: ig_engine::pro_schedule::RequestId,
+    #[serde(default, deserialize_with = "some_tokens")]
+    prompt: Option<Vec<u32>>,
+    #[serde(default)]
+    cache_salt: Option<String>,
+}
+
+/// The prompts of these tests: at least 9,600 copies of one token.
+fn whole(tokens: &[u32]) -> bool {
+    tokens.len() >= 9600 && tokens.iter().all(|token| *token == tokens[0])
+}
+
 /// One owner's worker: every reply the batcher checks, no device. A step's argmax is a constant.
 struct Worker {
     rank: usize,
     /// Refuse the first step holding a chunk of the marked prompt.
     refuses: bool,
     matched: BTreeSet<u64>,
+    /// The prompts of its requests, each sent once.
+    prompts: OwnerPrompts,
     prepared: Option<(Value, Value)>,
     /// The last completed step's plan and digest.
     completed: Option<(Value, Value)>,
@@ -72,7 +92,7 @@ struct Worker {
 
 impl Worker {
     fn new(rank: usize, refuses: bool) -> Self {
-        Self { rank, refuses, matched: BTreeSet::new(), prepared: None, completed: None, episode: None, physical: Value::Null }
+        Self { rank, refuses, matched: BTreeSet::new(), prompts: OwnerPrompts::default(), prepared: None, completed: None, episode: None, physical: Value::Null }
     }
 
     fn serve(mut self) {
@@ -110,13 +130,18 @@ impl Worker {
         Ok(match op {
             "enable_b32_graph_live" => json!({"type": op, "max_replays": 1280}),
             "begin_slots" => json!({"type": "slots_begun", "epoch": EPOCH, "slots_per_owner": SLOTS, "max_context": 9472,
-                                    "attention_backend": "packed_flashmla_v4_eager"}),
+                                    "attention_backend": "packed_flashmla_v4_eager", "kv_pages": 1189}),
             "prime_b32_slot_graph" => json!({"type": op, "rows": SLOTS, "captures": DECODE_GRAPH_BUCKETS.len(),
                                              "capture_step": capture_step, "physical_buckets": DECODE_GRAPH_BUCKETS}),
             "match_prefix" => {
                 for request in packet["requests"].as_array().unwrap() {
                     if !self.matched.insert(identity(&request["request"])?.1) {
                         return Err(format!("{} is admitted to the cache twice", request["request"]));
+                    }
+                    let query: Query = serde_json::from_value(request.clone()).map_err(|error| error.to_string())?;
+                    let key = (query.request.epoch, query.request.ordinal);
+                    if query.owner != self.rank || !whole(&self.prompts.match_request(key, query.cache_salt, query.prompt)?.tokens) {
+                        return Err(format!("{key:?} is matched on another prompt or owner"));
                     }
                 }
                 json!({"type": "prefix_matched", "hits": [], "cache_stats": {}})
@@ -176,7 +201,15 @@ impl Worker {
                     }
                 }
                 for item in packet["slots"].as_array().unwrap() {
-                    self.release(&item["request"])?;
+                    let held = self.release(&item["request"])?;
+                    if let Some(finished) = item.get("finished") {
+                        let finished: FinishedTokens = serde_json::from_value(finished.clone()).map_err(|error| error.to_string())?;
+                        let (tokens, prompt, _) = finished.join(Some(held))?;
+                        // Every output token but the last was fed: 300 each.
+                        if !whole(&tokens[..prompt]) || tokens.len() == prompt || tokens[prompt..].iter().any(|&token| token != 300) {
+                            return Err(format!("{} finished with other tokens", item["request"]));
+                        }
+                    }
                 }
                 json!({"type": "slots_retired", "step": packet["step"], "slots": packet["slots"]})
             }
@@ -185,11 +218,11 @@ impl Worker {
         })
     }
 
-    fn release(&mut self, request: &Value) -> Result<(), String> {
+    fn release(&mut self, request: &Value) -> Result<ig_engine::pro_token_wire::Prompt, String> {
         if !self.matched.remove(&identity(request)?.1) {
             return Err(format!("{request} holds no match"));
         }
-        Ok(())
+        self.prompts.leave(identity(request)?).ok_or_else(|| format!("{request} has no prompt"))
     }
 
     /// The prepared step runs: this owner's completion.
@@ -199,7 +232,7 @@ impl Worker {
             .map(|span| json!({"request": span["request"], "slot": span["slot"], "positions": span["positions"],
                                "sampled_token": span["sample"].as_bool().unwrap().then_some(300)}))
             .collect();
-        let reply = json!({"type": "slots_done", "plan_sha256": digest,
+        let reply = json!({"type": "slots_done", "plan_sha256": digest, "kv_used": 10 + self.rank,
                            "completion": {"step": plan["id"], "owner": self.rank, "sequences": sequences}});
         self.completed = Some((plan, digest));
         Ok(reply)
@@ -219,7 +252,7 @@ fn submission(owner: usize, tokens: Vec<i64>, output: u64) -> (Submission, std::
     let (sender, events) = std::sync::mpsc::channel();
     let ids = Arc::new(tokens);
     (Submission {
-        request: native_request(owner, &ids, output, None), sink: Sink::Channel(sender), cancelled: Arc::new(AtomicBool::new(false)),
+        request: native_request(owner, output, None), sink: Sink::Channel(sender), cancelled: Arc::new(AtomicBool::new(false)),
         rid: String::new(), key: String::new(), ids, tokens: Vec::new(),
     }, events)
 }
@@ -254,13 +287,15 @@ fn drive(scenario: Scenario) {
         requests.push_front((0, 5, 9800, 445));
     }
     let mut streams = Vec::new();
+    let mut prompts = [0u64; OWNERS];
     for pass in 0..4000 {
         let mut arriving = Vec::new();
         while requests.front().is_some_and(|(at, ..)| *at == pass) {
             let (_, token, prompt, output) = requests.pop_front().unwrap();
-            for owner in 0..owners {
+            for (owner, prompts) in prompts.iter_mut().enumerate().take(owners) {
                 let (request, events) = submission(owner, vec![token; prompt], output);
                 arriving.push(request);
+                *prompts += prompt as u64;
                 streams.push((events, output));
             }
         }
@@ -273,6 +308,10 @@ fn drive(scenario: Scenario) {
     batcher.drain_end().unwrap();
     let count = |key: &str| batcher.counters()[key].as_u64().unwrap_or(0);
     assert!(count("prefix_unstarted_releases") > 0, "a resident left its slot before its first chunk");
+    // Each request is looked up once for `/metrics`, though one was matched again after its release.
+    for (owner, cache) in batcher.owner_caches().into_iter().enumerate() {
+        assert_eq!(cache, OwnerCache { kv_pages: 1189, kv_used: 10 + owner as u64, queried_tokens: prompts[owner], hit_tokens: 0 });
+    }
     assert!(count("graph_episodes") > 0, "the decode steps ran in live episodes");
     for (events, output) in &streams {
         let tokens = events.try_iter().filter(|event| matches!(event, Event::Token { .. })).count();

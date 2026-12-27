@@ -14,6 +14,7 @@ mod request_reasoning;
 mod schema_normalize;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -89,6 +90,19 @@ fn tokenize_controlled(tokenizer: &HfTokenizer, prompt: &deepseek::Prompt) -> Hf
     Ok(ids)
 }
 
+/// Tokenizes rendered prompts in place of the tokenizer, for example from a
+/// cache. Every method must return exactly the ids the uncached computation
+/// returns.
+pub trait PromptEncoder: Send + Sync {
+    /// The same ids as `tokenizer.encode(text, false)`.
+    fn encode_text(&self, tokenizer: &HfTokenizer, text: &str) -> HfResult<Vec<u32>>;
+    /// The same ids as tokenizing `pieces` in order: a control piece as its
+    /// token's id, a text piece with `encode_plain`. `pieces` are a rendered
+    /// prompt's pieces as the encoder produced them: text pieces are never
+    /// empty, and the order is the prompt's.
+    fn encode_pieces(&self, tokenizer: &HfTokenizer, pieces: &[(&str, bool)]) -> HfResult<Vec<u32>>;
+}
+
 /// Renders chat requests for one checkpoint.
 pub struct ChatFormatter {
     format: ChatFormat,
@@ -100,6 +114,8 @@ pub struct ChatFormatter {
     /// The `mimo` reasoning parser's reference is SGLang 0.5.23
     /// (`jinja_request::Flavor::Sglang523`).
     sglang523: bool,
+    /// Tokenizes the rendered prompt instead of the tokenizer, when set.
+    encoder: Option<Arc<dyn PromptEncoder>>,
 }
 
 impl std::fmt::Debug for ChatFormatter {
@@ -132,6 +148,7 @@ impl ChatFormatter {
             effort_profile: EffortProfile::Preview,
             image_token: None,
             sglang523: reasoning_parser == Some("mimo"),
+            encoder: None,
         })
     }
 
@@ -141,10 +158,17 @@ impl ChatFormatter {
         self.effort_profile = profile;
     }
 
-    /// The model's image token, for checkpoints that take images (V4.1):
-    /// image parts render as this token. Without it they are rejected.
+    /// The model's image token, for checkpoints that take images (V4.1, and
+    /// Jinja-template models with an image processor): image parts render as
+    /// this token. Without it they are rejected (Hy4 takes them either way).
     pub fn set_image_token(&mut self, token: Option<String>) {
         self.image_token = token;
+    }
+
+    /// Tokenize rendered prompts with `encoder` (None: with the tokenizer).
+    /// The continuation prefix is always tokenized by the tokenizer.
+    pub fn set_prompt_encoder(&mut self, encoder: Option<Arc<dyn PromptEncoder>>) {
+        self.encoder = encoder;
     }
 
     pub fn format(&self) -> ChatFormat {
@@ -169,9 +193,18 @@ impl ChatFormatter {
                 } else {
                     jinja_request::Flavor::Sglang
                 };
-                let (prompt, prefix, images) =
-                    jinja_request::render(template, tokenizer.config(), request, defaults, flavor)?;
-                let mut token_ids = tokenizer.encode(&prompt, false)?;
+                let (prompt, prefix, images) = jinja_request::render_with_images(
+                    template,
+                    tokenizer.config(),
+                    request,
+                    defaults,
+                    flavor,
+                    self.image_token.is_some(),
+                )?;
+                let mut token_ids = match &self.encoder {
+                    Some(e) => e.encode_text(tokenizer, &prompt)?,
+                    None => tokenizer.encode(&prompt, false)?,
+                };
                 if !prefix.is_empty() {
                     // `_append_assistant_prefix_to_prompt_ids`.
                     let suffix = tokenizer.encode(&prefix, true)?;
@@ -201,7 +234,10 @@ impl ChatFormatter {
                 // `tokenize_prompt`; the continuation prefix is assistant
                 // content, where only the grounding markers are control tokens
                 // (deepseek-recipe's `dsv4` encodes a continued message so too).
-                let mut token_ids = tokenize_controlled(tokenizer, &rendered.prompt)?;
+                let mut token_ids = match &self.encoder {
+                    Some(e) => e.encode_pieces(tokenizer, &rendered.prompt.pieces())?,
+                    None => tokenize_controlled(tokenizer, &rendered.prompt)?,
+                };
                 if !rendered.prefix.is_empty() {
                     token_ids.extend(tokenize_controlled(tokenizer, &deepseek::Prompt::assistant_text(&rendered.prefix))?);
                 }

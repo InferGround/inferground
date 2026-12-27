@@ -124,6 +124,20 @@ pub fn sched_defaults() -> ConfigTable {
     // applies, with the prefix cache; the prefix cache off turns it off
     // (`official::resolve_shortest_prefill_first`).
     set("shortest_prefill_first", true.into());
+    // Its aging (SGLang's `--shortest-prefill-aging-factor`): 0, SGLang's default, is none; a
+    // factor needs shortest prefill first in effect (`official::validate`).
+    set("shortest_prefill_aging_factor", 0.0.into());
+    // With a factor: the prompt rows an owner prefills after a request arrives before its aging
+    // starts; 0 is at once (SGLang's aging has no grace).
+    set("shortest_prefill_aging_grace_tokens", 0.into());
+    // Shorter prompts take chunks beside a started longer one, and an unused release of the
+    // prefill delayer is kept (`ProScheduler::enable_prefill_chunk_sharing`): on by default after
+    // its long-conversation comparison; it acts with the prefix cache only.
+    set("prefill_chunk_sharing", true.into());
+    // The starvation lane of shortest prefill first (`ig_engine::pro_starvation_lane`): off with a
+    // wait of 0 seconds; the share acts once a wait is set.
+    set("starvation_lane_wait_s", 0.into());
+    set("starvation_lane_share", ig_engine::pro_starvation_lane::DEFAULT_SHARE.into());
     // H6: the device block cache's size classes and its every-slot-step scope, on by default after
     // their GPU comparison.
     set("pool_size_classes", true.into());

@@ -6,6 +6,7 @@ use ig_engine::pro_schedule::{
     Cancellation, Config, DEFAULT_DEFER_CAP_PASSES, DP_OWNERS, Finish, MAX_PLANNER_SLOTS_PER_OWNER, ProScheduler,
     RankCompletion, RequestEvent, RequestId, SpanSampling, StepId, TokenLogprob, prefill_delayer::{PassOutcome, ProPrefillDelayer},
 };
+use ig_engine::pro_starvation_lane::{DEFAULT_SHARE, StarvationLane};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,6 +17,7 @@ pub const FULL_PREFILL_ROWS: usize = 8192;
 #[serde(deny_unknown_fields)]
 pub struct Submission {
     owner: usize,
+    #[serde(deserialize_with = "ig_engine::pro_token_wire::tokens")]
     input_ids: Vec<i32>,
     max_tokens: usize,
     eos: Option<i32>,
@@ -208,6 +210,20 @@ pub struct SlotPlanner {
     /// Continuations while the delayer
     /// holds new prefill back.
     continue_held: bool,
+    /// The clock of the starvation lane's waits.
+    started: std::time::Instant,
+}
+
+/// Step traces: the requests the planned pass admitted and, when it prefilled, its prompt rows
+/// by owner, into the reply.
+fn trace_pass(scheduler: &mut ProScheduler, reply: &mut Value) {
+    let admitted = scheduler.take_admissions();
+    if !admitted.is_empty() {
+        reply["admitted"] = json!(admitted);
+    }
+    if let Some(rows) = scheduler.take_prefill_rows() {
+        reply["prefill"] = json!(rows);
+    }
 }
 
 impl SlotPlanner {
@@ -367,6 +383,40 @@ impl SlotPlanner {
         // late binding off): SGLang's shortest-prefill-first order.
         if ig_engine::pro_host::settings::on("IG_PRO_SHORTEST_PREFILL_FIRST") {
             schedule(scheduler.enable_shortest_prefill_first())?;
+            // `[scheduler] shortest_prefill_aging_factor` (0 by default: no aging): SGLang's
+            // aging of that order.
+            let aging = ig_engine::pro_host::settings::var("IG_PRO_SHORTEST_PREFILL_AGING_FACTOR");
+            let factor = match aging.as_deref() {
+                None => 0.0,
+                Some(text) => text.parse::<f64>()
+                    .map_err(|_| format!("IG_PRO_SHORTEST_PREFILL_AGING_FACTOR={text}: expected a number"))?,
+            };
+            if factor != 0.0 {
+                schedule(scheduler.enable_shortest_prefill_aging(factor))?;
+                // `[scheduler] shortest_prefill_aging_grace_tokens` (0 by default: at once): the
+                // rows an owner prefills after a request arrives before its aging starts.
+                let grace = match ig_engine::pro_host::settings::var("IG_PRO_SHORTEST_PREFILL_AGING_GRACE_TOKENS").as_deref() {
+                    None => 0,
+                    Some(text) => text.parse::<u64>()
+                        .map_err(|_| format!("IG_PRO_SHORTEST_PREFILL_AGING_GRACE_TOKENS={text}: expected a whole number"))?,
+                };
+                schedule(scheduler.set_shortest_prefill_aging_grace(grace))?;
+            }
+        }
+        // `[scheduler] prefill_chunk_sharing`: shorter prompts take chunks beside a started one,
+        // and a release of the prefill delayer waits for a pass that can use it.
+        if ig_engine::pro_host::settings::on("IG_PRO_PREFILL_CHUNK_SHARING") {
+            schedule(scheduler.enable_prefill_chunk_sharing())?;
+        }
+        // `[scheduler] starvation_lane_wait_s`, `starvation_lane_share` (a wait of 0 or unset: off).
+        let number = |name: &str, unset: f64| ig_engine::pro_host::settings::var(name)
+            .filter(|value| !value.trim().is_empty())
+            .map_or(Ok(unset), |value| value.trim().parse::<f64>().map_err(|_| format!("{name}={value}: expected a number")));
+        let lane = StarvationLane::new(number("IG_PRO_STARVATION_LANE_WAIT_S", 0.0)?,
+                                       number("IG_PRO_STARVATION_LANE_SHARE", DEFAULT_SHARE)?)?;
+        if let Some(lane) = lane {
+            schedule(scheduler.enable_starvation_lane(lane))
+                .map_err(|error| format!("starvation_lane_wait_s needs shortest_prefill_first and prefill_chunk_sharing: {error}"))?;
         }
         // Long geometry: requests past the short context reserve pages of the workers' long
         // region (IG_PRO_LONG_POOL_PAGES; unset or 0 keeps the short context only).
@@ -440,12 +490,18 @@ impl SlotPlanner {
                 schedule(scheduler.enable_lookup_drafts(rows))?;
             }
         }
-        Ok(Self { scheduler, delayer: ProPrefillDelayer::default(), continue_held })
+        Ok(Self { scheduler, delayer: ProPrefillDelayer::default(), continue_held, started: std::time::Instant::now() })
     }
 
     /// The reply to one command, `None` for `quit`.
     pub fn handle(&mut self, command: Command) -> Result<Option<Value>, String> {
         let scheduler = &mut self.scheduler;
+        if let Command::Plan { continuation, .. } = &command {
+            scheduler.set_clock(self.started.elapsed().as_nanos() as u64);
+            if !continuation {
+                scheduler.promote_waiting();
+            }
+        }
         Ok(Some(match command {
             Command::Submit { requests } => {
                 let (submitted, rejected) = submit_each(scheduler, requests)?;
@@ -487,7 +543,8 @@ impl SlotPlanner {
                             let look_up = scheduler.waiting_to_look_up(&pending);
                             let mut reply = json!({"type": "plan", "submitted": submitted, "rejected": rejected,
                                 "retired": retired, "plan": null, "match": owner_requests(pending),
-                                "waiting": scheduler.waiting_counts(), "admission": "MatchFirst"});
+                                "waiting": scheduler.waiting_counts(), "owners": scheduler.owner_loads(),
+                                "admission": "MatchFirst"});
                             if !look_up.is_empty() {
                                 reply["look_up"] = owner_requests(look_up);
                             }
@@ -499,11 +556,13 @@ impl SlotPlanner {
                     schedule(scheduler.mark_dispatched(plan.id))?;
                 }
                 // `admission`: the prefill delayer's reason for this pass (step traces).
-                json!({"type": "plan", "submitted": submitted, "rejected": rejected, "retired": retired,
-                    "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(),
+                let mut reply = json!({"type": "plan", "submitted": submitted, "rejected": rejected, "retired": retired,
+                    "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(), "owners": scheduler.owner_loads(),
                     "admission": format!("{:?}", decision.reason),
                     "unstarted_cancellations": scheduler.unstarted_cancellations(),
-                    "requeued_unstarted": scheduler.requeued_unstarted()})
+                    "requeued_unstarted": scheduler.requeued_unstarted()});
+                trace_pass(scheduler, &mut reply);
+                reply
             }
             Command::Complete { step, completions } => {
                 let events = schedule(scheduler.complete_step(step, &*completions))?;
@@ -515,9 +574,11 @@ impl SlotPlanner {
                     schedule(scheduler.mark_dispatched(plan.id))?;
                 }
                 // As `plan`'s reply; nothing is submitted or retired here.
-                json!({"type": "plan_resume", "submitted": [], "rejected": [], "retired": [],
-                    "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(),
-                    "admission": format!("{:?}", decision.reason)})
+                let mut reply = json!({"type": "plan_resume", "submitted": [], "rejected": [], "retired": [],
+                    "plan": plan.as_deref(), "waiting": scheduler.waiting_counts(), "owners": scheduler.owner_loads(),
+                    "admission": format!("{:?}", decision.reason)});
+                trace_pass(scheduler, &mut reply);
+                reply
             }
             Command::SetWaitingPrefixes { prefixes } => {
                 let hits: Vec<(usize, RequestId, usize)> =

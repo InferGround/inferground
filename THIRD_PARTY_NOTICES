@@ -141,7 +141,9 @@ Files:
     sgl-model-gateway/src/policies/cache_aware.rs.
   - Host/device KV transfer kernels (models/dsv4/b200x8/dsv4pro-kvio-cuda,
     models/glm53/b200x8/glm53-kvio-cuda, models/hy4/b200x8/hy4-kvio-cuda,
-    models/mimo26f/b200x8/mimo26f-kvio-cuda, v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
+    models/hy4f/b200x8/hy4f-kvio-cuda, v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
+    models/mimo26f/b200x8/mimo26f-kvio-cuda,
+    models/glm53f/b200x8/glm53f-kvio-cuda, v0.5.22): python/sglang/kernels/jit/csrc/kvcacheio/hicache.cuh,
     hicache_tma.cuh and the sgl_kernel headers they include, vendored
     unmodified in csrc/vendor/sglang/, and the device half of
     python/sglang/kernels/aot/csrc/kvcacheio/transfer.cu in
@@ -170,7 +172,9 @@ Files:
     models/dsv41f/b200x8/dsv41f-sampling-cuda,
     models/glm53/b200x8/glm53-sampling-cuda and
     models/hy4/b200x8/hy4-sampling-cuda and
-    models/mimo26f/b200x8/mimo26f-sampling-cuda, one copy per model, v0.5.22): the
+    models/hy4f/b200x8/hy4f-sampling-cuda, one copy per model, v0.5.22): the
+    models/mimo26f/b200x8/mimo26f-sampling-cuda and
+    models/glm53f/b200x8/glm53f-sampling-cuda, one copy per model, v0.5.22): the
     token-bitmask kernel, ported from
     python/sglang/kernels/aot/csrc/grammar/apply_token_bitmask_inplace_cuda.cu;
     the TreeSpeculativeSamplingTargetOnly kernel of
@@ -427,9 +431,10 @@ Upstream:   https://github.com/apache/tvm-ffi, https://github.com/dmlc/dlpack
 License:    Apache-2.0 (LICENSES/tvm-ffi.LICENSE, LICENSES/tvm-ffi.NOTICE)
 Version:    apache-tvm-ffi 0.1.11
 Files:      headers fetched at build time for models/glm53/b200x8/native/; the
-            Hy4 line vendors the 0.1.11 headers unmodified in
-            models/hy4/b200x8/native/vendor/tvm_ffi/ (section 13d); the KV
-            transfer crates (dsv4pro-, glm53-, hy4- and mimo26f-kvio-cuda,
+            Hy4 and Hy4-Flash lines vendor the 0.1.11 headers unmodified in
+            models/hy4/b200x8/native/vendor/tvm_ffi/ and
+            models/hy4f/b200x8/native/vendor/tvm_ffi/ (sections 13d, 13g);
+            the KV transfer crates (dsv4pro-, glm53-, hy4-, hy4f-, mimo26f- and glm53f-kvio-cuda,
             section 2)
             vendor the 0.1.11 headers they include, with dlpack/dlpack.h,
             unmodified in csrc/vendor/tvm_ffi/ next to the LICENSE and NOTICE.
@@ -540,8 +545,14 @@ redistributed.
                                        InferGround. Wheels and SHA-256 in
                                        LICENSES/SOURCES.md
   NVIDIA CCCL (CUB, Thrust, libcu++)   Apache-2.0 WITH LLVM-exception
-  NVIDIA jitify (in TensorRT-LLM
-    trtllm-gen libraries)              BSD-3-Clause
+                                       (LICENSES/cccl.LICENSE,
+                                       LICENSES/cccl-3.0.1.LICENSE)
+  NVIDIA jitify (in TensorRT-LLM       BSD-3-Clause (LICENSES/jitify.LICENSE)
+    trtllm-gen libraries)
+  NVIDIA NCCL device headers           BSD-3-Clause (LICENSES/NCCL.LICENSE)
+    (compiled into DeepEP's kernels)
+  spdlog 1.14.1 (compiled into         MIT (LICENSES/spdlog.LICENSE)
+    FlashInfer's fused MoE module)
   PyTorch / libtorch                   BSD-3-Clause
 
   Runtime wheels fetched by pinned version at build time and unpacked under
@@ -647,16 +658,16 @@ redistributed.
         grammar-constrained decoding)                        MIT
       tokio, axum (tokio-rs)                                 MIT
   OpenSSL (libcrypto, system library)  Apache-2.0
-  libjpeg-turbo 3.1.1 (DeepSeek-V4.1-  IJG License
-    Flash and Hy4 image input; the     (LICENSES/libjpeg-turbo.IJG-README).
+  libjpeg-turbo 3.1.1 (every language  IJG License
+    model with image input; the        (LICENSES/libjpeg-turbo.IJG-README).
     libjpeg API library sources under  LICENSES/libjpeg-turbo.LICENSE gives the
     src/, built from the pinned        project's three licenses; the TurboJPEG
     release source and linked          API (BSD-3-Clause) and the SIMD
     statically)                        extensions (Zlib) are not compiled in
       This software is based in part on the work of the Independent JPEG
       Group.
-  libwebp 1.5.0 (DeepSeek-V4.1-Flash   BSD-3-Clause, with Google's additional
-    and Hy4 image input; the decoder   patent grant (LICENSES/libwebp.COPYING,
+  libwebp 1.5.0 (every language model  BSD-3-Clause, with Google's additional
+    with image input; the decoder      patent grant (LICENSES/libwebp.COPYING,
     and the demuxer (DEC_OBJS,         LICENSES/libwebp.PATENTS). The encoder
     DSP_DEC_OBJS, UTILS_DEC_OBJS and   and libsharpyuv are not compiled in
     DEMUX_OBJS of its makefile.unix),
@@ -846,9 +857,15 @@ copies:
 Release assets: the Hy4 kernel groups are published as assets of the
 InferGround asset release (tag `assets`) and unpacked by the build under
 <binary dir>/inferground-kernels/hy4/<group>/, each with the license texts
-listed for it in LICENSES/SOURCES.md and a MANIFEST.json; the list of
-third-party code in them is TBD (written when the groups are packed). The
-norm group holds CuTe DSL generated kernels (libnormkernels.so, from
+listed for it in LICENSES/SOURCES.md and a MANIFEST.json. The third-party
+code in each group, with its versions and license files, is in the Hy4 table
+of LICENSES/SOURCES.md. The ihc group holds Tencent hpc-ops
+4c3b3c9891d8f53d5d9c6b884006a8817cc69fec (https://github.com/Tencent/hpc-ops):
+the CUDA iHC of src/iHC/iHC.cu, unmodified, compiled into libhy4_ihc_hpc.so
+behind an InferGround host interface; MIT, Copyright (C) 2026 Tencent, with
+NVIDIA CUTLASS under BSD-3-Clause
+(models/hy4/b200x8/hy4-serve/LICENSES/hpc-ops.LICENSE, which the asset
+carries). The norm group holds CuTe DSL generated kernels (libnormkernels.so, from
 FlashInfer 0.7.1's CuTe DSL norm), compiled with nvidia-cutlass-dsl 4.8.0
 (NVIDIA Software License Agreement). Not in the assets, fetched by the build from its publisher instead and never
 redistributed by InferGround (section 13): the trtllm-gen FMHA kernel images
@@ -1104,6 +1121,134 @@ nvidia-nvshmem-cu13 3.4.5, nvidia-cudnn-cu13 v9.24.0.43,
 nvidia-cusparselt-cu13 0.8.1); and the CuTe DSL runtime
 libcute_dsl_runtime.so (nvidia-cutlass-dsl-libs-cu13 4.8.0, NVIDIA Software
 License Agreement).
+
+13g. Hy4-Flash (hy4f)
+--------------------
+Model weights: not part of InferGround and not distributed with it. The
+Hy4-Flash weights (tencent/Hy4-flash-FP8 on Hugging Face) are licensed by
+Tencent under the same Tencent Hy License 1.0 as the Hy4 weights (section
+13d), which is not the Apache License.
+
+Source tree (models/hy4f/b200x8/). The line is independent of the other
+models and carries its own copies. Its third-party code is the same as the
+Hy4 line's (section 13d), at the same upstream revisions and under the same
+licenses, in the corresponding hy4f paths:
+
+  TensorRT-LLM b7d6e624d1d5            hy4f-kernels/cuda/hy4f_r4_parallel_copy.cu,
+                                       hy4f_r4_group_rows.cu,
+                                       hy4f_r4_device_record.cu,
+                                       hy4f_r4_invalid.cu (adapted)
+  SGLang 933853a3 and later pins      hy4f-kernels/cuda/hy4f_topk.cu,
+                                       r4_cutlass/grouped.cu,
+                                       r4hh-grouped-persistent.cu, the
+                                       native/capacity/ MLA wrappers, Rust
+                                       ports in hy4f-engine/src/
+  vLLM 921ed7fa                        r4_cutlass/dense*.cu,
+                                       hy4f-engine/native/r4_layer_graph/
+                                       dense_original.hpp,
+                                       hy4f-engine/src/ownership.rs
+  FlashInfer                           native/capacity/fp8_main*.cu
+  CUTLASS 57e3cfb4 and v4.7.1          headers fetched at build time for
+                                       hy4f-kernels/cuda/r4_cutlass/
+  vLLM 5790aa81 and llm-multimodal     hy4f-image/src/vllm_processor.rs,
+    2787f7cd                           torch_resample.rs, pixel_norm.rs
+  Apache TVM FFI 0.1.11 and DLPack     native/vendor/tvm_ffi/ (vendored,
+                                       unmodified, with LICENSE and NOTICE)
+
+License texts next to the code: hy4f-kernels/cuda/r4_cutlass/
+(sglang-LICENSE, vllm-LICENSE, cutlass-sglang-LICENSE, cutlass-vllm-LICENSE),
+hy4f-kvio-cuda/ (LICENSE; csrc/vendor/tvm_ffi/LICENSE, NOTICE),
+hy4f-sampling-cuda/LICENSES/ and native/vendor/tvm_ffi/. The Engram, iHC,
+IndexPool and SWA ring kernels (hy4f-kernels/cuda/hy4f_engram.cu,
+hy4f_ihc3072.cu, hy4f_indexpool.cu, hy4f_swa_ring.cu) are InferGround's own.
+
+Build inputs: hy4f-serve/kernels.toml pins the same runtime wheels,
+flashinfer-cubin 0.7.4, flashinfer-python 0.7.4, nvidia-cutlass-dsl 4.8.0,
+libjpeg-turbo 3.1.1 and libwebp 1.5.0 as the Hy4 line; where section 13 names
+Hy4 for these, the same terms apply to Hy4-Flash. As for Hy4, the build
+compiles libfmha.so and libhy4f_vit.so on the user's machine from the
+flashinfer-python 0.7.4 wheel (installed as inferground-kernels/hy4f/sdk/
+libfmha.so and inferground-kernels/hy4f/vit/libhy4f_vit.so); InferGround
+distributes the build scripts and its own sources only, not the FlashInfer
+files and not the compiled libraries.
+
+Release assets: the Hy4-Flash kernel groups are published as assets of the
+InferGround asset release (tag `assets`) and unpacked under
+<binary dir>/inferground-kernels/hy4f/<group>/, each with the license texts
+listed for it in LICENSES/SOURCES.md. The norm group holds CuTe DSL generated
+kernels (libnormkernels.so, from FlashInfer 0.7.4's CuTe DSL norm), compiled
+with nvidia-cutlass-dsl 4.8.0 (NVIDIA Software License Agreement).
+
+13h. GLM-5.3-Flash (glm53f)
+--------------------------
+Model weights: not part of InferGround and not distributed with it. The
+GLM-5.3-Flash weights (zai-org/GLM-5.3-Flash on Hugging Face) are published
+by Z.ai under the MIT License.
+
+Source tree (models/glm53f/b200x8/). The line is independent of the other
+models and carries its own copies. Its third-party code, under the upstream
+licenses, in the glm53f paths:
+
+  TensorRT-LLM b7d6e624d1d5            glm53f-kernels/cuda/glm53f_r4_parallel_copy.cu,
+                                       glm53f_r4_group_rows.cu,
+                                       glm53f_r4_device_record.cu,
+                                       glm53f_r4_invalid.cu,
+                                       native/r4_local_moe/phase_split.cu
+                                       (adapted)
+  SGLang 933853a3 and later pins      glm53f-kernels/cuda/glm53f_topk.cu,
+                                       r4_cutlass/grouped.cu,
+                                       r4hh-grouped-persistent.cu, the
+                                       native/capacity/ MLA wrappers,
+                                       native/capacity/packed_kv.cu, Rust
+                                       ports in glm53f-engine/src/ and
+                                       glm53f-kernels/src/
+  SGLang v0.5.22 (baa9befa)            native/vendor/sglang/csrc/elementwise/
+                                       activation.cuh (vendored, unmodified,
+                                       with LICENSE and UPSTREAM.md)
+  vLLM 921ed7fa                        r4_cutlass/dense*.cu,
+                                       glm53f-engine/native/r4_layer_graph/
+                                       dense_original.hpp,
+                                       glm53f-engine/src/ownership.rs
+  FlashInfer                           native/capacity/fp8_main*.cu; the mHC
+                                       kernels of glm53f-kernels/cuda/
+                                       glm53f_mhc4096.cu (ported from
+                                       mhc_pre_big_fuse.cu and mhc_post.cu)
+  CUTLASS                              headers fetched at build time for
+                                       glm53f-kernels/cuda/r4_cutlass/
+  vLLM and llm-multimodal              glm53f-image/src/vllm_processor.rs,
+                                       torch_resample.rs, pixel_norm.rs
+  XGrammar v0.1.18                     glm53f-sampling-cuda/cuda/sampling.cu
+                                       (adapted, section 12b)
+  Apache TVM FFI 0.1.11 and DLPack     glm53f-kvio-cuda/csrc/vendor/tvm_ffi/
+                                       (vendored, unmodified, with LICENSE
+                                       and NOTICE)
+
+License texts next to the code: glm53f-kernels/cuda/r4_cutlass/
+(sglang-LICENSE, vllm-LICENSE, cutlass-sglang-LICENSE, cutlass-vllm-LICENSE),
+glm53f-kvio-cuda/ (LICENSE; csrc/vendor/tvm_ffi/LICENSE, NOTICE),
+glm53f-sampling-cuda/LICENSES/ and native/vendor/sglang/LICENSE. The KDA,
+compressed-indexer, NoPE MLA and vision kernels (glm53f-kernels/cuda/
+glm53f_kda.cu, glm53f_kpool.cu, glm53f_nope_mla.cu, glm53f_vit.cu) are
+InferGround's own.
+
+Build inputs: glm53f-serve/kernels.toml pins the runtime wheels (torch and
+the CUDA libraries it pulls, apache-tvm-ffi 0.1.11, nvidia-nccl-cu13,
+nvidia-nvshmem-cu13), flashinfer-cubin 0.7.4 and flashinfer-python 0.7.4;
+where section 13 names GLM-5.3 for these, the same terms apply to
+GLM-5.3-Flash. It also pins the libjpeg-turbo 3.1.1 and libwebp 1.5.0
+release sources, whose decoders are built into the binary for image input
+(section 13). As for GLM-5.3, the build compiles libfmha.so on the user's
+machine from the flashinfer-python 0.7.4 wheel (installed as
+inferground-kernels/glm53f/sdk/libfmha.so); InferGround distributes the
+build scripts and its own sources only, not the FlashInfer files and not
+the compiled library.
+
+Release assets: the GLM-5.3-Flash kernel groups are published as assets of
+the InferGround asset release (tag `assets`) and unpacked under
+<binary dir>/inferground-kernels/glm53f/<group>/, each with the license texts
+listed for it in LICENSES/SOURCES.md. The norm group holds CuTe DSL generated
+kernels (libnormkernels.so, from FlashInfer 0.7.4's CuTe DSL norm), compiled
+with nvidia-cutlass-dsl 4.8.0 (NVIDIA Software License Agreement).
 
 14. Test fixtures
 -----------------

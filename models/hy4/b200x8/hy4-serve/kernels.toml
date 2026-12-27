@@ -289,9 +289,9 @@ strip_components = 1
 # license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "norm"
 kind = "kernel"
-version = "88d5006e131c"
-url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-norm-88d5006e131c.tar.gz"
-sha256 = "6aa62a8dc706be5a40d3c5d8aad3333e070d152d7d881ba6395309849a4628e5"
+version = "37dac61ba628"
+url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-norm-37dac61ba628.tar.gz"
+sha256 = "3ebf8638fffbdff96b619c320066068e02a26b83d533d532da57e830fc25942c"
 dest = "hy4/norm"
 unpack = "tar"
 strip_components = 1
@@ -341,12 +341,12 @@ unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: Apache-2.0 AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
+# license: Apache-2.0 AND BSD-3-Clause AND MIT AND Apache-2.0 WITH LLVM-exception; InferGround release asset, see MANIFEST.json inside
 name = "leaves"
 kind = "kernel"
-version = "443679c07558"
-url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-leaves-443679c07558.tar.gz"
-sha256 = "6bdd937ae792ed3beba15aa7d4eebea843ca9d427bb0536b041d8a83c6fd3e46"
+version = "d604176d8620"
+url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-leaves-d604176d8620.tar.gz"
+sha256 = "f6d1bca33a5daa966b5465529988793a2263361715541b8128b7650563abacee"
 dest = "hy4/leaves"
 unpack = "tar"
 strip_components = 1
@@ -407,12 +407,12 @@ unpack = "tar"
 strip_components = 1
 
 [[artifact]]
-# license: MIT; InferGround release asset, see MANIFEST.json inside
+# license: MIT AND BSD-3-Clause; InferGround release asset, see MANIFEST.json inside
 name = "deepep"
 kind = "kernel"
-version = "4f64b8bddeb8"
-url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-deepep-4f64b8bddeb8.tar.gz"
-sha256 = "e0c1e4892d6d66f73443aa230b38cbdc49234de23fc30f0701e9602407947c5c"
+version = "2080c98bb68a"
+url = "https://github.com/InferGround/inferground/releases/download/assets/hy4-deepep-2080c98bb68a.tar.gz"
+sha256 = "89813879a219e018745097aab7f7a1c73c4a44b9391b49fafeab68e260b60cc8"
 dest = "hy4/deepep"
 unpack = "tar"
 strip_components = 1

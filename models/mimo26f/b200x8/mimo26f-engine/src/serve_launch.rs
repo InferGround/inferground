@@ -54,6 +54,22 @@ pub struct Defaults {
     /// after a step in which any rank extended, the next this many steps take no prompt piece on any rank.
     /// 0 (the default) never defers a prefill.
     pub prefill_decode_interval: u32,
+    /// The order of a rank's waiting requests (`[scheduler] schedule_policy`, SGLang's `--schedule-policy`):
+    /// `fcfs` (the default), or `shortest-prefill-first`, by the prompt tokens in no cache tier; the latter takes
+    /// effect with `prefix_cache` only.
+    pub schedule_policy: crate::mimo::device::serve::QueuePolicy,
+    /// SGLang's prefill delayer on the serving worker (`[scheduler] prefill_delayer_max_delay_passes`, its
+    /// `--prefill-delayer-max-delay-passes`): a rank holds a new prompt back until every rank could take one, this
+    /// many passes less one at most. 0 (the default) turns it off; SGLang's own default, once on, is 30.
+    pub prefill_delayer_max_delay_passes: u32,
+    /// The delayer's low watermark in thousandths (`[scheduler] prefill_delayer_low_watermark`, a share of the
+    /// KV pools, SGLang's `--prefill-delayer-token-usage-low-watermark`): a rank that could take a prompt and uses
+    /// less lets every rank go. 0 (the default): none.
+    pub prefill_delayer_low_watermark_permille: u32,
+    /// The host tier's full-attention pages per sliding-window unit (`[scheduler] host_swa_ratio`): a cached
+    /// prefix needs the sliding-window page of its last page only, so the host keeps one unit per this many
+    /// pages of its budget (see `crate::mimo::device::host_tier::host_split`). Read only with a host tier.
+    pub host_swa_ratio: u32,
     /// The host tier behind the prefix cache: bytes for the whole server (`--kv-host-cache-size`,
     /// split evenly over the ranks); 0 turns it off. Only with `prefix_cache`.
     pub host_cache_bytes: u64,
@@ -70,14 +86,17 @@ pub struct Defaults {
     pub ready_timeout: Duration,
 }
 
-/// `hw-b200x8`. The serving worker's settings (`active_per_rank`, `prefix_cache`, `mtp`, `swa_keys`)
-/// are mimo26f's; the capacity service's scheduling fields are GLM-5.3's (see the module documentation).
+/// `hw-b200x8`. The serving worker's settings (`active_per_rank`, `resident_tokens`, `prefix_cache`, `mtp`,
+/// `swa_keys`) are mimo26f's; the capacity service's scheduling fields are GLM-5.3's (see the module
+/// documentation).
 pub const B200X8: Defaults = Defaults {
     // Up to 32 running requests per rank (the decode graphs: SGLang's capture list cut at 32).
     active_per_rank: 32,
+    // Each rank's full-attention KV pool (`[scheduler] resident_tokens`): the 2^20-token context of one
+    // request; the serving worker adds the reserved page 0.
+    resident_tokens: 1_048_576,
     // The capacity service's fields, GLM-5.3's values (the serving worker has no such options).
     chunk_rows: 4096,
-    resident_tokens: 1_048_576,
     score_bytes: 536_870_912,
     mtp_drafts: 3,
     verify_graph: true,
@@ -92,6 +111,11 @@ pub const B200X8: Defaults = Defaults {
     mtp: true,
     swa_keys: 129,
     prefill_decode_interval: 0,
+    schedule_policy: crate::mimo::device::serve::QueuePolicy::Fcfs,
+    prefill_delayer_max_delay_passes: 0,
+    prefill_delayer_low_watermark_permille: 0,
+    // A unit per 16 pages: a 2,048-token prefix on average.
+    host_swa_ratio: crate::mimo::device::host_tier::DEFAULT_GA_PAGES_PER_SWA_UNIT,
     // The server's `--kv-host-cache-size` and disk options replace these at launch.
     host_cache_bytes: 0,
     disk_cache: None,

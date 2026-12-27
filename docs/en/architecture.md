@@ -100,6 +100,6 @@ a CUDA source, an nvcc call or an architecture setting under `crates/`.
 | `crates/inferground-engine` | Shared engine interfaces |
 | `crates/inferground-tokenizer`, `crates/inferground-grammar` | Tokenizer, templates, parsers, grammar masks |
 | `crates/inferground-cache` | Cross-request cache framework |
-| `models/glm53/b200x8`, `models/dsv4/b200x8`, `models/dsv41f/b200x8`, `models/hy4/b200x8` | Model backends and all their device code: CUDA kernels, device sampling, host/device KV transfer |
+| `models/<model>/b200x8` (`glm53`, `glm53f`, `dsv4`, `dsv41f`, `hy4`, `hy4f`, `mimo26f`, `mxh3`) | Model backends and all their device code: CUDA kernels, device sampling, host/device KV transfer |
 | `testkit/` | Black-box test system (correctness, accuracy, stability, performance) |
 | `scripts/oss/` | Release tooling and CPU gates |

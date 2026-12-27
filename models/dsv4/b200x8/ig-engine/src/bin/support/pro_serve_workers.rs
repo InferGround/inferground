@@ -289,33 +289,32 @@ impl WorkerGroup {
         Ok(self.counter)
     }
 
-    /// `NativeProRuntime.exchange`: one global id per exchange, packets to the listed owners.
+    /// `NativeProRuntime.exchange`: one global id per exchange, packets to the listed owners;
+    /// the replies come in the same order.
     pub fn exchange(
         &mut self,
         operation: &str,
         response: &str,
-        fields_by_owner: &[(usize, Map<String, Value>)],
+        fields_by_owner: Vec<(usize, Map<String, Value>)>,
         timeout: Duration,
     ) -> R<Vec<Value>> {
         if self.closed {
             return Err("native Pro runtime is closed".into());
         }
         self.counter += 1;
+        let owners: Vec<usize> = fields_by_owner.iter().map(|(owner, _)| *owner).collect();
         for (owner, fields) in fields_by_owner {
-            self.log_packet(operation, &[*owner], fields);
+            self.log_packet(operation, &[owner], &fields);
             let mut packet = object(vec![("id", json!(self.counter)), ("op", json!(operation))]);
-            for (key, value) in fields {
-                packet.insert(key.clone(), value.clone());
-            }
+            packet.extend(fields);
             let mut line = serde_json::to_vec(&Value::Object(packet)).map_err(|e| e.to_string())?;
             line.push(b'\n');
-            let stream = &mut self.stdins[*owner];
+            let stream = &mut self.stdins[owner];
             stream
                 .write_all(&line)
                 .and_then(|()| stream.flush())
                 .map_err(|e| format!("rank {owner} stdin: {e}"))?;
         }
-        let owners: Vec<usize> = fields_by_owner.iter().map(|(owner, _)| *owner).collect();
         self.receive(response, Some(self.counter), timeout, &owners)
     }
 

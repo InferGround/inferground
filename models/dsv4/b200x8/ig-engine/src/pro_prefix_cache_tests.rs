@@ -2323,3 +2323,34 @@ impl World {
         self.cache.check_events(&mut self.pages).unwrap();
     }
 }
+
+/// The pages `/metrics` calls in use, as vLLM's KV cache usage: a request's own, and the cached
+/// ones it reads, once however many requests read them; cached pages nobody reads are not.
+#[test]
+fn cached_pages_nobody_reads_are_not_in_use() {
+    for bigram in [false, true] {
+        let mut w = World::new(bigram);
+        let used = |w: &World| w.pages.kv_pages_used(w.cache.evictable_pages());
+        assert_eq!((used(&w), w.pages.kv_pages()), (0, w.totals.0), "bigram {bigram}");
+        let text = tokens(61, 1100);
+        w.serve(0, None, &text, &tokens(62, 2));
+        assert_eq!(w.cache.tree_tokens().0, 1024, "bigram {bigram}: the tree holds four pages");
+        assert_eq!(used(&w), 0, "bigram {bigram}: nobody reads them");
+        // Two requests hit the four pages: in use, counted once.
+        for key in [901, 902] {
+            assert_eq!(w.cache.admit(key, None, &text, &mut w.pages).unwrap().device_len, 1024, "bigram {bigram}");
+            assert_eq!(used(&w), 4, "bigram {bigram} request {key}");
+        }
+        w.cache.release_unstarted(901, &mut w.pages).unwrap();
+        assert_eq!(used(&w), 4, "bigram {bigram}: the other still reads them");
+        w.cache.release_unstarted(902, &mut w.pages).unwrap();
+        assert_eq!(used(&w), 0, "bigram {bigram}");
+        // Without a tree: a resident's own pages, until it retires.
+        let mut pages = PagedKv::new(KvConfig { owner: 0, epoch: EPOCH, slots: 4, max_context: 4096, prefill_tokens_per_owner: 2048 }).unwrap();
+        let (request, slot) = (RequestId { epoch: EPOCH, ordinal: 1 }, SlotId { owner: 0, index: 0, generation: 1 });
+        pages.test_step(1, Phase::Prefill, &[(request, slot, 0..600)]).unwrap();
+        assert_eq!(pages.kv_pages_used(0), 3);
+        pages.retire(request, slot).unwrap();
+        assert_eq!(pages.kv_pages_used(0), 0);
+    }
+}

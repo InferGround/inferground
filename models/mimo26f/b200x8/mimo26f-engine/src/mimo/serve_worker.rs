@@ -2,8 +2,8 @@
 //! graphs, the batch sampler) driven by requests the front end sends, in lockstep with the other ranks.
 //!
 //! `ig-mimo26f-serve worker --config C --out O`: C is the rank's JSON configuration (below); O is where the
-//! report goes when the worker stops. The worker reads front-end lines on stdin and writes events on stdout:
-//! first `{"event":"ready","rank","reservation_extra":0,"memory":{..},"graphs":{..}}` once every rank has
+//! report goes when the worker stops, before it releases its memory. The worker reads front-end lines on stdin
+//! and writes events on stdout: first `{"event":"ready","rank","reservation_extra":0,"memory":{..},"graphs":{..}}` once every rank has
 //! loaded, joined the collectives and captured every decode graph up to `max_running` rows (the memory
 //! figures include the graphs and their capture arena; `graphs` gives each key's capture), then `step`,
 //! `retired` and finally `stopped` (see [`crate::mimo::device::serve`]).
@@ -25,9 +25,18 @@
 //! (optional, default 129: the keys a sliding-window query reads, itself included; 128 is the checkpoint's own
 //! reading, see [`crate::mimo::layer0::check_swa_keys`]), `prefill_decode_interval` (optional, default 0:
 //! SGLang's `--prefill-decode-interval`, the plans after a step in which any rank extended that take no prompt
-//! piece, see [`crate::mimo::device::serve::ServeSched::with_prefill_interval`]) and `mtp`
+//! piece, see [`crate::mimo::device::serve::ServeSched::with_prefill_interval`]),
+//! `schedule_policy` (optional, default `fcfs`, or `shortest-prefill-first`: SGLang's `--schedule-policy`, see
+//! [`crate::mimo::device::serve::ServeSched::with_queue_policy`]),
+//! `prefill_delayer_max_delay_passes` (optional, default 0: SGLang's prefill delayer with that many passes, see
+//! [`crate::mimo::device::delayer`]) with `prefill_delayer_low_watermark` (optional: its low watermark, 0 to 1), `mtp`
 //! (optional, default false: MTP decoding with the checkpoint's three draft heads, see
-//! [`crate::mimo::device::serve`]; the kit must hold the verify and accept kernels). With `mtp` the ready event
+//! [`crate::mimo::device::serve`]; the kit must hold the verify and accept kernels) and `host_ga_pages` with
+//! `host_swa_units` (optional, default 0, both set or neither, and only with `prefix_cache`: the prefix cache's
+//! host tier, that many full-attention host pages and sliding-window host units, see
+//! [`crate::mimo::device::host_tier`]; when the rank cannot pin them, at half or a quarter either, or its device
+//! has no host-tier copies, it logs why and runs the device tier alone; with the tier the rank sends `tiers`
+//! events). With `mtp` the ready event
 //! has `reservation_extra` 3 (the positions past prompt plus output cap a request's pages cover), `mtp` true and
 //! the verify graphs' captures in `verify_graphs` (`graphs` is empty: every decode step is a verify).
 
@@ -35,19 +44,22 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use inferground_cache::host_size::{host_tier_log_line, HostTierPlan};
 use serde_json::{json, Value};
 
 use super::checkpoint::Checkpoint;
 use super::device::backend::{DeviceLayer0, Layer0Config};
+use super::device::delayer::MAX_DELAY_PASSES;
 use super::device::cuda::{guard_counts, refuse_compilers, CudaDevice};
 use super::device::{cubin_dir, cubins_served};
 use super::device::fake::FakeDevice;
+use super::device::host_tier::{self, HostTier};
 use super::device::kit::Kit;
 use super::device::rdv::Rendezvous;
 use super::device::s2::{load_moe_layer, Arms, Combine, S2Config, S2Rank, LAYERS, WORLD};
 use super::device::mtp::{HostMtpHead, MtpHeads, MTP_HEADS};
 use super::device::s5::{Exchange, S5Config, S5Rank, MAX_ROWS};
-use super::device::serve::{serve_loop, LoopConfig, ServeSched, MTP_EXTRA_POSITIONS};
+use super::device::serve::{serve_loop, LoopConfig, QueuePolicy, ServeSched, MTP_EXTRA_POSITIONS};
 use super::device::{BlasPath, Comm, Device, Entry, Stage};
 use super::layer0::{AttnShape, Layer0Weights};
 use super::num::Sha256;
@@ -82,6 +94,15 @@ pub struct RankConfig {
     pub swa_keys: usize,
     /// SGLang's `--prefill-decode-interval`; 0 never defers a prefill.
     pub prefill_interval: usize,
+    /// SGLang's `--schedule-policy`.
+    pub policy: QueuePolicy,
+    /// SGLang's `--prefill-delayer-max-delay-passes`; 0 leaves the prefill delayer out.
+    pub delay_passes: usize,
+    /// SGLang's `--prefill-delayer-token-usage-low-watermark`; `None`: no watermark.
+    pub delay_watermark: Option<f64>,
+    /// The prefix cache's host tier: full-attention host pages and sliding-window host units (both 0: none).
+    pub host_ga_pages: u32,
+    pub host_swa_units: u32,
 }
 
 /// The largest `prefill_decode_interval`.
@@ -107,6 +128,12 @@ impl RankConfig {
             Value::Null => Ok(false),
             Value::Bool(b) => Ok(*b),
             _ => Err(format!("config: {k} must be true or false")),
+        };
+        let host_count = |k: &str| -> Result<u32, String> {
+            match &v[k] {
+                Value::Null => Ok(0),
+                x => x.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| format!("config: {k} must be an unsigned 32-bit integer")),
+            }
         };
         let device = match v["backend"].as_str() {
             Some("device") => true,
@@ -151,6 +178,27 @@ impl RankConfig {
                     .filter(|&k| k <= MAX_PREFILL_INTERVAL)
                     .ok_or_else(|| format!("config: prefill_decode_interval must be an integer in 0..={MAX_PREFILL_INTERVAL}"))?,
             },
+            policy: match &v["schedule_policy"] {
+                Value::Null => QueuePolicy::Fcfs,
+                x => x
+                    .as_str()
+                    .and_then(QueuePolicy::of)
+                    .ok_or_else(|| format!("config: schedule_policy {x}: one of {}", QueuePolicy::NAMES.join(", ")))?,
+            },
+            delay_passes: match &v["prefill_delayer_max_delay_passes"] {
+                Value::Null => 0,
+                x => x
+                    .as_u64()
+                    .map(|k| k as usize)
+                    .filter(|&k| k <= MAX_DELAY_PASSES)
+                    .ok_or_else(|| format!("config: prefill_delayer_max_delay_passes must be an integer in 0..={MAX_DELAY_PASSES}"))?,
+            },
+            delay_watermark: match &v["prefill_delayer_low_watermark"] {
+                Value::Null => None,
+                x => Some(x.as_f64().filter(|w| (0.0..=1.0).contains(w)).ok_or("config: prefill_delayer_low_watermark must be in 0..=1")?),
+            },
+            host_ga_pages: host_count("host_ga_pages")?,
+            host_swa_units: host_count("host_swa_units")?,
         };
         if c.rank >= WORLD {
             return Err(format!("config: rank {} outside 0..{WORLD}", c.rank));
@@ -166,6 +214,12 @@ impl RankConfig {
         }
         if c.max_positions == 0 || c.pool_pages < 2 || c.swa_pool_pages < 2 {
             return Err("config: max_positions, pool_pages and swa_pool_pages must be set".into());
+        }
+        if (c.host_ga_pages == 0) != (c.host_swa_units == 0) {
+            return Err("config: host_ga_pages and host_swa_units are both set or neither".into());
+        }
+        if c.host_ga_pages > 0 && !c.prefix_cache {
+            return Err("config: the host tier (host_ga_pages) needs prefix_cache".into());
         }
         Ok(c)
     }
@@ -353,7 +407,7 @@ pub fn run(config: &Path, out: &Path) -> Result<(), String> {
     let mut events = std::io::LineWriter::new(event_channel()?);
     println!("mimo26f-worker: rank {}: stdout goes to stderr; events have their own channel", c.rank);
     let rdv = Rendezvous::new(&c.rdv, c.rank, WORLD, c.rdv_deadline).map_err(|e| e.to_string())?;
-    let result = (|| -> Result<Value, String> {
+    let result = (|| -> Result<(), String> {
         let t = Instant::now();
         if c.device {
             let dir = c.kit.as_ref().expect("checked");
@@ -369,16 +423,16 @@ pub fn run(config: &Path, out: &Path) -> Result<(), String> {
                 println!("mimo26f-worker: rank {}: no program can be started from here on", c.rank);
             }
             rdv.barrier("opened").map_err(|e| e.to_string())?;
-            serve(&c, dev, &rdv, t, &mut events)
+            serve(&c, dev, &rdv, t, &mut events, out)
         } else {
             rdv.barrier("opened").map_err(|e| e.to_string())?;
             let mut dev = FakeDevice::with_virtual_weights();
             dev.symmetric = true;
-            serve(&c, dev, &rdv, t, &mut events)
+            serve(&c, dev, &rdv, t, &mut events, out)
         }
     })();
     match result {
-        Ok(report) => std::fs::write(out, format!("{report}\n")).map_err(|e| format!("write {}: {e}", out.display())),
+        Ok(()) => Ok(()),
         Err(e) => {
             rdv.abort(&e);
             let _ = std::fs::write(out, format!("{}\n", json!({"verdict": "FAILED", "rank": c.rank, "error": e})));
@@ -416,7 +470,8 @@ fn serve<D: Device + Comm>(
     rdv: &Rendezvous,
     t_open: Instant,
     events: &mut dyn Write,
-) -> Result<Value, String> {
+    out: &Path,
+) -> Result<(), String> {
     let e = |x: crate::Error| x.to_string();
     let switches = Switches::from_env()?;
     if switches.verify_edits && !c.mtp {
@@ -473,6 +528,19 @@ fn serve<D: Device + Comm>(
         }
     }
     s5.s2.l0.dev.sync().map_err(e)?;
+    // The prefix cache's host tier, pinned before the ranks meet: a rank that cannot pin it, or whose device has
+    // no host-tier copies, logs why and serves with the device tier alone.
+    let tier = (c.host_ga_pages > 0).then(|| {
+        let t_pin = Instant::now();
+        let pinned = s5.host_regions().map_err(e).and_then(|regions| {
+            host_tier::pin_host_tier(c.host_ga_pages, c.host_swa_units, c.mtp, |ga, swa| s5.s2.l0.dev.host_copier(&regions, ga, swa, c.mtp))
+        });
+        let asked = u64::from(c.host_ga_pages) * host_tier::ga_page_bytes() + u64::from(c.host_swa_units) * host_tier::swa_unit_bytes(c.mtp);
+        let plan = HostTierPlan { total: asked * WORLD as u64, per_rank: asked, available: 0, off_reason: pinned.as_ref().err().cloned() };
+        let bytes = pinned.as_ref().map_or(0, HostTier::pinned_bytes);
+        eprintln!("{}", host_tier_log_line(c.rank as u32, &plan, "user", None, bytes, t_pin.elapsed().as_millis() as u64));
+        pinned.ok()
+    });
     let load_s = secs(t_load);
     rdv.barrier("loaded").map_err(e)?;
     s5.s2.l0.dev.comm_init(rdv).map_err(e)?;
@@ -542,6 +610,8 @@ fn serve<D: Device + Comm>(
     let mut sched = ServeSched::new(c.pool_pages, c.swa_pool_pages, c.max_running)
         .with_max_positions(c.max_positions)
         .with_prefill_interval(c.prefill_interval)
+        .with_queue_policy(c.policy)
+        .with_prefill_delayer(c.delay_passes, c.delay_watermark)
         .with_swa_keys(c.swa_keys)
         .map_err(e)?;
     if c.mtp {
@@ -550,12 +620,16 @@ fn serve<D: Device + Comm>(
     if c.prefix_cache {
         sched = sched.with_prefix_cache().map_err(e)?;
     }
+    if let Some(tier) = tier.flatten() {
+        sched = sched.with_host_tier(tier).map_err(e)?;
+    }
     if c.test_hooks {
         eprintln!("mimo26f-worker: rank {}: cache salts name test hooks", c.rank);
         sched = sched.with_test_hooks();
     }
     let t_serve = Instant::now();
-    let rep = serve_loop(&mut s5, &mut ex, &mut sched, &rx, events, &LoopConfig { idle_sleep: c.idle_sleep, grammar_wait: c.grammar_wait, hold: c.hold, step_log: switches.step_log }).map_err(e)?;
+    let loop_config = LoopConfig { idle_sleep: c.idle_sleep, grammar_wait: c.grammar_wait, hold: c.hold, step_log: switches.step_log, tiers: sched.has_host_tier() };
+    let rep = serve_loop(&mut s5, &mut ex, &mut sched, &rx, events, &loop_config).map_err(e)?;
     let step_ms: serde_json::Map<String, Value> = rep.step_ms.iter().map(|(k, t)| (k.clone(), t.json())).collect();
     let mut v = json!({"verdict": "SERVED", "rank": c.rank, "rounds": rep.rounds, "steps": rep.steps, "served": rep.served,
               "refused": rep.refused, "nonfinite_logits": rep.nonfinite, "serve_s": secs(t_serve), "load_s": load_s,
@@ -580,7 +654,19 @@ fn serve<D: Device + Comm>(
     if c.prefill_interval > 0 {
         v["prefill_decode_interval"] = json!({"interval": c.prefill_interval, "deferred": sched.defer_stats.json()});
     }
-    Ok(v)
+    if c.policy != QueuePolicy::Fcfs {
+        v["schedule_policy"] = json!({"policy": c.policy.name(), "order": sched.order_stats.json()});
+    }
+    if let Some(d) = sched.delay_stats() {
+        v["prefill_delayer"] = json!({"max_delay_passes": c.delay_passes, "low_watermark": c.delay_watermark, "passes": d.json()});
+    }
+    if c.host_ga_pages > 0 {
+        // The tier's pools and counts are in `prefix_cache.host` when it is on.
+        v["host_tier"] = json!({"asked": [c.host_ga_pages, c.host_swa_units], "on": sched.has_host_tier()});
+    }
+    // Written while the rank still holds its pools: releasing a large host tier takes tens of seconds, and the
+    // front end kills a worker that is not gone when its shutdown wait ends.
+    std::fs::write(out, format!("{v}\n")).map_err(|e| format!("write {}: {e}", out.display()))
 }
 
 /// What an installed build's first start is checked by: the compiler-refusal guard's counters (null without
@@ -676,6 +762,23 @@ mod tests {
         v["rope_ga"] = json!("/no/such/file");
         v["arms_fallback"] = json!("gemmex");
         assert!(RankConfig::parse(&v).is_ok());
+    }
+
+    #[test]
+    fn the_host_tier_keys_come_in_pairs_behind_the_prefix_cache() {
+        let c = RankConfig::parse(&base()).unwrap();
+        assert_eq!((c.host_ga_pages, c.host_swa_units), (0, 0), "no host tier by default");
+        let mut v = base();
+        v["prefix_cache"] = json!(true);
+        v["host_ga_pages"] = json!(16_384);
+        v["host_swa_units"] = json!(1_024);
+        let c = RankConfig::parse(&v).unwrap();
+        assert_eq!((c.host_ga_pages, c.host_swa_units), (16_384, 1_024));
+        for (k, bad) in [("host_swa_units", json!(0)), ("host_swa_units", Value::Null), ("host_ga_pages", json!(-1)), ("host_ga_pages", json!(1u64 << 32)), ("prefix_cache", json!(false))] {
+            let mut w = v.clone();
+            w[k] = bad;
+            assert!(RankConfig::parse(&w).is_err(), "{k}");
+        }
     }
 
     #[test]

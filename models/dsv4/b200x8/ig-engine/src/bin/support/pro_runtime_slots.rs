@@ -3,6 +3,7 @@
 use super::{emit, ProModel, R};
 use ig_engine::pro_schedule::{RankCompletion, RankLocalStepPlan, RequestId, SlotId, StepId, StepPlan,
     DP_OWNERS};
+use ig_engine::pro_token_wire::{some_tokens, FinishedTokens, OwnerPrompts};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -81,8 +82,8 @@ pub(super) struct SlotProtocol {
     /// The long prefix cache: the prepared step this rank refused (nothing of it staged); only
     /// its discard follows.
     refused: Option<StepId>,
-    /// Shortest prefill first: the prompts of the requests waiting for this owner.
-    waiting: WaitingPrompts,
+    /// The prompts of the requests that wait for this owner or that it matched.
+    prompts: OwnerPrompts,
 }
 
 #[derive(Deserialize)]
@@ -171,67 +172,42 @@ impl GraphAssets {
 struct Retirement {
     request: RequestId,
     slot: SlotId,
-    /// Form B: a finished request's committed tokens (`prompt ++ output`),
-    /// for the owner's prefix-cache tree; absent for a cancellation.
+    /// Form B: a finished request's committed tokens, for the owner's
+    /// prefix-cache tree; absent for a cancellation.
     #[serde(default)]
-    finished: Option<FinishedRequest>,
+    finished: Option<FinishedTokens>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FinishedRequest {
-    tokens: Vec<u32>,
-    prompt_len: usize,
-    #[serde(default)]
-    cache_salt: Option<String>,
-}
-
-/// Form B: one request to match in its owner's prefix-cache tree.
+/// Form B: one request to match in its owner's prefix-cache tree, or (shortest prefill first)
+/// one waiting request to look up there. Its prompt and namespace come with the first packet
+/// that names it; the owner keeps them ([`OwnerPrompts`]).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PrefixQuery {
     owner: usize,
     request: RequestId,
-    prompt: Vec<u32>,
-    #[serde(default)]
-    cache_salt: Option<String>,
-}
-
-/// Shortest prefill first: one waiting request to look up in its owner's tree. The prompt comes
-/// with the first lookup only; the owner keeps it while the lookups name the request.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WaitingQuery {
-    owner: usize,
-    request: RequestId,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "some_tokens")]
     prompt: Option<Vec<u32>>,
     #[serde(default)]
     cache_salt: Option<String>,
 }
 
-/// The prompts and namespaces of an owner's waiting requests, by request (epoch, ordinal).
-#[derive(Default)]
-struct WaitingPrompts(std::collections::HashMap<(u64, u64), (Option<String>, Vec<u32>)>);
+fn key(request: RequestId) -> (u64, u64) {
+    (request.epoch, request.ordinal)
+}
 
-impl WaitingPrompts {
-    /// Take in one lookup's `queries` (the whole waiting queue): keep what is new, forget what
-    /// is no longer named, and give each query's namespace and prompt in order.
-    fn update(&mut self, queries: Vec<WaitingQuery>) -> R<Vec<(Option<&str>, &[u32])>> {
-        let key = |request: RequestId| (request.epoch, request.ordinal);
-        let named: Vec<(u64, u64)> = queries.iter().map(|query| key(query.request)).collect();
-        for query in queries {
-            if let Some(prompt) = query.prompt {
-                self.0.insert(key(query.request), (query.cache_salt, prompt));
-            }
+/// The retired `slots` as (request, slot) pairs; each request's prompt leaves `prompts`, and a
+/// finished one's committed tokens go to `note` for the owner's prefix-cache tree.
+fn take_retired(prompts: &mut OwnerPrompts, slots: Vec<Retirement>,
+                mut note: impl FnMut(RequestId, Option<String>, Vec<u32>, usize) -> R<()>) -> R<Vec<(RequestId, SlotId)>> {
+    slots.into_iter().map(|retired| {
+        let held = prompts.leave(key(retired.request));
+        if let Some(finished) = retired.finished {
+            let (tokens, prompt_len, salt) = finished.join(held)?;
+            note(retired.request, salt, tokens, prompt_len)?;
         }
-        let keep: std::collections::HashSet<(u64, u64)> = named.iter().copied().collect();
-        self.0.retain(|request, _| keep.contains(request));
-        named.iter().map(|request| {
-            let (salt, prompt) = self.0.get(request).ok_or("a waiting request's prompt never came")?;
-            Ok((salt.as_deref(), prompt.as_slice()))
-        }).collect()
-    }
+        Ok((retired.request, retired.slot))
+    }).collect()
 }
 
 fn field<T: DeserializeOwned>(packet: &Value, name: &str) -> R<T> {
@@ -434,7 +410,7 @@ impl SlotProtocol {
         let mut launch = |protocol: &mut Self| -> R<()> {
             let (completion, _) = model.launch_slot_step(next, false)?;
             let response = json!({"type":"slots_done","id":id,"rank":rank,"owner":rank,
-                "plan_sha256":digest,"completion":completion});
+                "plan_sha256":digest,"completion":completion,"kv_used":model.kv_pages().map(|(used, _)| used)});
             protocol.completed = Some((next, digest.clone()));
             emit(&response)
         };
@@ -504,18 +480,15 @@ impl SlotProtocol {
         // The long prefix cache: each completion reports whether the long region holds every
         // resident's next steps (`None`, and no field, without it).
         let long_room = model.long_room_flag();
+        let kv_used = model.kv_used_note();
         // Form B: a retirement's finished tokens go to the owner's prefix-cache tree
         // (as `retire_slots` does); returns the (request, slot) pairs to retire.
-        let note_retire = |slots: Vec<Retirement>| -> R<Vec<(RequestId, SlotId)>> {
-            if let Some(sink) = &finished_sink {
-                for slot in &slots {
-                    if let Some(done) = &slot.finished {
-                        ProModel::note_finished(sink, slot.request, done.cache_salt.clone(), done.tokens.clone(),
-                            done.prompt_len)?;
-                    }
-                }
-            }
-            Ok(slots.into_iter().map(|slot| (slot.request, slot.slot)).collect())
+        let prompts = &mut self.prompts;
+        let mut note_retire = |slots: Vec<Retirement>| -> R<Vec<(RequestId, SlotId)>> {
+            take_retired(prompts, slots, |request, salt, tokens, prompt_len| match &finished_sink {
+                Some(sink) => Ok(ProModel::note_finished(sink, request, salt, tokens, prompt_len)?),
+                None => Ok(()),
+            })
         };
         let capture_step = if padded {
             let expected: Option<StepId> = field(start, "prior_capture_step")?;
@@ -617,6 +590,9 @@ impl SlotProtocol {
                     if let Some(flag) = &long_room {
                         reply["long_room"] = json!(flag.load(std::sync::atomic::Ordering::SeqCst));
                     }
+                    if let Some(used) = &kv_used {
+                        reply["kv_used"] = json!(used.load(std::sync::atomic::Ordering::SeqCst));
+                    }
                     reply
                 }
                 Event::Committed(step) => {
@@ -676,7 +652,7 @@ impl SlotProtocol {
                     staged = Some(decode_plan_keyed::<RankLocalStepPlan>(&packet, "next_plan_sha256")?);
                     staged_continue = packet["continue_next"].as_bool() == Some(true);
                     staged_vacate = packet_vacate(&packet)?;
-                    staged_retire = merged_retire(&packet, rank, completion.step)?.map(note_retire).transpose()?;
+                    staged_retire = merged_retire(&packet, rank, completion.step)?.map(&mut note_retire).transpose()?;
                     commit_command(&packet)
                 }
                 (Event::AwaitCommit(step), "commit_slots" | "commit_prepare_replay") if drained == Some(step) => {
@@ -689,7 +665,7 @@ impl SlotProtocol {
                         staged = Some(decode_plan_keyed::<RankLocalStepPlan>(&packet, "next_plan_sha256")?);
                         staged_continue = packet["continue_next"].as_bool() == Some(true);
                         staged_vacate = packet_vacate(&packet)?;
-                        staged_retire = merged_retire(&packet, rank, step)?.map(note_retire).transpose()?;
+                        staged_retire = merged_retire(&packet, rank, step)?.map(&mut note_retire).transpose()?;
                     }
                     commit_command(&packet)
                 }
@@ -705,7 +681,7 @@ impl SlotProtocol {
                         .to_owned();
                     // Retirements of the step this continuation followed.
                     let prior = StepId { epoch: step.epoch, ordinal: step.ordinal.saturating_sub(1) };
-                    let retire = merged_retire(&packet, rank, prior)?.map(note_retire).transpose()?.unwrap_or_default();
+                    let retire = merged_retire(&packet, rank, prior)?.map(&mut note_retire).transpose()?.unwrap_or_default();
                     Ok(Command::Receipt { continue_next: packet["continue_next"].as_bool() == Some(true),
                                           vacate: packet_vacate(&packet)?, retire, masks: packet_masks(&packet, rank)? })
                 }
@@ -717,17 +693,9 @@ impl SlotProtocol {
                     if retired != step {
                         return Err("Pro in-episode retirement differs from the committed step".into());
                     }
-                    let slots: Vec<Retirement> = field(&packet, "slots")?;
-                    if let Some(sink) = &finished_sink {
-                        for slot in &slots {
-                            if let Some(done) = &slot.finished {
-                                ProModel::note_finished(sink, slot.request, done.cache_salt.clone(), done.tokens.clone(),
-                                    done.prompt_len)?;
-                            }
-                        }
-                    }
+                    let retire = note_retire(field(&packet, "slots")?)?;
                     retired_reply = Some(packet["slots"].clone());
-                    Ok(Command::Retire(slots.into_iter().map(|slot| (slot.request, slot.slot)).collect()))
+                    Ok(Command::Retire(retire))
                 }
                 (Event::Committed(_) | Event::Retired(_), "prepare_rank_local_slots") => {
                     let (plan, next_digest) = decode_typed_plan::<RankLocalStepPlan>(&packet)?;
@@ -847,6 +815,7 @@ impl SlotProtocol {
                 }
                 let epoch: u64 = field(packet, "epoch")?;
                 model.begin_slot_epoch(epoch)?;
+                self.prompts.clear();
                 self.active = true;
                 if let Some(cpu) = super::cpu_pin::listed_cpu("IG_PRO_MAIN_CPUS", rank) {
                     super::cpu_pin::pin_current_thread(&[cpu])?;
@@ -855,6 +824,9 @@ impl SlotProtocol {
                     "epoch":epoch,"slots_per_owner":model.slot_capacity(),"max_context":max_context});
                 if model.packed_slot_attention_enabled() {
                     response["attention_backend"] = json!("packed_flashmla_v4_eager");
+                }
+                if let Some((_, pages)) = model.kv_pages() {
+                    response["kv_pages"] = json!(pages);
                 }
                 emit(&response)?;
             }
@@ -1004,7 +976,7 @@ impl SlotProtocol {
                     }
                 };
                 let mut response = json!({"type":"slots_done","id":id,"rank":rank,"owner":rank,
-                    "plan_sha256":digest,"completion":completion});
+                    "plan_sha256":digest,"completion":completion,"kv_used":model.kv_pages().map(|(used, _)| used)});
                 if let Some(witness) = witness {
                     response["witness"] = witness;
                 }
@@ -1076,17 +1048,19 @@ impl SlotProtocol {
                 if !self.active || self.prepared.is_some() {
                     return Err("Pro prefix match needs an idle slot epoch".into());
                 }
+                let started = std::time::Instant::now();
                 let queries: Vec<PrefixQuery> = field(packet, "requests")?;
                 let mut hits = Vec::new();
                 // One wave: the host-tier load-backs of these matches go as one copy.
                 model.begin_prefix_match_wave();
-                for query in queries.iter().filter(|query| query.owner == rank) {
-                    let cached = model.match_prefix(query.request, query.cache_salt.as_deref(), &query.prompt)?;
-                    hits.push(json!({"request": query.request, "cached_tokens": cached}));
+                for query in queries.into_iter().filter(|query| query.owner == rank) {
+                    let held = self.prompts.match_request(key(query.request), query.cache_salt, query.prompt)?;
+                    let (cached, host) = model.match_prefix(query.request, held.cache_salt.as_deref(), &held.tokens)?;
+                    hits.push(json!({"request": query.request, "cached_tokens": cached, "host_tokens": host}));
                 }
                 model.finish_prefix_match_wave()?;
                 emit(&json!({"type":"prefix_matched","id":id,"rank":rank,"owner":rank,"hits":hits,
-                             "cache_stats":model.prefix_cache_stats()}))?;
+                             "busy_ns":started.elapsed().as_nanos() as u64,"cache_stats":model.prefix_cache_stats()}))?;
             }
             "look_up_prefixes" => {
                 // Shortest prefill first: what this owner's tree holds of its waiting requests'
@@ -1094,13 +1068,18 @@ impl SlotProtocol {
                 if !self.active || self.prepared.is_some() {
                     return Err("Pro prefix lookup needs an idle slot epoch".into());
                 }
-                let mut queries: Vec<WaitingQuery> = field(packet, "requests")?;
+                let started = std::time::Instant::now();
+                let mut queries: Vec<PrefixQuery> = field(packet, "requests")?;
                 queries.retain(|query| query.owner == rank);
                 let requests: Vec<RequestId> = queries.iter().map(|query| query.request).collect();
-                let cached = model.look_up_prefixes(self.waiting.update(queries)?)?;
+                let waiting = self.prompts.look_up(queries.into_iter()
+                    .map(|query| (key(query.request), query.cache_salt, query.prompt)).collect())?;
+                let cached = model.look_up_prefixes(waiting.into_iter()
+                    .map(|held| (held.cache_salt.as_deref(), held.tokens.as_slice())))?;
                 let hits: Vec<Value> = requests.iter().zip(cached)
                     .map(|(request, cached)| json!({"request": request, "cached_tokens": cached})).collect();
-                emit(&json!({"type":"prefixes_looked_up","id":id,"rank":rank,"owner":rank,"hits":hits}))?;
+                emit(&json!({"type":"prefixes_looked_up","id":id,"rank":rank,"owner":rank,"hits":hits,
+                             "busy_ns":started.elapsed().as_nanos() as u64}))?;
             }
             "release_prefix_matches" => {
                 // Prefix cache: this owner's matches of requests cancelled before their first
@@ -1111,21 +1090,18 @@ impl SlotProtocol {
                 }
                 let requests: Vec<RequestId> = field(packet, "requests")?;
                 model.release_prefix_matches(&requests)?;
+                for &request in &requests {
+                    self.prompts.leave(key(request));
+                }
                 emit(&json!({"type":"prefix_matches_released","id":id,"rank":rank,"owner":rank,
                              "requests":packet["requests"],"cache_stats":model.prefix_cache_stats()}))?;
             }
             "retire_slots" => {
                 let step: StepId = field(packet, "step")?;
                 let slots: Vec<Retirement> = field(packet, "slots")?;
-                for slot in &slots {
-                    if let Some(done) = &slot.finished {
-                        model.note_finished_tokens(slot.request, done.cache_salt.clone(), done.tokens.clone(), done.prompt_len)?;
-                    }
-                }
-                let pairs = slots
-                    .into_iter()
-                    .map(|slot| (slot.request, slot.slot))
-                    .collect::<Vec<_>>();
+                let pairs = take_retired(&mut self.prompts, slots, |request, salt, tokens, prompt_len| {
+                    model.note_finished_tokens(request, salt, tokens, prompt_len)
+                })?;
                 model.retire_slot_requests(step, &pairs)?;
                 emit(
                     &json!({"type":"slots_retired","id":id,"rank":rank,"owner":rank,
@@ -1142,23 +1118,6 @@ impl SlotProtocol {
 mod tests {
     use super::*;
     use ig_engine::pro_schedule::{Config, ProScheduler};
-
-    /// The owner keeps a waiting request's prompt from the first lookup that names it to the
-    /// first that does not; a prompt it never got is an error, not a miss.
-    #[test]
-    fn waiting_prompts_are_kept_while_the_lookups_name_them() {
-        let queries = |entries: Value| -> Vec<WaitingQuery> { serde_json::from_value(entries).unwrap() };
-        let request = |ordinal: u64| json!({"epoch": 1, "ordinal": ordinal});
-        let mut waiting = WaitingPrompts::default();
-        let first = waiting.update(queries(json!([
-            {"owner": 2, "request": request(8), "prompt": [3], "cache_salt": null},
-            {"owner": 2, "request": request(7), "prompt": [1, 2], "cache_salt": "tenant"}]))).unwrap();
-        assert_eq!(first, [(None, &[3u32][..]), (Some("tenant"), &[1, 2][..])]);
-        let second = waiting.update(queries(json!([{"owner": 2, "request": request(7)}]))).unwrap();
-        assert_eq!(second, [(Some("tenant"), &[1u32, 2][..])]);
-        assert_eq!(waiting.0.len(), 1, "a request no longer named is forgotten");
-        assert!(waiting.update(queries(json!([{"owner": 2, "request": request(8)}]))).is_err());
-    }
 
     /// D3: a continuation receipt's `masks` hold one list per rank; a rank reads its own.
     #[test]

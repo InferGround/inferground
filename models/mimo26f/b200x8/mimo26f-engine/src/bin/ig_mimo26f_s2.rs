@@ -1507,6 +1507,8 @@ fn accept_case(c: &Value, base: &std::path::Path) -> Result<(String, Vec<u8>, Ve
                     temperature: f("temperature")?,
                     top_k: s["top_k"].as_i64().and_then(|k| i32::try_from(k).ok()).ok_or(format!("{name}: request {i}: top_k"))?,
                     top_p: f("top_p")?,
+                    // The case files of the competitor's verify have no min_p.
+                    min_p: if s["min_p"].is_null() { 0.0 } else { f("min_p")? },
                     coins: coins.try_into().map_err(|_| format!("{name}: request {i} needs {CHAIN} coins"))?,
                     final_coin: f("final_coin")?,
                 })

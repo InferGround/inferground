@@ -25,7 +25,7 @@ Model profile, `profiles/models/<model>.toml`:
 
 | Section | Holds |
 |---|---|
-| `[model]` | `id` (the name used everywhere else), `served_name`, `weights_sha256` (the weights a baseline belongs to, from `testkit weights-id`), `max_model_len`, `chat_format`, `tool_call_format`, `reasoning` (`parser`, the request `toggle`, `default_on`; `toggle_on` / `toggle_off` when the switch takes values other than true / false), `vision`, `spec_decode`, `bitwise_deterministic` |
+| `[model]` | `id` (the name used everywhere else), `served_name`, `weights_sha256` (the weights a baseline belongs to, from `testkit weights-id`), `weights_aliases` (ids of the same tensors reached through other directories; a run uses only references recorded on its own weights: the id of `--model-path`, matched through these), `max_model_len`, `chat_format`, `tool_call_format`, `reasoning` (`parser`, the request `toggle`, `default_on`; `toggle_on` / `toggle_off` when the switch takes values other than true / false), `vision`, `spec_decode`, `bitwise_deterministic` |
 | `[features]` | what the server claims (tools, parallel tools, reasoning, structured-output kinds, Anthropic API, top logprobs, cache tiers); a case whose feature is absent is skipped, not failed |
 | `[sampling]` | the model's recommended sampling defaults |
 | `[api]`, `[correctness]`, `[accuracy]`, `[cache]`, `[stability]`, `[perf]` | per-suite settings: lengths, concurrency, corpora (data/MANIFEST ids), character budgets for long inputs |
@@ -158,6 +158,7 @@ perf.agent replays the InferenceX AgentX corpus (393 Claude Code sessions: promp
 142K tokens that grow turn by turn, recorded tool-execution gaps, sub-agent fan-out) with AgentX's own
 harness (`agentx-harness` 1.0.14, its `agentx` scenario), so the numbers use the conventions of its
 public dashboard. `jobs/agentx-setup.sh HOME` installs the harness exactly as `jobs/agentx-requirements.txt`
+(three packages there are newer than the harness declares, for security fixes; its header says which)
 and caches the corpus at the pinned revision (data/MANIFEST `agentx-cc-traces-weka-062126`); runs are
 offline. Each point of `perf.agent_points` (`{name = concurrency}`) runs `perf.agent_duration_s` (900, the
 AgentX minimum) after the harness warm-up on a freshly started server; against an external server pass
@@ -207,7 +208,8 @@ prefill of 2,048 tokens or more.
   sent at idle, under the load alone (reported) and after each point: identical on a bitwise-deterministic model, otherwise at least
   `gates.self_agreement_floor`. After the load every gauge of `lifecycle.zero_gauges` (and the generic
   running, queued and router in-flight gauges) returns to 0 and `kv_used_pages` to its idle value within
-  `lifecycle.drain_s`; `/health` stays 200 every second, the worker count and the server generation do not
+  `lifecycle.drain_s`; where the server has vLLM's gauge names, `num_requests_waiting` was above 0 under the
+  load (`lifecycle.queue_gauge = false`: not asked) and `kv_cache_usage_perc` within 0 to 1 on every rank; `/health` stays 200 every second, the worker count and the server generation do not
   change, and the server log from the case start holds none of `lifecycle.fatal_log` (plus `panicked at`
   and `inferground: backend failed:`). Launches: the release default; `--set robust.launch=agent` the C256
   agent launch (perf.agent's, prefix cache on: the resend point runs, half of the long prompts share a
@@ -280,6 +282,13 @@ output that ended normally yet does not satisfy its constraint); and, against a 
 recorded rate, not significantly lower (one-sided Fisher exact test, p >= 0.01). Failures are
 reported as grammar violations, length truncations (the model ran out of tokens, e.g. a
 repetition loop) and other errors.
+
+`api.structured.logprobs.json_schema` and `api.structured.logprobs.regex` ask for 5 and 20 logprobs on
+top of the constraint, on completions and chat, whole and streamed: first one request at a time, with
+`/health` and an ordinary request after each, then all combinations at once beside unconstrained
+requests. Every logprob must be a finite number (a token the constraint forbids may be left out or
+given the engine's lowest value, not null), one entry per output token, and a finished text must
+satisfy its constraint. These are pass or fail, without a rate.
 
 ### Sampling
 

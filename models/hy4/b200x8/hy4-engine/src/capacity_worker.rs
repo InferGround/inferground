@@ -195,6 +195,9 @@ struct Configuration {
     source_commit: String,
     checkpoint: PathBuf,
     options: Options,
+    /// The revert table this worker serves (`bf16_attention_inputs`, absent: the shipped one),
+    /// chosen for the process before anything is loaded ([`select_revert_set`]).
+    revert_set: crate::weights::RevertSet,
     cookie: [u8; 128],
     artifacts: Artifacts,
 }
@@ -214,7 +217,18 @@ impl Configuration {
                 "active_per_rank",
                 "artifacts",
             ],
-            &["service", "mtp", "mtp_drafts", "verify_graph", "verify_shared_overlap", "dfly", "step_rows", "pooled_prefill", "cookie"],
+            &[
+                "service",
+                "mtp",
+                "mtp_drafts",
+                "verify_graph",
+                "verify_shared_overlap",
+                "dfly",
+                "step_rows",
+                "pooled_prefill",
+                "bf16_attention_inputs",
+                "cookie",
+            ],
         )?;
         let service = match m.get("service") {
             None => None,
@@ -439,6 +453,12 @@ impl Configuration {
             },
         };
         options.validate()?;
+        // `[scheduler] bf16_attention_inputs`: absent means off, the shipped revert table (every
+        // configuration written with it off carries no key).
+        let revert_set = crate::weights::RevertSet::of(match m.get("bf16_attention_inputs") {
+            Some(value) => flag(value)?,
+            None => false,
+        });
         // The NCCL id comes from the config, or from the Rust front end that holds its
         // bootstrap root (`HY4_NCCL_COOKIE`); exactly one of the two.
         let from_front = std::env::var("HY4_NCCL_COOKIE").ok();
@@ -471,6 +491,7 @@ impl Configuration {
             source_commit,
             checkpoint: path(&m["checkpoint"])?,
             options,
+            revert_set,
             cookie,
             artifacts: Artifacts {
                 nn: Bundles {
@@ -1208,6 +1229,7 @@ pub fn run_cli(args: &[String], job: Option<&str>) -> Result<()> {
         );
         return Ok(());
     }
+    select_revert_set(&config)?;
     let job = job.ok_or_else(|| error("a broker job is required"))?.to_owned();
     if job.len() != 20
         || job.as_bytes()[8] != b'-'
@@ -1244,7 +1266,28 @@ pub fn run_embedded(file: &Path, out_root: &Path) -> Result<()> {
     {
         return Err(error("an embedded worker needs a service configuration of its own rank"));
     }
+    select_revert_set(&config)?;
     worker_in(config, out_root)
+}
+
+/// Fixes the process's revert table to the configuration's (`weights::select_revert_set`) before
+/// the worker classifies, plans or packs any weight, so the loader's roles, the dense owner's BF16
+/// banks and their budget, and every launch decision follow one table. The attention-inputs table
+/// logs `HY4_BF16_ATTENTION_INPUTS` with what it serves; the shipped one logs nothing (its start is
+/// the one before the switch).
+fn select_revert_set(config: &Configuration) -> Result<()> {
+    let set = config.revert_set;
+    crate::weights::select_revert_set(set)?;
+    if set.bf16_attention_inputs() {
+        let counts = set.counts();
+        eprintln!(
+            "HY4_BF16_ATTENTION_INPUTS {}",
+            json!({"rank": config.options.rank, "revert_set": set.name(), "reverted": counts.reverted(),
+                "cast": counts.cast(), "bf16_bank_bytes": crate::r5_native_dense::bf16_bank_total_bytes_in(set),
+                "bf16_bank_extra_bytes": crate::r5_native_dense::bf16_bank_extra_bytes_in(set)})
+        );
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -1472,6 +1515,45 @@ mod tests {
         let mut relative = with.clone();
         relative["service"]["ihc_hpc"] = json!("x/ihc");
         assert!(Configuration::parse(&relative).is_err(), "a relative directory is refused");
+    }
+    /// `[scheduler] bf16_attention_inputs` (`serve_launch::with_bf16_attention_inputs`, off by
+    /// default) reaches the worker: on, the configuration names the attention-inputs revert table
+    /// and the attention-inputs default pool; off (no key), the shipped table and a configuration
+    /// byte for byte the one before the switch. A non-boolean value is refused. The process's set is
+    /// not chosen here (a test process keeps the shipped one).
+    #[test]
+    fn the_bf16_attention_inputs_switch_reaches_the_worker() {
+        use crate::weights::RevertSet;
+        let layout = launch_layout();
+        let rank_config = |d: &crate::serve_launch::Defaults| {
+            let mut c = crate::serve_launch::worker_config(
+                &layout, d, 0, &"0".repeat(32), &"1".repeat(40), Path::new("/dev/shm/s"),
+            );
+            c["cookie"] = json!("ab".repeat(128));
+            c
+        };
+        let off_config = rank_config(&crate::serve_launch::B200X8);
+        assert!(off_config.get("bf16_attention_inputs").is_none(), "off writes no key");
+        let off = Configuration::parse(&off_config).unwrap();
+        assert_eq!(off.revert_set, RevertSet::Shipped);
+        let d = crate::serve_launch::with_bf16_attention_inputs(crate::serve_launch::B200X8.clone(), true).unwrap();
+        let on_config = rank_config(&d);
+        assert_eq!(on_config["bf16_attention_inputs"], json!(true));
+        let on = Configuration::parse(&on_config).unwrap();
+        assert_eq!(on.revert_set, RevertSet::AttentionInputs);
+        assert_eq!((on.options.resident_tokens, off.options.resident_tokens), (825_344, 917_120));
+        // Without the key's line the two configurations differ in the pool alone.
+        let mut stripped = on_config.clone();
+        stripped.as_object_mut().unwrap().remove("bf16_attention_inputs");
+        stripped["resident_tokens"] = off_config["resident_tokens"].clone();
+        assert_eq!(stripped, off_config);
+        let mut bad = on_config.clone();
+        bad["bf16_attention_inputs"] = json!("true");
+        assert!(Configuration::parse(&bad).is_err());
+        let mut explicit_off = off_config.clone();
+        explicit_off["bf16_attention_inputs"] = json!(false);
+        assert_eq!(Configuration::parse(&explicit_off).unwrap().revert_set, RevertSet::Shipped);
+        assert_eq!(crate::weights::active_revert_set(), RevertSet::Shipped);
     }
     /// Pooled prefill (`serve_launch::with_pooled_prefill`, off by default) reaches the runtime
     /// options: on, the pool less the scratch region and the exchange buffers' share, every KV

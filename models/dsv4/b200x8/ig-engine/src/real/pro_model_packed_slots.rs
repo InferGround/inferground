@@ -250,6 +250,18 @@ pub(super) struct PackedEpoch {
     /// completed step. Shared so the worker reports it with each completion while a B32 episode
     /// owns the model; always true without the long prefix cache.
     pub(super) long_room: LongRoomFlag,
+    /// The KV pages in use ([`kv_pages_used`]) as of the last completed step of a graph or
+    /// verify episode, for the worker to report with the completion.
+    pub(super) kv_used: KvUsed,
+}
+
+/// [`PackedEpoch::kv_used`].
+pub type KvUsed = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+
+/// The owner's KV pages in use by requests ([`PagedKv::kv_pages_used`], less what `cache` holds
+/// unlocked). A few counter reads.
+pub(super) fn kv_pages_used(pages: &PagedKv, cache: Option<&crate::pro_prefix_cache::ProPrefixCache>) -> usize {
+    pages.kv_pages_used(cache.map_or(0, |cache| cache.evictable_pages()))
 }
 
 /// The long prefix cache: [`PackedEpoch::long_room`].
@@ -339,7 +351,13 @@ impl PackedEpoch {
         // Long geometry: the C4 / C128 long region after the short one (IG_PRO_LONG_POOL_PAGES;
         // unset or 0 keeps the page book exactly as before).
         let pages = pages.with_long_region(crate::pro_geometry::long_pool_pages()?)?;
-        Ok(Self { pages, pending: None, prefix_cache: None, finished: Default::default(), long_room: long_room_flag() })
+        Ok(Self { pages, pending: None, prefix_cache: None, finished: Default::default(), long_room: long_room_flag(),
+                  kv_used: Default::default() })
+    }
+
+    /// Note [`kv_pages_used`] for the completion about to be reported.
+    pub(super) fn note_kv_used(&self) {
+        self.kv_used.store(kv_pages_used(&self.pages, self.prefix_cache.as_ref()), std::sync::atomic::Ordering::SeqCst);
     }
 
     /// [`note_long_room`] on this epoch's pages.

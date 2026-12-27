@@ -22,7 +22,8 @@ Inputs:
 - the tokenizer shipped with the published checkpoint (Hugging Face
   `deepseek-ai/DeepSeek-V4.1-Flash-1017`, revision `08c8657f0229`): `tokenizer.json` sha256
   `c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b`, `tokenizer_config.json`
-  sha256 `6ac8c8dc065ed118161d02dd532749ae3f52c243deac27872134fae2f50d8547`. An earlier
+  sha256 `6ac8c8dc065ed118161d02dd532749ae3f52c243deac27872134fae2f50d8547`. The 1214
+  checkpoint ships the same two files. An earlier
   internal tokenizer (`tokenizer.json` sha256 `8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf`),
   which differs only in nine added tokens, yields a byte-identical table: each added token is
   its own key whatever its text, so its compressed id does not change;

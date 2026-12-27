@@ -6,12 +6,14 @@
 # Regeneration: accepted against the measured build (SASS identical function by
 # function for code); the regenerate script reads internal source bundles and is published
 # after the first release (2026.12.7).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
 [[asset]]
 name = "deepep"
-version = "0aa73ed17fdf"
-license = "MIT"
+version = "75948c4e11df"
+license = "MIT AND BSD-3-Clause"
 files = ["**/*"]
-licenses = ["LICENSES/DeepEP.LICENSE"]
+licenses = ["LICENSES/DeepEP.LICENSE", "LICENSES/NCCL.LICENSE"]
 regenerate = "scripts/glm53/capacity-build-deepep-frozen.py"
 dest = "glm53/deepep"
 kind = "kernel"

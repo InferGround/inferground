@@ -11,6 +11,6 @@ Verbatim texts packed into the `LICENSES/` directory of each `dsv4pro-*` release
 | `sgl-deep-gemm.LICENSE` | sgl-project DeepGEMM fork | sgl-deep-gemm 0.2.3.post2 wheel | https://github.com/sgl-project/DeepGEMM | `92964cac0c35f6d63fe51074ae3f1460d42d8eafa79c7060aa02599989b832aa` |
 | `sgl-flash-mla.LICENSE` | sgl-project FlashMLA fork | sgl-flash-mla 1.0.0 wheel | https://github.com/sgl-project/FlashMLA | `6c73a30c14a2938abaa6afe98ebb19e6d81dac5bd4ace0cb05c61c20afa37b85` |
 | `cutlass.LICENSE` | NVIDIA CUTLASS (CuTe compiled into DeepGEMM / FlashMLA kernels) | 57e3cfb47a2d9e0d46eb6335c3dc411498efa198 | https://github.com/NVIDIA/cutlass | `80a7a18b73d41f64dd9ca881af35938f8de88b18c728703251f4c94d1299884d` |
-| `fmha-kernels.NOTICE` | InferGround (what the fmha-kernels asset carries from NVIDIA TensorRT-LLM d1166c722ad3b81d7809c9ea98c05e0f1f860248) | written for the asset | https://github.com/InferGround/inferground | `d901816db7530f78aed681c8e6004d699c6c9077dfb53c66b7e25222e64c5fc2` |
+| `fmha-kernels.NOTICE` | InferGround (what the fmha-kernels asset carries from NVIDIA TensorRT-LLM d1166c722ad3b81d7809c9ea98c05e0f1f860248) | written for the asset | https://github.com/InferGround/inferground | `572a592300720b4595765bec0bc8652c45d32b8ae935894955b6c5d238b71b57` |
 
 Open item: libtvm_runtime.so in the `vendor` asset is Apache TVM code shipped inside the TileLang wheel; the TileLang wheel carries no TVM NOTICE, and the Apache TVM NOTICE text must be added before upload (no offline copy on this host).

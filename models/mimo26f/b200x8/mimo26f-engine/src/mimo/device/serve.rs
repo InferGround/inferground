@@ -60,7 +60,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 use super::backend::PAGE;
-use super::prefix::{Kept, Lease, RankCache};
+use super::delayer::{Ask, DelayStats, PrefillDelayer};
+use super::prefix::{Flushed, Kept, Lease, RankCache, TierCounts, FLUSH_WAIT};
 use super::s4::CHUNK;
 use super::mtp::MTP_HEADS;
 use super::s5::{Finish, Placement, Plan, Seq, VerifyReq, DRAFT_TOKENS, MAX_PREFILL_TOKENS};
@@ -121,6 +122,55 @@ impl PageAlloc {
     /// Pages the allocator manages (page 0 aside).
     pub fn capacity(&self) -> usize {
         self.pages.saturating_sub(1)
+    }
+}
+
+/// The order in which a rank takes its waiting requests (SGLang's `--schedule-policy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QueuePolicy {
+    /// First come, first served.
+    #[default]
+    Fcfs,
+    /// `shortest-prefill-first`: the request with the fewest prompt tokens that are in no cache tier first, and
+    /// short requests beside the pieces of a chunked prompt ([`ServeSched::with_queue_policy`]).
+    ShortestPrefill,
+}
+
+impl QueuePolicy {
+    pub const NAMES: [&str; 2] = ["fcfs", "shortest-prefill-first"];
+
+    /// The policy SGLang calls `name`.
+    pub fn of(name: &str) -> Option<QueuePolicy> {
+        match name {
+            "fcfs" => Some(QueuePolicy::Fcfs),
+            "shortest-prefill-first" => Some(QueuePolicy::ShortestPrefill),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+}
+
+/// SGLang's `IN_BATCH_PREFIX_CACHING_*_THRESHOLD`: waiting requests with at most this many cached tokens on the
+/// device that share their first this many tokens go one at a time, so that the others hit what it caches.
+const SHARED_PREFIX_TOKENS: usize = 32;
+
+/// What the shortest-prefill-first order did on a rank (the worker's report).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OrderStats {
+    /// Pieces of a chunked prompt cut to leave room for shorter requests.
+    pub cut_pieces: usize,
+    /// Requests that prefilled beside a piece of an unfinished chunked prompt.
+    pub beside: usize,
+    /// Requests put back into the queue: less of their prefix could be used than was matched.
+    pub put_back: usize,
+}
+
+impl OrderStats {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({"cut_pieces": self.cut_pieces, "beside": self.beside, "put_back": self.put_back})
     }
 }
 
@@ -196,6 +246,8 @@ pub struct ServeReq {
     pub swa: Vec<usize>,
     /// Its first this many logical pages are the prefix cache's: it reads them and does not free them.
     pub cached_pages: usize,
+    /// The prompt tokens its placement found on the device (a load-back's are not among them).
+    device_hit: usize,
     /// Its hold on those pages, from its placement on.
     lease: Option<Lease>,
     /// The logical page whose sliding-window page it keeps past the window, until its prompt is cached.
@@ -208,6 +260,11 @@ pub struct ServeReq {
     /// MTP: the verify row from which no token is admissible (its mask line's `cut`): the verify keeps at
     /// most the tokens before it.
     pub cut: Option<usize>,
+    /// Its place in the order of submission.
+    arrival: u64,
+    /// The pages of its cached prefix while it waits (on the device, further on the host), and the cache version
+    /// they were matched at.
+    matched: Option<(u64, usize, usize)>,
     /// The step whose `drafts_of` listed the request: it waits for the mask answering that step.
     pub awaiting: Option<usize>,
     /// The row sampler's penalty slot of a penalized request, and the output tokens recorded in it.
@@ -264,6 +321,9 @@ pub struct ServeSched {
     test_hooks: bool,
     /// Requests placed on a cached prefix since the last [`ServeSched::take_hits`]: (key, tokens).
     hits: Vec<(u64, usize)>,
+    /// The prefix-cache lookups of the requests placed so far, as vLLM counts them: each whole prompt once,
+    /// and of it the tokens found in the device's pages.
+    lookups: Lookups,
     hit_count: usize,
     hit_tokens: usize,
     pub max_running: usize,
@@ -290,6 +350,19 @@ pub struct ServeSched {
     defer_left: usize,
     /// What the interval deferred on this rank (the worker's report).
     pub defer_stats: DeferStats,
+    /// The order of the queue ([`ServeSched::with_queue_policy`]).
+    policy: QueuePolicy,
+    pub order_stats: OrderStats,
+    /// Requests submitted so far.
+    arrivals: u64,
+    /// SGLang's prefill delayer ([`ServeSched::with_prefill_delayer`]).
+    delayer: Option<PrefillDelayer>,
+    /// The next plan takes no new prompt (the delayer's verdict); a chunked prompt goes on.
+    hold_new: bool,
+    /// The rank said it could take a prompt in the last [`ServeSched::prefill_ask`].
+    able: bool,
+    /// The step [`ServeSched::open`] prepared and no plan was made for yet.
+    opened: Option<usize>,
 }
 
 /// What the prefill-decode interval deferred on a rank: the plans that held back a prompt piece, the request
@@ -368,6 +441,7 @@ impl ServeSched {
             cache: None,
             test_hooks: false,
             hits: Vec::new(),
+            lookups: Lookups::default(),
             hit_count: 0,
             hit_tokens: 0,
             max_running: max_running.max(1),
@@ -382,7 +456,196 @@ impl ServeSched {
             prefill_interval: 0,
             defer_left: 0,
             defer_stats: DeferStats::default(),
+            policy: QueuePolicy::Fcfs,
+            order_stats: OrderStats::default(),
+            arrivals: 0,
+            delayer: None,
+            hold_new: false,
+            able: false,
+            opened: None,
         }
+    }
+
+    /// The order in which waiting requests are taken. As SGLang's `shortest-prefill-first`, the shortest prefill
+    /// goes first, by the prompt tokens in no cache tier; ties go by arrival. A chunked prompt goes on every
+    /// step, its piece cut to leave room for the shorter requests that fit beside it whole. A long prompt has no
+    /// bound on its wait: while shorter ones keep coming, they go first. Without the prefix cache the order stays
+    /// first come, first served, as in SGLang.
+    pub fn with_queue_policy(self, policy: QueuePolicy) -> ServeSched {
+        ServeSched { policy, ..self }
+    }
+
+    fn shortest_first(&self) -> bool {
+        self.policy == QueuePolicy::ShortestPrefill && self.cache.is_some()
+    }
+
+    /// The pages of the cached prefix of the waiting request in `slot` (on the device, further on the host). Kept
+    /// between plans, as a queue of long prompts takes milliseconds to match: a longer match comes only from a
+    /// prompt cached meanwhile ([`ServeSched::forget_matches`]), a shorter one only within the last match.
+    fn matched(&mut self, slot: usize) -> Result<(usize, usize)> {
+        let Some(c) = self.cache.as_mut() else { return Ok((0, 0)) };
+        let r = self.reqs[slot].as_mut().ok_or_else(|| err("a queued slot is empty"))?;
+        if let Some((at, device, host)) = r.matched {
+            if at == c.version() || device + host == 0 {
+                return Ok((device, host));
+            }
+        }
+        // The tokens that give a key of the last match's pages (one is left to prefill, one more ends a pair).
+        let known = r.matched.map_or(usize::MAX, |(_, device, host)| (device + host) * PAGE + 2);
+        let (device, host) = c.peek(&r.new.ids[..r.new.ids.len().min(known)], r.new.salt.as_deref())?;
+        r.matched = Some((c.version(), device, host));
+        Ok((device, host))
+    }
+
+    /// After `ids` were cached in the namespace of `salt`: the waiting requests that share more of them than they
+    /// matched are matched anew.
+    fn forget_matches(&mut self, ids: &[i64], salt: Option<&str>) {
+        if !self.shortest_first() && self.delayer.is_none() {
+            return;
+        }
+        for &q in &self.queue {
+            let Some(r) = self.reqs[q].as_mut() else { continue };
+            let Some((_, device, host)) = r.matched else { continue };
+            let known = (device + host) * PAGE;
+            // An empty salt names the default namespace too.
+            let same = r.new.salt.as_deref().unwrap_or("") == salt.unwrap_or("");
+            let grew = same
+                && known + PAGE <= ids.len().min(r.new.ids.len())
+                && r.new.ids[..known + PAGE] == ids[..known + PAGE];
+            if grew {
+                r.matched = None;
+            }
+        }
+    }
+
+    /// The prompt tokens of the waiting request in `slot` that are in no cache tier (`_shortest_prefill_work`).
+    fn prefill_work(&mut self, slot: usize) -> Result<usize> {
+        let (device, host) = self.matched(slot)?;
+        Ok(self.req(slot)?.n().saturating_sub((device + host) * PAGE).max(1))
+    }
+
+    /// Sorts the queue for [`QueuePolicy::ShortestPrefill`] (`_sort_by_shortest_prefill`, with the requests
+    /// `_compute_prefix_matches` puts last: those that would prefill what a request before them is to cache).
+    fn order_queue(&mut self) -> Result<()> {
+        if !self.shortest_first() || self.queue.len() < 2 {
+            return Ok(());
+        }
+        let queue: Vec<usize> = self.queue.iter().copied().collect();
+        let mut keys = Vec::with_capacity(queue.len());
+        for &q in &queue {
+            keys.push((self.matched(q)?.0 * PAGE <= SHARED_PREFIX_TOKENS, self.prefill_work(q)?));
+        }
+        let mut first: std::collections::HashSet<(Option<&str>, &[i64])> = std::collections::HashSet::new();
+        let mut order = Vec::with_capacity(queue.len());
+        for (&q, &(uncached, work)) in queue.iter().zip(&keys) {
+            let r = self.req(q)?;
+            let shares = match r.new.ids.get(..SHARED_PREFIX_TOKENS) {
+                Some(head) if uncached => !first.insert((r.new.salt.as_deref(), head)),
+                _ => false,
+            };
+            order.push((shares, work, r.arrival, q));
+        }
+        order.sort_unstable();
+        self.queue = order.into_iter().map(|x| x.3).collect();
+        Ok(())
+    }
+
+    /// The tokens the next piece of a chunked prompt with `left` tokens to go may take of a step's budget
+    /// (`shortest_prefill_chunk_limit`): the budget less the shorter requests at the front of the queue, a page
+    /// kept for the piece at least.
+    fn chunk_limit(&mut self, left: usize) -> Result<usize> {
+        if !self.shortest_first() {
+            return Ok(CHUNK);
+        }
+        let mut reserved = 0;
+        for i in 0..self.queue.len() {
+            let work = self.prefill_work(self.queue[i])?;
+            if work >= left || reserved + ceil_page(work) > CHUNK - PAGE {
+                break;
+            }
+            reserved += ceil_page(work);
+        }
+        Ok(CHUNK - reserved)
+    }
+
+    /// Undoes [`ServeSched::place`] of the request in `slot`, before any of its prompt ran.
+    fn put_back(&mut self, slot: usize) -> Result<()> {
+        let r = self.reqs[slot].as_mut().ok_or_else(|| err("a placed slot is empty"))?;
+        let cached = std::mem::take(&mut r.cached_pages);
+        r.ga.drain(..).skip(cached).for_each(|p| self.ga.free(p));
+        r.swa.clear();
+        (r.keep, r.done) = (None, 0);
+        if self.cache.is_some() {
+            // Its next placement looks it up again.
+            self.lookups.queried_tokens -= r.new.ids.len();
+            self.lookups.hit_tokens -= std::mem::take(&mut r.device_hit);
+        }
+        if cached > 0 {
+            self.hits.pop();
+            self.hit_count -= 1;
+            self.hit_tokens -= cached * PAGE;
+        }
+        if let (Some(c), Some(lease)) = (self.cache.as_mut(), r.lease.take()) {
+            c.end(lease)?;
+        }
+        self.settle();
+        self.order_stats.put_back += 1;
+        Ok(())
+    }
+
+    /// SGLang's prefill delayer ([`super::delayer`]): before a plan that may prefill the ranks exchange their
+    /// [`ServeSched::prefill_ask`]s, and a rank takes new prompts only as [`ServeSched::prefill_verdict`] allows.
+    /// `max_delay_passes` 0 (the default) leaves it out, and the plans are those without it.
+    pub fn with_prefill_delayer(self, max_delay_passes: usize, low_watermark: Option<f64>) -> ServeSched {
+        let delayer = (max_delay_passes > 0).then(|| PrefillDelayer::new(max_delay_passes, low_watermark));
+        ServeSched { delayer, ..self }
+    }
+
+    /// What the delayer decided so far, when it is on.
+    pub fn delay_stats(&self) -> Option<&DelayStats> {
+        self.delayer.as_ref().map(|d| &d.stats)
+    }
+
+    /// With the delayer, what this rank tells the others before the plan of `step`; `None` when that plan takes
+    /// no prompt anyway (the delayer is off, or the prefill-decode interval runs), which is so on every rank or
+    /// on none.
+    pub fn prefill_ask(&mut self, step: usize) -> Result<Option<Ask>> {
+        if self.delayer.is_none() || self.defer_left > 0 {
+            return Ok(None);
+        }
+        self.open(step)?;
+        let prefillable = self.could_prefill()?;
+        self.able = prefillable;
+        let share = |a: &PageAlloc, evictable: usize| 1.0 - (a.free_pages() + evictable) as f64 / a.capacity().max(1) as f64;
+        let usage = share(&self.ga, self.cache.as_ref().map_or(0, RankCache::evictable))
+            .max(share(&self.swa, self.cache.as_ref().map_or(0, RankCache::evictable_swa)));
+        Ok(self.delayer.as_ref().map(|d| d.ask(prefillable, usage, self.running.len())))
+    }
+
+    /// The verdict on the next plan from every rank's ask, `rank` being this one.
+    pub fn prefill_verdict(&mut self, asks: &[Ask], rank: usize) {
+        if let Some(d) = self.delayer.as_mut() {
+            self.hold_new = !d.decide(asks, rank, self.max_running);
+        }
+    }
+
+    /// Whether the rank could prefill: a chunked prompt goes on, or the first request of the queue has a free
+    /// slot and room for its pages. Changes nothing on the pools; an eviction that a request's own cached prefix
+    /// keeps from freeing enough shows only when the request is placed.
+    fn could_prefill(&mut self) -> Result<bool> {
+        if self.chunked.is_some() {
+            return Ok(true);
+        }
+        if self.running.len() >= self.max_running {
+            return Ok(false);
+        }
+        self.order_queue()?;
+        let Some(&q) = self.queue.front() else { return Ok(false) };
+        let (cached, _) = self.matched(q)?;
+        let extra = self.extra_positions();
+        let r = self.reqs[q].as_ref().ok_or_else(|| err("a queued slot is empty"))?;
+        let total = (r.n() + r.new.max_out + extra).div_ceil(PAGE);
+        Ok(total.saturating_sub(cached) <= self.ga.free_pages() + self.cache.as_ref().map_or(0, RankCache::evictable))
     }
 
     /// SGLang's `--prefill-decode-interval` (`Scheduler._should_defer_prefill` and
@@ -444,13 +707,34 @@ impl ServeSched {
     }
 
     /// MTP decoding (see the module documentation); a prefix cache made before keys pages by token pairs
-    /// from here on.
+    /// from here on. Set before [`ServeSched::with_host_tier`], whose units carry the draft heads' pages.
     pub fn with_mtp(self) -> Result<ServeSched> {
+        if self.cache.as_ref().is_some_and(RankCache::has_host) {
+            return Err(err("MTP turned on after the host tier was made"));
+        }
         let cache = match self.cache {
             Some(_) => Some(RankCache::new(true, self.swa_keys - 1)?),
             None => None,
         };
         Ok(ServeSched { mtp: true, cache, ..self })
+    }
+
+    /// The prefix cache's host tier ([`super::host_tier`]): evicted prefixes stay in host memory and a hit on
+    /// them loads them back. After [`ServeSched::with_prefix_cache`] (and [`ServeSched::with_mtp`]), whose
+    /// cache it replaces with one, empty, behind the tier.
+    pub fn with_host_tier(self, tier: super::host_tier::HostTier) -> Result<ServeSched> {
+        if self.cache.is_none() {
+            return Err(err("a host tier needs the prefix cache"));
+        }
+        if tier.mtp != self.mtp {
+            return Err(err(format!("a host tier made for MTP {} on a rank with MTP {}", tier.mtp, self.mtp)));
+        }
+        Ok(ServeSched { cache: Some(RankCache::with_host(self.mtp, self.swa_keys - 1, tier)?), ..self })
+    }
+
+    /// Whether a host tier is behind the prefix cache.
+    pub fn has_host_tier(&self) -> bool {
+        self.cache.as_ref().is_some_and(RankCache::has_host)
     }
 
     pub fn mtp(&self) -> bool {
@@ -546,6 +830,7 @@ impl ServeSched {
             ga: Vec::new(),
             swa: Vec::new(),
             cached_pages: 0,
+            device_hit: 0,
             lease: None,
             keep: None,
             hooks,
@@ -559,7 +844,10 @@ impl ServeSched {
             verifies: 0,
             correct: 0,
             accept_hist: [0; DRAFT_TOKENS],
+            arrival: self.arrivals,
+            matched: None,
         };
+        self.arrivals += 1;
         let slot = match self.free_slots.pop() {
             Some(s) => {
                 self.reqs[s] = Some(r);
@@ -654,10 +942,35 @@ impl ServeSched {
     /// are not that many.
     fn place(&mut self, slot: usize) -> Result<bool> {
         let r = self.reqs[slot].as_ref().ok_or_else(|| err("a queued slot is empty"))?;
+        if self.has_host_tier() {
+            // As the competitor's admission (`PrefillAdder.add_one_req`: `prepare_load_back` before
+            // `init_load_back`): when the device cannot hold the host part's load-back and the rest of the request
+            // even after evicting all it may, the request waits, and the match (whose load-back would evict device
+            // prefixes and then give the load up) is not made.
+            let total = (r.n() + r.new.max_out + self.extra_positions()).div_ceil(PAGE);
+            let free = self.ga.free_pages();
+            let (device, host) = if self.shortest_first() {
+                self.matched(slot)?
+            } else {
+                self.cache.as_mut().expect("a host tier is behind a prefix cache").peek(&r.new.ids, r.new.salt.as_deref())?
+            };
+            let c = self.cache.as_mut().expect("a host tier is behind a prefix cache");
+            if host > 0 && total.saturating_sub(device) > free + c.evictable() {
+                c.note_wait_for_room();
+                return Ok(false);
+            }
+        }
+        let r = self.reqs[slot].as_ref().expect("checked");
+        // With a host tier the match may load part of the prefix back, into pages of the free lists it is lent.
         let mut hit = match self.cache.as_mut() {
-            Some(c) => Some(c.admit(&r.new.ids, r.new.salt.as_deref())?),
+            Some(c) => Some(c.admit(&r.new.ids, r.new.salt.as_deref(), &mut self.ga, &mut self.swa)?),
             None => None,
         };
+        if self.has_host_tier() {
+            // What the load-back's eviction freed and it did not take.
+            self.settle();
+        }
+        let r = self.reqs[slot].as_ref().expect("checked");
         let cached = hit.as_ref().map_or(0, |h| h.ga.len());
         let own = (r.n() + r.new.max_out + self.extra_positions()).div_ceil(PAGE) - cached;
         if own <= self.ga.free_pages() + self.cache.as_ref().map_or(0, RankCache::evictable) {
@@ -683,11 +996,18 @@ impl ServeSched {
             }
             r.keep = h.lease.branch().map(|b| b / PAGE - 1).filter(|&p| p >= cached);
         }
+        let loaded = hit.as_ref().map_or(0, |h| h.loaded);
         r.lease = hit.map(|h| h.lease);
         r.cached_pages = cached;
         r.done = cached * PAGE;
         for _ in 0..own {
             r.ga.push(self.ga.alloc().ok_or_else(|| err("the full-attention pool is full"))?);
+        }
+        if self.cache.is_some() {
+            // What the host tier supplied is not a hit on the device.
+            r.device_hit = cached * PAGE - loaded;
+            self.lookups.queried_tokens += r.new.ids.len();
+            self.lookups.hit_tokens += r.device_hit;
         }
         if cached > 0 {
             self.hits.push((r.new.key, cached * PAGE));
@@ -712,6 +1032,9 @@ impl ServeSched {
                 (r.ga[p], r.swa[p]) = (ga, swa);
             }
             r.cached_pages = kept.pages;
+            let (ids, salt) = (std::mem::take(&mut r.new.ids), r.new.salt.clone());
+            self.forget_matches(&ids, salt.as_deref());
+            self.reqs[slot].as_mut().expect("checked").new.ids = ids;
         }
         self.settle();
         Ok(())
@@ -738,6 +1061,7 @@ impl ServeSched {
                 let mut tokens = std::mem::take(&mut r.new.ids);
                 tokens.extend_from_slice(&r.out[..r.out.len().saturating_sub(1)]);
                 kept = c.finish(&tokens, n, r.new.salt.as_deref(), &r.ga, &r.swa, lease)?;
+                self.forget_matches(&tokens, r.new.salt.as_deref());
             } else {
                 c.end(lease)?;
             }
@@ -768,22 +1092,42 @@ impl ServeSched {
         Ok(())
     }
 
+    /// The rank's load line for the front end: the requests it has placed (running, or in a chunked prefill),
+    /// its full-attention pages in use, as vLLM's KV cache usage counts them (neither free nor cached with no
+    /// request reading them), and its lookups so far.
+    pub fn load_line(&self) -> LoadLine {
+        let held = self.ga.capacity() - self.ga.free_pages();
+        let running = self.running.len() + usize::from(self.chunked.is_some());
+        LoadLine { running, kv_used: held.saturating_sub(self.cache.as_ref().map_or(0, RankCache::evictable)), lookups: self.lookups }
+    }
+
     /// The requests placed on a cached prefix since the last call: (key, tokens).
     pub fn take_hits(&mut self) -> Vec<(u64, usize)> {
         std::mem::take(&mut self.hits)
     }
 
-    /// Drops every cached prefix: the tokens dropped, or `None` while a request is held.
+    /// Drops every cached prefix from the device tier: the tokens dropped, or `None` while a request is held
+    /// (or, with a host tier, while its copies are in flight).
     pub fn flush(&mut self) -> Result<Option<usize>> {
+        Ok(match self.flush_tiers(true, false)? {
+            Some(Flushed::Tokens(n)) => Some(n),
+            _ => None,
+        })
+    }
+
+    /// Drops every cached prefix no request reads from the device tier (with `device`; with a host tier a
+    /// prefix written through stays on the host) and from the host tier (with `host`). `None` while a request
+    /// is held; [`Flushed::Copies`] while host-tier copies are in flight after [`FLUSH_WAIT`].
+    pub fn flush_tiers(&mut self, device: bool, host: bool) -> Result<Option<Flushed>> {
         if self.held() != 0 {
             return Ok(None);
         }
-        let dropped = match self.cache.as_mut() {
-            Some(c) => c.flush()?,
-            None => 0,
+        let done = match self.cache.as_mut() {
+            Some(c) => c.flush_tiers(device, host, FLUSH_WAIT)?,
+            None => Flushed::Tokens(0),
         };
         self.settle();
-        Ok(Some(dropped))
+        Ok(Some(done))
     }
 
     /// The pools' pages for the worker's report: [free, managed] of each. Every page is free once no
@@ -793,15 +1137,24 @@ impl ServeSched {
                            "sliding_window": [self.swa.free_pages(), self.swa.capacity()]})
     }
 
-    /// The prefix cache's counts for the worker's report (null without one).
+    /// The prefix cache's counts for the worker's report (null without one; `host` only with a host tier).
     pub fn cache_json(&self) -> serde_json::Value {
         self.cache.as_ref().map_or(serde_json::Value::Null, |c| {
             let (full, window) = c.tokens();
-            serde_json::json!({"hits": self.hit_count, "hit_tokens": self.hit_tokens, "inserts": c.counts.inserts,
-                               "window_gone": c.counts.window_gone, "evictions": c.counts.evictions,
-                               "evicted_tokens": c.counts.evicted_tokens, "evicted_window_tokens": c.counts.evicted_window_tokens,
-                               "tokens": full, "window_tokens": window})
+            let mut j = serde_json::json!({"hits": self.hit_count, "hit_tokens": self.hit_tokens, "inserts": c.counts.inserts,
+                                           "window_gone": c.counts.window_gone, "evictions": c.counts.evictions,
+                                           "evicted_tokens": c.counts.evicted_tokens, "evicted_window_tokens": c.counts.evicted_window_tokens,
+                                           "tokens": full, "window_tokens": window});
+            if let Some(t) = c.tier_counts() {
+                j["host"] = t.json();
+            }
+            j
         })
+    }
+
+    /// The host tier's counts (`None` without one): the worker's `tiers` events.
+    pub fn tier_counts(&self) -> Option<TierCounts> {
+        self.cache.as_ref().and_then(RankCache::tier_counts)
     }
 
     /// Places the sliding-window pages of logical pages `first..=last` of `slot`.
@@ -841,7 +1194,32 @@ impl ServeSched {
 
     /// The batch of step `step` (prefill progress committed; the caller runs it). Cancelled requests leave
     /// first.
+    ///
+    /// With a host tier the plan first retires the tier's finished copies and submits the write-throughs the
+    /// last plans queued, and last issues the load-backs its admissions queued: the engine stream waits for
+    /// them, so the step's launches, which come after, read the loaded pages.
     pub fn next(&mut self, step: usize) -> Result<Plan> {
+        self.open(step)?;
+        self.opened = None;
+        let plan = self.plan_step()?;
+        if let Some(c) = self.cache.as_mut() {
+            c.start_loading()?;
+        }
+        Ok(plan)
+    }
+
+    /// What comes before the plan of `step`: the tier's finished copies, then the requests that leave. Once a
+    /// step, by [`ServeSched::prefill_ask`] or by the plan.
+    fn open(&mut self, step: usize) -> Result<()> {
+        if self.opened == Some(step) {
+            return Ok(());
+        }
+        if self.has_host_tier() {
+            if let Some(c) = self.cache.as_mut() {
+                c.tick()?;
+            }
+            self.settle();
+        }
         let cancelled = |s: &ServeSched, i: usize| s.reqs[i].as_ref().is_some_and(|r| r.cancelled);
         let gone: Vec<usize> = self.queue.iter().copied().filter(|&i| cancelled(self, i)).collect();
         self.queue.retain(|&i| !gone.contains(&i));
@@ -867,7 +1245,12 @@ impl ServeSched {
         for i in leave {
             self.release(i)?;
         }
+        self.opened = Some(step);
+        Ok(())
+    }
 
+    fn plan_step(&mut self) -> Result<Plan> {
+        let (hold_new, able) = (std::mem::take(&mut self.hold_new), std::mem::take(&mut self.able));
         // SGLang's `_should_defer_prefill`: each plan while the interval runs counts one down and takes no
         // prompt piece.
         let defer = self.defer_left > 0;
@@ -880,13 +1263,19 @@ impl ServeSched {
             }
         }
         if !defer && waiting > 0 {
+            let (queued, free_slots) = (self.queue.len(), self.max_running.saturating_sub(self.running.len()));
             let mut rem = CHUNK;
             let mut input_rem = MAX_PREFILL_TOKENS;
             let mut seqs = Vec::new();
+            if free_slots > 0 || self.chunked.is_some() {
+                self.order_queue()?;
+            }
             if let Some(c) = self.chunked {
+                let left = self.req(c)?.n() - self.req(c)?.done;
+                let limit = self.chunk_limit(left)?;
+                self.order_stats.cut_pieces += usize::from(limit < left.min(rem));
                 let r = self.reqs[c].as_mut().ok_or_else(|| err("the chunked slot is empty"))?;
-                let left = r.n() - r.done;
-                let take = r.piece(left.min(rem));
+                let take = r.piece(left.min(rem).min(limit));
                 seqs.push(Seq { req: c, start: r.done, len: take });
                 r.done += take;
                 rem = rem.saturating_sub(ceil_page(take));
@@ -897,26 +1286,43 @@ impl ServeSched {
                 }
             }
             // A request joins while the rank decodes fewer than `max_running` rows (a request that stopped
-            // at the previous step counts: it may decode once more).
-            while self.chunked.is_none() && rem > 0 && input_rem > 0 && self.running.len() < self.max_running {
+            // at the previous step counts: it may decode once more). One prompt is chunked at a time: beside it,
+            // with the shortest prefill first, only requests that fit whole join.
+            while !hold_new
+                && (self.chunked.is_none() || self.shortest_first())
+                && rem > 0
+                && input_rem > 0
+                && self.running.len() + usize::from(self.chunked.is_some()) < self.max_running
+            {
                 let Some(&q) = self.queue.front() else { break };
+                let beside = self.chunked.is_some();
                 // The budget left is whole pages, so a request's first piece is never empty.
-                if rem < PAGE || !self.place(q)? {
+                if rem < PAGE || (beside && ceil_page(self.prefill_work(q)?) > rem) || !self.place(q)? {
                     break;
                 }
                 let r = self.reqs[q].as_mut().expect("placed");
                 let (start, left) = (r.done, r.n() - r.done);
                 let take = r.piece(if ceil_page(left) <= rem { left } else { rem / PAGE * PAGE });
+                if beside && take < left {
+                    // Its host prefix was not loaded back after all (or a test hook splits it).
+                    self.put_back(q)?;
+                    break;
+                }
+                self.order_stats.beside += usize::from(beside);
                 r.done += take;
                 seqs.push(Seq { req: q, start, len: take });
                 self.queue.pop_front();
+                // A chunked piece spends its tokens too (`_update_prefill_budget`), or one that fits would join.
+                rem = rem.saturating_sub(ceil_page(take));
+                input_rem = input_rem.saturating_sub(ceil_page(take));
                 if take == left {
-                    rem -= ceil_page(left);
-                    input_rem = input_rem.saturating_sub(ceil_page(left));
                     self.running.push(q);
                 } else {
                     self.chunked = Some(q);
                 }
+            }
+            if let Some(d) = self.delayer.as_mut() {
+                d.observe(hold_new && able, seqs.len(), queued, free_slots);
             }
             if !seqs.is_empty() {
                 for s in &seqs {
@@ -1206,8 +1612,10 @@ pub enum Op {
     Stop,
     /// The front end released a held wave: every submission before this line belongs to it.
     Release,
-    /// Drop the prefix cache (the rank answers with a `flushed` event).
+    /// Drop the prefix cache's device tier (`tier` absent or `device`; the rank answers with a `flushed` event).
     Flush,
+    /// Drop the host tier (`tier: "host"`), or both tiers (`tier: "all"`); only sent to a rank with a host tier.
+    FlushTiers { device: bool, host: bool },
 }
 
 /// A submit line's `sampling` object (five fields; SGLang's ranges). A temperature below SGLang's epsilon
@@ -1358,7 +1766,12 @@ pub fn parse_op(line: &str, vocab: usize) -> std::result::Result<Op, String> {
                 _ => Err(format!("a mask line has one row, or {DRAFT_TOKENS} with MTP")),
             }
         }
-        Some("flush") => Ok(Op::Flush),
+        Some("flush") => match v.get("tier").and_then(|t| t.as_str()) {
+            None | Some("device") => Ok(Op::Flush),
+            Some("host") => Ok(Op::FlushTiers { device: false, host: true }),
+            Some("all") => Ok(Op::FlushTiers { device: true, host: true }),
+            Some(other) => Err(format!("a flush of tier {other:?}: device, host or all")),
+        },
         other => Err(format!("unknown front-end op {other:?}")),
     }
 }
@@ -1433,14 +1846,14 @@ impl ServeSched {
 
 /// The greedy sampler's form of a row sampler decision (logprob bits, top ids and bits; none when not asked).
 /// MTP: what the accept step takes of a verifying request: its chain, and for a request with a distribution
-/// its temperature, top-k (none: SGLang's `TOP_K_ALL`) and top-p with its seeded coins at the verified position
-/// (min-p does not apply in the verify, as in SGLang's).
+/// its temperature, top-k (none: SGLang's `TOP_K_ALL`), top-p and min-p with its seeded coins at the verified
+/// position.
 fn accept_req(q: &ServeReq, v: &VerifyReq) -> super::accept::AcceptReq {
     use super::accept::{seeded_coins, AcceptSampling, TOP_K_ALL};
     let sampling = q.new.sampled.as_ref().map(|s| {
         let (coins, final_coin) = seeded_coins(s.params.seed, v.position as u64);
         let top_k = if s.params.top_k <= 0 { TOP_K_ALL } else { s.params.top_k };
-        AcceptSampling { temperature: s.params.temperature, top_k, top_p: s.params.top_p, coins, final_coin }
+        AcceptSampling { temperature: s.params.temperature, top_k, top_p: s.params.top_p, min_p: s.params.min_p, coins, final_coin }
     });
     super::accept::AcceptReq { candidates: v.tokens, sampling, ..super::accept::AcceptReq::default() }
 }
@@ -1533,6 +1946,8 @@ pub struct LoopConfig {
     pub hold: bool,
     /// The steps timed part by part ([`LoopReport::step_log`]), from the first on; 0: none.
     pub step_log: usize,
+    /// The rank has a host tier: it sends a `tiers` event with the tier's counts whenever they changed.
+    pub tiers: bool,
 }
 
 /// What the loop did.
@@ -1614,8 +2029,8 @@ struct Inbox<'a> {
     failed: &'a mut Vec<(u64, String)>,
     rep: &'a mut LoopReport,
     stopping: &'a mut bool,
-    /// A `flush` line came: the rank answers it.
-    flush: &'a mut bool,
+    /// A `flush` line came, for (the device tier, the host tier): the rank answers it.
+    flush: &'a mut Option<(bool, bool)>,
 }
 
 impl Inbox<'_> {
@@ -1641,7 +2056,8 @@ impl Inbox<'_> {
                 }
             }
             Op::Stop => *self.stopping = true,
-            Op::Flush => *self.flush = true,
+            Op::Flush => *self.flush = Some((true, false)),
+            Op::FlushTiers { device, host } => *self.flush = Some((device, host)),
         }
         Ok(())
     }
@@ -1651,6 +2067,21 @@ fn emit(out: &mut dyn std::io::Write, v: &serde_json::Value) -> Result<()> {
     let mut line = serde_json::to_vec(v).map_err(|e| err(format!("event json: {e}")))?;
     line.push(b'\n');
     out.write_all(&line).and_then(|_| out.flush()).map_err(|e| err(format!("write an event: {e}")))
+}
+
+/// [`ServeSched::load_line`]'s lookups: prompt tokens looked up, and of them those found on the device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lookups {
+    pub queried_tokens: usize,
+    pub hit_tokens: usize,
+}
+
+/// See [`ServeSched::load_line`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadLine {
+    pub running: usize,
+    pub kv_used: usize,
+    pub lookups: Lookups,
 }
 
 /// The CUDA calls of one logged step.
@@ -1680,6 +2111,25 @@ impl StepWatch {
     }
 }
 
+/// The mode word of a prefill delayer's round ([`Ask`]), none of a step's.
+const MODE_ASK: u64 = u64::from_le_bytes(*b"prefill?");
+
+fn ask_header(step: usize, a: Ask) -> super::s5::Header {
+    super::s5::Header {
+        workload: 0,
+        step: step as u64,
+        mode: MODE_ASK,
+        rows: u64::from(a.prefillable) | u64::from(a.below_watermark) << 1,
+        bs: a.running as u64,
+        seqs: a.max_prefill as u64,
+        released: 0,
+    }
+}
+
+fn ask_of(h: &super::s5::Header) -> Ask {
+    Ask { prefillable: h.rows & 1 != 0, below_watermark: h.rows & 2 != 0, running: h.bs as usize, max_prefill: h.seqs as usize }
+}
+
 /// The serving loop of one rank: front-end lines from `ops`, events to `out`, every round in lockstep
 /// with the other ranks through `ex`. Ends when every rank has been told to stop and holds no request.
 ///
@@ -1705,13 +2155,17 @@ pub fn serve_loop<D: super::Device + super::Comm>(
     let mut rep = LoopReport::default();
     let mut stopping = false;
     let mut failed: Vec<(u64, String)> = Vec::new();
+    // The load line the front end has.
+    let mut told = LoadLine::default();
     // Requests the row sampler failed this step: reported in the step event, retired when they leave.
     let mut row_failed: Vec<(u64, String)> = Vec::new();
     let mut waves = Waves::default();
     let mut step = 0usize;
     let mut step_end = std::time::Instant::now();
+    // The last `tiers` event sent.
+    let mut last_tiers: Option<serde_json::Value> = None;
     loop {
-        let mut flush = false;
+        let mut flush = None;
         {
             let mut inbox = Inbox {
                 hold: cfg.hold,
@@ -1754,9 +2208,26 @@ pub fn serve_loop<D: super::Device + super::Comm>(
                 inbox.rep.grammar_wait_ms += t.elapsed().as_secs_f64() * 1000.0;
             }
         }
-        if flush {
-            let dropped = if waves.is_empty() { sched.flush()? } else { None };
-            emit(out, &dropped.map_or(json!({"event": "flushed", "busy": true}), |n| json!({"event": "flushed", "tokens": n})))?;
+        if let Some((device, host)) = flush {
+            let done = if waves.is_empty() { sched.flush_tiers(device, host)? } else { None };
+            emit(out, &match done {
+                None => json!({"event": "flushed", "busy": true}),
+                Some(Flushed::Copies(n)) => json!({"event": "flushed", "copies": n}),
+                Some(Flushed::Tokens(n)) => json!({"event": "flushed", "tokens": n}),
+            })?;
+        }
+        // The host tier's counts, when they changed (the first round: once the cache is built).
+        if cfg.tiers {
+            if let Some(t) = sched.tier_counts() {
+                let ev = json!({"event": "tiers", "host": true, "disk": false,
+                                "host_hit_tokens": t.host_hit_tokens, "host_backup_tokens": t.backup_tokens,
+                                "disk_prefetched_tokens": 0, "disk_prefetch_unfulfilled_tokens": 0, "disk_backup_pages": 0,
+                                "host_load_slot_full": t.skipped_no_slot});
+                if last_tiers.as_ref() != Some(&ev) {
+                    emit(out, &ev)?;
+                    last_tiers = Some(ev);
+                }
+            }
         }
         if stopping {
             for k in sched.keys() {
@@ -1765,6 +2236,12 @@ pub fn serve_loop<D: super::Device + super::Comm>(
             for r in waves.drain() {
                 failed.push((r.key, "the service stopped before the request's wave was released".into()));
             }
+        }
+        // With the prefill delayer, a round of its own before the plan: may the ranks take new prompts?
+        if let Some(ask) = sched.prefill_ask(step)? {
+            let asks = ex.exchange(ask_header(step, ask))?;
+            rep.rounds += 1;
+            sched.prefill_verdict(&asks.iter().map(ask_of).collect::<Vec<_>>(), ex.rank());
         }
         let plan = sched.next(step)?;
         let (mode, rows, bs, seqs) = plan.header();
@@ -1965,6 +2442,13 @@ pub fn serve_loop<D: super::Device + super::Comm>(
         if !gone.is_empty() {
             emit(out, &json!({"event": "retired", "keys": gone}))?;
         }
+        // The rank's requests, pages in use and lookups, when requests joined or left or the cache changed.
+        let line = sched.load_line();
+        if line != told {
+            emit(out, &json!({"event": "load", "running": line.running, "kv_used": line.kv_used, "queried_tokens": line.lookups.queried_tokens,
+                              "hit_tokens": line.lookups.hit_tokens}))?;
+            told = line;
+        }
         if !any_extend && !any_decode {
             if all.iter().all(|x| x.mode == MODE_IDLE && x.seqs == 1) {
                 emit(out, &json!({"event": "stopped"}))?;
@@ -1987,6 +2471,14 @@ mod mtp_tests;
 #[cfg(test)]
 #[path = "serve_interval_tests.rs"]
 mod interval_tests;
+
+#[cfg(test)]
+#[path = "serve_delayer_tests.rs"]
+mod delayer_tests;
+
+#[cfg(test)]
+#[path = "serve_order_tests.rs"]
+mod order_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2028,6 +2520,10 @@ mod tests {
         assert_eq!(submitted(&line(r#","cache_salt":"9f2c""#)).salt.as_deref(), Some("9f2c"));
         assert_eq!(submitted(&line(",\"cache_salt\":\"\"")), submitted(&line("")), "an empty salt is none");
         assert_eq!(parse_op(r#"{"op":"flush","tier":"device"}"#, 100), Ok(Op::Flush));
+        assert_eq!(parse_op(r#"{"op":"flush"}"#, 100), Ok(Op::Flush));
+        assert_eq!(parse_op(r#"{"op":"flush","tier":"host"}"#, 100), Ok(Op::FlushTiers { device: false, host: true }));
+        assert_eq!(parse_op(r#"{"op":"flush","tier":"all"}"#, 100), Ok(Op::FlushTiers { device: true, host: true }));
+        assert!(parse_op(r#"{"op":"flush","tier":"disk"}"#, 100).is_err());
         assert_eq!(parse_op(&line(r#","cache_salt":1"#), 100), Ok(Op::Refuse(7, "cache_salt must be text".into())));
     }
 

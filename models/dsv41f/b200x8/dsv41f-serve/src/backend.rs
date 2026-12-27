@@ -34,7 +34,7 @@ use inferground_backend::worker::{spawn_worker, worker_init};
 use inferground_backend::{
     ArtifactClass, ArtifactKey, ArtifactRecord, ArtifactSpec, BackendMetrics, BuildInfo, CacheSpec, Capabilities, ConfigTable,
     Event, EventSink, Finish, GenRequest, GpuSet, Health, HwId, LaunchSpec, LoadSnapshot, MetricKind,
-    MetricSample, ModelBackend, ModelProfile, Prepare, RankLoad, ReqHandle, Reject, RequestId, SpecDecode,
+    MetricSample, ModelBackend, ModelProfile, Prepare, RankCacheStats, RankLoad, ReqHandle, Reject, RequestId, SpecDecode,
     Usage, WeightsInfo, WorkerArgs,
 };
 use serde::{Deserialize, Serialize};
@@ -308,9 +308,16 @@ impl Shared {
         loop {
             match read_frame::<_, ToFrontend>(&mut stream) {
                 Ok(Some(message)) => self.on_message(rank, message),
-                Ok(None) | Err(_) => {
+                end => {
                     if !self.stopping.load(Ordering::SeqCst) {
-                        self.fail_all(&format!("worker rank {rank} disconnected"));
+                        self.fail_all(&match end {
+                            // The worker is still there: say what was wrong with its message.
+                            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                                format!("worker rank {rank} sent a message that cannot be read: {error}")
+                            }
+                            Err(error) => format!("worker rank {rank} disconnected: {error}"),
+                            Ok(_) => format!("worker rank {rank} disconnected"),
+                        });
                     }
                     return;
                 }
@@ -1043,9 +1050,9 @@ impl RankEngine for EngineRank {
     }
     fn load(&self) -> RankLoad {
         let load = self.0.load();
-        // With the on-demand KV arena the unit is the arena chunk, used and total, so DP
-        // routing sees the real headroom; the static layout reports its blocks.
-        let (kv_used_pages, kv_total_pages) = match load.kv_chunks {
+        // The on-demand KV arena in 128-token pages, used and total (the prefix cache's own pages
+        // are not in it); the static layout has no total and reports its blocks.
+        let (kv_used_pages, kv_total_pages) = match load.kv_pages {
             Some((total, free)) => (total - free.min(total), total),
             None => (load.kv_blocks, 0),
         };
@@ -1062,6 +1069,7 @@ impl RankEngine for EngineRank {
     }
     fn cache_counters(&self) -> Option<crate::ipc::CacheTierCounters> {
         self.0.prefix_cache_counters().map(|c| crate::ipc::CacheTierCounters {
+            queried_tokens: c.queried_tokens,
             device_hit_tokens: c.device_hit_tokens,
             host_hit_tokens: c.host_hit_tokens,
             host_backup_tokens: c.host_backup_tokens,
@@ -1211,11 +1219,15 @@ impl ModelBackend for Backend {
     }
 
     /// The allocation pool `launch` picks (`alloc_pool_mb = 0` reads back as the value in effect)
-    /// and the hot-block reserve it sets for that pool.
+    /// and the hot-block reserve it sets for that pool; `long_dispatch_rows` where the prefill
+    /// budget is too small for it.
     fn derived_config(sched: &ConfigTable, max_model_len: u32) -> ConfigTable {
         let pool = launch_alloc_pool(sched, launch_model_len(max_model_len));
         let mut out = pool.derived();
         out.extend(launch_keep_hot(&pool).derived());
+        if let Some(rows) = launch_long_dispatch_rows(sched, launch_model_len(max_model_len)) {
+            out.extend(rows.derived());
+        }
         out
     }
 
@@ -1331,6 +1343,18 @@ impl ModelBackend for Backend {
         eprintln!("{}", keep_hot.log_line());
         if let Some(entry) = tunable_env.iter_mut().find(|(k, _)| k.as_str() == crate::tunables::ALLOC_POOL_KEEP_HOT_ENV) {
             entry.1 = keep_hot_mb.to_string();
+        }
+        // A long dispatch above the prefill budget: the default follows the budget, another value is
+        // refused here rather than by every worker.
+        match launch_long_dispatch_rows(&spec.sched, model_len) {
+            Some(crate::tunables::LongDispatchRows::Lowered { rows, basis }) => {
+                eprintln!("inferground: dsv41f long_dispatch_rows = {rows} (auto: {basis})");
+                if let Some(entry) = tunable_env.iter_mut().find(|(k, _)| k.as_str() == crate::tunables::LONG_DISPATCH_ROWS_ENV) {
+                    entry.1 = rows.to_string();
+                }
+            }
+            Some(crate::tunables::LongDispatchRows::Refused(why)) => bail!("{why}"),
+            None => {}
         }
         tunable_env.push(("DS41F_OSS_MAX_MODEL_LEN".into(), model_len.to_string()));
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
@@ -1598,6 +1622,10 @@ impl ModelBackend for Backend {
 
     fn load(&self) -> LoadSnapshot {
         LoadSnapshot { ranks: self.shared.loads.lock().expect("loads lock").clone() }
+    }
+
+    fn cache_stats(&self) -> Option<Vec<RankCacheStats>> {
+        Some(rank_cache_stats(&self.shared.cache_counters.lock().expect("cache counters lock")))
     }
 
     fn health(&self) -> Health {
@@ -2110,11 +2138,33 @@ fn launch_model_len(max_model_len: u32) -> u32 {
     engine_model_len(max_model_len.min(ENGINE_LIMITS.max_model_len))
 }
 
+/// Each rank's prefix-cache lookups for `/metrics`, as vLLM counts them: every prompt whole and
+/// once, and hits on the device only. A rank without a prefix cache reports none and shows 0.
+fn rank_cache_stats(counters: &[Option<crate::ipc::CacheTierCounters>]) -> Vec<RankCacheStats> {
+    counters
+        .iter()
+        .map(|counters| {
+            let c = counters.unwrap_or_default();
+            RankCacheStats {
+                page_tokens: crate::geometry::PAGE_TOKENS,
+                prefix_queried_tokens: c.queried_tokens,
+                prefix_hit_tokens: c.device_hit_tokens,
+            }
+        })
+        .collect()
+}
+
 /// The allocation pool of a launch, with an exported `DS41F_ALLOC_POOL_MB` (which wins in every
 /// worker, see `export_official_env`).
 fn launch_alloc_pool(sched: &ConfigTable, model_len: u32) -> crate::tunables::AllocPool {
     let env = std::env::var(crate::tunables::ALLOC_POOL_ENV).ok();
     crate::tunables::alloc_pool(sched, model_len, env.as_deref())
+}
+
+/// The launch's `long_dispatch_rows` when its prefill budget is too small for it, with the exported
+/// variables that win in every worker (`export_official_env`).
+fn launch_long_dispatch_rows(sched: &ConfigTable, model_len: u32) -> Option<crate::tunables::LongDispatchRows> {
+    crate::tunables::long_dispatch_rows(sched, model_len, &|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
 }
 
 /// The hot-block reserve of a launch's pool, with an exported `DS41F_ALLOC_POOL_KEEP_HOT_MB`
@@ -2148,6 +2198,20 @@ fn flush_outcome(answers: &[(u16, Option<String>)]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rank's lookups and device hits; the host tier's part is not a hit; a rank without a
+    /// prefix cache shows 0, with the page size all the same.
+    #[test]
+    fn rank_cache_stats_count_device_hits_and_show_zero_without_a_cache() {
+        let counters = crate::ipc::CacheTierCounters { queried_tokens: 9000, device_hit_tokens: 4096, host_hit_tokens: 1024, ..Default::default() };
+        let stats = |prefix_queried_tokens, prefix_hit_tokens| RankCacheStats { page_tokens: 128, prefix_queried_tokens, prefix_hit_tokens };
+        assert_eq!(rank_cache_stats(&[Some(counters), None]), [stats(9000, 4096), stats(0, 0)]);
+        // A frame of a build without the count.
+        let old: crate::ipc::CacheTierCounters = serde_json::from_str(
+            r#"{"device_hit_tokens":7,"host_hit_tokens":0,"host_backup_tokens":0,"host_backup_bytes":0,"host_load_back_bytes":0,"disk_prefetched_tokens":0,"disk_prefetch_unfulfilled_tokens":0,"disk_backup_pages":0}"#,
+        ).unwrap();
+        assert_eq!((old.queried_tokens, old.device_hit_tokens), (0, 7));
+    }
 
     /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
     /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
@@ -2641,6 +2705,10 @@ mod tests {
                 lps.extend(stop);
                 assert_eq!(lps.len(), all.len(), "rid {rid}");
                 for (lp, &id) in lps.iter().zip(&all) {
+                    if rid % 3 != 2 {
+                        // One token allowed per row: the alternatives are forbidden ones (-inf in the engine).
+                        assert!(lp.top[1..].iter().all(|&(_, value)| value == crate::ipc::LOGPROB_FLOOR), "rid {rid}: {lp:?}");
+                    }
                     assert_eq!(lp.token, id);
                     assert_eq!(lp.top.len(), 3);
                     assert_eq!(lp.top[0], (id, lp.logprob));
@@ -2697,6 +2765,29 @@ mod tests {
         assert_eq!(drain(&stream), (vec![20; 3], Finish::Stop(EOS)));
         backend.shutdown(Duration::from_secs(1));
         assert!(workers.into_iter().all(|w| w.join().unwrap().is_ok()));
+    }
+
+    #[test]
+    fn an_unreadable_message_is_named_as_the_cause() {
+        let (mut worker, frontend) = UnixStream::pair().unwrap();
+        let mut streams = vec![frontend];
+        let mut others = Vec::new();
+        for _ in 1..WORLD {
+            let (a, b) = UnixStream::pair().unwrap();
+            streams.push(b);
+            others.push(a);
+        }
+        let backend = Backend::from_streams(streams, ANY.max_model_len, 64, ANY, PLAIN, None).unwrap();
+        crate::ipc::write_frame(&mut worker, &serde_json::json!({"Tokens": {"rid": 1, "ids": [null], "cached_tokens": null}})).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let reason = loop {
+            match backend.health() {
+                Health::Failed(reason) => break reason,
+                _ if std::time::Instant::now() > deadline => panic!("the message was accepted"),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        assert!(reason.contains("rank 0 sent a message that cannot be read") && reason.contains("null"), "{reason}");
     }
 
     #[test]

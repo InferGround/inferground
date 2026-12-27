@@ -2017,7 +2017,7 @@ fn expand_kv(
 /// A `[rows, scope]` FP8 linear over one row of activations, through the existing grouped
 /// GEMM host twin (one expert group of one row), which is the host-twin decision: the block-128
 /// dequantizer and the f64 accumulation have exactly one implementation. A projection served at
-/// the checkpoint's BF16 (the revert table's, `weights::BF16_REVERT`) takes the same f64
+/// the checkpoint's BF16 (the process's revert table's, `weights::active_revert_set`) takes the same f64
 /// accumulation over its widened BF16 weight ([`fp8_linear_rows`]).
 pub fn fp8_linear(
     model: &Model,
@@ -2049,7 +2049,7 @@ pub fn fp8_linear_rows(
     }
     let entry = weight_entry(model, name)?;
     if matches!(entry.role, TensorRole::Bf16Linear { .. } | TensorRole::Bf16Indexer { .. } | TensorRole::Bf16SharedExpert { .. }) {
-        // A projection the revert table serves at the checkpoint's BF16 (`weights::BF16_REVERT`): the
+        // A projection the revert table serves at the checkpoint's BF16 (`weights::active_revert_set`): the
         // BF16 weight widened, the products summed in f64, no FP8 rounding of either operand.
         check_shape_2d(entry, out_dim, in_dim)?;
         let weight = bf16_tensor(model, bytes, name)?;
@@ -2342,7 +2342,7 @@ pub fn lm_head_logits(
 // ---------------------------------------------------------------------------
 
 /// The plan entry of one linear projection of one layer: FP8, or the checkpoint's BF16 on
-/// a layer the revert table serves at BF16, `weights::BF16_REVERT` (the shape is what callers read).
+/// a layer the revert table serves at BF16, `weights::active_revert_set` (the shape is what callers read).
 pub fn linear_entry(model: &Model, layer: u16, proj: LinearProj) -> Result<&PlanEntry> {
     model
         .plan()

@@ -183,6 +183,88 @@
    },
    "reference_runs": 3,
    "stderr": null
+  },
+  {
+   "case": "api.structured.json_object",
+   "mean": 0.2733333333333333,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-12-19",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261219-200841-7729"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "44e137b2aec8fe3761c64b251a729fd8653f9d5b5ad753310a17b06a23223fed"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "reference_verdict": "FAIL",
+   "stderr": null
+  },
+  {
+   "case": "api.structured.json_schema",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-12-19",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261219-200841-7729"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "44e137b2aec8fe3761c64b251a729fd8653f9d5b5ad753310a17b06a23223fed"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": null
+  },
+  {
+   "case": "api.structured.regex",
+   "mean": 1.0,
+   "metric": "valid",
+   "n": 150,
+   "provenance": {
+    "commit": "297e54fd105e",
+    "config": "python -m sglang.launch_server --model-path <weights> --host 127.0.0.1 --port {port} --trust-remote-code --served-model-name deepseek-v4.1-flash --context-length 10240 --tp 8 --mem-fraction-static 0.80 --enable-cache-report --no-enable-decoder-swa-bounded-replay --reasoning-parser deepseek-v41 --tool-call-parser deepseekv41 --watchdog-timeout 3600",
+    "date": "2026-12-19",
+    "engine": "sglang",
+    "hw": "b200x8",
+    "job_ids": [
+     "20261219-200841-7729"
+    ],
+    "profile": {
+     "accuracy.max_tokens": 4096,
+     "accuracy.thinking": false,
+     "correctness.max_tokens": 256,
+     "correctness.raw_output_len": 1024,
+     "sha256": "44e137b2aec8fe3761c64b251a729fd8653f9d5b5ad753310a17b06a23223fed"
+    },
+    "runs": 1,
+    "version": "0.5.23",
+    "weights_sha256": "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+   },
+   "stderr": null
   }
  ],
  "hw": "b200x8",

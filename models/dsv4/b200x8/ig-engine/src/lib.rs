@@ -50,8 +50,10 @@ pub mod addwork;
 /// Host request planning for the native Pro DP8 workers.
 pub mod pro_lookup_draft;
 pub mod pro_schedule;
+pub mod pro_token_wire;
 pub mod pro_overlap;
 /// Stop-token sets and the per-request finish rule.
+pub mod pro_starvation_lane;
 pub mod pro_stop;
 
 /// Host layout for the legacy packed DeepSeek-V4 FlashMLA decode path.

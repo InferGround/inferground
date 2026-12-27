@@ -624,7 +624,10 @@ pub fn launch(spec: LaunchSpec, plan: LaunchPlan) -> Result<Backend> {
                        move |source| Batcher::new(workers, cfg, source, observe, &planner, epoch))
     });
     match started {
-        Ok(backend) => Ok(backend),
+        Ok(backend) => {
+            crate::malloc::start();
+            Ok(backend)
+        }
         Err(error) => {
             // Batcher::new consumed the group on failure; end the processes by pid.
             for pid in pids {

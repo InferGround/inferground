@@ -67,7 +67,7 @@ fn raw(buffer: &DeviceBuf) -> Raw {
 }
 /// The resident slot `name` of `layer` as the checkpoint's BF16 `[n, k]` with its shape: planned
 /// BF16 and exactly `2 n k` bytes, refused by name otherwise (a cast FP8 slot is half as long and
-/// is planned F8E4M3). The projections the revert table serves at BF16 (`weights::BF16_REVERT`) are
+/// is planned F8E4M3). The projections the revert table serves at BF16 (`weights::active_revert_set`) are
 /// read this way.
 fn bf16_slot(f: &EagerForwardDevice, layer: u16, name: &str) -> Result<(DeviceBuf, usize, usize)> {
     let slot = f.resident_slot(layer, name)?;
@@ -280,7 +280,7 @@ impl IndexLinear {
                 value.weights.push(None);
                 continue;
             }
-            // wk: where the revert table serves the indexer at BF16 (`weights::BF16_REVERT`) the
+            // wk: where the revert table serves the indexer at BF16 (`weights::active_revert_set`) the
             // checkpoint's BF16 rows, copied as they are; elsewhere the cast FP8 weight widened to
             // f32, then narrowed.
             let wk = if crate::weights::reverted(layer, crate::weights::Bf16Family::Indexer) {
@@ -1166,7 +1166,7 @@ impl Layers {
         let eps = f.cfg.eps;
         let mut dense = Dense::open_capacity(&bundles.dense.directory, owner.clone(), max_rows)?;
         dense.configure_bf16_mlp(&bundles.prefill.directory)?;
-        // The projections the revert table serves at the checkpoint's BF16 (`weights::BF16_REVERT`)
+        // The projections the revert table serves at the checkpoint's BF16 (`weights::active_revert_set`)
         // run on DeepGEMM's deterministic BF16 GEMM of the head group's libhy4_bf16.so, whether
         // batch_invariant is on or off (no other BF16 GEMM of those shapes is loaded); with no
         // BF16 bank the library is not opened here.

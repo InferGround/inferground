@@ -4,7 +4,7 @@
 
 # The host-memory KV tier stays off by default (no kv-host-cache-size here). For long
 # multi-turn conversations, --kv-host-cache-size 1536G keeps evicted pages in 1536 GiB of
-# host memory (192 GiB pinned per rank, about 2 minutes more at start); a size given
+# host memory (192 GiB pinned per rank, about 3 minutes more at start); a size given
 # like this is fitted to the host's free memory at start (see docs/en/quickstart-hy4.md).
 
 [scheduler]

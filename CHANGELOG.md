@@ -5,6 +5,454 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release
 is named after its release day, `YEAR.MONTH.DAY` without leading zeros, and
 tagged `v` plus that name.
 
+## [2026.12.28] - 2026-12-28
+
+### Corrections
+
+The ratios below, published with earlier releases, should no longer be quoted.
+The first two sets were too high, because SGLang had not been tuned for the
+load being measured; the others were measured under conditions that did not
+meet our comparison rules, and each entry says what was wrong. The performance
+pages of earlier releases stay as they were published; this entry replaces
+what they say. The ratios of the official method are not affected. The last
+entry corrects a known limitation, not a ratio.
+
+- **GLM-5.3, mixed load, 4.52x to 6.27x SGLang** (performance pages of
+  2026.12.7, 2026.12.14 and 2026.12.21, and the 3.93x at concurrency 384 on
+  the same pages). SGLang ran an older version with its configuration for the
+  official throughput method, without its prefill delayer, and was not tuned
+  for the mixed load, so the ratios were too high. Measured again with SGLang
+  0.5.23 and its prefill delayer on: 1.63x to 1.93x at concurrency 256, on one
+  node, prefix cache off on both sides. InferGround's figures are the mean of
+  two runs; SGLang was run once, with this one configuration. Concurrency 384
+  was not measured again. See the [performance
+  page](models/glm53/b200x8/PERFORMANCE-v2026.12.28.md).
+- **Hy4, mixed load, 3.53x to 4.35x SGLang** (performance pages of 2026.12.7,
+  2026.12.14 and 2026.12.21). The cause is the same, and the ratios were too
+  high. The statement that SGLang is not better on any profile is withdrawn
+  with them. The ratios are withdrawn, and the load will be measured again.
+- **DeepSeek-V4.1-Flash, soak mix of the mixed load, 10.7x SGLang**
+  (performance page of 2026.12.7; already withdrawn on the pages of 2026.12.14
+  and 2026.12.21). SGLang was started once, with its configuration for the
+  official method and a longer context, and was not tuned for this load. It
+  ran at about a fifth of its own official throughput, and we had not found
+  out why. The ratio should not have been published. The ratio stays
+  withdrawn, and the load will be measured again.
+- **DeepSeek-V4-Pro, long agent conversations, 1.26x SGLang in the README and
+  1.30x on the performance page** (2026.12.21). Both come from the same runs:
+  the README used the better of SGLang's two runs, the page their mean. The
+  host-memory caches were not the same size: 512 GiB for InferGround, about
+  160 GB for SGLang. That favoured InferGround; we have not measured by how
+  much. The 1.06x on output throughput comes from the same runs and is
+  withdrawn too. The ratios are withdrawn, and the load will be measured
+  again.
+- **DeepSeek-V4.1-Flash, long agent conversations, 1.31x SGLang** (README and
+  performance page of 2026.12.21). The host-memory caches were not the same
+  size: 512 GiB for InferGround, about 1,135 GB for SGLang, 2.1 times ours.
+  That was to InferGround's disadvantage; we have not measured by how much.
+  The other ratios to the same SGLang run in the 2026.12.21 entry of this file
+  are withdrawn too. Measured again on one node with 256 sessions: 1.17x on
+  total throughput, but each user gets tokens at 0.65x the speed (128.5
+  against 196.4 tokens/s). InferGround's figures are the mean of two runs;
+  SGLang was run once. The host caches still differ: about 140 GB per GPU for
+  SGLang, 64 GiB for InferGround. See the [performance
+  page](models/dsv41f/b200x8/PERFORMANCE-v2026.12.28.md).
+- **GLM-5.3, long agent conversations, 1.37x SGLang, and 1.79x to 1.80x with
+  the long-prompt rule on** (README, performance page and quick start of
+  2026.12.21). Both use the same run of SGLang. SGLang was still loading
+  kernels for the first time in the first 4 minutes of the measured window.
+  Our comparison rules set such a run aside; the notes of 2026.12.21 said so,
+  and the ratio was published all the same. Measured again on one node with
+  256 sessions, a 30-minute window and a 1,536 GiB host tier on both sides:
+  1.14x with the defaults, where each user gets tokens at 0.81x the speed
+  (28.4 against 35.2 tokens/s), and 1.40x with the long-prompt rule on, at
+  1.14x the speed per user. InferGround's figures are the mean of two runs;
+  SGLang was run once and compiled one kernel inside the window. See the
+  [performance page](models/glm53/b200x8/PERFORMANCE-v2026.12.28.md).
+- **GLM-5.3 and DeepSeek-V4-Pro, waiting under overload** (known limitations
+  of 2026.12.21). The entry said that a prompt of 10,000 or 12,000 tokens was
+  not scheduled within 15 minutes. The prompts that waited in that test were
+  short: about 160 to 190 tokens, none of them cached, beside overload
+  requests of about 66. Short prompts can be held back too, not only long
+  ones. See the known limitations of this release.
+
+### Security
+
+- DeepSeek-V4.1-Flash: one valid request for structured output with logprobs
+  could stop the whole server. Only availability is affected. Affected:
+  2026.12.7, 2026.12.14, 2026.12.21 and 2026.12.24; other models are not
+  affected. If you cannot upgrade, do not ask for logprobs in requests that use
+  structured output, or a tool call that is forced or has `strict: true`. The
+  [security advisory](https://github.com/InferGround/inferground/security/advisories)
+  has the details.
+
+### Fixed
+
+- All models: with thinking on, a format constraint could fail to start, and
+  the whole answer then came out unconstrained with a normal finish reason.
+  It happened when the model spelled the tag that ends its reasoning
+  (`</think>`) with ordinary tokens instead of the tag's own token, or
+  when it opened a tool call inside the reasoning. Affected, in all releases up to 2026.12.24: `json_object`,
+  `json_schema`, regex and EBNF constraints on every model; tools with
+  `strict: true` on GLM-5.3, DeepSeek-V4-Pro, DeepSeek-V4.1-Flash and Hy4;
+  and tool_choice `required` or a named tool on DeepSeek-V4-Pro,
+  DeepSeek-V4.1-Flash, Hy4 and MiMo-V2.6-Flash. Not affected: requests
+  without thinking, requests without a constraint, and GLM-5.3 tools without
+  `strict`. The failure is reproducible on the CPU. In
+  testing we observed it once in about 1,650 constrained requests, on a model
+  still in development; a rerun on GPUs did not reproduce it. The constraint now starts
+  where the reasoning parser ends the reasoning.
+- DeepSeek-V4-Pro: `[scheduler] sampled_drafts = false` set by itself stopped
+  the server at start with only `InvalidConfig`, while `--print-config`
+  accepted it. It now starts and turns off `verify_continue_sampled`, which
+  needs those drafts. `full_wave_decode_every = 0` and
+  `no_mixed_steps = false`, each documented to work by itself, were refused;
+  the keys that depend on them and are left at their defaults now follow. Two
+  more conflicts that only the start found (`paged_compressor_state = false`,
+  and `variable_packed_prepare = false` with the prefix cache on) are now
+  reported by `--print-config` too, with the keys to change. Affected:
+  2026.12.14, 2026.12.21 and 2026.12.24. Before the fix, set
+  `verify_continue_sampled = false` as well.
+- DeepSeek-V4.1-Flash: with the prefix cache on, `--kv-disk-cache-dir` without
+  a host-memory tier (`--kv-host-cache-size`) stopped the server at start,
+  while `--print-config` accepted it. The server now warns, leaves the disk
+  tier off and starts, as GLM-5.3 and Hy4 do; `--print-config` gives the
+  reason. A host size too small for one page group per GPU counts as no host
+  tier: the disk tier was then shown as on but never built.
+- DeepSeek-V4.1-Flash, `--max-model-len` above 32768: `[scheduler]
+  prefill_budget_tokens` below `long_dispatch_rows` (16384 by default) passed
+  `--print-config`, and the workers then failed to start with a message that
+  named an engine variable. The default of `long_dispatch_rows` now follows a
+  smaller budget; `--print-config` shows the value in effect under `derived`.
+  Another value above the budget is refused by both keys' names before any
+  worker starts.
+- DeepSeek-V4.1-Flash: structured output, forced tool calls and tools with
+  `strict: true` now work together with logprobs (see Security above). A token
+  that the constraint does not allow is reported with the lowest finite 32-bit
+  value, about -3.4e38, as the other models here and SGLang do. When the front
+  end cannot read a message from an engine process, the log now says so;
+  before, it said that the process had disconnected.
+- GLM-5.3: the server starts with `policy = "compatible"` under `[scheduler]`.
+  It used to refuse the default `aligned_prefill = true`, and with that key set
+  to `false` the workers refused the default `mixed_steps = true`. Both now
+  follow the policy: under `compatible` they are off, and `serve
+  --print-config` shows so under `derived`. `aligned_prefill = true` written
+  next to `policy = "compatible"` is no longer refused, because the server cannot
+  tell it from the default.
+- GLM-5.3: `serve --print-config` now makes the checks the workers make of the
+  `[scheduler]` values at start, and a refusal names the key. Before, a value
+  such as `prefill_delay = 0`, `mtp_drafts = 1` (with the default `verify_graph =
+  true`), `active_per_rank = 64` or a `resident_tokens` that is not a multiple of
+  128 passed the check, and the workers then failed to start with a message that
+  did not name the key.
+- MiMo-V2.6-Flash: `serve --print-config` now refuses a value of a
+  `[scheduler]` key that a start refuses, with the same message, and
+  `active_per_rank` outside 1 to 32 is refused by name before the workers
+  start.
+- MiMo-V2.6-Flash: with MTP on (the default), `min_p` applied only to the first
+  token of an answer. The verify step, which samples the later tokens and
+  accepts the drafts, ignored it, as SGLang's does, so those tokens could fall
+  below the bound: in our check with `min_p = 0.5`, 2,943 of 7,936 did. `min_p`
+  now applies to every token. The output of requests without `min_p` does not
+  change. Affected: 2026.12.21 and 2026.12.24. In those releases,
+  `--disable-speculative-decoding` serves `min_p` on every token.
+- MiMo-V2.6-Flash: with MTP on, a request with `top_k = 1`, a temperature other
+  than 0 and 1, `logprobs`, and a penalty, `logit_bias`, `min_tokens` or a
+  structured-output constraint got its first token's logprobs at the request's
+  temperature and the later ones at temperature 1 whenever every request in the
+  step was greedy. They are now all at the request's temperature. The tokens do
+  not change. We measured this with `min_tokens`. Affected: 2026.12.21, and
+  2026.12.24, which has the same code and was not measured.
+- Disk KV cache tier: a server killed while it wrote a page left a temporary
+  file in `--kv-disk-cache-dir`, and pages of an older storage format stayed
+  there; neither counted toward `--kv-disk-cache-size`. Opening the directory
+  now removes this format's abandoned temporary files (older than ten minutes
+  and not being written). It keeps pages of other formats, since another server
+  may use them, and prints one warning with their number and size: clear the
+  directory after an upgrade (see [cache](docs/en/cache.md#turning-the-tiers-on)).
+- Hy4 documentation: the cost of the host-memory tier recommended for long
+  conversations (`--kv-host-cache-size 1536G`) was understated. With 1,536 GiB
+  the official throughput is 7.6% lower than without the tier, TPOT p50 at 1,
+  16 and 64 concurrent requests is 12% to 26% higher, and the server starts
+  about 3 minutes later. The "about 4%" and "about 2 minutes" of 2026.12.21
+  came from a measurement with 512 GiB and from two starts. The tier stays off
+  by default (see the [quick start](docs/en/quickstart-hy4.md#prefix-cache-and-host-memory-tier)).
+
+### Changed
+
+- GLM-5.3: requests with a format constraint or tools now take part in every
+  step, and under load take about half the time. Before, such a request sat out
+  the step after each of its outputs while the masks of its next tokens were
+  computed; now the step launches the model first and waits for the masks only
+  before it samples, as SGLang does. Every output still passes its mask. On
+  8x B200 with 256 concurrent requests, a fifth of them with a constraint or
+  tools, those took 47% less time and total output throughput rose by 8.4%.
+  The other requests pay for it, because each step now serves more requests:
+  3.5% more time per output token for plain chat, 5% more time for
+  long-document requests, and time to first token at p90 up from 126 to 147 ms.
+  Loads without such requests are not affected. `grammar_overlap = false` under
+  `[scheduler]` in a `--config` file, or `GLM53_GRAMMAR_OVERLAP=0` in the
+  server's environment, brings back the earlier behaviour (see the
+  [GLM-5.3 quick start](docs/en/quickstart-glm53.md#4-serve)).
+- DeepSeek-V4-Pro, prefix cache on: short prompts now share each prefill step
+  with a long one that is being prefilled, instead of waiting for it to end
+  (`[scheduler] prefill_chunk_sharing`, on by default). On 256 concurrent agent
+  sessions total throughput was 254,485 tok/s with it (mean of two runs) and
+  239,155 without (one run), and the median time to first token 6.3 s instead
+  of 16.0 s. Long new prompts pay for it: the median time to first token was
+  1.60 times as long for prompts with 16,000 to 64,000 uncached tokens, and
+  2.74 times above that (13 pairs of requests). `prefill_chunk_sharing = false`
+  brings back the earlier behaviour. With the prefix cache off, the default,
+  nothing changes (see the [quick start](docs/en/quickstart-dsv4pro.md)).
+- DeepSeek-V4-Pro: the serving process gives free heap memory back to the
+  system every 10 minutes. Before, memory used to tokenize long prompts stayed
+  with the process. In the 6-hour soak its memory grew by 45.4 MiB per hour,
+  against 91.0 with 2026.12.21.
+- GLM-5.3, Hy4, Hy4-Flash and MiMo-V2.6-Flash: `[scheduler]
+  grammar_mask_threads` now counts the threads of each GPU, and its default for
+  these models is 4, so 32 in all instead of 8. **If your configuration sets
+  this key, divide its value by 8 to keep the same number of threads.**
+  The two DeepSeek models are unchanged.
+  These threads compute which tokens a request with a format constraint, or
+  with a forced or strict tool call (on GLM-5.3, any request with tools), may
+  produce next. One set of threads used to do so for one GPU after the other,
+  although all eight end a step together, so with many such requests they
+  waited several steps. Each GPU now has its own threads. The masks are the
+  same, bit for bit, and the threads sleep when no such request is running.
+  On a host with few cores to spare, set a lower value.
+
+### Added
+
+- Hy4-Flash on 8x B200 (`./build.sh --model hy4f --hw b200x8`, feature
+  `model-hy4f`), text and images in, text out, in DP8 + EP8 with a context
+  of up to 1,048,566 tokens. Speculative decoding with the checkpoint's
+  five-layer drafter (five drafts) and the fused Mega MoE kernel are on by
+  default; the prefix cache is off by default and has a host-memory and a
+  disk tier. Official throughput (256 concurrent) is 12,747 output tok/s,
+  1.52 times vLLM 0.35.0's on the same node. Pooled prefill, also on by
+  default, lets the GPUs compute parts of each other's prompts; it splits a
+  prompt only at multiples of four tokens, the group that one key of the
+  model's compressed index covers. The kernel groups are release assets; the
+  FMHA and vision libraries are built on the user's machine, as for Hy4. The
+  engine processes
+  fix glibc's `mmap` threshold at 128 KiB when they start, so that large
+  buffers freed while the weights load go back to the system: the eight
+  together hold about 95 GiB of host memory after startup instead of about
+  113 GiB, and the output of 12 greedy test prompts is bit for bit the same.
+  If you set `MALLOC_MMAP_THRESHOLD_`, your value is used. The 6-hour soak,
+  run before that change, had no failed request in 16,139, and a fixed load
+  after it ran at 0.993 of the speed before it. It does not pass: host memory grew by 206 MiB and GPU memory by 101
+  MiB per hour (the gates are 64 and 16). The sources found are bounded, and
+  we accept the growth for this release (see
+  [known limitations](docs/en/quickstart-hy4f.md#5-known-limitations)). The weights are
+  under the Tencent Hy License 1.0; users download them from Tencent, and
+  InferGround does not distribute them. See the
+  [quick start](docs/en/quickstart-hy4f.md) and the
+  [performance pages](models/hy4f/b200x8/PERFORMANCE.md).
+- GLM-5.3-Flash on 8x B200 (`./build.sh --model glm53f --hw b200x8`, feature
+  `model-glm53f`), text and images in, text out, in DP8 + EP8 with a context
+  of up to 1,048,576 tokens. Multi-token prediction with three draft tokens
+  and the fused Mega MoE kernels are on by default; the prefix cache is off by
+  default and has a host-memory and a disk tier. The kernel groups are release
+  assets; `libfmha.so` is built on the user's machine, as for GLM-5.3. The
+  weights are under the MIT License; users download them from Z.ai's Hugging
+  Face page, and InferGround does not distribute them. Official
+  throughput (256 concurrent) is 14,781 output tok/s, 1.24 times vLLM
+  0.35.0's on the same node. On long agent conversations (256 concurrent
+  sessions, prefix cache on, an 896 GiB host tier, two runs each) total
+  throughput is on a par with vLLM's (387,947 and 379,111 tok/s), with a
+  shorter median time to first token and a longer tail (71 s against 31 s at
+  p99). Three scheduling rules for this load are options, off by default:
+  gathered prefill (`prefill_gather_percent`), shortest prefill first and
+  `router_prefill_backlog`. In three runs of development builds with all three
+  on, total throughput was 433,648 to 447,230 tok/s, but the longest time to
+  first token went from between 130 and 144 s to between 161 and 185 s. The
+  option has not been measured on the mixed load. Three of testkit's
+  correctness checks do not pass: two on sampled first tokens, for one test
+  prompt, and one on greedy agreement with vLLM. The 6-hour soak test has not
+  been run for this model (see
+  [known limitations](docs/en/quickstart-glm53f.md#5-known-limitations)). See the
+  [quick start](docs/en/quickstart-glm53f.md) and the
+  [performance pages](models/glm53f/b200x8/PERFORMANCE.md).
+- Language models: `--tokenize-cache-size` (config key `tokenize-cache-size`)
+  keeps the token ids of rendered chat prompts in host memory, so the next
+  request of a growing conversation tokenizes only what it added. Off by
+  default. On recorded coding-agent conversations, measured on the CPU with
+  DeepSeek-V4.1-Flash's tokenizer and a 1 GiB cache, tokenizing a prompt of
+  100,000 to 200,000 tokens took 7.4 ms instead of 266 ms at the median and
+  23 ms instead of 368 ms at p90. The effect on serving has not been measured
+  with this version of the cache. Raw `/v1/completions` prompts are not
+  cached. See [cache](docs/en/cache.md#prompt-tokenize-cache) and the new
+  `inferground:tokenize_cache_*` [metrics](docs/en/metrics.md).
+- MiMo-V2.6-Flash: a host-memory tier behind the prefix cache
+  (`--kv-host-cache-size`, off by default), `[scheduler] resident_tokens` for
+  the size of each GPU's full-attention KV pool, and two of SGLang's
+  scheduling rules, both off by default: `[scheduler] schedule_policy =
+  "shortest-prefill-first"` (with it, a long uncached prompt has no bound on
+  its wait) and the prefill delayer (`prefill_delayer_max_delay_passes`). See
+  the [quick start](docs/en/quickstart-mimo26f.md).
+- MiMo-V2.6-Flash: a recommended configuration for long agent sessions
+  (shortest prefill first, `prefill_decode_interval = 4` and a large host
+  tier). In one run each on 256 concurrent agent sessions it gave 2.4 times
+  the total and 2.1 times the output throughput of the default order with the
+  same tier. It is not the default: official throughput is 13% lower, and on
+  the mixed load, where throughput is 11% higher, the time to first token at
+  p90 goes from 90 to 234 ms. In a burst of long prompts some requests can
+  wait about 10 minutes, with either order (see the
+  [quick start](docs/en/quickstart-mimo26f.md#recommended-for-long-agent-sessions)).
+- DeepSeek-V4.1-Flash: the 1214 checkpoint
+  (`deepseek-ai/DeepSeek-V4.1-Flash-1214`) is supported next to 1017, with the
+  same binary and the same defaults: point `--model-path` at the one you want.
+  Prepared artifacts belong to one checkpoint, so the first start with 1214
+  prepares its own; with `--no-auto-prepare`, run `inferground prepare` for it
+  first. Two of testkit's API checks do not pass on 1214: JSON object replies
+  cut off at 256 tokens, and the logprob error over prompt lengths (0.0539,
+  the gate is 0.05). See the
+  [quick start](docs/en/quickstart-dsv41f.md#the-two-checkpoints).
+- Language models: `/metrics` shows the load of each data-parallel rank, with
+  the label `engine`: requests waiting and running, the share of its KV cache
+  in use, the prompt tokens looked up in the prefix cache and found in GPU
+  memory, and its page layout (`cache_config_info`), counted as vLLM counts
+  them.
+  `inferground:kv_used_pages` changes with them: it now holds the pages the
+  running requests use. Before, DeepSeek-V4-Pro always reported 0,
+  DeepSeek-V4.1-Flash counted memory chunks, and the other models counted
+  what every open request had reserved, waiting ones included. A histogram of the
+  time per output token of each request,
+  `inferground:request_time_per_output_token_seconds`, is new too. The other
+  metrics of earlier releases are unchanged.
+  **These metrics, and the time to first token, inter-token and end-to-end
+  latency histograms, also appear under vLLM's names (`vllm:...`), by
+  default**, so that schedulers written for vLLM, such as the llm-d router and
+  the Gateway API Inference Extension, can read the server. If your Prometheus
+  already collects `vllm:` metrics from vLLM servers, or your recording rules
+  create such names, dashboards and alerts that do not select by `job` or
+  `instance` will now count InferGround servers too: add that selector, or
+  start the server with `--metrics-compat none`. `--metrics-compat
+  vllm,sglang` adds SGLang's names as well (see
+  [metrics](docs/en/metrics.md#23-load-and-cache-of-each-rank-and-other-servers-names)).
+- A page on [load balancing across servers](docs/en/load-balancing.md): the
+  metrics a balancer reads, the InferencePool settings for llm-d and the
+  Gateway API Inference Extension, and an example router,
+  `examples/lb/min_router.py` (Python standard library only), that sends each
+  request to the server with the fewest waiting requests. The page's
+  comparison with round robin ran on the CPU mock, not on GPUs.
+- GLM-5.3: `[scheduler] router_prefill_backlog = true` changes how the server
+  picks a GPU for a request that matches no GPU's cached prefix well enough:
+  among the GPUs with a free slot it takes the one with the fewest uncached
+  prompt tokens still to prefill, then the fewest requests in flight, instead
+  of the fewest requests in flight alone. Off by default, and routing is then
+  as before. Its effect on throughput and latency on GLM-5.3 has not been
+  measured. GLM-5.3-Flash has the option too; the other models accept the key
+  and route as before.
+- Hy4: `[scheduler] bf16_attention_inputs` (default `false`) serves the
+  attention input projections in BF16, the checkpoint's precision, instead of
+  FP8. It is meant for use with `mega_moe = true` and `ihc_hpc = true`, which
+  stay off by default too. With the three on, official throughput is 18.1%
+  higher than with the defaults (4,271.9 to 5,045.3 tok/s on 8x B200, pooled
+  prefill running), the context limit falls from 900,086 to 710,518 tokens,
+  and GSM8K in the completion format scores 0.625 against 0.634 with the
+  defaults and vLLM's 0.668 (z 2.32, outside the limit of 2). A node with less
+  free GPU memory turns pooled prefill off at start
+  (`HY4_POOLED_PREFILL_FALLBACK` in the log); next to nothing of the gain is
+  left then, and the context limit is the shorter one all the same. On long
+  multi-turn conversations no conclusion could be drawn. See
+  [changes](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md#25-changes-since-2026127)
+  in Hy4's performance page.
+- GLM-5.3 and DeepSeek-V4-Pro: `[scheduler] shortest_prefill_aging_factor`,
+  SGLang's aging of shortest prefill first (`--shortest-prefill-aging-factor`).
+  Under shortest prefill first, the default with the prefix cache on, a
+  steady stream of short prompts could hold a longer prompt back without end;
+  with a factor above 0, a waiting request's uncached prompt counts, for the
+  order, as shorter by the factor times the prompt tokens its GPU has
+  prefilled since it arrived, so that the wait is bounded. The default, 0,
+  keeps the order as before. A factor above 0 needs shortest prefill first in
+  effect. `[scheduler] shortest_prefill_aging_grace_tokens` (default 0, as
+  SGLang) starts the aging only after that many prompt tokens have been
+  prefilled since the request arrived, so that the order stays shortest first
+  for all but the requests that have waited longest (see the [GLM-5.3](docs/en/quickstart-glm53.md#4-serve) and
+  [DeepSeek-V4-Pro](docs/en/quickstart-dsv4pro.md) quick starts).
+- Metric `inferground:constraint_not_started_total` and a `WARN` log line: an
+  answer that went on after the reasoning while its format constraint had not
+  started (see [metrics](docs/en/metrics.md)). It is expected to stay 0.
+
+### Known limitations
+
+- Hy4 and Hy4-Flash: `serve --print-config` accepts some `[scheduler]` values
+  that the server then refuses at start. `mixed_steps = false` also needs
+  `speculative_drafts = 3` or less, or `speculative = "off"`. `policy =
+  "compatible"` also needs `mixed_steps = false`, `pooled_prefill = false` and
+  the same limit on drafts. `prefill_delay` must be at least 1 when it is set,
+  `active_per_rank` at most 32, `chunk_rows` 65 to 4096, and
+  `resident_tokens` a multiple of 128. The default configuration is not
+  affected. Hy4 has this in every release since 2026.12.7. The messages and
+  what to set are in the quick starts of
+  [Hy4](docs/en/quickstart-hy4.md#6-known-limitations) and
+  [Hy4-Flash](docs/en/quickstart-hy4f.md#5-known-limitations). The next
+  release will refuse these values in `--print-config` too.
+- Hy4-Flash: `[scheduler] kv_cache_dtype = "bf16"` and `ihc_hpc = true` are
+  accepted but do nothing: the KV cache stays in FP8, and the extra kernels are
+  not used. Leave both keys out.
+- GLM-5.3 and DeepSeek-V4-Pro, prefix cache on: under sustained extreme
+  overload, a prompt with a longer uncached part than the requests that keep
+  arriving can wait until the overload ends. The default has not changed since
+  2026.12.21: with the prefix cache on, both models prefill the waiting
+  requests with the least uncached prompt first (`shortest_prefill_first`),
+  with no aging. The prompt does not have to be long. In our robustness test,
+  384 concurrent requests of about 66 uncached tokens each held the server
+  full, and 16 other prompts of about 160 to 190 tokens (GLM-5.3's tokenizer)
+  were sent beside them. Both models failed the test on the builds for this
+  release: 5 of the 16 on GLM-5.3 and all 16 on DeepSeek-V4-Pro had no answer
+  after 10 minutes, when the client gave up, and the next round was stuck in
+  the same way when the test ended at 15 minutes. A prompt of thousands of
+  uncached tokens is ordered behind these prompts too.
+  Workaround: set `shortest_prefill_first = false` under `[scheduler]`;
+  requests are then admitted in arrival order, at the cost of long multi-turn
+  conversation throughput (about half on both models in our 256-session agent
+  replay, measured for 2026.12.21). `shortest_prefill_aging_factor`, new in
+  this release and 0 by default, bounds the wait, but costs throughput on the
+  same load too: at 1, total tokens/s fell by 48% on GLM-5.3 and 39% on
+  DeepSeek-V4-Pro (development builds). See the quick starts of
+  [GLM-5.3](docs/en/quickstart-glm53.md#4-serve) and
+  [DeepSeek-V4-Pro](docs/en/quickstart-dsv4pro.md). SGLang's
+  `--schedule-policy shortest-prefill-first` orders its queue the same way at
+  its default `--shortest-prefill-aging-factor 0`. The prefix cache is off by
+  default, and then shortest prefill first does not apply.
+- DeepSeek-V4-Pro: the 6-hour soak of this release's build does not pass. Used
+  memory on one GPU grew by 1,586 MiB (the limit is 768), almost all of it in
+  the first hour; over the next 5.8 hours no GPU gained more than 156 MiB. We
+  have not traced the growth to an allocation. We accept it for this release as
+  bounded, but 6 hours do not show where the bound is. None of the 20,100
+  requests failed, throughput after the soak was 0.992 of that before, and host
+  memory grew by 45.4 MiB per hour (the limit is 64). See the
+  [performance page](models/dsv4/b200x8/PERFORMANCE-v2026.12.28.md#25-accuracy-and-correctness).
+- GLM-5.3-Flash: large images are slow to encode, and too many of them at once
+  stop the server. One image takes about 2.3 s at 1344x1344 pixels, 11 s at
+  2016x2016 and 25 s at 2800x2240, and every running request on all 8 GPUs
+  waits meanwhile. In our test one request with several images near the largest size
+  stopped the server. By the code, images of several requests that start
+  together on one GPU add up as well. A fix is planned for the next release.
+  Until then, scale images down to about 900x900 or less before you send them
+  and avoid many image requests at once. If you do not need images, or cannot
+  control what clients send, set `vision = false` under `[scheduler]`; requests
+  with an image are then refused. See the
+  [quick start](docs/en/quickstart-glm53f.md#5-known-limitations).
+- GLM-5.3-Flash: at 256 concurrent requests, total throughput is below vLLM
+  0.35.0's on two of our mixed loads: 0.86 times with sampling at temperature
+  0.7, and 0.83 times on a mix of long documents, tool calls and structured
+  output (same node, vLLM at the better of two settings). On the greedy, JSON
+  schema and client-disconnect loads it is on a par (0.98 to 1.00). An
+  improvement is planned for the next release. See the
+  [performance page](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md#5-mixed-load).
+- MiniMax-H3: with image or video inputs (`fl2va`, `ref2va`), the same request
+  can give a video with different content on another machine, or on the same
+  one after the number of active NVLink links per GPU has changed. That number
+  sets how many channels NCCL uses, and with them the order in which the
+  values of the 8 GPUs are added up. Text-to-video requests were not affected
+  in our tests. SGLang 0.5.23 changes in the same way: on one node, on the same
+  day, its outputs and ours were the same byte for byte. See
+  [Outputs on another machine](docs/en/quickstart-mxh3.md#outputs-on-another-machine).
+
 ## [2026.12.24] - 2026-12-24
 
 2026.12.21 with one library updated. Models, kernels, defaults and prebuilt

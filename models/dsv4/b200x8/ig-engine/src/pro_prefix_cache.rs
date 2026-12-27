@@ -506,7 +506,8 @@ pub struct CheckpointCounts {
 /// the tree allows), and the real matches whose load was not the probed one (the request ran
 /// from its device hit; correct, only slower). Also the probes of a cut window that found where
 /// a load starts, and the loads that started past the device hit (the path's Full pages ran on
-/// past its last window).
+/// past its last window). `room_ns`: the time spent making room, `room_wait_ns` of it asleep
+/// until host copies in flight freed pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadCounts {
     pub load_starts: u64,
@@ -520,6 +521,8 @@ pub struct LoadCounts {
     pub probe_mismatches: u64,
     pub start_probes: u64,
     pub late_starts: u64,
+    pub room_ns: u64,
+    pub room_wait_ns: u64,
 }
 
 /// MTP: a verify step writes the last token's row and its drafts; a request that stops on an
@@ -867,12 +870,15 @@ macro_rules! owner_cache {
                         if self.cache.pending_write_throughs() == 0 || started.elapsed() >= LONG_ROOM_WAIT {
                             break;
                         }
+                        let asleep = std::time::Instant::now();
                         std::thread::sleep(std::time::Duration::from_micros(200));
                         self.check_events(pages)?;
+                        self.loads.room_wait_ns += asleep.elapsed().as_nanos() as u64;
                     }
                     self.loads.room_evicted_full_tokens += tokens as u64;
                     missing = shortfall(pages);
                 }
+                self.loads.room_ns += started.elapsed().as_nanos() as u64;
                 Ok(())
             }
 
@@ -1426,6 +1432,10 @@ macro_rules! owner_cache {
                 (full + full_locked, swa + swa_locked)
             }
 
+            fn evictable_pages(&self) -> usize {
+                self.cache.device_sizes().0 / PAGE
+            }
+
             fn held_locks(&self) -> usize {
                 self.cache.held_locks()
             }
@@ -1780,6 +1790,15 @@ impl ProPrefixCache {
         match &self.0 {
             Inner::Token(c) => c.tree_tokens(),
             Inner::Bigram(c) => c.tree_tokens(),
+        }
+    }
+
+    /// Full-KV pages the tree holds on the device that no request or copy has locked (what
+    /// eviction could give back). Reads two counters the tree keeps.
+    pub fn evictable_pages(&self) -> usize {
+        match &self.0 {
+            Inner::Token(c) => c.evictable_pages(),
+            Inner::Bigram(c) => c.evictable_pages(),
         }
     }
 

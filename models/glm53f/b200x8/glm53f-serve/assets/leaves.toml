@@ -1,0 +1,20 @@
+# GLM-5.3 kernel group leaves as a release asset (scripts/oss/release-assets.py pack, scope
+# glm53f): InferGround native libraries.
+# The pin is a content digest: the first 12 hex of the sha256 of the sorted
+# '<path> <sha256>' lines of the packed files.
+
+# Regeneration: accepted against the measured build (SASS identical function by
+# function for code); the regenerate script reads internal source bundles and is published
+# after the first release (2026.12.7).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
+[[asset]]
+name = "leaves"
+version = "c498497dadc0"
+license = "Apache-2.0 AND BSD-3-Clause AND MIT AND Apache-2.0 WITH LLVM-exception"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/DeepGEMM.LICENSE", "LICENSES/cutlass.LICENSE", "LICENSES/cccl.LICENSE"]
+regenerate = "scripts/glm53f/build-native-so.py"
+dest = "glm53f/leaves"
+kind = "kernel"
+toolchain = {}

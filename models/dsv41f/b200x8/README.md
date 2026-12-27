@@ -1,6 +1,6 @@
 # models/dsv41f/b200x8
 
-DeepSeek-V4.1-Flash (checkpoint 1017) on NVIDIA B200 (SM100): a Rust host engine
+DeepSeek-V4.1-Flash (checkpoints 1017 and 1214) on NVIDIA B200 (SM100): a Rust host engine
 that runs DeepInfer's device kernels (DeepGEMM, FlashMLA, DeepSelect, TileLang
 exports) through a C++/CUDA shim. The delivered tree, the build and the runtime
 contain no Python.

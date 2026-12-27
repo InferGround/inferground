@@ -1,0 +1,14 @@
+# Hy4-Flash kernel group head as a release asset (scripts/oss/release-assets.py pack), written
+# by scripts/hy4f/write-asset-specs.py from the built tree. The version is a content digest:
+# the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (3 files).
+[[asset]]
+name = "head"
+version = "2eb6a5a91fc3"
+license = "Apache-2.0 AND BSD-3-Clause"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE", "LICENSES/pytorch.LICENSE", "LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE"]
+regenerate = "scripts/hy4f/build-kernel-groups.sh"
+dest = "hy4f/head"
+kind = "kernel"
+toolchain = {}

@@ -64,13 +64,30 @@ pub(crate) fn is_effort_header_template(template: &str) -> bool {
 }
 
 /// The rendered template text and the `continue_final_message` prefix, which
-/// SGLang tokenizes separately.
+/// SGLang tokenizes separately, for a model without an image token.
+#[cfg(test)]
 pub(crate) fn render(
     template: &JinjaTemplate,
     config: &TokenizerConfig,
     request: &Value,
     defaults: &HashMap<String, Value>,
     flavor: Flavor,
+) -> Result<(String, String, Vec<String>), String> {
+    render_with_images(template, config, request, defaults, flavor, false)
+}
+
+/// The rendered template text and the `continue_final_message` prefix for a
+/// model that may take images: with `allow_images` (the model has an image
+/// token), image parts reach the template as `{"type": "image"}` and their URLs
+/// are returned in message order, as for Hy4. Hy4 takes them whatever
+/// `allow_images` says.
+pub(crate) fn render_with_images(
+    template: &JinjaTemplate,
+    config: &TokenizerConfig,
+    request: &Value,
+    defaults: &HashMap<String, Value>,
+    flavor: Flavor,
+    allow_images: bool,
 ) -> Result<(String, String, Vec<String>), String> {
     let mut args = template_args(request, defaults)?;
     if flavor == Flavor::Hy4 {
@@ -83,7 +100,7 @@ pub(crate) fn render(
     let mut images = Vec::new();
     let mut messages = messages
         .into_iter()
-        .map(|message| template_message(message, flavor, &mut images))
+        .map(|message| template_message(message, flavor, allow_images, &mut images))
         .collect::<Result<Vec<_>, _>>()?;
     let prefix = split_continuation(&mut messages, continues_final_message(request)?);
     if messages.is_empty() {
@@ -200,7 +217,12 @@ fn template_tools(request: &Value, flavor: Flavor) -> Result<Option<Vec<Value>>,
 /// The message SGLang's Jinja path hands the template: the pydantic dump
 /// without null fields, string tool arguments parsed, and the content parts
 /// `process_content_for_template_format` keeps.
-fn template_message(message: Value, flavor: Flavor, images: &mut Vec<String>) -> Result<Value, String> {
+fn template_message(
+    message: Value,
+    flavor: Flavor,
+    allow_images: bool,
+    images: &mut Vec<String>,
+) -> Result<Value, String> {
     if matches!(flavor, Flavor::Hy4 | Flavor::Sglang523) {
         let role = message["role"].as_str().unwrap_or_default().to_lowercase();
         if !HY4_ROLES.contains(&role.as_str()) {
@@ -228,7 +250,7 @@ fn template_message(message: Value, flavor: Flavor, images: &mut Vec<String>) ->
                 Some("text") => Ok(json!({"type": "text", "text": part["text"]})),
                 Some("tool_reference") => Ok(json!({"type": "tool_reference", "name": part["name"]})),
                 // `process_content_for_template_format` in the `openai` format.
-                Some("image_url" | "input_image") if flavor == Flavor::Hy4 => {
+                Some("image_url" | "input_image") if allow_images || flavor == Flavor::Hy4 => {
                     let url = match part["image_url"].take() {
                         Value::String(url) => Some(url),
                         mut other => match other.get_mut("url") {
@@ -363,6 +385,34 @@ mod image_tests {
         let err = render(&t, &TokenizerConfig::default(), &video, &HashMap::new(), Flavor::Hy4).unwrap_err();
         assert_eq!(err, "image, video and audio input is not supported for this model");
     }
+
+    /// A Jinja model without an image token still refuses image parts, word for
+    /// word, on either SGLang flavor.
+    #[test]
+    fn jinja_models_without_an_image_token_refuse_image_parts() {
+        let t = JinjaTemplate::new(TEMPLATE).unwrap();
+        for flavor in [Flavor::Sglang, Flavor::Sglang523] {
+            let err = render_with_images(&t, &TokenizerConfig::default(), &request(), &HashMap::new(), flavor, false)
+                .unwrap_err();
+            assert_eq!(err, "image, video and audio input is not supported for this model");
+        }
+    }
+
+    /// A Jinja model with an image token takes image parts as Hy4 does: the same
+    /// prompt, URLs in message order, and video still refused.
+    #[test]
+    fn jinja_models_with_an_image_token_take_image_parts_as_hy4_does() {
+        let t = JinjaTemplate::new(TEMPLATE).unwrap();
+        let cfg = TokenizerConfig::default();
+        let hy4 = render(&t, &cfg, &request(), &HashMap::new(), Flavor::Hy4).unwrap();
+        for flavor in [Flavor::Sglang, Flavor::Sglang523] {
+            let got = render_with_images(&t, &cfg, &request(), &HashMap::new(), flavor, true).unwrap();
+            assert_eq!(got, hy4);
+        }
+        let video = json!({"messages": [{"role": "user", "content": [{"type": "video_url", "video_url": {"url": "x"}}]}]});
+        let err = render_with_images(&t, &cfg, &video, &HashMap::new(), Flavor::Sglang, true).unwrap_err();
+        assert_eq!(err, "image, video and audio input is not supported for this model");
+    }
 }
 
 #[cfg(test)]
@@ -426,6 +476,20 @@ mod image_move_tests {
             println!("GOLDEN-BEGIN\n{got}GOLDEN-END");
         }
         assert_eq!(got, GOLDEN);
+    }
+
+    /// Hy4 renders the same with and without an image token, case by case
+    /// (the server sets one only for models with an image processor).
+    #[test]
+    fn hy4_is_the_same_with_or_without_an_image_token() {
+        let t = JinjaTemplate::new(DUMP).unwrap();
+        for (flavor, request) in cases().into_iter().filter(|(f, _)| *f == Flavor::Hy4) {
+            let cfg = TokenizerConfig::default();
+            let plain = render(&t, &cfg, &request, &HashMap::new(), flavor);
+            for allow in [false, true] {
+                assert_eq!(render_with_images(&t, &cfg, &request, &HashMap::new(), flavor, allow), plain);
+            }
+        }
     }
 
     const GOLDEN: &str = "\

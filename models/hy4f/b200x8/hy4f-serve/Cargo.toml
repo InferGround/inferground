@@ -1,0 +1,28 @@
+[package]
+name = "hy4f-serve"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hy4f ModelBackend: eight-rank DP8+EP8 capacity serving backend behind the inferground seam."
+
+[features]
+# Hardware profile: eight B200, DP8 attention + EP8 MoE.
+# Default so a plain `cargo test` of the hy4f sub-workspace builds; the single-hardware
+# rule of the `inferground` binary is enforced there.
+default = ["hw-b200x8"]
+hw-b200x8 = []
+
+[dependencies]
+inferground-backend = { path = "../../../../crates/inferground-backend" }
+inferground-grammar = { path = "../../../../crates/inferground-grammar" }
+hy4f-engine = { path = "../hy4f-engine" }
+hy4f-image = { path = "../hy4f-image" }
+hy4f-vit = { path = "../hy4f-vit" }
+hy4f-kernels = { path = "../hy4f-kernels" }
+anyhow = "1"
+serde_json = "1"
+smallvec = "1"
+
+[build-dependencies]
+cc = "1"

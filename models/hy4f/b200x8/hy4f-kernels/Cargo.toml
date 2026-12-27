@@ -1,0 +1,14 @@
+[package]
+name = "hy4f-kernels"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hy4f host/device kernel helpers: FP8 UE8M0 conversion, Engram hashing, model contract, and CUDA kernel FFI."
+build = "build.rs"
+
+[dependencies]
+serde_json = "1"
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }

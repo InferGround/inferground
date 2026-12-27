@@ -833,7 +833,7 @@ def sampling_truncation(ctx):
     check(not any(viol.values()), f"samples outside the truncated support: {viol}")
 
 
-MIN_P = 0.5
+MIN_P = 0.5            # correctness.min_p_values of a profile replaces it by a list
 MIN_P_TOKENS = 32
 MIN_P_LOG_TOL = 0.02   # numerical slack on the logprob ratio (about 2%)
 
@@ -844,6 +844,7 @@ def sampling_min_p_multi(ctx):
     tokens after the first come from the verify step, which must apply min_p too. min_p 0.5, T=1,
     32 tokens, top-20 logprobs; at each position the sampled token's probability must be at least
     min_p x that position's top probability (from the reported logprobs, with a small slack).
+    A profile with correctness.min_p_values = [...] runs the prompts once per value; every value must hold.
 
     A profile with correctness.min_p_multi = "known_gap" (an engine whose verify step does not
     apply min_p yet) reports the violations without gating; it is a transition switch."""
@@ -852,38 +853,47 @@ def sampling_min_p_multi(ctx):
     if ctx.mode in ("baseline", "prewarm"):
         raise Skip("absolute check of the engine under test (no reference recorded)")
     per_prompt = ctx.n(64, 8)
+    values = [float(v) for v in ctx.model.get("correctness.min_p_values") or [MIN_P]]
+    check(all(0 < v <= 1 for v in values), f"correctness.min_p_values {values}: every value must be in (0, 1]")
     items = []
-    for j, prompt in enumerate(SAMPLING_PROMPTS):
-        for i in range(per_prompt):
-            body = ctx.client.completion_body(prompt, max_tokens=MIN_P_TOKENS if not ctx.quick else 8, seed=1000 * j + i,
-                                              logprobs=20, temperature=1.0, top_p=1.0, top_k=-1, min_p=MIN_P,
-                                              ignore_eos=True)
-            items.append({"path": "/v1/completions", "body": body, "keep_text": True, "keep_logprobs": True})
+    for value in values:
+        for j, prompt in enumerate(SAMPLING_PROMPTS):
+            for i in range(per_prompt):
+                body = ctx.client.completion_body(prompt, max_tokens=MIN_P_TOKENS if not ctx.quick else 8,
+                                                  seed=1000 * j + i, logprobs=20, temperature=1.0, top_p=1.0,
+                                                  top_k=-1, min_p=value, ignore_eos=True)
+                items.append({"path": "/v1/completions", "body": body, "keep_text": True, "keep_logprobs": True})
     res = run_items(ctx, items, name="min_p_multi")
     bad = failed(res)
     check(len(bad) <= len(items) * 0.01, f"{len(bad)} requests failed: {str(bad[0].get('err'))[:160] if bad else ''}")
     positions = first = later = 0
     viol_first, viol_later, examples, by_pos = 0, 0, [], {}
-    floor = math.log(MIN_P) - MIN_P_LOG_TOL
-    for r in res["records"]:
+    by_value = {v: {"positions": 0, "violations": 0} for v in values}
+    per_value = len(items) // len(values)
+    for at, r in enumerate(res["records"]):
+        value = values[at // per_value]
+        floor = math.log(value) - MIN_P_LOG_TOL
         lp = (r.get("logprobs") or {}) if r.get("ok") else {}
         toks, tlps, tops = lp.get("tokens") or [], lp.get("token_logprobs") or [], lp.get("top_logprobs") or []
         for k, (tok, tlp, top) in enumerate(zip(toks, tlps, tops)):
             if not isinstance(top, dict) or not top:
                 continue
             positions += 1
+            by_value[value]["positions"] += 1
             first, later = first + (k == 0), later + (k > 0)
             top_lp = max(top.values())
             ok = tlp is not None and math.isfinite(tlp) and tlp - top_lp >= floor
             if not ok:
                 by_pos[k] = by_pos.get(k, 0) + 1
+                by_value[value]["violations"] += 1
                 if k == 0:
                     viol_first += 1
                 else:
                     viol_later += 1
                 if len(examples) < 5:
-                    examples.append({"position": k, "token": tok, "logprob": tlp, "top_logprob": round(top_lp, 4)})
-    check(positions > 0, "no position carried top logprobs")
+                    examples.append({"min_p": value, "position": k, "token": tok, "logprob": tlp, "top_logprob": round(top_lp, 4)})
+    check(all(v["positions"] for v in by_value.values()), f"a min_p value without a position that carried top logprobs: {by_value}")
+    ctx.rec.metric("by_min_p", {str(v): n for v, n in by_value.items()})
     ctx.rec.metric("positions", positions)
     ctx.rec.metric("positions_first", first)
     ctx.rec.metric("positions_later", later)
@@ -1524,6 +1534,14 @@ def cache_equiv_device_logprobs(ctx):
                      metric="mae_p05_hit")
         ctx.rec.gate("cache_argmax_hit", argmax_ok, op=">=", threshold=len(hit_rows), source="all_hits",
                      metric="argmax_hit")
+        return
+    if ctx.model.get("gates.cache_logprob_reference") == "none":
+        # The reference engine reports no cached tokens, so it has no hit/miss figure to bound this one
+        # by: this engine's figures are reported, not judged (the device case still judges hit vs miss).
+        ctx.rec.note("reference engine reports no cached tokens: hit-vs-miss logprob figures reported only")
+        ctx.rec.metric("mae_hit", round(mae_hit, 5))
+        ctx.rec.metric("mae_p05_hit", round(mae_p05, 5))
+        ctx.rec.metric("argmax_hit", f"{argmax_ok}/{len(hit_rows)}")
         return
     if ref is None:
         raise InfraError("no reference baseline correctness.cache_equiv.device_logprobs/mae_hit "

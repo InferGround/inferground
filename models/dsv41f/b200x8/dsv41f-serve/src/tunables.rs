@@ -89,7 +89,7 @@ const TUNABLES: &[Tunable] = &[
     // chunked by query rows within the plane. The interval keeps its per-2,048-row unit. 16384 by
     // default: with the two packing keys below and the compact index-K pages, the long-conversation
     // load at 256 concurrent ran at 1.05 of SGLang's total, against 0.26 with all four off.
-    Tunable { key: "long_dispatch_rows", official: Official::Int(16_384), env: "DS41F_LONG_DISPATCH_ROWS" },
+    Tunable { key: "long_dispatch_rows", official: Official::Int(LONG_DISPATCH_ROWS_DEFAULT), env: LONG_DISPATCH_ROWS_ENV },
     // Above the 32K tier: a long dispatch takes the waiting long prompts in order, within its rows
     // and DS41F_LONG_PREFILL_MAX_SUM_K prompt tokens (off: one long prompt per dispatch).
     Tunable { key: "long_pack", official: Official::Bool(true), env: "DS41F_LONG_PACK" },
@@ -343,6 +343,72 @@ impl KeepHot {
         out.insert("alloc_pool_keep_hot_mb".into(), value);
         out.insert("alloc_pool_keep_hot_mb_source".into(), Value::from(self.source_name()));
         out.insert("alloc_pool_keep_hot_mb_basis".into(), Value::from(self.basis.clone()));
+        out
+    }
+}
+
+/// `long_dispatch_rows` by default. The merged table does not say whether a key was written, so
+/// this value written out counts as the default.
+pub const LONG_DISPATCH_ROWS_DEFAULT: u64 = 16_384;
+/// The smallest `long_dispatch_rows` other than 0.
+const LONG_DISPATCH_ROWS_MIN: u64 = 2048;
+/// The engine variable of `long_dispatch_rows`.
+pub const LONG_DISPATCH_ROWS_ENV: &str = "DS41F_LONG_DISPATCH_ROWS";
+const PREFILL_BUDGET_ENV: &str = "DS41F_R11_PREFILL_BUDGET_TOKENS";
+
+/// A launch's `long_dispatch_rows` against its prefill budget, when it cannot run as set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LongDispatchRows {
+    /// The default does not fit the budget: `rows` is what the engine gets.
+    Lowered { rows: u64, basis: String },
+    /// Another value that does not fit the budget: the engine would refuse it at the worker's
+    /// start, so `launch` refuses it first, by the keys' names.
+    Refused(String),
+}
+
+/// One long dispatch must fit the prefill budget. `None`: the key goes to the engine as set. That
+/// is every launch the engine itself accepts: the engine reads the key only with two geometries
+/// (a tier above 32K), and a variable exported by the user (`env`) wins over its key in every
+/// worker, so it is the engine's to check. Otherwise the default follows the budget down (0, the
+/// tier's own bound, for a budget below the smallest value) and any other value is refused.
+pub fn long_dispatch_rows(sched: &ConfigTable, model_len: u32, env: &dyn Fn(&str) -> Option<String>) -> Option<LongDispatchRows> {
+    let int = |key: &str, default: u64| sched.get(key).and_then(Value::as_u64).unwrap_or(default);
+    let len = env("DS41F_OSS_MAX_MODEL_LEN").map_or(Some(model_len), |v| v.parse().ok())?;
+    let one_geometry = len <= ALLOC_POOL_SHORT_TIER_MAX
+        || env("DS41F_SHORT_GEOMETRY").as_deref() == Some("0")
+        || env("DS41F_R11_PACKED_PREFILL").is_some_and(|v| v != "1");
+    if one_geometry || env(LONG_DISPATCH_ROWS_ENV).is_some() {
+        return None;
+    }
+    let budget = env(PREFILL_BUDGET_ENV).map_or(Some(int("prefill_budget_tokens", 65_536)), |v| v.parse().ok())?;
+    let rows = int("long_dispatch_rows", LONG_DISPATCH_ROWS_DEFAULT);
+    if rows <= budget {
+        return None;
+    }
+    Some(if rows == LONG_DISPATCH_ROWS_DEFAULT {
+        LongDispatchRows::Lowered {
+            rows: if budget < LONG_DISPATCH_ROWS_MIN { 0 } else { budget },
+            basis: format!("the default {rows} is above prefill_budget_tokens {budget}, max_model_len {len}"),
+        }
+    } else {
+        LongDispatchRows::Refused(format!(
+            "[scheduler] long_dispatch_rows ({rows}) is above prefill_budget_tokens ({budget}): lower long_dispatch_rows \
+             (0: the tier's own bound) or raise prefill_budget_tokens"
+        ))
+    })
+}
+
+impl LongDispatchRows {
+    /// The `"derived"` entries: the value in effect, or null with the reason `launch` refuses.
+    pub fn derived(&self) -> ConfigTable {
+        let (rows, source, basis) = match self {
+            Self::Lowered { rows, basis } => (Value::from(*rows), "auto", basis),
+            Self::Refused(why) => (Value::Null, "refused", why),
+        };
+        let mut out = ConfigTable::new();
+        out.insert("long_dispatch_rows".into(), rows);
+        out.insert("long_dispatch_rows_source".into(), Value::from(source));
+        out.insert("long_dispatch_rows_basis".into(), Value::from(basis.clone()));
         out
     }
 }
@@ -871,6 +937,81 @@ mod tests {
         }
         assert!(validate(&table(r#"{"long_pack": 1}"#)).is_err());
         assert!(validate(&table(r#"{"upgrade_headroom": false}"#)).is_ok());
+    }
+
+    /// The engine's own rule at a worker's start, the one before `long_dispatch_rows` was
+    /// adjusted here (`decode_scheduler::long_dispatch_rows_of`): with two geometries the rows are
+    /// 0 or a multiple of 1024 in 2048..=16384 within the budget; one geometry never reads them.
+    fn engine_starts(len: u32, budget: u64, rows: u64) -> bool {
+        len <= 32_768 || rows == 0 || (rows.is_multiple_of(1024) && (2048..=16_384).contains(&rows) && rows <= budget)
+    }
+
+    /// Tier by tier, over every budget and every long dispatch: a launch the engine accepts is
+    /// passed on unchanged and shows nothing in `derived`, the default follows a smaller budget to a
+    /// value the engine accepts, and only a launch the engine refuses is refused, by both keys'
+    /// names. The configuration check (which does not know the tier) refuses none of them.
+    #[test]
+    fn a_small_prefill_budget_starts_on_every_tier_it_started_on() {
+        let none = |_: &str| None;
+        let (mut unchanged, mut lowered, mut refused) = (0, 0, 0);
+        for len in [1024, 16_384, 16_512, 32_768, 32_896, 131_072, 131_200, 1 << 20] {
+            for budget in (1..=64).map(|k| k * 1024) {
+                for rows in std::iter::once(0).chain((2..=16).map(|k| k * 1024)) {
+                    let mut sched = defaults();
+                    sched.insert("prefill_budget_tokens".into(), budget.into());
+                    sched.insert("long_dispatch_rows".into(), rows.into());
+                    let at = format!("len {len} budget {budget} rows {rows}");
+                    assert_eq!(validate(&sched), Ok(()), "{at}");
+                    match long_dispatch_rows(&sched, len, &none) {
+                        None => {
+                            assert!(engine_starts(len, budget, rows), "{at}");
+                            unchanged += 1;
+                        }
+                        Some(LongDispatchRows::Lowered { rows: to, .. }) => {
+                            assert!(!engine_starts(len, budget, rows) && rows == LONG_DISPATCH_ROWS_DEFAULT, "{at}");
+                            assert!(engine_starts(len, budget, to), "{at}: lowered to {to}");
+                            assert_eq!(to, if budget < 2048 { 0 } else { budget }, "{at}");
+                            lowered += 1;
+                        }
+                        Some(LongDispatchRows::Refused(e)) => {
+                            assert!(!engine_starts(len, budget, rows) && rows != LONG_DISPATCH_ROWS_DEFAULT, "{at}");
+                            assert!(e.contains("long_dispatch_rows") && e.contains("prefill_budget_tokens") && !e.contains("DS41F_"), "{e}");
+                            refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // Four of the eight lengths have two geometries. Of 64 budgets, 15 are below 16384 (the
+        // default lowered); the other rows (2048..=15360) are above 1 to 14 of them.
+        assert_eq!((lowered, refused), (4 * 15, 4 * (1..=14).sum::<i32>()));
+        assert_eq!(unchanged + lowered + refused, 8 * 64 * 16);
+        assert_eq!(long_dispatch_rows(&defaults(), DEFAULT_LEN, &none), None, "the default launch is as set");
+    }
+
+    /// An exported variable wins over its key in every worker, so a launch that starts only
+    /// because of one is left alone.
+    #[test]
+    fn exported_variables_keep_a_small_prefill_budget_as_it_was() {
+        let small = table(r#"{"prefill_budget_tokens": 8192}"#);
+        let explicit = table(r#"{"prefill_budget_tokens": 4096, "long_dispatch_rows": 8192}"#);
+        let with = |sched: &ConfigTable, name: &'static str, value: &'static str| {
+            long_dispatch_rows(sched, DEFAULT_LEN, &move |n| (n == name).then(|| value.to_string()))
+        };
+        for sched in [&small, &explicit] {
+            assert!(with(sched, "OTHER", "1").is_some());
+            for (name, value) in [("DS41F_LONG_DISPATCH_ROWS", "0"), ("DS41F_R11_PREFILL_BUDGET_TOKENS", "65536"),
+                                  ("DS41F_SHORT_GEOMETRY", "0"), ("DS41F_R11_PACKED_PREFILL", "0"), ("DS41F_OSS_MAX_MODEL_LEN", "32768")] {
+                assert_eq!(with(sched, name, value), None, "{name}={value}");
+            }
+        }
+        // An exported budget below the default's rows lowers them as the key does.
+        assert!(matches!(with(&defaults(), "DS41F_R11_PREFILL_BUDGET_TOKENS", "4096"), Some(LongDispatchRows::Lowered { rows: 4096, .. })));
+        let shown = long_dispatch_rows(&small, DEFAULT_LEN, &|_| None).unwrap().derived();
+        assert_eq!((shown["long_dispatch_rows"].as_u64(), shown["long_dispatch_rows_source"].as_str()), (Some(8192), Some("auto")));
+        assert_eq!(shown["long_dispatch_rows_basis"], "the default 16384 is above prefill_budget_tokens 8192, max_model_len 1048576");
+        let shown = long_dispatch_rows(&explicit, DEFAULT_LEN, &|_| None).unwrap().derived();
+        assert_eq!((shown["long_dispatch_rows"].is_null(), shown["long_dispatch_rows_source"].as_str()), (true, Some("refused")));
     }
 
     /// The branch-point capture: on by default, off with the key.

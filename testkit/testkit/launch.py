@@ -35,7 +35,20 @@ DEFAULT_FAIL_PATTERN = (r"EngineCore failed to start|Engine core initialization 
 # Signatures of a server that died while serving (scheduler / engine core crash).
 RUNTIME_FAIL_PATTERN = (DEFAULT_FAIL_PATTERN + r"|crashed with exit code|EngineDeadError|"
                         r"EngineCore encountered a fatal error|DEEPINFER_RANK_DEAD")
-ERROR_MARK = re.compile(r"ERROR|Traceback|Exception|panicked")
+# Whole-word ERROR: CUDA status names such as CUDA_ERROR_NOT_PERMITTED (logged by fallbacks that then
+# succeed) are not errors of the server.
+ERROR_MARK = re.compile(r"\bERROR\b|Traceback|Exception|panicked")
+# Short-lived helpers a server spawns while it compiles kernels at start-up; their exit is not a failure.
+TOOL_COMMS = frozenset({"sh", "bash", "nvcc", "cicc", "ptxas", "fatbinary", "nvlink", "cudafe++", "gcc", "g++",
+                        "cc", "c++", "cc1", "cc1plus", "as", "ld", "collect2", "ninja", "nvdisasm", "cuobjdump"})
+
+
+def _comm(pid: int) -> str:
+    try:
+        with open(f"/proc/{pid}/comm") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
 
 
 def drop_flags(argv: list[str], patterns: list[str]) -> tuple[list[str], list[str]]:
@@ -93,6 +106,42 @@ def free_port(rng=None, free=_bindable) -> int:
         return s.getsockname()[1]
 
 
+class PortTaken(RuntimeError):
+    """The managed server's port is (or was) held by a process outside its tree."""
+
+
+def listening_inodes(port: int) -> set[str]:
+    """Socket inodes listening on `port` (IPv4 and IPv6, this network namespace)."""
+    out = set()
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            rows = Path(f).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            col = row.split()
+            if len(col) > 9 and col[3] == "0A" and int(col[1].rsplit(":", 1)[1], 16) == port:
+                out.add(col[9])
+    return out
+
+
+def socket_holders(inodes: set[str]) -> set[int]:
+    """Processes (that this user may inspect) with one of these sockets open."""
+    want = {f"socket:[{i}]" for i in inodes}
+    out = set()
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            for fd in os.listdir(f"/proc/{d}/fd"):
+                if os.readlink(f"/proc/{d}/fd/{fd}") in want:
+                    out.add(int(d))
+                    break
+        except OSError:
+            continue
+    return out
+
+
 @dataclass
 class StopResult:
     exit_code: int | None
@@ -118,6 +167,9 @@ class ManagedServer:
     # Regex over the server log that means start-up has failed even if the process lingers
     # (e.g. an engine core died but the API process is still alive).
     fail_pattern: str | None = None
+    # The port was picked by testkit (free_port), not given: a start that finds it taken by another
+    # process moves to a fresh port once (a free port can be taken between the check and the bind).
+    auto_port: bool = False
     # Every process the server ever spawns inherits TESTKIT_RUN_ID=<run_id>. Engines that fork
     # out of the session (vLLM EngineCore) are still found and cleaned up by this marker; nothing
     # else is ever signalled (never a kill by process-name pattern).
@@ -152,6 +204,16 @@ class ManagedServer:
             self.extra_args = list(extra_args)
         if drop_args is not None:
             self.drop_args = list(drop_args)
+        try:
+            return self._start_once()
+        except RuntimeError as exc:
+            if not (self.auto_port and (isinstance(exc, PortTaken) or "Address already in use" in self.log_tail(64 << 10))):
+                raise
+            old, self.port = self.port, free_port()
+            print(f"testkit: port {old} is taken by another process ({exc}); starting again on {self.port}", flush=True)
+            return self._start_once()
+
+    def _start_once(self) -> float:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.generation += 1
         log = open(self.log_dir / f"server.{self.generation}.log", "wb")
@@ -248,11 +310,25 @@ class ManagedServer:
         m = re.search(pat, self.log_tail())
         return m.group(0)[:200] if m else None
 
+    def _check_port_owner(self) -> None:
+        """The process that answered must be this server: raise PortTaken when the port's listening socket is
+        held only by processes outside the server's tree (another run's server on a port both picked). A
+        holder this user cannot inspect (another user's, a container proxy) is not judged."""
+        holders = socket_holders(listening_inodes(self.port))
+        if not holders:
+            return
+        ours = set(self.owned()) | set(descendants(self.proc.pid)) | {self.proc.pid}
+        if not holders & ours:
+            self.stop(timeout=60)
+            self.kill_group()
+            raise PortTaken(f"port {self.port} is held by pid(s) {sorted(holders)[:4]}, outside this server")
+
     def _wait_ready(self, t0: float) -> None:
         """Ready = /health_generate 200; servers without it (404) are ready on /health and /v1/models 200."""
         deadline = t0 + self.ready_timeout
         log = f"{self.log_dir}/server.{self.generation}.log"
         seen: dict[int, int] = {}  # descendant pid -> consecutive polls seen
+        comm: dict[int, str] = {}  # descendant pid -> process name when first seen
         with httpx.Client(timeout=30.0) as c:
             while time.monotonic() < deadline:
                 if self.proc.poll() is not None:
@@ -260,8 +336,9 @@ class ManagedServer:
                 # A long-lived child (an engine core / rank) that vanished while the log reports an
                 # error means start-up failed even though the leader lingers.
                 kids = set(descendants(self.proc.pid))
-                gone = [p for p, n in seen.items() if n >= 3 and p not in kids]
+                gone = [p for p, n in seen.items() if n >= 3 and p not in kids and comm.get(p) not in TOOL_COMMS]
                 seen = {p: seen.get(p, 0) + 1 for p in kids}
+                comm = {p: comm.get(p) or _comm(p) for p in kids}
                 if gone and ERROR_MARK.search(self.log_tail(256 << 10)[-20000:]):
                     self.stop(timeout=60)
                     self.kill_group()
@@ -274,13 +351,14 @@ class ManagedServer:
                     raise RuntimeError(f"start-up failure in server log ({hit!r}); see {log}")
                 try:
                     r = c.get(f"{self.base_url}/health_generate")
-                    if r.status_code == 200:
-                        return
+                    ok = r.status_code == 200
                     if r.status_code == 404:
                         h = c.get(f"{self.base_url}/health")
                         m = c.get(f"{self.base_url}/v1/models")
-                        if h.status_code == 200 and m.status_code == 200:
-                            return
+                        ok = h.status_code == 200 and m.status_code == 200
+                    if ok:
+                        self._check_port_owner()
+                        return
                 except httpx.HTTPError:
                     pass
                 time.sleep(2.0)
@@ -635,4 +713,4 @@ def build_launcher(args, served_name: str, out_dir: Path, serve_config: dict | N
     else:
         return None
     return ManagedServer(argv, port, out_dir / "server", ready_timeout=args.ready_timeout,
-                         fail_pattern=getattr(args, "ready_fail_pattern", None))
+                         fail_pattern=getattr(args, "ready_fail_pattern", None), auto_port=not args.port)

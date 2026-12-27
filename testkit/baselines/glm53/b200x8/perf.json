@@ -4,161 +4,33 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 11.938,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 3.588,
    "method": "mix-batch-means-2026-11-22",
    "metric": "disconnect5.kind.disconnect.ttft_p90_s",
-   "n": 59,
+   "n": 254,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 59,
-    "p50": 0.842,
-    "p90": 11.938,
-    "p99": 14.711
+    "n": 254,
+    "p50": 1.145,
+    "p90": 3.588,
+    "p99": 4.809
    },
    "window_s": 180.0
   },
@@ -166,1499 +38,353 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 11.493,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 3.703,
    "method": "mix-batch-means-2026-11-22",
    "metric": "disconnect5.kind.sharegpt.ttft_p90_s",
-   "n": 1063,
+   "n": 4628,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 1063,
-    "p50": 2.154,
-    "p90": 11.493,
-    "p99": 16.84
+    "n": 4628,
+    "p50": 1.13,
+    "p90": 3.703,
+    "p99": 5.259
    },
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    2807.309,
-    2896.678,
-    1774.321,
-    2315.84,
-    2016.492,
-    2111.866,
-    2100.545,
-    2146.701,
-    2442.309,
-    2135.144,
-    2672.414,
-    2107.183
+    9575.364,
+    9458.776,
+    9466.959,
+    9537.91,
+    9622.161,
+    9579.006,
+    9459.355,
+    9610.989,
+    9587.987,
+    9727.601,
+    9662.479,
+    9672.344
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2293.9,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 9580.1,
    "method": "mix-batch-means-2026-11-22",
    "metric": "disconnect5.output_tok_per_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 98.92926313378892,
+   "stderr": 25.18727334252729,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    0.78966,
-    0.58955,
-    0.72543,
-    0.5149,
-    2.43862,
-    3.97801,
-    4.34837,
-    1.05778,
-    2.77913,
-    2.12909,
-    3.82968,
-    1.15244
+    1.14916,
+    1.10576,
+    1.07208,
+    1.13656,
+    1.12744,
+    1.12307,
+    1.12717,
+    1.12767,
+    1.12764,
+    1.14137,
+    1.13809,
+    1.14999
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2.1073,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 1.1317,
    "method": "mix-batch-means-2026-11-22",
    "metric": "disconnect5.ttft_p50_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.41260854232338956,
+   "stderr": 0.006107633615717175,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    11.27568,
-    17.28568,
-    14.3653,
-    7.59876,
-    11.46932,
-    11.44132,
-    11.64362,
-    8.4548,
-    10.60638,
-    10.20451,
-    13.86646,
-    9.17427
+    3.67921,
+    3.69842,
+    3.98131,
+    3.68687,
+    3.58983,
+    3.75222,
+    3.83427,
+    4.30091,
+    3.76808,
+    3.66491,
+    3.62408,
+    3.42997
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 11.5225,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 3.6996,
    "method": "mix-batch-means-2026-11-22",
    "metric": "disconnect5.ttft_p90_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.7770714370351082,
+   "stderr": 0.06320108759133243,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 9.252,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 5.265,
    "method": "mix-batch-means-2026-11-22",
    "metric": "greedy.kind.sharegpt.ttft_p90_s",
-   "n": 1075,
+   "n": 4296,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 1075,
-    "p50": 0.603,
-    "p90": 9.252,
-    "p99": 14.389
+    "n": 4296,
+    "p50": 1.029,
+    "p90": 5.265,
+    "p99": 8.063
    },
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    3604.962,
-    2879.119,
-    2177.961,
-    2482.497,
-    1813.284,
-    2568.265,
-    2261.634,
-    2970.012,
-    2567.053,
-    2921.118,
-    2010.747,
-    2418.429
+    9970.986,
+    9881.648,
+    9878.338,
+    9816.189,
+    9914.464,
+    9904.555,
+    9663.315,
+    9768.204,
+    9769.903,
+    9717.097,
+    9648.475,
+    9788.766
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2556.3,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 9810.2,
    "method": "mix-batch-means-2026-11-22",
    "metric": "greedy.output_tok_per_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 140.68386149535533,
+   "stderr": 29.60020421109259,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    2.67812,
-    0.60121,
-    0.61219,
-    0.91916,
-    0.59646,
-    0.43992,
-    0.60644,
-    0.56087,
-    1.83276,
-    0.46786,
-    0.59283,
-    1.19457
+    1.10694,
+    1.16023,
+    1.10671,
+    1.02527,
+    1.05342,
+    1.02036,
+    1.02084,
+    0.98039,
+    0.97672,
+    1.01933,
+    0.99351,
+    0.98424
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 0.6031,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 1.0291,
    "method": "mix-batch-means-2026-11-22",
    "metric": "greedy.ttft_p50_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.19597224184414924,
+   "stderr": 0.016901285454071248,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    11.81903,
-    5.41039,
-    8.18126,
-    7.78745,
-    5.80598,
-    10.36732,
-    7.6576,
-    8.53657,
-    13.33546,
-    10.47411,
-    12.85304,
-    9.79362
+    4.08444,
+    4.41617,
+    5.02171,
+    5.081,
+    5.1613,
+    5.26609,
+    6.24178,
+    5.77265,
+    6.24781,
+    7.10194,
+    6.8208,
+    6.57774
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 9.2519,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 5.265,
    "method": "mix-batch-means-2026-11-22",
    "metric": "greedy.ttft_p90_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.7393589203094113,
+   "stderr": 0.2771645144574461,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 16.509,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 8.434,
    "method": "mix-batch-means-2026-11-22",
    "metric": "schema10.kind.sharegpt.ttft_p90_s",
-   "n": 920,
+   "n": 3716,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 920,
-    "p50": 0.58,
-    "p90": 16.509,
-    "p99": 26.442
+    "n": 3716,
+    "p50": 1.077,
+    "p90": 8.434,
+    "p99": 11.064
    },
    "window_s": 180.0
   },
@@ -1666,159 +392,31 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
    "latency_s": {
-    "n": 105,
-    "p50": 27.581,
-    "p90": 44.973,
-    "p99": 53.036
+    "n": 423,
+    "p50": 6.867,
+    "p90": 9.623,
+    "p99": 16.558
    },
-   "mean": 44.973,
+   "mean": 9.623,
    "method": "mix-batch-means-2026-11-22",
    "metric": "schema10.kind.structured.latency_p90_s",
-   "n": 105,
+   "n": 423,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
@@ -1827,603 +425,160 @@
   {
    "batch_count": 12,
    "batches": [
-    3270.881,
-    3130.294,
-    1897.593,
-    2486.624,
-    1730.598,
-    2484.495,
-    2075.598,
-    2535.738,
-    2157.587,
-    1952.745,
-    2392.249,
-    2529.17
+    9206.579,
+    9161.957,
+    9033.636,
+    9108.294,
+    9117.314,
+    9192.954,
+    9079.933,
+    9048.07,
+    9104.011,
+    9031.6,
+    9055.58,
+    9069.433
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2387.0,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 9100.8,
    "method": "mix-batch-means-2026-11-22",
    "metric": "schema10.output_tok_per_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 134.9547168646026,
+   "stderr": 17.25591198052627,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    0.51749,
-    3.356,
-    0.58255,
-    0.59677,
-    0.51998,
-    0.45786,
-    0.59155,
-    0.45841,
-    0.57581,
-    0.57927,
-    0.58341,
-    0.58592
+    1.13159,
+    1.12266,
+    1.0947,
+    1.07248,
+    0.98273,
+    1.02392,
+    1.06948,
+    1.12315,
+    1.10151,
+    1.08864,
+    1.10084,
+    1.02543
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 0.5797,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 1.0767,
    "method": "mix-batch-means-2026-11-22",
    "metric": "schema10.ttft_p50_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.23428966158800138,
+   "stderr": 0.013268494837015206,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    13.4245,
-    16.89239,
-    13.90564,
-    9.24837,
-    16.6465,
-    18.52998,
-    16.21935,
-    13.86081,
-    12.85099,
-    27.24332,
-    23.21915,
-    18.38835
+    7.14052,
+    7.67396,
+    8.15131,
+    8.56714,
+    8.10492,
+    8.25885,
+    8.72007,
+    9.3901,
+    9.59769,
+    10.06346,
+    10.33911,
+    10.05155
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 16.5089,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 8.4336,
    "method": "mix-batch-means-2026-11-22",
    "metric": "schema10.ttft_p90_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 1.3955315871583687,
+   "stderr": 0.29870673282815147,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 22.294,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 10.666,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.disconnect.ttft_p90_s",
-   "n": 53,
+   "n": 199,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 53,
-    "p50": 0.58,
-    "p90": 22.294,
-    "p99": 35.235
+    "n": 199,
+    "p50": 1.201,
+    "p90": 10.666,
+    "p99": 14.183
    },
    "window_s": 180.0
   },
@@ -2431,93 +586,31 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
    "latency_s": {
-    "n": 119,
-    "p50": 7.643,
-    "p90": 26.912,
-    "p99": 43.922
+    "n": 472,
+    "p50": 2.686,
+    "p90": 9.428,
+    "p99": 15.693
    },
-   "mean": 26.912,
+   "mean": 9.428,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.long.latency_p90_s",
-   "n": 119,
+   "n": 472,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
@@ -2527,95 +620,33 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 22.506,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 10.016,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.sharegpt.ttft_p90_s",
-   "n": 652,
+   "n": 2563,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 652,
-    "p50": 0.598,
-    "p90": 22.506,
-    "p99": 40.604
+    "n": 2563,
+    "p50": 1.216,
+    "p90": 10.016,
+    "p99": 14.386
    },
    "window_s": 180.0
   },
@@ -2623,93 +654,31 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
    "latency_s": {
-    "n": 117,
-    "p50": 30.589,
-    "p90": 43.925,
-    "p99": 60.15
+    "n": 400,
+    "p50": 7.765,
+    "p90": 17.915,
+    "p99": 20.772
    },
-   "mean": 43.925,
+   "mean": 17.915,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.structured.latency_p90_s",
-   "n": 117,
+   "n": 400,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
@@ -2719,93 +688,31 @@
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
    "latency_s": {
-    "n": 96,
-    "p50": 24.124,
-    "p90": 33.263,
-    "p99": 51.786
+    "n": 373,
+    "p50": 6.09,
+    "p90": 7.747,
+    "p99": 18.239
    },
-   "mean": 33.263,
+   "mean": 7.747,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.kind.tools.latency_p90_s",
-   "n": 96,
+   "n": 373,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
@@ -2814,982 +721,287 @@
   {
    "batch_count": 12,
    "batches": [
-    2144.475,
-    2466.158,
-    3168.471,
-    1587.454,
-    2095.065,
-    1729.32,
-    1813.554,
-    1947.428,
-    1891.865,
-    2093.394,
-    2380.374,
-    1882.517
+    7767.213,
+    7623.18,
+    7932.357,
+    7844.666,
+    7698.359,
+    7806.718,
+    7516.061,
+    7574.775,
+    7827.087,
+    7910.233,
+    7671.747,
+    7587.736
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2100.0,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 7730.0,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.output_tok_per_s",
    "n": 12,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 121.61829200500233,
+   "stderr": 39.80879905361265,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    0.5956,
-    0.4771,
-    0.4389,
-    0.60617,
-    0.43984,
-    1.59879,
-    1.06085,
-    0.5934,
-    0.92503,
-    0.46298,
-    0.93825,
-    0.59446
+    1.23293,
+    1.29923,
+    1.14673,
+    1.24075,
+    1.28571,
+    1.1749,
+    1.30064,
+    1.26491,
+    1.20298,
+    1.20915,
+    1.09892,
+    1.23703
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 0.5956,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 1.2151,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.ttft_p50_s",
    "n": 12,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.10000803945303548,
+   "stderr": 0.017886645178947783,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    17.29618,
-    22.42772,
-    24.60539,
-    22.48981,
-    13.76597,
-    22.0621,
-    12.20173,
-    25.64621,
-    31.32225,
-    12.41679,
-    5.43674,
-    40.56814
+    7.84585,
+    8.44488,
+    8.75324,
+    10.69583,
+    11.26126,
+    12.17318,
+    11.96786,
+    10.99319,
+    12.85337,
+    12.21278,
+    13.94824,
+    13.71115
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 22.5453,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 10.1982,
    "method": "mix-batch-means-2026-11-22",
    "metric": "soak_mix.ttft_p90_s",
    "n": 12,
    "prefix_cache": "off",
    "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe with chunked prefill 65536: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-12-01",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-193545-0362",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 394,
-      "new_files_by_cache": {
-       "deepgemm": 2,
-       "triton": 392
-      },
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "context": 10240,
-      "deepgemm_kernels": 0,
-      "job": "20261201-194649-6385",
-      "kernels": [],
-      "new_files": 24,
-      "new_files_by_cache": {
-       "triton": 24
-      },
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "context": 20480,
-      "deepgemm_kernels": 1,
-      "job": "20261201-195853-5660",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 2,
-      "new_files_by_cache": {
-       "deepgemm": 2
-      },
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261201-200857-4981"
+     "20261212-035120-5777"
     ],
-    "options": {
-     "perf.mix_phases": "soak_mix",
-     "perf.mix_soak_concurrency": 256
-    },
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "62fa5b6ac57d879650827bcc709f72931fab0d343e22c48a80016d0d97b958e5"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 2.7365652445804476,
+   "stderr": 0.5790888733044678,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 21.207,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 16.818,
    "method": "mix-batch-means-2026-11-22",
    "metric": "t07.kind.sharegpt.ttft_p90_s",
-   "n": 1056,
+   "n": 3882,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
-    "derived": "per-kind entries derived from the same run's request log (mix.<phase>.requests.jsonl), no rerun (decided 2026-11-23)",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
    "stderr": null,
    "ttft_s": {
-    "n": 1056,
-    "p50": 0.463,
-    "p90": 21.207,
-    "p99": 32.076
+    "n": 3882,
+    "p50": 0.852,
+    "p90": 16.818,
+    "p99": 21.675
    },
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    2668.394,
-    3560.19,
-    1875.642,
-    1910.046,
-    2047.05,
-    1980.103,
-    2534.454,
-    2256.37,
-    2545.65,
-    2410.887,
-    2340.041,
-    2054.501
+    8685.948,
+    8393.159,
+    8411.567,
+    8175.75,
+    8130.89,
+    7956.969,
+    8026.8,
+    7817.959,
+    7937.85,
+    8147.649,
+    7850.807,
+    7929.196
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 2348.6,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 8122.0,
    "method": "mix-batch-means-2026-11-22",
    "metric": "t07.output_tok_per_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 134.42593389102697,
+   "stderr": 75.49879526535639,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    0.44146,
-    0.43593,
-    0.46647,
-    0.60034,
-    0.47335,
-    0.58734,
-    0.45658,
-    0.45236,
-    0.45751,
-    0.47058,
-    0.45703,
-    0.59422
+    1.03458,
+    1.00322,
+    0.87006,
+    0.89214,
+    0.82477,
+    0.85922,
+    0.7253,
+    0.7241,
+    0.76638,
+    0.79222,
+    0.83327,
+    0.91258
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 0.4633,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 0.852,
    "method": "mix-batch-means-2026-11-22",
    "metric": "t07.ttft_p50_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 0.018187022684562414,
+   "stderr": 0.028371780856863735,
    "window_s": 180.0
   },
   {
    "batch_count": 12,
    "batches": [
-    9.73299,
-    21.26247,
-    22.03114,
-    16.38706,
-    13.18919,
-    19.2305,
-    22.86954,
-    23.51717,
-    26.31771,
-    25.22078,
-    30.93561,
-    18.77042
+    14.01156,
+    15.64008,
+    15.98883,
+    18.17809,
+    17.81597,
+    19.20418,
+    20.1513,
+    20.48039,
+    20.64023,
+    20.68193,
+    20.52912,
+    20.66221
    ],
    "case": "perf.mix",
    "concurrency": 256,
-   "mean": 21.2072,
+   "generation_note": "competitor tuned for the mixed load: the prefill delayer is on, which the launch of the official method does not use. It replaces readings of source commit 20a491d1 with the official launch, which were 3.5 to 4.2 times slower in output throughput on this load. One tuned setting has a reading; a second one (prefill-decode interval 128) did not start",
+   "mean": 16.8183,
    "method": "mix-batch-means-2026-11-22",
    "metric": "t07.ttft_p90_s",
    "n": 12,
    "prefix_cache": "off",
-   "prefix_cache_evidence": "recorded launch command: --disable-radix-cache",
+   "prefix_cache_evidence": "get_server_info disable_radix_cache=True",
    "provenance": {
-    "commit": "20a491d1d311553bbab3f22e19bbafb86ef3c0cc",
-    "config": "SGLang 20a491d1 (runtime cc970a3a), the official GLM-5.3 C256 recipe: NVSHMEM_ENABLE_NIC_PE_MAPPING=1 NVSHMEM_HCA_LIST=mlx5_99 NVSHMEM_REMOTE_TRANSPORT=none python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.85 --chunked-prefill-size 32768 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45; prebuilt kernel caches plus a prewarmed private cache, runtime compilation disabled",
-    "date": "2026-11-22",
+    "commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+    "config": "SGLang 0.5.23 (release tag commit 297e54fd, built from source), the GLM-5.3 C256 recipe with --chunked-prefill-size 65536, --mem-fraction-static 0.80 and --enable-prefill-delayer: python -m sglang.launch_server --model-path <weights> --served-model-name glm-5.3 --tp 8 --dp 8 --enable-dp-attention --ep 8 --moe-a2a-backend deepep --kv-cache-dtype fp8_e4m3 --context-length 20480 --disable-radix-cache --enable-metrics --stream-interval 1 --mem-fraction-static 0.80 --chunked-prefill-size 65536 --max-running-requests 256 --host 127.0.0.1 --port {port} --speculative-algorithm EAGLE --speculative-num-steps 1 --speculative-eagle-topk 1 --speculative-num-draft-tokens 2 --deepep-mode auto --tool-call-parser glm47 --reasoning-parser glm45 --enable-prefill-delayer; runtime compilation enabled (private cache)",
+    "date": "2026-12-12",
     "engine": "sglang",
     "hw": "b200x8",
-    "jit": "compile guard on, prewarmed private cache",
-    "jit_prewarm": [
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-175735-4820",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 64, 224, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 3,
-      "nvcc_commands": 8,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-core"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261118-175856-7392",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-a"
-     },
-     {
-      "deepgemm_kernels": 1,
-      "job": "20261118-180820-3159",
-      "kernels": [
-       "sm100_fp8_fp4_gemm_1d1d_impl<cute::UMMA::Major::K, cute::UMMA::Major::K, 128, 128, 128, 0, 0, 0, 128, 160, 128, 1, 128, 128, 64, 5, 128, 128, 1, false, 148, 0, true, GemmType::Normal, false, cutlass::float_e4m3_t, cutlass::float_e4m3_t, cutlass::bfloat16_t, epilogue::transform::EpilogueIdentity>"
-      ],
-      "new_files": 314,
-      "nvcc_commands": 1,
-      "official_runtime_untouched": true,
-      "stage": "prewarm-acc-b"
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261119-115017-7492",
-      "kernels": [],
-      "new_files": 392,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-gpqa-65k",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-103358-7453",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-a",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-104944-1651",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-acc-lb",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-174114-7218",
-      "kernels": [],
-      "new_files": 16,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-175050-6882",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-cache",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261121-211008-0914",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-latency",
-      "testkit_rc": 0
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-003436-5180",
-      "kernels": [],
-      "new_files": 0,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-api",
-      "testkit_rc": 1
-     },
-     {
-      "deepgemm_kernels": 0,
-      "job": "20261123-015903-2043",
-      "kernels": [],
-      "new_files": 8,
-      "nvcc_commands": 0,
-      "official_runtime_untouched": true,
-      "prewarm_ok": true,
-      "stage": "prewarm-perf-mix",
-      "testkit_rc": 0
-     }
-    ],
     "job_ids": [
-     "20261123-022209-4630"
+     "20261212-035120-5777"
     ],
-    "profile": {
-     "accuracy.max_tokens": 16384,
-     "accuracy.thinking": true,
-     "correctness.max_tokens": 256,
-     "correctness.raw_output_len": 1024,
-     "sha256": "279e19867edaa305f00eae13957e64aed25b21590043873562070a61b26440cf"
-    },
+    "note": "Measured on the second B200 node, not the node of the readings it replaces; one server start. All runtime compilation was logged before the first request.",
     "runs": 1,
-    "version": "20a491d1",
+    "version": "0.5.23",
     "weights_sha256": "fb140eb6e35ba5001265073b2b3d6949de43b4bfad2d3a9a2fbe038476dfce58"
    },
-   "stderr": 1.680036025040111,
+   "stderr": 0.6750602536950878,
    "window_s": 180.0
   },
   {

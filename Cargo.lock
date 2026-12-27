@@ -825,6 +825,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "glm53f-engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "glm53f-kernels",
+ "glm53f-kvio-cuda",
+ "glm53f-sampling-cuda",
+ "inferground-cache",
+ "serde_json",
+]
+
+[[package]]
+name = "glm53f-image"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "inferground-backend",
+ "inferground-image",
+ "png",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "glm53f-kernels"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "glm53f-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "glm53f-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
+name = "glm53f-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "glm53f-engine",
+ "glm53f-image",
+ "inferground-backend",
+ "inferground-grammar",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -978,6 +1034,79 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "hy4-image",
+ "libc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "hy4f-engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hy4f-image",
+ "hy4f-kernels",
+ "hy4f-kvio-cuda",
+ "hy4f-sampling-cuda",
+ "hy4f-vit",
+ "inferground-cache",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
+name = "hy4f-image"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "inferground-backend",
+ "inferground-image",
+ "png",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "hy4f-kernels"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "serde_json",
+]
+
+[[package]]
+name = "hy4f-kvio-cuda"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "hy4f-sampling-cuda"
+version = "0.1.0"
+
+[[package]]
+name = "hy4f-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "hy4f-engine",
+ "hy4f-image",
+ "hy4f-kernels",
+ "hy4f-vit",
+ "inferground-backend",
+ "inferground-grammar",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "hy4f-vit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hy4f-image",
  "libc",
  "serde_json",
  "sha2",
@@ -1186,14 +1315,16 @@ dependencies = [
 
 [[package]]
 name = "inferground"
-version = "2026.12.24"
+version = "2026.12.28"
 dependencies = [
  "anyhow",
  "clap",
  "dsv41f-serve",
  "dsv4pro-serve",
  "glm53-serve",
+ "glm53f-serve",
  "hy4-serve",
+ "hy4f-serve",
  "inferground-backend",
  "inferground-cache",
  "inferground-grammar",
@@ -1286,6 +1417,7 @@ dependencies = [
 name = "inferground-server"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "axum",
  "base64 0.22.1",

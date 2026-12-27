@@ -25,9 +25,11 @@ pub use plan::{
     ManifestEntry, PlanCounters, PlanEntry, PlanFilter, PlanOptions, ScaleInfo,
 };
 pub use registry::{
-    classify, is_scale_name, scale_base_name, skipped_family, ExpertProj, IhcField, IhcPart,
+    active_revert_set, classify, classify_in, is_scale_name, scale_base_name, select_revert_set, skipped_family,
+    ExpertProj, IhcField, IhcPart,
     full_indexer_layer, linear_family, reverted, reverted_extra_bytes, reverted_extra_bytes_in, reverted_in,
     reverted_weights, reverted_weights_in, served_bf16, served_bf16_in, Bf16Family, Bf16Revert, BF16_REVERT,
+    BF16_REVERT_ATTENTION_INPUTS, RevertCounts, RevertSet,
     CHECKPOINT_BF16_LINEARS, EXPECTED_BF16_INDEXER_WEIGHTS, EXPECTED_BF16_LINEAR_WEIGHTS, EXPECTED_BF16_REVERT_WEIGHTS,
     EXPECTED_BF16_SHARED_WEIGHTS,
     IndexerProj, LinearProj, MtpKind, NormKind, TensorRole, EXPECTED_CAST_WEIGHTS,

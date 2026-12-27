@@ -5,7 +5,55 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use inferground_backend::{BackendMetrics, LoadSnapshot, MetricKind, MetricSample};
+use inferground_backend::{BackendMetrics, LoadSnapshot, MetricKind, MetricSample, RankCacheStats};
+
+/// Which other servers' metric names `/metrics` repeats the per-rank load and
+/// cache families under, with the same values (for schedulers that read those
+/// names, such as llm-d's and the Gateway API Inference Extension's vLLM
+/// configuration, or SGLang's router).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MetricsCompat {
+    /// `vllm:` names, rank label `engine`.
+    pub vllm: bool,
+    /// `sglang:` names, rank label `dp_rank`.
+    pub sglang: bool,
+}
+
+impl Default for MetricsCompat {
+    /// `vllm` names on, `sglang` names off.
+    fn default() -> Self {
+        Self { vllm: true, sglang: false }
+    }
+}
+
+impl MetricsCompat {
+    /// No compatibility names.
+    pub const NONE: Self = Self { vllm: false, sglang: false };
+
+    /// From a list of names: `vllm`, `sglang`, or `none` alone (an empty list
+    /// is `none` too).
+    pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Self, String> {
+        let mut out = Self::NONE;
+        let mut none = false;
+        for name in names.into_iter().map(str::trim).filter(|n| !n.is_empty()) {
+            match name {
+                "vllm" => out.vllm = true,
+                "sglang" => out.sglang = true,
+                "none" => none = true,
+                other => return Err(format!("unknown name {other:?} (expected vllm, sglang or none)")),
+            }
+        }
+        if none && out != Self::NONE {
+            return Err("none cannot be combined with other names".into());
+        }
+        Ok(out)
+    }
+
+    /// The names that are on, for `--print-config`.
+    pub fn names(&self) -> Vec<&'static str> {
+        [("vllm", self.vllm), ("sglang", self.sglang)].into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect()
+    }
+}
 
 /// Monotonic counter.
 #[derive(Default)]
@@ -73,9 +121,14 @@ pub(crate) struct FrontendMetrics {
     pub cached_tokens: Counter,
     pub aborted: Counter,
     pub disconnected: Counter,
+    /// Answers whose constraint never started; see `Generation::check_constraint`.
+    pub constraint_not_started: Counter,
     pub ttft: Histogram,
     pub itl: Histogram,
     pub e2e: Histogram,
+    /// Per request: time from the first to the last output token over the
+    /// tokens after the first (vLLM's `request_time_per_output_token`).
+    pub tpot: Histogram,
 }
 
 impl FrontendMetrics {
@@ -87,9 +140,11 @@ impl FrontendMetrics {
             cached_tokens: Counter::default(),
             aborted: Counter::default(),
             disconnected: Counter::default(),
+            constraint_not_started: Counter::default(),
             ttft: Histogram::new(LATENCY_BUCKETS),
             itl: Histogram::new(LATENCY_BUCKETS),
             e2e: Histogram::new(LATENCY_BUCKETS),
+            tpot: Histogram::new(LATENCY_BUCKETS),
         }
     }
 
@@ -97,7 +152,17 @@ impl FrontendMetrics {
         *self.requests.lock().unwrap_or_else(|e| e.into_inner()).entry((route, status)).or_insert(0) += 1;
     }
 
-    pub fn render(&self, model: &str, load: &LoadSnapshot, backend: &BackendMetrics) -> String {
+    /// The `/metrics` text. The families of earlier releases come first and are
+    /// unchanged; the per-rank load and cache families follow, then their
+    /// copies under the names `compat` selects.
+    pub fn render(
+        &self,
+        model: &str,
+        load: &LoadSnapshot,
+        backend: &BackendMetrics,
+        cache: Option<&[RankCacheStats]>,
+        compat: MetricsCompat,
+    ) -> String {
         let l = format!("model_name=\"{}\",", escape(model));
         let lb = l.trim_end_matches(',');
         let mut o = String::new();
@@ -148,7 +213,115 @@ impl FrontendMetrics {
                 let _ = writeln!(o, "{name}{{{}}} {}", labels.trim_end_matches(','), s.value);
             }
         }
+        let ranks = RankFigures::new(load, cache);
+        ranks.render(&mut o, "inferground", &escape(model));
+        self.tpot.render(&mut o, "inferground:request_time_per_output_token_seconds", TPOT_HELP, &l);
+        let _ = writeln!(
+            o,
+            "# HELP inferground:constraint_not_started_total Requests whose answer went on after the reasoning without their format constraint starting.\n\
+             # TYPE inferground:constraint_not_started_total counter\ninferground:constraint_not_started_total{{{lb}}} {}",
+            self.constraint_not_started.get()
+        );
+        if compat.vllm {
+            ranks.render(&mut o, "vllm", &escape(model));
+            self.ttft.render(&mut o, "vllm:time_to_first_token_seconds", "Time to first token.", &l);
+            self.itl.render(&mut o, "vllm:inter_token_latency_seconds", "Inter-token latency.", &l);
+            self.e2e.render(&mut o, "vllm:e2e_request_latency_seconds", "End-to-end request latency.", &l);
+            self.tpot.render(&mut o, "vllm:request_time_per_output_token_seconds", TPOT_HELP, &l);
+        }
+        if compat.sglang {
+            ranks.render_sglang(&mut o, &escape(model));
+        }
         o
+    }
+}
+
+const TPOT_HELP: &str = "Time per output token of each request after its first token.";
+
+/// The per-rank figures `/metrics` shows under each naming.
+struct RankFigures {
+    waiting: Vec<(usize, f64)>,
+    running: Vec<(usize, f64)>,
+    /// used / total pages, ranks with a known total only.
+    usage: Vec<(usize, f64)>,
+    queried: Vec<(usize, f64)>,
+    hits: Vec<(usize, f64)>,
+    /// (rank, page tokens, total pages), ranks reporting both only.
+    pages: Vec<(usize, u32, u64)>,
+}
+
+impl RankFigures {
+    fn new(load: &LoadSnapshot, cache: Option<&[RankCacheStats]>) -> Self {
+        let r = &load.ranks;
+        let cache = cache.unwrap_or(&[]);
+        Self {
+            waiting: r.iter().enumerate().map(|(i, l)| (i, l.queued as f64)).collect(),
+            running: r.iter().enumerate().map(|(i, l)| (i, l.running as f64)).collect(),
+            usage: r
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.kv_total_pages > 0)
+                .map(|(i, l)| (i, l.kv_used_pages as f64 / l.kv_total_pages as f64))
+                .collect(),
+            queried: cache.iter().enumerate().map(|(i, c)| (i, c.prefix_queried_tokens as f64)).collect(),
+            hits: cache.iter().enumerate().map(|(i, c)| (i, c.prefix_hit_tokens as f64)).collect(),
+            pages: cache
+                .iter()
+                .zip(r)
+                .enumerate()
+                .filter(|(_, (c, l))| c.page_tokens > 0 && l.kv_total_pages > 0)
+                .map(|(i, (c, l))| (i, c.page_tokens, l.kv_total_pages))
+                .collect(),
+        }
+    }
+
+    /// The vLLM-shaped families under `prefix` (`inferground` or `vllm`), rank
+    /// label `engine` as vLLM's.
+    fn render(&self, o: &mut String, prefix: &str, model: &str) {
+        let rank_label = "engine";
+        let fam = |o: &mut String, name: &str, help: &str, kind: &str, v: &[(usize, f64)]| {
+            family_by_rank(o, &format!("{prefix}:{name}"), help, kind, model, rank_label, v)
+        };
+        fam(o, "num_requests_waiting", "Requests admitted by the rank and not yet scheduled.", "gauge", &self.waiting);
+        fam(o, "num_requests_running", "Requests in the rank's running batch.", "gauge", &self.running);
+        fam(o, "kv_cache_usage_perc", "Fraction of the rank's KV pages in use (0 to 1).", "gauge", &self.usage);
+        fam(o, "prefix_cache_queries_total", "Prompt tokens looked up in the prefix cache.", "counter", &self.queried);
+        fam(o, "prefix_cache_hits_total", "Prompt tokens found in the prefix cache.", "counter", &self.hits);
+        if !self.pages.is_empty() {
+            let name = format!("{prefix}:cache_config_info");
+            let _ = writeln!(o, "# HELP {name} KV cache configuration of the rank.\n# TYPE {name} gauge");
+            for (rank, block, blocks) in &self.pages {
+                let _ = writeln!(
+                    o,
+                    "{name}{{model_name=\"{model}\",{rank_label}=\"{rank}\",block_size=\"{block}\",num_gpu_blocks=\"{blocks}\"}} 1"
+                );
+            }
+        }
+    }
+
+    /// SGLang's names for the same figures (rank label `dp_rank`).
+    fn render_sglang(&self, o: &mut String, model: &str) {
+        let fam = |o: &mut String, name: &str, help: &str, v: &[(usize, f64)]| {
+            family_by_rank(o, &format!("sglang:{name}"), help, "gauge", model, "dp_rank", v)
+        };
+        fam(o, "num_queue_reqs", "Requests admitted by the rank and not yet scheduled.", &self.waiting);
+        fam(o, "num_running_reqs", "Requests in the rank's running batch.", &self.running);
+        fam(o, "token_usage", "Fraction of the rank's KV pages in use (0 to 1).", &self.usage);
+        let page: Vec<(usize, f64)> = self.pages.iter().map(|(r, b, _)| (*r, *b as f64)).collect();
+        let num: Vec<(usize, f64)> = self.pages.iter().map(|(r, _, n)| (*r, *n as f64)).collect();
+        fam(o, "page_size", "Tokens per KV page.", &page);
+        fam(o, "num_pages", "KV pages of the rank.", &num);
+    }
+}
+
+/// One family with a sample per rank; nothing when no rank reports it.
+fn family_by_rank(o: &mut String, name: &str, help: &str, kind: &str, model: &str, rank_label: &str, values: &[(usize, f64)]) {
+    if values.is_empty() {
+        return;
+    }
+    let _ = writeln!(o, "# HELP {name} {help}\n# TYPE {name} {kind}");
+    for (rank, v) in values {
+        let _ = writeln!(o, "{name}{{model_name=\"{model}\",{rank_label}=\"{rank}\"}} {v}");
     }
 }
 
@@ -215,6 +388,7 @@ fn render_process(o: &mut String, labels: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inferground_backend::RankLoad;
 
     fn sample(name: &'static str, rank: usize, value: f64) -> MetricSample {
         MetricSample { name, help: "h", kind: MetricKind::Counter, labels: vec![("rank", rank.to_string())], value }
@@ -262,7 +436,7 @@ mod tests {
 
     #[test]
     fn backend_samples_listed_rank_by_rank_render_one_group_per_family() {
-        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &rank_outer());
+        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &rank_outer(), None, MetricsCompat::NONE);
         let families = grouped(&text);
         let lines_of = |f: &str| families.iter().find(|(n, _)| n == f).unwrap_or_else(|| panic!("no {f} in\n{text}")).1.clone();
         let rank = |r: usize| format!("model_name=\"m\",rank=\"{r}\"");
@@ -281,8 +455,11 @@ mod tests {
     fn backend_samples_already_grouped_render_as_before() {
         let mut by_family = rank_outer();
         by_family.samples.sort_by_key(|s| s.name);
-        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &by_family);
-        let backend = &text[text.find("# HELP inferground:a_total").expect("backend families")..];
+        let text = FrontendMetrics::new().render("m", &LoadSnapshot::default(), &by_family, None, MetricsCompat::NONE);
+        let start = text.find("# HELP inferground:a_total").expect("backend families");
+        // The families added after the backend's start at the TPOT histogram (no ranks here).
+        let end = text.find("# HELP inferground:request_time_per_output_token_seconds").expect("TPOT family");
+        let backend = &text[start..end];
         let mut expect = String::new();
         for (f, base) in [("a_total", 0), ("b_total", 10)] {
             expect += &format!("# HELP inferground:{f} h\n# TYPE inferground:{f} counter\n");
@@ -291,6 +468,162 @@ mod tests {
             }
         }
         assert_eq!(backend, expect);
+    }
+
+    /// Counters and histograms set, two ranks (the second with an empty KV
+    /// cache), and the backend's own families.
+    fn filled() -> (FrontendMetrics, LoadSnapshot) {
+        let m = FrontendMetrics::new();
+        m.request("chat", 200);
+        m.request("chat", 400);
+        m.prompt_tokens.add(100);
+        m.generation_tokens.add(20);
+        m.cached_tokens.add(30);
+        m.aborted.add(1);
+        m.disconnected.add(2);
+        m.ttft.observe(0.03);
+        m.itl.observe(0.007);
+        m.e2e.observe(1.5);
+        let load = LoadSnapshot {
+            ranks: vec![
+                RankLoad { running: 3, queued: 1, reserved_tokens: 9, kv_used_pages: 40, kv_total_pages: 100 },
+                RankLoad { running: 0, queued: 2, reserved_tokens: 0, kv_used_pages: 0, kv_total_pages: 100 },
+            ],
+        };
+        (m, load)
+    }
+
+    fn cache() -> Vec<RankCacheStats> {
+        vec![
+            RankCacheStats { page_tokens: 64, prefix_queried_tokens: 1000, prefix_hit_tokens: 600 },
+            RankCacheStats { page_tokens: 64, prefix_queried_tokens: 10, prefix_hit_tokens: 0 },
+        ]
+    }
+
+    /// The text without the process families, whose values vary.
+    fn stable(text: &str) -> String {
+        text.lines()
+            .filter(|l| {
+                let name = l.strip_prefix("# HELP ").or_else(|| l.strip_prefix("# TYPE ")).unwrap_or(l);
+                !(name.starts_with("process_") || name.starts_with("inferground:worker_"))
+            })
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    /// The families of earlier releases keep their names, types, labels and
+    /// order, whatever the new families and compatibility names add after them.
+    #[test]
+    fn existing_families_match_the_golden_text() {
+        let golden = include_str!("testdata/metrics-golden.txt");
+        let (m, load) = filled();
+        let cache = cache();
+        for (c, compat) in [(None, MetricsCompat::NONE), (Some(&cache[..]), MetricsCompat::default()), (Some(&cache[..]), MetricsCompat { vllm: true, sglang: true })] {
+            let text = stable(&m.render("m", &load, &rank_outer(), c, compat));
+            assert!(text.starts_with(golden), "changed existing families:\n{text}");
+            grouped(&text);
+        }
+    }
+
+    fn lines_of(text: &str, family: &str) -> Vec<String> {
+        grouped(text).into_iter().find(|(n, _)| n == family).map(|(_, l)| l).unwrap_or_default()
+    }
+
+    #[test]
+    fn rank_families_carry_the_load_and_cache_figures() {
+        let (m, load) = filled();
+        let text = m.render("m", &load, &BackendMetrics::default(), Some(&cache()), MetricsCompat::NONE);
+        let e = |r: u32| format!("model_name=\"m\",engine=\"{r}\"");
+        assert_eq!(
+            lines_of(&text, "inferground:num_requests_waiting"),
+            [format!("inferground:num_requests_waiting{{{}}} 1", e(0)), format!("inferground:num_requests_waiting{{{}}} 2", e(1))]
+        );
+        assert_eq!(
+            lines_of(&text, "inferground:num_requests_running"),
+            [format!("inferground:num_requests_running{{{}}} 3", e(0)), format!("inferground:num_requests_running{{{}}} 0", e(1))]
+        );
+        assert_eq!(
+            lines_of(&text, "inferground:kv_cache_usage_perc"),
+            [format!("inferground:kv_cache_usage_perc{{{}}} 0.4", e(0)), format!("inferground:kv_cache_usage_perc{{{}}} 0", e(1))]
+        );
+        assert_eq!(
+            lines_of(&text, "inferground:prefix_cache_queries_total"),
+            [format!("inferground:prefix_cache_queries_total{{{}}} 1000", e(0)), format!("inferground:prefix_cache_queries_total{{{}}} 10", e(1))]
+        );
+        assert_eq!(
+            lines_of(&text, "inferground:prefix_cache_hits_total"),
+            [format!("inferground:prefix_cache_hits_total{{{}}} 600", e(0)), format!("inferground:prefix_cache_hits_total{{{}}} 0", e(1))]
+        );
+        assert_eq!(
+            lines_of(&text, "inferground:cache_config_info"),
+            (0..2).map(|r| format!("inferground:cache_config_info{{{},block_size=\"64\",num_gpu_blocks=\"100\"}} 1", e(r))).collect::<Vec<_>>()
+        );
+        assert!(text.contains("# TYPE inferground:prefix_cache_hits_total counter\n"));
+        assert!(text.contains("# TYPE inferground:request_time_per_output_token_seconds histogram\n"));
+        assert!(!text.contains("vllm:") && !text.contains("sglang:"), "compatibility names off:\n{text}");
+    }
+
+    #[test]
+    fn figures_a_backend_does_not_report_are_left_out() {
+        let mut load = filled().1;
+        load.ranks[1].kv_total_pages = 0;
+        let text = FrontendMetrics::new().render("m", &load, &BackendMetrics::default(), None, MetricsCompat::default());
+        assert_eq!(lines_of(&text, "vllm:kv_cache_usage_perc"), ["vllm:kv_cache_usage_perc{model_name=\"m\",engine=\"0\"} 0.4"]);
+        for family in ["prefix_cache_queries_total", "prefix_cache_hits_total", "cache_config_info"] {
+            assert!(!text.contains(&format!("inferground:{family}")) && !text.contains(&format!("vllm:{family}")), "{family} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn compatibility_names_repeat_the_same_values() {
+        let (m, load) = filled();
+        m.tpot.observe(0.02);
+        let both = MetricsCompat { vllm: true, sglang: true };
+        let text = m.render("m", &load, &BackendMetrics::default(), Some(&cache()), both);
+        for family in [
+            "num_requests_waiting",
+            "num_requests_running",
+            "kv_cache_usage_perc",
+            "prefix_cache_queries_total",
+            "prefix_cache_hits_total",
+            "cache_config_info",
+        ] {
+            let ours = lines_of(&text, &format!("inferground:{family}"));
+            let vllm: Vec<String> = lines_of(&text, &format!("vllm:{family}")).iter().map(|l| l.replacen("vllm:", "inferground:", 1)).collect();
+            assert!(!ours.is_empty());
+            assert_eq!(vllm, ours, "{family}");
+        }
+        for (ours, theirs) in [
+            ("inferground:time_to_first_token_seconds", "vllm:time_to_first_token_seconds"),
+            ("inferground:inter_token_latency_seconds", "vllm:inter_token_latency_seconds"),
+            ("inferground:e2e_request_latency_seconds", "vllm:e2e_request_latency_seconds"),
+            ("inferground:request_time_per_output_token_seconds", "vllm:request_time_per_output_token_seconds"),
+        ] {
+            let a = lines_of(&text, ours);
+            let b: Vec<String> = lines_of(&text, theirs).iter().map(|l| l.replacen(theirs, ours, 1)).collect();
+            assert!(!a.is_empty());
+            assert_eq!(a, b, "{theirs}");
+        }
+        let d = |r: u32| format!("model_name=\"m\",dp_rank=\"{r}\"");
+        assert_eq!(lines_of(&text, "sglang:num_queue_reqs"), [format!("sglang:num_queue_reqs{{{}}} 1", d(0)), format!("sglang:num_queue_reqs{{{}}} 2", d(1))]);
+        assert_eq!(lines_of(&text, "sglang:num_running_reqs"), [format!("sglang:num_running_reqs{{{}}} 3", d(0)), format!("sglang:num_running_reqs{{{}}} 0", d(1))]);
+        assert_eq!(lines_of(&text, "sglang:token_usage"), [format!("sglang:token_usage{{{}}} 0.4", d(0)), format!("sglang:token_usage{{{}}} 0", d(1))]);
+        assert_eq!(lines_of(&text, "sglang:page_size"), [format!("sglang:page_size{{{}}} 64", d(0)), format!("sglang:page_size{{{}}} 64", d(1))]);
+        assert_eq!(lines_of(&text, "sglang:num_pages"), [format!("sglang:num_pages{{{}}} 100", d(0)), format!("sglang:num_pages{{{}}} 100", d(1))]);
+    }
+
+    #[test]
+    fn compatibility_list_parses() {
+        assert_eq!(MetricsCompat::default(), MetricsCompat { vllm: true, sglang: false });
+        assert_eq!(MetricsCompat::parse(["vllm"]), Ok(MetricsCompat::default()));
+        assert_eq!(MetricsCompat::parse(" sglang , vllm ".split(',')), Ok(MetricsCompat { vllm: true, sglang: true }));
+        assert_eq!(MetricsCompat::parse(["none"]), Ok(MetricsCompat::NONE));
+        assert_eq!(MetricsCompat::parse([""]), Ok(MetricsCompat::NONE));
+        assert_eq!(MetricsCompat::parse(Vec::<&str>::new()), Ok(MetricsCompat::NONE));
+        assert!(MetricsCompat::parse(["none", "vllm"]).is_err());
+        assert!(MetricsCompat::parse(["trtllm"]).is_err());
+        assert_eq!(MetricsCompat { vllm: true, sglang: true }.names(), ["vllm", "sglang"]);
+        assert!(MetricsCompat::NONE.names().is_empty());
     }
 
     #[test]

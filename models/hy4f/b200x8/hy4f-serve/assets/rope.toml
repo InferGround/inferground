@@ -1,0 +1,14 @@
+# Hy4-Flash kernel group rope as a release asset (scripts/oss/release-assets.py pack), written
+# by scripts/hy4f/write-asset-specs.py from the built tree. The version is a content digest:
+# the first 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files
+# (2 files).
+[[asset]]
+name = "rope"
+version = "bf7032aed55b"
+license = "Apache-2.0"
+files = ["**/*"]
+licenses = ["LICENSE", "NOTICE"]
+regenerate = "scripts/hy4f/build-kernel-groups.sh"
+dest = "hy4f/rope"
+kind = "kernel"
+toolchain = {}

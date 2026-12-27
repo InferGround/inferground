@@ -1,0 +1,180 @@
+{
+  "case_count": 23,
+  "cases": {
+    "add_generation_prompt_off": {
+      "error": null,
+      "expect_error": false,
+      "note": "add_generation_prompt false: no trailing <|assistant|><think> prompt.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello",
+      "rust": "render"
+    },
+    "assistant_content_embeds_think": {
+      "error": null,
+      "expect_error": false,
+      "note": "No reasoning_content, but the content carries <think>..</think>: the template splits it.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q<|assistant|><think>deep thought</think>the answer",
+      "rust": "render"
+    },
+    "assistant_embedded_think_dropped_by_clear_thinking": {
+      "error": null,
+      "expect_error": false,
+      "note": "Embedded-think split plus clear_thinking true: the first block is dropped, the second kept.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q1<|assistant|><think></think>a1<|user|>Q2<|assistant|><think>new</think>a2<|assistant|><think>",
+      "rust": "render"
+    },
+    "assistant_reasoning_only_with_null_content": {
+      "error": null,
+      "expect_error": false,
+      "note": "An assistant turn with reasoning_content and null content renders the reasoning and no content.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q<|assistant|><think>only reasoning</think><|assistant|><think>",
+      "rust": "render"
+    },
+    "assistant_tool_calls_documented_not_implemented": {
+      "error": null,
+      "expect_error": false,
+      "note": "An assistant turn carrying tool_calls (template lines 151-158). Refused by name.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think></think><tool_call>get_weather<arg_key>city</arg_key><arg_value>SF</arg_value></tool_call><|assistant|><think>",
+      "rust": "refuse"
+    },
+    "chat_template_kwargs_nested_override": {
+      "error": null,
+      "expect_error": false,
+      "note": "Template kwargs arrive nested under chat_template_kwargs (the serving-layer shape) and win.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: High<|user|>Q1<|assistant|><think>r1</think>A1<|assistant|><think>",
+      "rust": "render"
+    },
+    "clear_thinking_false_keeps_every_reasoning": {
+      "error": null,
+      "expect_error": false,
+      "note": "clear_thinking false (explicit): reasoning before and after the last user turn both survive.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q1<|assistant|><think>r1</think>A1<|user|>Q2<|assistant|><think>r2</think>A2<|assistant|><think>",
+      "rust": "render"
+    },
+    "clear_thinking_null_behaves_as_false": {
+      "error": null,
+      "expect_error": false,
+      "note": "clear_thinking null is 'defined' but falsy, so it keeps every reasoning turn.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q1<|assistant|><think>r1</think>A1<|user|>Q2<|assistant|><think>r2</think>A2<|assistant|><think>",
+      "rust": "render"
+    },
+    "clear_thinking_true_drops_reasoning_at_or_before_last_user": {
+      "error": null,
+      "expect_error": false,
+      "note": "clear_thinking true: assistant index 1 <= last user index 2 loses r1; index 3 > 2 keeps r2.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Q1<|assistant|><think></think>A1<|user|>Q2<|assistant|><think>r2</think>A2<|assistant|><think>",
+      "rust": "render"
+    },
+    "clear_thinking_true_without_a_user_turn_keeps_reasoning": {
+      "error": null,
+      "expect_error": false,
+      "note": "With no user turn last_user_index is -1, so every assistant index is greater and reasoning survives.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|assistant|><think>r1</think>A1",
+      "rust": "render"
+    },
+    "effort_absent_renders_max": {
+      "error": null,
+      "expect_error": false,
+      "note": "No reasoning_effort at all: the fallback still emits the system turn as Max.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "effort_bogus_falls_back_to_max": {
+      "error": null,
+      "expect_error": false,
+      "note": "An invalid reasoning_effort is not in ['low','high'] and falls back to Max.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "effort_high": {
+      "error": null,
+      "expect_error": false,
+      "note": "reasoning_effort high -> 'Reasoning Effort: High'.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: High<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "effort_low": {
+      "error": null,
+      "expect_error": false,
+      "note": "reasoning_effort low -> 'Reasoning Effort: Low'.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Low<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "effort_max": {
+      "error": null,
+      "expect_error": false,
+      "note": "reasoning_effort max -> 'Reasoning Effort: Max'.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "effort_uppercase_low_falls_back_to_max": {
+      "error": null,
+      "expect_error": false,
+      "note": "The template compares against lowercase literals, so 'LOW' falls back to Max.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "empty_tools_list_is_allowed": {
+      "error": null,
+      "expect_error": false,
+      "note": "An empty tools list is falsy in the template, so the no-tool path renders; E6 must accept it too.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|assistant|><think>",
+      "rust": "render"
+    },
+    "multi_turn_with_system": {
+      "error": null,
+      "expect_error": false,
+      "note": "System turn, two user turns and an assistant turn with its own reasoning_content.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>You are a helpful assistant.<|user|>Q1<|assistant|><think>r1</think>A1<|user|>Q2<|assistant|><think>",
+      "rust": "render"
+    },
+    "multipart_content_documented_not_implemented": {
+      "error": null,
+      "expect_error": false,
+      "note": "List-of-parts content (template lines 54-64): the template emits a media reminder; E6 refuses it.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>look at this<reminder>You are unable to process this image because you don't have multi-modal input ability. Try different methods.</reminder><|assistant|><think>",
+      "rust": "refuse"
+    },
+    "plain_single_turn": {
+      "error": null,
+      "expect_error": false,
+      "note": "One user turn plus the generation prompt.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think>",
+      "rust": "render"
+    },
+    "system_only": {
+      "error": null,
+      "expect_error": false,
+      "note": "A lone system turn, no generation prompt.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>policy text",
+      "rust": "render"
+    },
+    "tool_role_documented_not_implemented": {
+      "error": null,
+      "expect_error": false,
+      "note": "A tool/observation turn (template lines 159-248). Refused by name; the golden records <|observation|>.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>hi<|observation|><tool_response>72F</tool_response><|assistant|><think>",
+      "rust": "refuse"
+    },
+    "tools_documented_not_implemented": {
+      "error": null,
+      "expect_error": false,
+      "note": "Function/tool calling (template lines 5-50). The golden records the real shape; the Rust side refuses it by name.",
+      "output": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"Return the weather for a city.\", \"parameters\": {\"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"], \"type\": \"object\"}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>hi<|assistant|><think>",
+      "rust": "refuse"
+    }
+  },
+  "generated_by": "chat_goldens.py (an internal generator)",
+  "jinja": {
+    "environment": "ImmutableSandboxedEnvironment",
+    "extensions": [
+      "jinja2.ext.loopcontrols"
+    ],
+    "lstrip_blocks": true,
+    "tojson_override": "do_tojson plus ensure_ascii (stock 3.1.6 rejects the kwarg)",
+    "trim_blocks": true,
+    "version": "3.1.6"
+  },
+  "template_bytes": 10734,
+  "template_file": "chat_template.jinja",
+  "template_sha256": "3740abcea51c45830cb3ca562084ad5fb2ef53589376f73332e9886f93ade41c"
+}

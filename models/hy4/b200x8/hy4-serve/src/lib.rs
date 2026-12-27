@@ -39,7 +39,7 @@ use inferground_backend::profile::{hf_profile, StaticProfile};
 use inferground_backend::{
     ArtifactKey, CacheTier, ArtifactRecord, ArtifactSpec, BackendMetrics, BuildInfo, Capabilities, Event, EventSink,
     Finish, GenRequest, GpuSet, Health, HwId, LaunchSpec, LoadSnapshot, MmDtype, ModelBackend, ModelProfile,
-    Prepare, RankLoad, ReqHandle, Reject, TokenLogprob, Usage, WeightsInfo, WorkerArgs,
+    Prepare, RankCacheStats, RankLoad, ReqHandle, Reject, TokenLogprob, Usage, WeightsInfo, WorkerArgs,
 };
 use hy4_engine::serve_front::{self, Front, Refusal, Submission, SubmitImage};
 use hy4_engine::serve_launch::{self, Defaults, Layout, B200X8};
@@ -52,7 +52,7 @@ use inferground_backend::GrammarHandle;
 use inferground_grammar::{MaskSlot, MaskWorkerPool, StepRow};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Internal scheduler key naming a measured stage manifest as the artifact layout; empty
@@ -134,6 +134,21 @@ pub const POOLED_PREFILL_KEY: &str = "pooled_prefill";
 /// this cut). Outputs are not bitwise equal to off (the kernel quantizes activations per 32
 /// columns). A start without the kernels in the deepgemm group is refused.
 pub const MEGA_MOE_KEY: &str = "mega_moe";
+/// Scheduler key: serve the checkpoint's BF16 attention-input linears at BF16 instead of casting them
+/// to FP8 at load. Off by default (`serve_launch::Defaults::bf16_attention_inputs`): the revert table
+/// is `weights::BF16_REVERT` (the shared experts at BF16, 281 casts), and everything is as before the
+/// key. On: `weights::BF16_REVERT_ATTENTION_INPUTS`, every BF16 linear of layer 0 and q_a, kv_a and
+/// q_b on every layer besides the shared experts (472 at BF16, 40 casts), on DeepGEMM's BF16 GEMM.
+/// Its BF16 banks take 4,389,640,192 B more per rank, which the default KV pool gives up: 825,344
+/// tokens with DFly2 on (917,120 off), a served context of 808,310 with pooled prefill on (900,086
+/// off), 710,518 with Mega MoE on as well (804,086 off). That pool is held to the table's own floors
+/// (`serve_launch::MIN_SERVED_CONTEXT_ATTENTION_INPUTS`,
+/// `serve_launch::DFLY_MIN_RESIDENT_TOKENS_ATTENTION_INPUTS`, 800,000 each) instead of the shipped
+/// ones (900,000 and 1,000,064); a configuration below them is refused. Outputs are not bitwise equal
+/// to off. The longest length a launch may be given follows the key ([`length_limit`],
+/// `max_model_len_limit` in `serve --print-config`: 825,334 with it on, the profile's 917,110 off),
+/// and so does the served length (`max_model_len`, `derived.context_limit`).
+pub const BF16_ATTENTION_INPUTS_KEY: &str = "bf16_attention_inputs";
 /// The refusal of a request with an image while [`VISION_KEY`] is off.
 pub const VISION_OFF: &str = "image input is turned off on this server ([scheduler] vision = false)";
 /// The copied line's speculative-decoding options: MTP drafts, the verify graph (it needs two
@@ -183,6 +198,10 @@ pub const MAX_CACHE_SALT_BYTES: usize = 4096;
 /// Why [`SPECULATIVE_KEYS`] can only be off.
 pub const NO_SPECULATIVE_DECODING: &str = "hy4 has no MTP layer, so MTP drafts, the verify graph and \
      history-lookup drafts stay off (hy4's speculative decoding is DFly2: speculative = \"dfly\")";
+
+/// Default of `grammar_mask_threads`, the threads that compute the masks of one rank's step (all
+/// eight ranks: 32). Four keep the masks of 32 requests whose calls are forced inside a decode step.
+const MASK_THREADS_PER_RANK: u32 = 4;
 
 /// The defaults of this build's hardware profile.
 pub fn defaults() -> &'static Defaults {
@@ -247,6 +266,7 @@ fn static_profile() -> StaticProfile {
     sched.insert("lookup_drafts".into(), d.lookup_drafts.into());
     sched.insert("verify_graph".into(), d.verify_graph.into());
     sched.insert("prefix_cache".into(), d.prefix_cache.into());
+    sched.insert(inferground_backend::GRAMMAR_MASK_THREADS_KEY.into(), MASK_THREADS_PER_RANK.into());
     sched.insert(STAGE_MANIFEST_KEY.into(), "".into());
     sched.insert(KV_CACHE_DTYPE_KEY.into(), KV_CACHE_DTYPE.into());
     sched.insert(BATCH_INVARIANT_KEY.into(), d.batch_invariant.into());
@@ -256,6 +276,7 @@ fn static_profile() -> StaticProfile {
     sched.insert(IHC_HPC_KEY.into(), d.ihc_hpc.into());
     sched.insert(POOLED_PREFILL_KEY.into(), serve_launch::POOLED_PREFILL_BY_DEFAULT.into());
     sched.insert(MEGA_MOE_KEY.into(), serve_launch::MEGA_MOE_BY_DEFAULT.into());
+    sched.insert(BF16_ATTENTION_INPUTS_KEY.into(), d.bf16_attention_inputs.into());
     StaticProfile {
         served_name: "hy4",
         architectures: &[profile::ARCHITECTURE],
@@ -340,10 +361,42 @@ fn extras_of(s: &inferground_backend::Sampling, logprobs: Option<u8>) -> Option<
     (x != SamplingExtras::default()).then_some(x)
 }
 
-/// The front end's constrained decoding over the shared resident mask-worker pool: each
-/// matcher stays on one worker from admission to release (accept, draft-chain masks and
-/// rollback). The matchers' bitmaps (`vocab_words()` words, the tokenizer's vocabulary)
-/// are widened to the model vocabulary, tokens past the tokenizer's disallowed.
+/// The front end's constrained decoding: a resident mask-worker pool of `threads` for each rank
+/// (`grammar_mask_threads` is the threads of one step's masks, and a step is a rank's). The ranks
+/// end a step together; with one pool for all of them, their masks came one rank after the other.
+struct PoolSource {
+    threads: usize,
+    /// Words of every matcher's bitmap (one tokenizer per service).
+    words: OnceLock<usize>,
+}
+impl PoolSource {
+    fn new(threads: usize) -> Self {
+        Self { threads, words: OnceLock::new() }
+    }
+}
+impl serve_front::ConstraintSource for PoolSource {
+    fn rank(&self) -> Box<dyn serve_front::Constraints> {
+        Box::new(PoolConstraints::new(self.threads))
+    }
+    fn first_mask(&self, matcher: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+        let handle = matcher.downcast_mut::<GrammarHandle>().ok_or("not a grammar handle")?;
+        let words = handle.vocab_words();
+        if words > serve_front::MASK_WORDS || *self.words.get_or_init(|| words) != words {
+            return Err(format!("grammar vocabulary of {words} words differs from the service's"));
+        }
+        // As a pool worker does: a matcher that panics costs only its own request.
+        let (row, past) = bitmap.split_at_mut(words);
+        past.fill(0);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle.fill_draft_masks(&[], row)))
+            .map(|_| ())
+            .map_err(|_| "grammar start refused: the matcher panicked".to_string())
+    }
+}
+
+/// One rank's constrained requests over its pool: each matcher stays on one worker from
+/// admission to release (accept, draft-chain masks and rollback). The matchers' bitmaps
+/// (`vocab_words()` words, the tokenizer's vocabulary) are widened to the model vocabulary,
+/// tokens past the tokenizer's disallowed.
 struct PoolConstraints {
     pool: MaskWorkerPool,
     slots: HashMap<u64, MaskSlot>,
@@ -530,6 +583,13 @@ impl ModelBackend for Backend {
         defaults_with(sched).map_or(max_model_len, |d| served_length(max_model_len, &d))
     }
 
+    /// The longest length a launch of this table may be given ([`length_limit`]): the profile's
+    /// length, or with `bf16_attention_inputs` on the same length under its revert table, so the
+    /// front end never advertises or accepts the key-off length with the key on.
+    fn max_model_len_limit(profile: &ModelProfile, sched: &inferground_backend::ConfigTable) -> u32 {
+        length_limit(profile.max_model_len, sched)
+    }
+
     /// The values in effect that follow the speculative mode ([`derived`]).
     fn derived_config(sched: &inferground_backend::ConfigTable, max_model_len: u32) -> inferground_backend::ConfigTable {
         derived(sched, max_model_len)
@@ -608,8 +668,8 @@ impl ModelBackend for Backend {
             .map_err(std::io::Error::other)
         })
         .map_err(anyhow::Error::msg)?;
-        // One resident mask-worker pool per front-end process.
-        front.set_constraints(Box::new(PoolConstraints::new(spec.grammar_mask_threads())));
+        // One resident mask-worker pool for each rank.
+        front.set_constraints(Box::new(PoolSource::new(spec.grammar_mask_threads())));
         let tiers = CacheTiers {
             host: defaults.host_cache_bytes > 0,
             disk: defaults.disk_cache.as_ref().map(|(dir, _)| dir.clone()),
@@ -692,15 +752,27 @@ impl ModelBackend for Backend {
         let total_pages = u64::from(self.pool_tokens / PAGE_TOKENS);
         LoadSnapshot {
             ranks: (0..serve_front::RANKS)
+                // As vLLM's num_requests_running / num_requests_waiting: a request the rank's
+                // worker has not admitted yet waits, it does not run.
                 .map(|r| RankLoad {
-                    running: load.requests[r] as u32,
-                    queued: 0,
+                    running: load.running[r] as u32,
+                    queued: (load.requests[r] - load.running[r]) as u32,
                     reserved_tokens: load.reserved[r],
-                    kv_used_pages: load.reserved[r].div_ceil(u64::from(PAGE_TOKENS)),
+                    kv_used_pages: load.kv_used[r],
                     kv_total_pages: total_pages,
                 })
                 .collect(),
         }
+    }
+
+    /// Each rank's prefix-cache lookups and page size, for `/metrics`; the counters stay 0 with
+    /// the prefix cache off, as vLLM's do.
+    fn cache_stats(&self) -> Option<Vec<RankCacheStats>> {
+        Some(self.front.load().lookups.iter().map(|lookups| RankCacheStats {
+            page_tokens: PAGE_TOKENS,
+            prefix_queried_tokens: lookups.queried_tokens,
+            prefix_hit_tokens: lookups.hit_tokens,
+        }).collect())
     }
 
     /// SGLang `/flush_cache`: `device` empties the GPU prefix cache (host copies stay),
@@ -842,6 +914,8 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
     let mut pooled = serve_launch::POOLED_PREFILL_BY_DEFAULT;
     // Then Mega MoE: its buffer and scales come out of the pool too.
     let mut mega = serve_launch::MEGA_MOE_BY_DEFAULT;
+    // Applied first: the revert table sizes every default pool the other keys choose from.
+    let mut bf16_attention_inputs = d.bf16_attention_inputs;
     for (k, v) in sched {
         match k.as_str() {
             "active_per_rank" => d.active_per_rank = u32_of(k, v)?,
@@ -912,9 +986,10 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             IHC_HPC_KEY => d.ihc_hpc = bool_of(k, v)?,
             POOLED_PREFILL_KEY => pooled = bool_of(k, v)?,
             MEGA_MOE_KEY => mega = bool_of(k, v)?,
+            BF16_ATTENTION_INPUTS_KEY => bf16_attention_inputs = bool_of(k, v)?,
             inferground_backend::GRAMMAR_MASK_THREADS_KEY => {
-                // Reserved backend key the binary always sets; read through
-                // LaunchSpec::grammar_mask_threads, not a hy4 tunable.
+                // Reserved backend key, here the threads of each rank's masks; read through
+                // LaunchSpec::grammar_mask_threads.
                 u32_of(k, v)?;
             }
             // Reserved keys the front end adds after validation: where the host tier's size came
@@ -965,6 +1040,7 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
     let pool = pool.filter(|&tokens| tokens != defaults().resident_tokens);
     let chunk = chunk.filter(|&rows| rows != defaults().chunk_rows);
     let step = step.filter(|&rows| rows != defaults().step_rows);
+    d = serve_launch::with_bf16_attention_inputs(d, bf16_attention_inputs).map_err(anyhow::Error::msg)?;
     d = serve_launch::with_dfly(d, dfly, drafts, pool).map_err(anyhow::Error::msg)?;
     d = serve_launch::with_step_rows(d, step).map_err(anyhow::Error::msg)?;
     d = serve_launch::with_backlog_drafts(d, prefill_drafts, backlog)
@@ -1246,9 +1322,29 @@ impl Backend {
     }
 }
 
-/// The served length of a launch: `max_model_len` (`--max-model-len`, or the profile's length, the
-/// defaults' [`context_limit`]), except that the profile's length on the default pool of the
-/// launched mode is lowered to what that launch holds ([`context_limit`] of `defaults`), so
+/// The profile's length under the revert table `bf16_attention_inputs` selects: [`context_limit`] of
+/// the build's defaults with the key as given (the profile's `max_model_len`, 917,110, with it off;
+/// 825,334 on).
+pub fn profile_length(bf16_attention_inputs: bool) -> u32 {
+    match serve_launch::with_bf16_attention_inputs(defaults().clone(), bf16_attention_inputs) {
+        Ok(d) => context_limit(&d),
+        // Not reached: the build's defaults hold both tables' floors (`serve_launch`'s const checks).
+        Err(_) => context_limit(defaults()),
+    }
+}
+
+/// The longest length a launch of the merged `[scheduler]` table `sched` may be given
+/// (`ModelBackend::max_model_len_limit`: the bound for `--max-model-len`, the length when none is
+/// given, `max_model_len_limit` in `serve --print-config`): `profile_len`, the profile's length,
+/// capped at [`profile_length`] of the table's `bf16_attention_inputs`. A table [`defaults_with`]
+/// refuses keeps `profile_len` (`validate_config` refuses it right after).
+pub fn length_limit(profile_len: u32, sched: &inferground_backend::ConfigTable) -> u32 {
+    defaults_with(sched).map_or(profile_len, |d| profile_len.min(profile_length(d.bf16_attention_inputs)))
+}
+
+/// The served length of a launch: `max_model_len` (`--max-model-len`, or the profile's length under
+/// the launch's revert table, [`profile_length`], [`length_limit`]), except that that length on the
+/// default pool of the launched mode is lowered to what that launch holds ([`context_limit`] of `defaults`), so
 /// switching the mode or K alone starts: DFly2 on with the off pool's profile, a K whose 2K is
 /// larger than the default K's, or pooled prefill on (the default pool less its scratch region). It is never raised: the front end serves at most the profile's
 /// length (`/v1/models`), so a smaller K, or DFly2 off, serves the default's (at K = 5, 1,005,686;
@@ -1256,7 +1352,7 @@ impl Backend {
 /// [`check_served_length`] holds it to the pool. The backend's `served_max_model_len` gives the
 /// front end this length before it reports any, so every report names the length served.
 pub fn served_length(max_model_len: u32, defaults: &Defaults) -> u32 {
-    if max_model_len == context_limit(self::defaults()) && serve_launch::is_default_pool(defaults) {
+    if max_model_len == profile_length(defaults.bf16_attention_inputs) && serve_launch::is_default_pool(defaults) {
         max_model_len.min(context_limit(defaults))
     } else {
         max_model_len
@@ -1566,6 +1662,7 @@ mod tests {
         let threads = inferground_backend::GRAMMAR_MASK_THREADS_KEY;
         assert_eq!(defaults_with(&table(serde_json::json!({threads: 8}))).unwrap(), default_launch());
         assert!(defaults_with(&table(serde_json::json!({threads: "8"}))).is_err());
+        assert_eq!(static_profile().sched_defaults[threads], serde_json::json!(4));
         // The profile's own defaults table round-trips to the defaults.
         assert_eq!(defaults_with(&static_profile().sched_defaults).unwrap(), default_launch());
         // The engine's launch defaults keep the prefix cache off and the profile shows them; the
@@ -1767,6 +1864,208 @@ mod constraint_tests {
         assert_eq!(allowed(&again), vec![4]);
         c.release(7);
         assert!(c.step(&[ConstraintRow { key: 7, accept: &[], draft: &[] }], &mut again).is_err());
+    }
+
+    /// Walks requests of all eight ranks through the per-rank pools and, step for step, through one
+    /// pool for all of them that also makes the first masks: every bit of every mask and every
+    /// answer is the same. Each request goes on with tokens its mask allows; its drafts are such
+    /// tokens or any others, so that chains break at every place. Returns the masks compared.
+    fn same_masks_as_one_pool(compiler: &inferground_grammar::GrammarCompiler, specs: &[inferground_grammar::GrammarSpec], steps: usize) -> usize {
+        use serve_front::ConstraintSource;
+        struct Walk {
+            key: u64,
+            rank: usize,
+            accept: Vec<u32>,
+            draft: Vec<u32>,
+            random: u64,
+            done: bool,
+        }
+        impl Walk {
+            fn random(&mut self, below: usize) -> usize {
+                self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (self.random >> 33) as usize % below
+            }
+        }
+        let vocab = compiler.vocab_size();
+        let pick = |w: &mut Walk, row: &[u32]| -> Option<u32> {
+            let allowed: Vec<u32> = (0..vocab as u32).filter(|&t| row[(t / 32) as usize] >> (t % 32) & 1 == 1).collect();
+            let go_on: Vec<u32> = allowed.into_iter().filter(|t| !compiler.eos_tokens().contains(t)).collect();
+            (!go_on.is_empty()).then(|| go_on[w.random(go_on.len())])
+        };
+        let matcher = |spec| GrammarHandle::new(compiler.compile(spec).unwrap());
+        let source = PoolSource::new(4);
+        let mut ranks: Vec<_> = (0..usize::from(RANKS)).map(|_| source.rank()).collect();
+        let mut one = PoolConstraints::new(8);
+        let mut walks = Vec::new();
+        let mut compared = 0;
+        for n in 0..specs.len() * 2 * usize::from(RANKS) {
+            let (key, spec) = (n as u64, &specs[n % specs.len()]);
+            let mut w = Walk { key, rank: n / 2 % usize::from(RANKS), accept: vec![], draft: vec![], random: key + 1, done: false };
+            let (mut new, mut old) = (vec![7u32; MASK_WORDS], vec![0u32; MASK_WORDS]);
+            let mut boxed: Box<dyn std::any::Any + Send> = Box::new(matcher(spec));
+            source.first_mask(&mut *boxed, &mut new).unwrap();
+            ranks[w.rank].admit(key, boxed).unwrap();
+            one.admit(key, Box::new(matcher(spec))).unwrap();
+            assert_eq!(one.step(&[ConstraintRow { key, accept: &[], draft: &[] }], &mut old).unwrap(), vec![true]);
+            assert!(new == old, "first mask of request {key}");
+            compared += 1;
+            match pick(&mut w, &new) {
+                Some(t) => w.accept = vec![t],
+                None => w.done = true,
+            }
+            walks.push(w);
+        }
+        for step in 0..steps {
+            for w in walks.iter_mut().filter(|w| !w.done) {
+                w.draft = (0..w.random(4)).map(|_| w.random(vocab) as u32).collect();
+            }
+            // What the drafts would be: the first one from the mask after `accept`.
+            let run = |c: &mut dyn Constraints, of: &[&Walk]| {
+                let rows: Vec<ConstraintRow<'_>> = of.iter().map(|w| ConstraintRow { key: w.key, accept: &w.accept, draft: &w.draft }).collect();
+                let total: usize = of.iter().map(|w| 1 + w.draft.len()).sum();
+                let mut bitmap = vec![0u32; total * MASK_WORDS];
+                let ok = c.step(&rows, &mut bitmap).unwrap();
+                (ok, bitmap)
+            };
+            let of_rank = |r: usize| -> Vec<&Walk> { walks.iter().filter(|w| !w.done && w.rank == r).collect() };
+            // The ranks at the same time, as the front end's event threads call them.
+            let new: Vec<(Vec<bool>, Vec<u32>)> = std::thread::scope(|s| {
+                let threads: Vec<_> =
+                    ranks.iter_mut().enumerate().map(|(r, c)| (of_rank(r), c)).map(|(of, c)| s.spawn(move || run(&mut **c, &of))).collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let mut next = Vec::new();
+            for (r, (ok, bitmap)) in new.iter().enumerate() {
+                let of = of_rank(r);
+                if of.is_empty() {
+                    continue;
+                }
+                let (ok_one, bitmap_one) = run(&mut one, &of);
+                assert_eq!(ok, &ok_one, "rank {r}, step {step}");
+                assert!(bitmap == &bitmap_one, "rank {r}, step {step}: the masks differ");
+                let mut at = 0;
+                for (w, &ok) in of.iter().zip(ok) {
+                    assert!(ok, "request {} step {step}: an allowed token was refused", w.key);
+                    next.push((w.key, bitmap[at * MASK_WORDS..(at + 1) * MASK_WORDS].to_vec()));
+                    at += 1 + w.draft.len();
+                    compared += 1 + w.draft.len();
+                }
+            }
+            for (key, row) in next {
+                let w = &mut walks[key as usize];
+                match pick(w, &row) {
+                    Some(t) => w.accept = vec![t],
+                    None => w.done = true,
+                }
+            }
+        }
+        compared
+    }
+
+    #[test]
+    fn per_rank_pools_give_the_masks_of_one_pool_bit_for_bit() {
+        use inferground_grammar::{GrammarCompiler, GrammarSpec, VocabTokenEnv};
+        let mut vocab: Vec<Vec<u8>> = (0u8..=127).map(|b| vec![b]).collect();
+        vocab.extend(["{\"", "\": ", "\", \"", "true", "name", "age", "12", "ab", "abc", "  "].iter().map(|t| t.as_bytes().to_vec()));
+        let eos = vocab.len() as u32;
+        vocab.push(b"\0eos".to_vec());
+        let compiler = GrammarCompiler::from_tok_env(VocabTokenEnv::from_vocab(vocab, eos).unwrap(), vec![eos]).unwrap();
+        let schema = serde_json::json!({"type": "object", "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}, "required": ["name", "age"]});
+        let specs = [
+            GrammarSpec::JsonSchema(schema.to_string()),
+            GrammarSpec::JsonObject,
+            GrammarSpec::Regex("(ab|c[0-9]{2})+x".into()),
+        ];
+        assert!(same_masks_as_one_pool(&compiler, &specs, 40) > 1000);
+    }
+
+    /// The same over the model's tokenizer and the grammars of requests with tools
+    /// (`IG_PARITY_HY4_DIR`: the checkpoint directory).
+    #[test]
+    #[ignore = "needs IG_PARITY_HY4_DIR"]
+    fn per_rank_pools_give_the_masks_of_one_pool_on_the_model_tokenizer() {
+        use inferground_grammar::hy4_tool_grammar::{hy4_tool_lark, Hy4Choice, Hy4Tool};
+        use inferground_grammar::{GrammarCompiler, GrammarSpec};
+        let dir = PathBuf::from(std::env::var_os("IG_PARITY_HY4_DIR").expect("IG_PARITY_HY4_DIR"));
+        let tokenizer = std::fs::read_to_string(dir.join("tokenizer.json")).unwrap();
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("generation_config.json")).unwrap()).unwrap();
+        let eos = [u32::try_from(config["eos_token_id"].as_u64().unwrap()).unwrap()];
+        let compiler = GrammarCompiler::from_tokenizer_json(&tokenizer, Some(MASK_WORDS * 32), &eos).unwrap();
+        let schema = serde_json::json!({"type": "object", "properties": {"city": {"type": "string"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city", "unit"]});
+        let tools = [Hy4Tool { name: "get_current_weather".into(), parameters: schema.clone() }];
+        let tag = |choice: Hy4Choice| {
+            GrammarSpec::Lark(hy4_tool_lark(":opensource", &tools, &choice, true, |m| compiler.special_token(m).is_some()).unwrap())
+        };
+        let specs = [
+            tag(Hy4Choice::Required),
+            tag(Hy4Choice::Named("get_current_weather".into())),
+            tag(Hy4Choice::Auto),
+            GrammarSpec::JsonSchema(schema.to_string()),
+        ];
+        println!("masks compared: {}", same_masks_as_one_pool(&compiler, &specs, 40));
+    }
+
+    /// The first mask of a request comes from its matcher before a pool has it, the same as the
+    /// pool's; what is no matcher of this service, or panics, is refused there.
+    #[test]
+    fn first_masks_come_from_the_matcher_before_a_pool_has_it() {
+        use serve_front::ConstraintSource;
+        struct Panics;
+        impl inferground_backend::GrammarMatcher for Panics {
+            fn fill_mask(&mut self, _: &mut [u32]) {
+                panic!("no mask")
+            }
+            fn accept(&mut self, _: &[u32]) -> bool {
+                true
+            }
+            fn valid_prefix(&mut self, _: &[u32]) -> usize {
+                0
+            }
+            fn rollback(&mut self, _: usize) {}
+            fn is_terminated(&self) -> bool {
+                false
+            }
+            fn vocab_words(&self) -> usize {
+                2
+            }
+        }
+        struct Wider;
+        impl inferground_backend::GrammarMatcher for Wider {
+            fn fill_mask(&mut self, _: &mut [u32]) {}
+            fn accept(&mut self, _: &[u32]) -> bool {
+                true
+            }
+            fn valid_prefix(&mut self, _: &[u32]) -> usize {
+                0
+            }
+            fn rollback(&mut self, _: usize) {}
+            fn is_terminated(&self) -> bool {
+                false
+            }
+            fn vocab_words(&self) -> usize {
+                3
+            }
+        }
+        let source = PoolSource::new(2);
+        let mut early = vec![u32::MAX; MASK_WORDS];
+        let mut matcher: Box<dyn std::any::Any + Send> = Box::new(GrammarHandle::new(Counting { next: 40 }));
+        source.first_mask(&mut *matcher, &mut early).unwrap();
+        assert_eq!(allowed(&early), vec![40]);
+        // The matcher did not move: a rank's pool goes on from the first position.
+        let (mut a, mut b) = (source.rank(), source.rank());
+        a.admit(1, matcher).unwrap();
+        let mut pooled = vec![0u32; MASK_WORDS];
+        assert_eq!(a.step(&[ConstraintRow { key: 1, accept: &[], draft: &[] }], &mut pooled).unwrap(), vec![true]);
+        assert_eq!(pooled, early);
+        // Each rank has its own matchers.
+        assert!(b.step(&[ConstraintRow { key: 1, accept: &[], draft: &[] }], &mut pooled).is_err());
+        let refused = |m: Box<dyn std::any::Any + Send>| {
+            let mut m = m;
+            source.first_mask(&mut *m, &mut vec![0u32; MASK_WORDS]).unwrap_err()
+        };
+        assert_eq!(refused(Box::new(5u32)), "not a grammar handle");
+        assert_eq!(refused(Box::new(GrammarHandle::new(Panics))), "grammar start refused: the matcher panicked");
+        assert_eq!(refused(Box::new(GrammarHandle::new(Wider))), "grammar vocabulary of 3 words differs from the service's");
     }
 }
 
@@ -2558,6 +2857,81 @@ mod wiring_tests {
         assert_eq!(shown["measured_cut_tokens"], json!(1_280));
     }
 
+    /// `[scheduler] bf16_attention_inputs`: off by default, and off is the build before the key (the
+    /// same defaults, derived block and served length; the key is the only new line of the
+    /// scheduler table). On: the attention-inputs revert table sizes every default pool, 825,344
+    /// tokens per rank before the cuts and 808,320 after pooled prefill, a served length of 808,310
+    /// (710,518 with Mega MoE on as well); the longest length a launch may be given (the print-out's
+    /// `max_model_len_limit`, [`length_limit`]) is the key's, 825,334, not the profile's 917,110;
+    /// the rank configurations carry the key.
+    #[test]
+    fn bf16_attention_inputs_is_off_by_default_and_on_sizes_the_pool_for_its_table() {
+        let table = |v: Value| v.as_object().unwrap().clone();
+        let profile = static_profile();
+        assert_eq!(profile.sched_defaults[BF16_ATTENTION_INPUTS_KEY], json!(false));
+        assert_eq!(profile.max_model_len, 917_110);
+        let default = defaults_with(&table(json!({}))).unwrap();
+        let off = defaults_with(&table(json!({BF16_ATTENTION_INPUTS_KEY: false}))).unwrap();
+        assert_eq!(off, default);
+        assert_eq!(off, default_launch());
+        assert!(!off.bf16_attention_inputs);
+        assert_eq!((off.resident_tokens, context_limit(&off)), (900_096, 900_086));
+        // The merged table with the key off derives exactly what it derives without the key.
+        let merged = profile.sched_defaults.clone();
+        let mut without = merged.clone();
+        without.remove(BF16_ATTENTION_INPUTS_KEY);
+        assert_eq!(derived(&merged, profile.max_model_len), derived(&without, profile.max_model_len));
+        assert_eq!(length_limit(profile.max_model_len, &merged), profile.max_model_len);
+        assert_eq!(length_limit(profile.max_model_len, &without), profile.max_model_len);
+        assert_eq!(profile_length(false), profile.max_model_len);
+        assert_eq!(Backend::served_max_model_len(&merged, profile.max_model_len), 900_086);
+        // On.
+        let on = defaults_with(&table(json!({BF16_ATTENTION_INPUTS_KEY: true}))).unwrap();
+        assert!(on.bf16_attention_inputs && !on.mega_moe && on.pooled_prefill);
+        assert_eq!((on.resident_tokens, context_limit(&on)), (808_320, 808_310));
+        let mut merged_on = merged.clone();
+        merged_on.insert(BF16_ATTENTION_INPUTS_KEY.into(), json!(true));
+        // The limit the front end bounds and defaults the length to: the key's profile length.
+        let limit = length_limit(profile.max_model_len, &merged_on);
+        assert_eq!((limit, profile_length(true)), (825_334, 825_334));
+        assert_eq!(limit, context_limit(&serve_launch::with_bf16_attention_inputs(B200X8.clone(), true).unwrap()));
+        let served = served_length(limit, &on);
+        assert_eq!(served, 808_310);
+        check_served_length(served, &on).unwrap();
+        assert!(check_served_length(900_086, &on).is_err(), "the key-off length does not fit the key-on pool");
+        // The key-off profile length is above the limit (the front end refuses it as given) and is
+        // never lowered as a default would be.
+        assert!(profile.max_model_len > limit);
+        assert_eq!(served_length(profile.max_model_len, &on), profile.max_model_len);
+        assert!(check_served_length(profile.max_model_len, &on).is_err());
+        assert_eq!(Backend::served_max_model_len(&merged_on, limit), 808_310);
+        let shown = derived(&merged_on, 808_310);
+        assert_eq!(
+            (shown["resident_tokens"].clone(), shown["context_limit"].clone(), shown["served_length"].clone()),
+            (json!(808_320), json!(808_310), json!(808_310))
+        );
+        assert!(!shown.contains_key("measured_cut_tokens"));
+        // Mega MoE on as well: its cut and 3,072 tokens by the measured terms, 710,518; DFly2 off:
+        // the table's full pool less pooled prefill's cut and the measured terms.
+        let mega = defaults_with(&table(json!({BF16_ATTENTION_INPUTS_KEY: true, MEGA_MOE_KEY: true}))).unwrap();
+        assert_eq!((mega.resident_tokens, context_limit(&mega)), (710_528, 710_518));
+        merged_on.insert(MEGA_MOE_KEY.into(), json!(true));
+        assert_eq!(length_limit(profile.max_model_len, &merged_on), 825_334);
+        assert_eq!(Backend::served_max_model_len(&merged_on, 825_334), 710_518);
+        assert_eq!(derived(&merged_on, 710_518)["measured_cut_tokens"], json!(3_072));
+        let no_dfly = defaults_with(&table(json!({BF16_ATTENTION_INPUTS_KEY: true, SPECULATIVE_KEY: "off"}))).unwrap();
+        assert_eq!(no_dfly.resident_tokens, 962_816);
+        assert!(no_dfly.resident_tokens < 994_560 - 16_384 - 640);
+        // The profile's `resident_tokens` (always merged in) means the key's default pool.
+        let profile_pool = defaults_with(&table(json!({BF16_ATTENTION_INPUTS_KEY: true, "resident_tokens": 917_120}))).unwrap();
+        assert_eq!(profile_pool, on);
+        // A value that is not a boolean is refused, and its limit is the profile's (the start is
+        // refused right after).
+        let bad = table(json!({BF16_ATTENTION_INPUTS_KEY: "on"}));
+        assert!(defaults_with(&bad).is_err());
+        assert_eq!(length_limit(profile.max_model_len, &bad), profile.max_model_len);
+    }
+
     /// The front end is told the length the launch serves (`served_max_model_len`), so its four
     /// reports (`serve --print-config`, `/v1/models`, `/tokenize`, `/get_model_info`, all the lowered
     /// length) name it: with pooled prefill on (the default), the profile's 917,110 on the default
@@ -3258,3 +3632,6 @@ mod vision_tests {
         assert!(admissible(&with(mm), &caps(true)).unwrap().is_some());
     }
 }
+
+#[cfg(test)]
+mod rank_cache_tests;

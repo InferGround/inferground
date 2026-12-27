@@ -19,7 +19,8 @@ expert_mode = "w4a8"
 nextn_mtp = true
 verify_graph = true
 # Sampled requests (min-p, logit bias too) and requests with penalties verify
-# NextN drafts (P2.1c); false sends them one token per step.
+# NextN drafts (P2.1c); false sends them one token per step. sampled_drafts = false takes
+# verify_continue_sampled (below) with it.
 sampled_drafts = true
 penalty_drafts = true
 decode_overlap = true
@@ -203,6 +204,7 @@ variable_prefill_rows = 1024
 long_pool_pages = "auto"
 # Decode passes between two long prefill chunks while decode work waits (0: no limit); only with a
 # long region.
+# no_mixed_steps = false makes it 0 when left at 16.
 long_prefill_interval = 16
 # With the long prefill limit on and the long prefill blocks (a long prompt past 9472 positions
 # prefills 8192 rows a step; with the prefix cache off): the decode passes after each long chunk,

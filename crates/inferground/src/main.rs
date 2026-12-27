@@ -34,7 +34,7 @@ fn about() -> String {
 #[derive(Subcommand)]
 enum Cmd {
     /// Start the OpenAI/Anthropic compatible server (prepares artifacts first if needed).
-    Serve(ServeArgs),
+    Serve(Box<ServeArgs>),
     /// Build the runtime artifacts for a weights directory without serving.
     Prepare(PrepareArgs),
     /// Print the compiled-in model, hardware, arch, git sha and artifact status.
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
     inferground_backend::worker::set_worker_name(MODEL);
     let cli = Cli::parse();
     let r = match cli.cmd {
-        Cmd::Serve(a) => cmd_serve(a),
+        Cmd::Serve(a) => cmd_serve(*a),
         Cmd::Prepare(a) => cmd_prepare(a).map(|_| ExitCode::SUCCESS),
         Cmd::Info(a) => cmd_info(a).map(|_| ExitCode::SUCCESS),
         Cmd::Worker(w) => cmd_worker(w),
@@ -590,6 +590,8 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
             "kv_disk_cache_dir": cfg.kv_disk_cache_dir,
             "kv_disk_cache_bytes": cfg.kv_disk_cache_bytes,
             "enable_metrics": cfg.enable_metrics,
+            "metrics_compat": cfg.metrics_compat.names(),
+            "tokenize_cache_bytes": cfg.tokenize_cache_bytes,
             "log_requests": cfg.log_requests,
             "shutdown_timeout_s": cfg.shutdown_timeout.as_secs_f64(),
             "auto_prepare": cfg.auto_prepare,
@@ -687,6 +689,8 @@ fn cmd_serve(a: ServeArgs) -> Result<ExitCode> {
         warmup: cfg.warmup,
         forced_tool_block_eos_in_reasoning: cfg.forced_tool_block_eos_in_reasoning,
         router: cfg.router.clone(),
+        metrics_compat: cfg.metrics_compat,
+        tokenize_cache_bytes: cfg.tokenize_cache_bytes,
     };
     eprintln!("inferground: serving {} on http://{}:{}", cfg.served_model_name, cfg.host, cfg.port);
     match frontend::serve(backend, profile, format, listener, opts)? {

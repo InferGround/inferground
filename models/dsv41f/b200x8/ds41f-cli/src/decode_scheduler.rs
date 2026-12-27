@@ -718,6 +718,11 @@ impl KvBudget {
         self.page_bytes.iter().map(|&bytes| (pages * bytes).div_ceil(self.chunk_bytes) + 1).sum()
     }
 
+    /// The 128-token pages that `chunks` chunks hold: a page takes its bytes in every buffer.
+    fn pages_of(&self, chunks: usize) -> usize {
+        chunks * self.chunk_bytes / self.page_bytes.iter().sum::<usize>().max(1)
+    }
+
     /// The longest request (prompt + output tokens) that `chunks` free chunks admit.
     pub(in crate::decode40) fn tokens_for(&self, chunks: usize) -> usize {
         let (mut low, mut high) = (0, self.max_context.saturating_sub(self.lookahead));
@@ -734,6 +739,9 @@ impl KvBudget {
 pub(in crate::decode40) struct KvCapacity {
     pub chunks: usize,
     pub free_chunks: usize,
+    /// `chunks` and `free_chunks` in 128-token pages.
+    pub pages: usize,
+    pub free_pages: usize,
     /// The longest request (prompt + output tokens) the free chunks admit now.
     pub free_tokens: usize,
 }
@@ -1157,7 +1165,13 @@ impl DecodeScheduler {
     pub(in crate::decode40) fn kv_capacity(&self) -> Option<KvCapacity> {
         let budget = self.kv_budget.as_ref()?;
         let free_chunks = budget.chunks.saturating_sub(self.kv_chunks_in_use());
-        Some(KvCapacity { chunks: budget.chunks, free_chunks, free_tokens: budget.tokens_for(free_chunks) })
+        Some(KvCapacity {
+            chunks: budget.chunks,
+            free_chunks,
+            pages: budget.pages_of(budget.chunks),
+            free_pages: budget.pages_of(free_chunks),
+            free_tokens: budget.tokens_for(free_chunks),
+        })
     }
 
     /// Free slots no waiting request holds, granted within the KV budget.
@@ -3828,6 +3842,9 @@ mod tests {
         scheduler.submit_with_output(20, 31744, 1024).unwrap();
         scheduler.waiting[0].slot = Some(0);
         assert_eq!(scheduler.kv_capacity().unwrap().free_chunks, 18);
+        // The same in pages of 206,208 bytes: 27 and 18 chunks of 8 MiB.
+        let capacity = scheduler.kv_capacity().unwrap();
+        assert_eq!((capacity.pages, capacity.free_pages), (1098, 732));
         assert_eq!(scheduler.abort(20), Aborted::Waiting(Some(0)));
         assert_eq!(scheduler.kv_capacity().unwrap().free_chunks, 27);
         // A request the whole pool cannot hold is refused at submission.

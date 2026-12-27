@@ -5,7 +5,7 @@
 
 use super::*;
 use inferground_backend::EventStream;
-use mimo26f_engine::serve_front::{ConstraintRow, Constraints, Routing, Spec, WorkerSpec, MASK_WORDS, RANKS};
+use mimo26f_engine::serve_front::{ConstraintRow, ConstraintSource, Constraints, Routing, Spec, WorkerSpec, MASK_WORDS, RANKS};
 use std::sync::Mutex;
 
 /// An EOS id, and an id of `stop_token_ids`.
@@ -36,7 +36,17 @@ done"#;
 const OTHERS: &str = r#"printf '{"event":"ready","rank":%s,"reservation_extra":4}\n' "$RANK"; cat > /dev/null"#;
 
 /// A matcher that allows every token; the tokens it was given, per step.
+#[derive(Clone)]
 struct Allows(Arc<Mutex<Vec<Vec<u32>>>>);
+impl ConstraintSource for Allows {
+    fn rank(&self) -> Box<dyn Constraints> {
+        Box::new(self.clone())
+    }
+    fn first_mask(&self, _: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+        bitmap.fill(u32::MAX);
+        Ok(())
+    }
+}
 impl Constraints for Allows {
     fn admit(&mut self, _: u64, _: Box<dyn std::any::Any + Send>) -> Result<(), String> {
         Ok(())
@@ -172,11 +182,10 @@ fn the_stop_token_s_logprob_reaches_the_seam_and_nothing_else_of_it() {
     // `max_new_tokens` reached: no stop token.
     let s = run(14, &both, 2, 0);
     assert_eq!((s.ids, s.logprobs.len(), s.stop, s.finish, s.usage), (vec![5, 6], 2, None, Some(Finish::Length), (1, 2, 0)));
-    // A constrained request that ends at an EOS: its matcher takes the output alone (nothing, for the
-    // first token's mask, then that token).
+    // A constrained request that ends at an EOS: its matcher takes the output alone.
     let s = read(&submit(15, &both, 8, 0, true).1);
     assert_eq!((s.ids, s.stop, s.finish, s.usage), (vec![5], None, Some(Finish::Stop(EOS)), (1, 1, 0)));
-    assert_eq!(*accepted.lock().unwrap(), vec![vec![], vec![5]]);
+    assert_eq!(*accepted.lock().unwrap(), vec![vec![5]]);
     // Cancelled, by an abort or for a stop string the shared layer found, with a stop token of the rank on
     // its way: that token is dropped.
     let (key, stream) = submit(16, &both, 8, 0, false);

@@ -23,11 +23,11 @@ use inferground_backend::profile::{hf_profile, StaticProfile};
 use inferground_backend::{
     ArtifactKey, CacheTier, ArtifactRecord, ConfigTable, ArtifactSpec, BackendMetrics, BuildInfo, Capabilities, Event, EventSink,
     Finish, GenRequest, GpuSet, Health, HwId, LaunchSpec, LoadSnapshot, ModelBackend, ModelProfile,
-    Prepare, RankLoad, ReqHandle, Reject, SpecDecode, TokenLogprob, Usage, WeightsInfo, WorkerArgs,
+    Prepare, PrefillBacklog, RankCacheStats, RankLoad, ReqHandle, Reject, SpecDecode, TokenLogprob, Usage, WeightsInfo, WorkerArgs,
 };
 use glm53_engine::serve_front::{self, Front, Refusal, Submission};
 use glm53_engine::serve_launch::{self, Defaults, Layout, B200X8};
-use glm53_engine::serve_scheduler::SamplingExtras;
+use glm53_engine::serve_scheduler::{AgingFactor, SamplingExtras};
 use glm53_engine::serve_wire::{Sample, SAMPLING_EPS};
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -35,7 +35,7 @@ use inferground_backend::GrammarHandle;
 use inferground_grammar::{MaskSlot, MaskWorkerPool, StepRow};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Internal scheduler key naming a measured stage manifest as the artifact layout; empty
@@ -68,6 +68,10 @@ pub const PAGE_TOKENS: u32 = 128;
 /// Data-parallel attention ranks.
 pub const RANKS: u16 = 8;
 
+/// Default of `grammar_mask_threads`, the threads that compute the masks of one rank's step (all
+/// eight ranks: 32). Four keep the masks of 32 requests with tools inside a decode step.
+const MASK_THREADS_PER_RANK: u32 = 4;
+
 /// The defaults of this build's hardware profile.
 pub fn defaults() -> &'static Defaults {
     &B200X8
@@ -91,13 +95,22 @@ fn static_profile() -> StaticProfile {
     sched.insert("prefill_delay".into(), d.prefill_delay.into());
     sched.insert("mixed_steps".into(), d.mixed_steps.into());
     sched.insert("aligned_prefill".into(), d.aligned_prefill.into());
+    // GLM53_GRAMMAR_OVERLAP in the server's environment wins over the key.
+    sched.insert("grammar_overlap".into(), d.grammar_overlap.into());
     sched.insert("lookup_drafts".into(), d.lookup_drafts.into());
     sched.insert("verify_graph".into(), d.verify_graph.into());
     sched.insert("prefix_cache".into(), d.prefix_cache.into());
     // On where it applies (with the prefix cache); `false` turns it off.
     sched.insert("shortest_prefill_first".into(), true.into());
+    // 0 is no aging (SGLang's default for `--shortest-prefill-aging-factor`); a factor needs
+    // shortest prefill first.
+    sched.insert("shortest_prefill_aging_factor".into(), 0.0.into());
+    // With a factor: the prompt tokens a rank prefills after a request arrives before its aging
+    // starts; 0 is at once (SGLang's aging has no grace).
+    sched.insert("shortest_prefill_aging_grace_tokens".into(), 0.into());
     // "auto" follows the prefix cache (`defaults_with`).
     sched.insert("host_cache_write_policy".into(), "auto".into());
+    sched.insert(inferground_backend::GRAMMAR_MASK_THREADS_KEY.into(), MASK_THREADS_PER_RANK.into());
     sched.insert(STAGE_MANIFEST_KEY.into(), "".into());
     StaticProfile {
         served_name: "glm-5.3",
@@ -116,6 +129,8 @@ pub struct Backend {
     front: Arc<Front>,
     capabilities: Capabilities,
     tiers: CacheTiers,
+    /// Requests a rank runs at once, as configured.
+    active_per_rank: usize,
 }
 
 /// The cache tiers a launch builds behind the GPU prefix cache.
@@ -255,10 +270,42 @@ fn extras_of(s: &inferground_backend::Sampling, logprobs: Option<u8>) -> Option<
     (x != SamplingExtras::default()).then_some(x)
 }
 
-/// The front end's constrained decoding over the shared resident mask-worker pool: each
-/// matcher stays on one worker from admission to release (accept, draft-chain masks and
-/// rollback). The matchers' bitmaps (`vocab_words()` words, the tokenizer's vocabulary)
-/// are widened to the model vocabulary, tokens past the tokenizer's disallowed.
+/// The front end's constrained decoding: a resident mask-worker pool of `threads` for each rank
+/// (`grammar_mask_threads` is the threads of one step's masks, and a step is a rank's). The ranks
+/// end a step together; with one pool for all of them, their masks came one rank after the other.
+struct PoolSource {
+    threads: usize,
+    /// Words of every matcher's bitmap (one tokenizer per service).
+    words: OnceLock<usize>,
+}
+impl PoolSource {
+    fn new(threads: usize) -> Self {
+        Self { threads, words: OnceLock::new() }
+    }
+}
+impl serve_front::ConstraintSource for PoolSource {
+    fn rank(&self) -> Box<dyn serve_front::Constraints> {
+        Box::new(PoolConstraints::new(self.threads))
+    }
+    fn first_mask(&self, matcher: &mut (dyn std::any::Any + Send), bitmap: &mut [u32]) -> Result<(), String> {
+        let handle = matcher.downcast_mut::<GrammarHandle>().ok_or("not a grammar handle")?;
+        let words = handle.vocab_words();
+        if words > serve_front::MASK_WORDS || *self.words.get_or_init(|| words) != words {
+            return Err(format!("grammar vocabulary of {words} words differs from the service's"));
+        }
+        // As a pool worker does: a matcher that panics costs only its own request.
+        let (row, past) = bitmap.split_at_mut(words);
+        past.fill(0);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle.fill_draft_masks(&[], row)))
+            .map(|_| ())
+            .map_err(|_| "grammar start refused: the matcher panicked".to_string())
+    }
+}
+
+/// One rank's constrained requests over its pool: each matcher stays on one worker from
+/// admission to release (accept, draft-chain masks and rollback). The matchers' bitmaps
+/// (`vocab_words()` words, the tokenizer's vocabulary) are widened to the model vocabulary,
+/// tokens past the tokenizer's disallowed.
 struct PoolConstraints {
     pool: MaskWorkerPool,
     slots: HashMap<u64, MaskSlot>,
@@ -367,9 +414,12 @@ impl ModelBackend for Backend {
         vec![("cuda_arch".into(), glm53_engine::KERNEL_CUDA_ARCHS.into())]
     }
 
-    /// The merged `[scheduler]` table, checked before anything starts as `launch` reads it.
+    /// The merged `[scheduler]` table, checked before anything starts: as `launch` reads it, and
+    /// then as the workers check what they get from it; the switch that wins over a key too.
     fn validate_config(sched: &ConfigTable) -> Result<(), String> {
-        defaults_with(sched).map(|_| ()).map_err(|e| e.to_string())
+        let d = defaults_with(sched).map_err(|e| e.to_string())?;
+        serve_launch::check_settings(&d)?;
+        serve_launch::check_grammar_overlap(&grammar_overlap_env())
     }
 
     fn host_memory_reserve() -> Option<u64> {
@@ -380,9 +430,10 @@ impl ModelBackend for Backend {
         cache_tiers_table(sched, cache)
     }
 
-    /// Two of the keys whose defaults follow the prefix cache ([`derived_cache_defaults`]).
+    /// The keys whose values follow the prefix cache, the policy or the environment
+    /// ([`derived_defaults`]).
     fn derived_config(sched: &ConfigTable, _max_model_len: u32) -> ConfigTable {
-        derived_cache_defaults(sched)
+        derived_defaults(sched, &grammar_overlap_env())
     }
 
     fn profile(weights: &WeightsInfo) -> anyhow::Result<ModelProfile> {
@@ -395,6 +446,7 @@ impl ModelBackend for Backend {
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         serve_launch::refuse_hidden_gpus(&inherited).map_err(anyhow::Error::msg)?;
         serve_launch::check_mega_moe_verify(&inherited).map_err(anyhow::Error::msg)?;
+        serve_launch::check_grammar_overlap(&inherited).map_err(anyhow::Error::msg)?;
         if serve_launch::worker_devices(&inherited).1 {
             eprintln!("{}", serve_launch::DEFAULT_DEVICES_NOTE);
         }
@@ -475,12 +527,12 @@ impl ModelBackend for Backend {
         })
         .map_err(anyhow::Error::msg)?;
         // One resident mask-worker pool per front-end process.
-        front.set_constraints(Box::new(PoolConstraints::new(spec.grammar_mask_threads())));
+        front.set_constraints(Box::new(PoolSource::new(spec.grammar_mask_threads())));
         let mut capabilities = Backend::default_capabilities(spec.max_model_len);
         if defaults.mtp_drafts == 0 {
             capabilities.spec_decode = None;
         }
-        Ok(Backend { front, capabilities, tiers })
+        Ok(Backend { front, capabilities, tiers, active_per_rank: defaults.active_per_rank as usize })
     }
 
     fn worker_main(args: WorkerArgs) -> ! {
@@ -554,15 +606,33 @@ impl ModelBackend for Backend {
         let total_pages = self.front.resident_tokens() / u64::from(PAGE_TOKENS);
         LoadSnapshot {
             ranks: (0..serve_front::RANKS)
+                // As SGLang's num_running_reqs / num_queue_reqs: a request the rank's
+                // scheduler has not admitted yet is queued, not running.
                 .map(|r| RankLoad {
-                    running: load.requests[r] as u32,
-                    queued: 0,
+                    running: (load.requests[r] - load.queued[r]) as u32,
+                    queued: load.queued[r] as u32,
                     reserved_tokens: load.reserved[r],
-                    kv_used_pages: load.reserved[r].div_ceil(u64::from(PAGE_TOKENS)),
+                    kv_used_pages: load.kv_used[r],
                     kv_total_pages: total_pages,
                 })
                 .collect(),
         }
+    }
+
+    /// Each rank's prefix-cache lookups and page size, for `/metrics`; the counters stay 0 with
+    /// the prefix cache off, as vLLM's do.
+    fn cache_stats(&self) -> Option<Vec<RankCacheStats>> {
+        Some(self.front.load().lookups.iter().map(|lookups| RankCacheStats {
+            page_tokens: PAGE_TOKENS,
+            prefix_queried_tokens: lookups.queried_tokens,
+            prefix_hit_tokens: lookups.hit_tokens,
+        }).collect())
+    }
+
+    /// Each rank's prefill backlog as of its last step event: the front end's copy, read
+    /// under its state lock without waiting on a step.
+    fn prefill_backlog(&self) -> Option<Vec<PrefillBacklog>> {
+        Some(prefill_backlog_of(&self.front.load(), self.active_per_rank))
     }
 
     /// SGLang `/flush_cache`: `device` empties the GPU prefix cache (host copies stay),
@@ -685,24 +755,42 @@ pub fn write_policy_in_effect(sched: &ConfigTable, d: &Defaults, tiers: &CacheTi
     }
 }
 
-/// The values `defaults_with` takes for two of the keys whose defaults follow the prefix cache,
+/// `GLM53_GRAMMAR_OVERLAP` of this process, when it is set, as `launch` hands it to the workers.
+fn grammar_overlap_env() -> Vec<(String, String)> {
+    let name = serve_launch::GRAMMAR_OVERLAP;
+    std::env::var_os(name).map(|v| (name.to_owned(), v.to_string_lossy().into_owned())).into_iter().collect()
+}
+
+/// The values `defaults_with` takes for the keys that follow the prefix cache or the policy,
 /// each with `<key>_source` (`auto` when the key is at its default, else `set`) and
-/// `<key>_basis`; the third, the host tier's write policy, is in the `cache_tiers` table.
+/// `<key>_basis`; one more, the host tier's write policy, is in the `cache_tiers` table.
+/// `grammar_overlap` is there too, as the workers get it: its source is `environment` when
+/// `env` holds `GLM53_GRAMMAR_OVERLAP`, which wins over the key.
 /// Empty when the table is refused: the launch reports why.
-pub fn derived_cache_defaults(sched: &ConfigTable) -> ConfigTable {
+pub fn derived_defaults(sched: &ConfigTable, env: &[(String, String)]) -> ConfigTable {
     let mut out = ConfigTable::new();
     let Ok(d) = defaults_with(sched) else { return out };
     let profile = static_profile().sched_defaults;
-    let basis = if d.prefix_cache { "the prefix cache is on" } else { "the prefix cache is off" };
-    let rows: [(&str, Value); 2] = [
-        ("resident_tokens", d.resident_tokens.into()),
-        ("shortest_prefill_first", d.shortest_prefill_first.into()),
+    let cache = if d.prefix_cache { "the prefix cache is on" } else { "the prefix cache is off" };
+    let policy = format!("policy = \"{}\"", d.policy);
+    let rows: [(&str, Value, &str); 5] = [
+        ("resident_tokens", d.resident_tokens.into(), cache),
+        ("shortest_prefill_first", d.shortest_prefill_first.into(), cache),
+        ("mixed_steps", d.mixed_steps.into(), &policy),
+        ("aligned_prefill", d.aligned_prefill.into(), &policy),
+        ("grammar_overlap", d.grammar_overlap.into(), "the default"),
     ];
-    for (key, value) in rows {
+    for (key, value, basis) in rows {
         let auto = sched.get(key).is_none_or(|v| Some(v) == profile.get(key));
         out.insert(key.into(), value);
         out.insert(format!("{key}_source"), (if auto { "auto" } else { "set" }).into());
         out.insert(format!("{key}_basis"), (if auto { basis } else { "as set" }).into());
+    }
+    if let Some((name, set)) = env.iter().find(|(k, _)| k == serve_launch::GRAMMAR_OVERLAP) {
+        let on = serve_launch::worker_grammar_overlap(d.grammar_overlap, env) == "1";
+        out.insert("grammar_overlap".into(), on.into());
+        out.insert("grammar_overlap_source".into(), "environment".into());
+        out.insert("grammar_overlap_basis".into(), format!("{name}={set}").into());
     }
     out
 }
@@ -716,11 +804,14 @@ pub fn derived_cache_defaults(sched: &ConfigTable) -> ConfigTable {
 /// tier, which `launch` knows: [`write_policy_in_effect`]) and `shortest_prefill_first` stays
 /// on; with it off they keep the values of [`defaults`], the configuration the official
 /// benchmark runs. A key missing from `sched` counts as its profile default.
+///
+/// `mixed_steps` and `aligned_prefill` follow the policy: both are parts of `prefill_first`, so
+/// under `compatible` they are off.
 pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result<Defaults> {
     let mut d = defaults().clone();
     let mut speculative = true;
-    let mut aligned_prefill = None;
     let (mut resident, mut shortest_first, mut write_policy) = (None, true, None);
+    let (mut aging, mut aging_grace) = (0.0, 0);
     let u32_of = |k: &str, v: &Value| {
         v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow::anyhow!("{k} must be an unsigned integer"))
     };
@@ -730,13 +821,23 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             "active_per_rank" => d.active_per_rank = u32_of(k, v)?,
             "chunk_rows" => d.chunk_rows = u32_of(k, v)?,
             "resident_tokens" => resident = Some(u32_of(k, v)?).filter(|&n| n != 0),
-            "mtp_drafts" => d.mtp_drafts = u8::try_from(u32_of(k, v)?)?,
+            "mtp_drafts" => {
+                let most = glm53_engine::serving_batch::MAX_MTP_DRAFTS;
+                d.mtp_drafts = u8::try_from(u32_of(k, v)?).map_err(|_| anyhow::anyhow!("mtp_drafts must be 0 to {most}"))?
+            }
             "verify_graph" => d.verify_graph = bool_of(k, v)?,
             "mixed_steps" => d.mixed_steps = bool_of(k, v)?,
-            "aligned_prefill" => aligned_prefill = Some(bool_of(k, v)?),
+            "aligned_prefill" => d.aligned_prefill = bool_of(k, v)?,
+            "grammar_overlap" => d.grammar_overlap = bool_of(k, v)?,
             "lookup_drafts" => d.lookup_drafts = bool_of(k, v)?,
             "prefix_cache" => d.prefix_cache = bool_of(k, v)?,
             "shortest_prefill_first" => shortest_first = bool_of(k, v)?,
+            "shortest_prefill_aging_factor" => {
+                aging = v.as_f64().ok_or_else(|| anyhow::anyhow!("{k} must be a number"))?;
+            }
+            "shortest_prefill_aging_grace_tokens" => {
+                aging_grace = v.as_u64().ok_or_else(|| anyhow::anyhow!("{k} must be a whole number of at least 0"))?;
+            }
             "host_cache_write_policy" => {
                 write_policy = match v.as_str() {
                     Some("auto") => None,
@@ -778,21 +879,19 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
             | inferground_backend::HOST_TIER_AVAILABLE_KEY
             | inferground_backend::HOST_TIER_RESERVE_KEY => {}
             inferground_backend::GRAMMAR_MASK_THREADS_KEY => {
-                // Reserved serving key the binary always sets; read through
-                // LaunchSpec::grammar_mask_threads, not a GLM-5.3 tunable.
+                // Reserved serving key, here the threads of each rank's masks; read through
+                // LaunchSpec::grammar_mask_threads.
                 u32_of(k, v)?;
             }
             other => anyhow::bail!("unknown glm-5.3 scheduler option {other}"),
         }
     }
-    // Aligned prompt phases need the prefill-first policy: under `compatible` the default is
-    // off and turning it on is refused here, before any worker starts.
-    d.aligned_prefill = match (aligned_prefill, d.policy) {
-        (Some(true), "compatible") => anyhow::bail!("aligned_prefill needs policy = \"prefill_first\""),
-        (Some(on), _) => on,
-        (None, "compatible") => false,
-        (None, _) => d.aligned_prefill,
-    };
+    // The merged table does not say whether `true` was written or is the default, so `true`
+    // under `compatible` is not refused; `derived_defaults` shows both keys off.
+    if d.policy == "compatible" {
+        d.mixed_steps = false;
+        d.aligned_prefill = false;
+    }
     if let Some(percent) = d.prefill_interval_fill {
         if percent > 100 {
             anyhow::bail!("prefill_interval_fill is a percentage, 0 to 100");
@@ -817,6 +916,16 @@ pub fn defaults_with(sched: &inferground_backend::ConfigTable) -> anyhow::Result
     // off. The merged table does not say whether `true` was written or is the default, so
     // `true` without the prefix cache is not refused.
     d.shortest_prefill_first = shortest_first && cache;
+    d.shortest_prefill_aging = match AgingFactor::new(aging).map_err(anyhow::Error::msg)? {
+        Some(_) if !d.shortest_prefill_first => anyhow::bail!(
+            "shortest_prefill_aging_factor needs shortest prefill first (prefix_cache = true, shortest_prefill_first not false)"
+        ),
+        factor => factor,
+    };
+    if aging_grace > 0 && d.shortest_prefill_aging.is_none() {
+        anyhow::bail!("shortest_prefill_aging_grace_tokens needs shortest_prefill_aging_factor above 0");
+    }
+    d.shortest_prefill_aging_grace = aging_grace;
     d.host_cache_write_policy = match write_policy {
         Some(policy) if policy != "write_through" && !cache => {
             anyhow::bail!("host_cache_write_policy = \"{policy}\" needs prefix_cache = true")
@@ -919,12 +1028,72 @@ fn raise_open_file_limit() {
     }
 }
 
+/// The router's per-rank prefill backlog from the front end's load: the uncached prompt tokens
+/// each rank reported after its last step, and how many step events have set it. Ranks with one of
+/// their `slots` free come first, then those with the fewest requests waiting for one.
+fn prefill_backlog_of(load: &serve_front::Load, slots: usize) -> Vec<PrefillBacklog> {
+    (0..serve_front::RANKS)
+        .map(|r| {
+            let over = (load.requests[r] + 1).saturating_sub(slots) as u64;
+            PrefillBacklog { tokens: load.prefill_backlog[r] + over * FULL_RANK_BACKLOG, epoch: load.backlog_epoch[r] }
+        })
+        .collect()
+}
+
+/// What a rank with every slot taken adds to its backlog for the router, once more for each request
+/// that waits for a slot there: more than any prompts a rank can owe. The router picks the least
+/// backlog and looks at the request counts only between equals, so without it a request could go to
+/// a full rank that owes few prompt tokens, and wait there while another rank has a free slot.
+const FULL_RANK_BACKLOG: u64 = 1 << 40;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// A login shell's 1024 goes up to SGLang's 65535, or to the hard limit when that is lower;
     /// a soft limit already there (or above) is left alone; an unlimited hard limit caps nothing.
+    #[test]
+    fn the_prefill_backlog_is_each_rank_s_last_report_and_its_epoch() {
+        let mut load = serve_front::Load {
+            requests: [0; serve_front::RANKS],
+            reserved: [0; serve_front::RANKS],
+            queued: [0; serve_front::RANKS],
+            prefill_backlog: [0; serve_front::RANKS],
+            backlog_epoch: [0; serve_front::RANKS],
+            ..Default::default()
+        };
+        load.prefill_backlog[2] = 4904;
+        load.backlog_epoch[2] = 2;
+        load.backlog_epoch[5] = 7;
+        let backlog = prefill_backlog_of(&load, 32);
+        assert_eq!(backlog.len(), serve_front::RANKS);
+        assert_eq!(backlog[2], PrefillBacklog { tokens: 4904, epoch: 2 });
+        assert_eq!(backlog[5], PrefillBacklog { tokens: 0, epoch: 7 });
+        assert_eq!(backlog[0], PrefillBacklog::default());
+    }
+
+    /// A rank whose slots are all taken comes after every rank with a free one, whatever they owe.
+    #[test]
+    fn a_full_rank_reports_more_backlog_than_any_rank_with_a_free_slot() {
+        let mut load = serve_front::Load {
+            requests: [32, 32, 33, 31, 31, 32, 34, 31],
+            prefill_backlog: [0, 4096, 0, 40_000_000, 8192, 0, 0, 0],
+            backlog_epoch: [7; serve_front::RANKS],
+            ..Default::default()
+        };
+        let backlog = prefill_backlog_of(&load, 32);
+        assert!(backlog.iter().all(|b| b.epoch == 7));
+        let mut ranks: Vec<usize> = (0..serve_front::RANKS).collect();
+        ranks.sort_by_key(|&r| backlog[r].tokens);
+        assert_eq!(ranks, [7, 4, 3, 0, 5, 1, 2, 6]);
+        // With a free slot everywhere it is the prompt tokens alone.
+        load.requests = [31, 3, 0, 9, 1, 2, 30, 4];
+        let tokens: Vec<u64> = prefill_backlog_of(&load, 32).iter().map(|b| b.tokens).collect();
+        assert_eq!(tokens, load.prefill_backlog);
+        // The limit is the configured one.
+        assert_eq!(prefill_backlog_of(&load, 9)[3].tokens, 40_000_000 + FULL_RANK_BACKLOG);
+    }
+
     #[test]
     fn the_open_file_limit_goes_up_to_the_target_or_the_hard_limit() {
         assert_eq!(open_file_target(1024, 1_048_576), Some(OPEN_FILES_TARGET));
@@ -1050,11 +1219,24 @@ mod tests {
         assert!(defaults().aligned_prefill);
         assert!(!defaults_with(&table(serde_json::json!({"aligned_prefill": false}))).unwrap().aligned_prefill);
         assert!(defaults_with(&table(serde_json::json!({"aligned_prefill": 1}))).is_err());
-        // The default follows the policy; an explicit `true` under `compatible` is refused.
-        let compatible = defaults_with(&table(serde_json::json!({"policy": "compatible"}))).unwrap();
-        assert_eq!((compatible.policy, compatible.aligned_prefill), ("compatible", false));
-        assert!(defaults_with(&table(serde_json::json!({"policy": "compatible", "aligned_prefill": true}))).is_err());
-        assert!(!defaults_with(&table(serde_json::json!({"policy": "compatible", "aligned_prefill": false}))).unwrap().aligned_prefill);
+        // Mixed steps and aligned prompt phases are parts of `prefill_first`: `compatible` alone
+        // turns both off, whatever the keys say (the merged table holds their default, `true`).
+        let mut merged = static_profile().sched_defaults;
+        merged.insert("policy".into(), "compatible".into());
+        let compatible = defaults_with(&merged).unwrap();
+        assert_eq!((compatible.policy, compatible.mixed_steps, compatible.aligned_prefill), ("compatible", false, false));
+        let derived = derived_defaults(&merged, &[]);
+        for key in ["mixed_steps", "aligned_prefill"] {
+            assert_eq!(derived[key], serde_json::json!(false));
+            assert_eq!(derived[&format!("{key}_source")], serde_json::json!("auto"));
+            assert_eq!(derived[&format!("{key}_basis")], serde_json::json!("policy = \"compatible\""));
+            merged.insert(key.into(), false.into());
+            assert_eq!(defaults_with(&merged).unwrap(), compatible);
+            assert_eq!(derived_defaults(&merged, &[])[&format!("{key}_source")], serde_json::json!("set"));
+        }
+        let derived = derived_defaults(&static_profile().sched_defaults, &[]);
+        assert_eq!((&derived["mixed_steps"], &derived["aligned_prefill"]), (&serde_json::json!(true), &serde_json::json!(true)));
+        assert_eq!(derived["mixed_steps_basis"], serde_json::json!("policy = \"prefill_first\""));
         assert_eq!(defaults_with(&table(serde_json::json!({}))).unwrap(), *defaults());
         assert!(defaults_with(&table(serde_json::json!({"chunk_row": 1}))).is_err());
         assert!(defaults_with(&table(serde_json::json!({"policy": "fifo"}))).is_err());
@@ -1066,6 +1248,7 @@ mod tests {
         let threads = inferground_backend::GRAMMAR_MASK_THREADS_KEY;
         assert_eq!(defaults_with(&table(serde_json::json!({threads: 8}))).unwrap(), *defaults());
         assert!(defaults_with(&table(serde_json::json!({threads: "8"}))).is_err());
+        assert_eq!(static_profile().sched_defaults[threads], serde_json::json!(4));
         // The profile's own defaults table round-trips to the defaults.
         assert_eq!(defaults_with(&static_profile().sched_defaults).unwrap(), *defaults());
         // The prefix cache is off by default and `--config` with
@@ -1085,6 +1268,29 @@ mod tests {
         assert!(!spf(serde_json::json!({"shortest_prefill_first": false, "prefix_cache": true})).unwrap().shortest_prefill_first);
         assert_eq!(spf(serde_json::json!({"shortest_prefill_first": true})).unwrap(), *defaults());
         assert!(spf(serde_json::json!({"shortest_prefill_first": 1, "prefix_cache": true})).is_err());
+        // Its aging: none by default (0, as SGLang's); a factor needs shortest prefill first in
+        // effect and must be a finite number of at least 0.
+        assert_eq!(static_profile().sched_defaults["shortest_prefill_aging_factor"], serde_json::json!(0.0));
+        assert_eq!(spf(serde_json::json!({"prefix_cache": true})).unwrap().shortest_prefill_aging, None);
+        let aged = spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": 0.1})).unwrap();
+        assert_eq!(aged.shortest_prefill_aging.map(AgingFactor::get), Some(0.1));
+        let whole = spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": 1})).unwrap();
+        assert_eq!(whole.shortest_prefill_aging.map(AgingFactor::get), Some(1.0));
+        assert_eq!(spf(serde_json::json!({"shortest_prefill_aging_factor": 0})).unwrap(), *defaults());
+        assert!(spf(serde_json::json!({"shortest_prefill_aging_factor": 0.1})).is_err());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_first": false, "shortest_prefill_aging_factor": 0.1})).is_err());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": -0.1})).is_err());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": "0.1"})).is_err());
+        // A grace before the aging starts: 0 by default; above 0 it needs a factor above 0, and
+        // it is a whole number of tokens.
+        assert_eq!(static_profile().sched_defaults["shortest_prefill_aging_grace_tokens"], serde_json::json!(0));
+        assert_eq!(aged.shortest_prefill_aging_grace, 0);
+        let graced = spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": 1, "shortest_prefill_aging_grace_tokens": 100000})).unwrap();
+        assert_eq!((graced.shortest_prefill_aging.map(AgingFactor::get), graced.shortest_prefill_aging_grace), (Some(1.0), 100_000));
+        assert_eq!(spf(serde_json::json!({"shortest_prefill_aging_grace_tokens": 0})).unwrap(), *defaults());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_grace_tokens": 100000})).is_err());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": 1, "shortest_prefill_aging_grace_tokens": -1})).is_err());
+        assert!(spf(serde_json::json!({"prefix_cache": true, "shortest_prefill_aging_factor": 1, "shortest_prefill_aging_grace_tokens": 1.5})).is_err());
         // The host tier's write policy: "auto" by default, which is write-back with the steps
         // running on with the prefix cache and write-through without it; a written write-back
         // policy needs the prefix cache.
@@ -1114,25 +1320,25 @@ mod tests {
         assert_eq!(pool(serde_json::json!({"resident_tokens": 1_000_000})), 1_000_000);
         // `serve --print-config` shows the three values in effect under "derived".
         let mut merged = static_profile().sched_defaults;
-        let derived = derived_cache_defaults(&merged);
+        let derived = derived_defaults(&merged, &[]);
         assert_eq!(derived["resident_tokens"], serde_json::json!(1_048_576));
         assert_eq!(derived["shortest_prefill_first"], serde_json::json!(false));
         assert!(derived.get("host_cache_write_policy").is_none());
         assert_eq!(derived["shortest_prefill_first_source"], serde_json::json!("auto"));
         assert_eq!(derived["shortest_prefill_first_basis"], serde_json::json!("the prefix cache is off"));
         merged.insert("prefix_cache".into(), true.into());
-        let derived = derived_cache_defaults(&merged);
+        let derived = derived_defaults(&merged, &[]);
         assert_eq!(derived["resident_tokens"], serde_json::json!(1_146_880));
         assert_eq!(derived["shortest_prefill_first"], serde_json::json!(true));
         assert_eq!(derived["resident_tokens_basis"], serde_json::json!("the prefix cache is on"));
         merged.insert("shortest_prefill_first".into(), false.into());
-        let derived = derived_cache_defaults(&merged);
+        let derived = derived_defaults(&merged, &[]);
         assert_eq!(derived["shortest_prefill_first"], serde_json::json!(false));
         assert_eq!(derived["shortest_prefill_first_source"], serde_json::json!("set"));
         assert_eq!(derived["resident_tokens_source"], serde_json::json!("auto"));
         merged.insert("host_cache_write_policy".into(), "write_back".into());
         merged.insert("prefix_cache".into(), false.into());
-        assert!(derived_cache_defaults(&merged).is_empty());
+        assert!(derived_defaults(&merged, &[]).is_empty());
         // The decode starvation bound: unset by default (strict prefill priority), shown as 0
         // (an integer, so that the overlay takes a step count), set to a step count.
         assert_eq!(defaults().decode_after, None);
@@ -1182,6 +1388,142 @@ mod tests {
         let d = defaults_with(&table(set)).unwrap();
         assert_eq!((d.prefill_interval_long_prompt, d.prefill_interval_min_decode), (Some(16384), Some(2)));
         assert_eq!((defaults().prefill_interval_long_prompt, defaults().prefill_interval_min_decode), (None, None));
+    }
+
+    #[test]
+    fn grammar_overlap_is_shown_as_the_workers_get_it() {
+        let shown = |key: Option<bool>, variable: Option<&str>| {
+            let mut sched = static_profile().sched_defaults;
+            assert_eq!(sched["grammar_overlap"], serde_json::json!(true));
+            if let Some(on) = key {
+                sched.insert("grammar_overlap".into(), on.into());
+            }
+            let env: Vec<(String, String)> =
+                variable.iter().map(|v| (serve_launch::GRAMMAR_OVERLAP.to_owned(), (*v).to_string())).collect();
+            let derived = derived_defaults(&sched, &env);
+            let worker = serve_launch::worker_grammar_overlap(defaults_with(&sched).unwrap().grammar_overlap, &env);
+            assert_eq!(derived["grammar_overlap"], serde_json::json!(worker == "1"), "{key:?} {variable:?}");
+            let text = |k: &str| derived[k].as_str().unwrap().to_owned();
+            (worker == "1", text("grammar_overlap_source"), text("grammar_overlap_basis"))
+        };
+        let row = |on: bool, source: &str, basis: &str| (on, source.to_owned(), basis.to_owned());
+        assert_eq!(shown(None, None), row(true, "auto", "the default"));
+        assert_eq!(shown(Some(false), None), row(false, "set", "as set"));
+        // The variable wins over the key, either way.
+        assert_eq!(shown(None, Some("0")), row(false, "environment", "GLM53_GRAMMAR_OVERLAP=0"));
+        assert_eq!(shown(Some(false), Some("1")), row(true, "environment", "GLM53_GRAMMAR_OVERLAP=1"));
+        assert_eq!(shown(Some(false), Some("0")), row(false, "environment", "GLM53_GRAMMAR_OVERLAP=0"));
+    }
+
+    /// Every `[scheduler]` key changed on its own, with the prefix cache off and on: either the
+    /// workers' own checks pass, or `validate_config`, so `serve --print-config` too, refuses the
+    /// value and names the key. A new key needs its values here.
+    #[test]
+    fn every_key_changed_alone_passes_the_workers_checks_or_is_refused_by_name() {
+        use serde_json::json;
+        // For each value: accepted without the prefix cache, and with it.
+        let values = |key: &str| -> Vec<(Value, bool, bool)> {
+            let both = |ok: &[Value], refused: &[Value]| {
+                let ok = ok.iter().map(|v| (v.clone(), true, true));
+                ok.chain(refused.iter().map(|v| (v.clone(), false, false))).collect::<Vec<_>>()
+            };
+            match key {
+                "active_per_rank" => both(&[json!(1), json!(16), json!(32)], &[json!(0), json!(33), json!(64)]),
+                "chunk_rows" => both(&[json!(1024), json!(2048), json!(4096)], &[json!(0), json!(64), json!(8192)]),
+                "resident_tokens" => both(
+                    &[json!(0), json!(524_288), json!(2_097_152)],
+                    &[json!(1), json!(1_000_000), json!(33_554_432)],
+                ),
+                // Below two drafts the default `verify_graph = true` does not hold.
+                "mtp_drafts" => both(&[json!(2), json!(3), json!(4)], &[json!(0), json!(1), json!(8), json!(300)]),
+                "policy" => both(&[json!("prefill_first"), json!("compatible")], &[json!("fifo")]),
+                "decode_after" | "prefill_decode_interval" => both(&[json!(0), json!(4)], &[json!("4")]),
+                // Each needs `prefill_decode_interval`.
+                "prefill_interval_fill" | "prefill_interval_long_prompt" | "prefill_interval_min_decode" => {
+                    both(&[json!(0)], &[json!(75)])
+                }
+                "prefill_delay" => both(&[Value::Null, json!(30)], &[json!(0)]),
+                "mixed_steps" | "aligned_prefill" | "grammar_overlap" | "lookup_drafts" | "verify_graph" | "prefix_cache"
+                | "shortest_prefill_first" => both(&[json!(true), json!(false)], &[json!(1)]),
+                "shortest_prefill_aging_factor" => vec![(json!(0.0), true, true), (json!(0.01), false, true), (json!(-1.0), false, false)],
+                // Needs an aging factor.
+                "shortest_prefill_aging_grace_tokens" => both(&[json!(0)], &[json!(100_000)]),
+                "host_cache_write_policy" => vec![
+                    (json!("auto"), true, true),
+                    (json!("write_through"), true, true),
+                    (json!("write_back"), false, true),
+                    (json!("write_back_async"), false, true),
+                    (json!("never"), false, false),
+                ],
+                STAGE_MANIFEST_KEY => both(&[json!("")], &[json!(1)]),
+                inferground_backend::GRAMMAR_MASK_THREADS_KEY => both(&[json!(1), json!(8)], &[json!("8")]),
+                other => panic!("no values for the scheduler key {other}: add them to this test"),
+            }
+        };
+        let check = |sched: &ConfigTable| <Backend as ModelBackend>::validate_config(sched);
+        for cached in [false, true] {
+            let mut base = static_profile().sched_defaults;
+            base.insert("prefix_cache".into(), cached.into());
+            assert_eq!(check(&base), Ok(()));
+            for key in base.keys() {
+                for (value, off, on) in values(key) {
+                    let mut sched = base.clone();
+                    sched.insert(key.clone(), value.clone());
+                    let case = format!("{key} = {value} with prefix_cache = {cached}");
+                    match (check(&sched), if cached { on } else { off }) {
+                        (Ok(()), true) => {}
+                        (Err(why), false) => assert!(why.contains(key.as_str()), "{case}: the refusal does not name it: {why}"),
+                        (got, _) => panic!("{case}: {got:?}"),
+                    }
+                }
+            }
+            // Under `compatible` the parts of `prefill_first` that are off by default are refused
+            // by name, and those that are on by default are off.
+            base.insert("policy".into(), "compatible".into());
+            for key in ["mixed_steps", "aligned_prefill"] {
+                for on in [true, false] {
+                    let mut sched = base.clone();
+                    sched.insert(key.into(), on.into());
+                    assert_eq!(check(&sched), Ok(()), "{key} = {on}");
+                }
+            }
+            for (key, value) in [("prefill_delay", 30), ("prefill_decode_interval", 32), ("mtp_drafts", 4)] {
+                let mut sched = base.clone();
+                sched.insert(key.into(), value.into());
+                let why = check(&sched).expect_err(key);
+                assert!(why.contains(key), "{key}: {why}");
+            }
+            // Drafts past the widest verify step: the refusal says what to change under each
+            // policy, and each change it names is accepted.
+            for (policy, needs) in [
+                ("compatible", "needs policy = \"prefill_first\" with mixed_steps = true, or mtp_drafts of 3 or less"),
+                ("prefill_first", "needs mixed_steps = true, or mtp_drafts of 3 or less"),
+            ] {
+                let mut sched = base.clone();
+                sched.extend([
+                    ("policy".into(), policy.into()),
+                    ("mixed_steps".into(), false.into()),
+                    ("aligned_prefill".into(), false.into()),
+                    ("mtp_drafts".into(), 4.into()),
+                ]);
+                let why = check(&sched).unwrap_err();
+                assert!(why.contains(needs), "{policy}: {why}");
+                let mut fewer = sched.clone();
+                fewer.insert("mtp_drafts".into(), 3.into());
+                assert_eq!(check(&fewer), Ok(()), "{policy}");
+                sched.extend([("policy".into(), "prefill_first".into()), ("mixed_steps".into(), true.into())]);
+                assert_eq!(check(&sched), Ok(()), "{policy}");
+            }
+            // Without speculative decoding the ranks start with no drafts.
+            let mut plain = static_profile().sched_defaults;
+            plain.insert("prefix_cache".into(), cached.into());
+            plain.insert(SPECULATIVE_DECODING_KEY.into(), false.into());
+            assert_eq!(check(&plain), Ok(()));
+        }
+        // The message is the user's: no name of the part that refused it.
+        let mut sched = static_profile().sched_defaults;
+        sched.insert("prefill_delay".into(), 0.into());
+        assert_eq!(check(&sched).unwrap_err(), "prefill_delay must be at least 1; leave the key out for no delay");
     }
 
     #[test]
@@ -1305,4 +1647,205 @@ mod constraint_tests {
         c.release(7);
         assert!(c.step(&[ConstraintRow { key: 7, accept: &[], draft: &[] }], &mut again).is_err());
     }
+
+    /// Walks requests of all eight ranks through the per-rank pools and, step for step, through one
+    /// pool for all of them that also makes the first masks: every bit of every mask and every
+    /// answer is the same. Each request goes on with tokens its mask allows; its drafts are such
+    /// tokens or any others, so that chains break at every place. Returns the masks compared.
+    fn same_masks_as_one_pool(compiler: &inferground_grammar::GrammarCompiler, specs: &[inferground_grammar::GrammarSpec], steps: usize) -> usize {
+        use serve_front::ConstraintSource;
+        struct Walk {
+            key: u64,
+            rank: usize,
+            accept: Vec<u32>,
+            draft: Vec<u32>,
+            random: u64,
+            done: bool,
+        }
+        impl Walk {
+            fn random(&mut self, below: usize) -> usize {
+                self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (self.random >> 33) as usize % below
+            }
+        }
+        let vocab = compiler.vocab_size();
+        let pick = |w: &mut Walk, row: &[u32]| -> Option<u32> {
+            let allowed: Vec<u32> = (0..vocab as u32).filter(|&t| row[(t / 32) as usize] >> (t % 32) & 1 == 1).collect();
+            let go_on: Vec<u32> = allowed.into_iter().filter(|t| !compiler.eos_tokens().contains(t)).collect();
+            (!go_on.is_empty()).then(|| go_on[w.random(go_on.len())])
+        };
+        let matcher = |spec| GrammarHandle::new(compiler.compile(spec).unwrap());
+        let source = PoolSource::new(4);
+        let mut ranks: Vec<_> = (0..usize::from(RANKS)).map(|_| source.rank()).collect();
+        let mut one = PoolConstraints::new(8);
+        let mut walks = Vec::new();
+        let mut compared = 0;
+        for n in 0..specs.len() * 2 * usize::from(RANKS) {
+            let (key, spec) = (n as u64, &specs[n % specs.len()]);
+            let mut w = Walk { key, rank: n / 2 % usize::from(RANKS), accept: vec![], draft: vec![], random: key + 1, done: false };
+            let (mut new, mut old) = (vec![7u32; MASK_WORDS], vec![0u32; MASK_WORDS]);
+            let mut boxed: Box<dyn std::any::Any + Send> = Box::new(matcher(spec));
+            source.first_mask(&mut *boxed, &mut new).unwrap();
+            ranks[w.rank].admit(key, boxed).unwrap();
+            one.admit(key, Box::new(matcher(spec))).unwrap();
+            assert_eq!(one.step(&[ConstraintRow { key, accept: &[], draft: &[] }], &mut old).unwrap(), vec![true]);
+            assert!(new == old, "first mask of request {key}");
+            compared += 1;
+            match pick(&mut w, &new) {
+                Some(t) => w.accept = vec![t],
+                None => w.done = true,
+            }
+            walks.push(w);
+        }
+        for step in 0..steps {
+            for w in walks.iter_mut().filter(|w| !w.done) {
+                w.draft = (0..w.random(4)).map(|_| w.random(vocab) as u32).collect();
+            }
+            // What the drafts would be: the first one from the mask after `accept`.
+            let run = |c: &mut dyn Constraints, of: &[&Walk]| {
+                let rows: Vec<ConstraintRow<'_>> = of.iter().map(|w| ConstraintRow { key: w.key, accept: &w.accept, draft: &w.draft }).collect();
+                let total: usize = of.iter().map(|w| 1 + w.draft.len()).sum();
+                let mut bitmap = vec![0u32; total * MASK_WORDS];
+                let ok = c.step(&rows, &mut bitmap).unwrap();
+                (ok, bitmap)
+            };
+            let of_rank = |r: usize| -> Vec<&Walk> { walks.iter().filter(|w| !w.done && w.rank == r).collect() };
+            // The ranks at the same time, as the front end's event threads call them.
+            let new: Vec<(Vec<bool>, Vec<u32>)> = std::thread::scope(|s| {
+                let threads: Vec<_> =
+                    ranks.iter_mut().enumerate().map(|(r, c)| (of_rank(r), c)).map(|(of, c)| s.spawn(move || run(&mut **c, &of))).collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let mut next = Vec::new();
+            for (r, (ok, bitmap)) in new.iter().enumerate() {
+                let of = of_rank(r);
+                if of.is_empty() {
+                    continue;
+                }
+                let (ok_one, bitmap_one) = run(&mut one, &of);
+                assert_eq!(ok, &ok_one, "rank {r}, step {step}");
+                assert!(bitmap == &bitmap_one, "rank {r}, step {step}: the masks differ");
+                let mut at = 0;
+                for (w, &ok) in of.iter().zip(ok) {
+                    assert!(ok, "request {} step {step}: an allowed token was refused", w.key);
+                    next.push((w.key, bitmap[at * MASK_WORDS..(at + 1) * MASK_WORDS].to_vec()));
+                    at += 1 + w.draft.len();
+                    compared += 1 + w.draft.len();
+                }
+            }
+            for (key, row) in next {
+                let w = &mut walks[key as usize];
+                match pick(w, &row) {
+                    Some(t) => w.accept = vec![t],
+                    None => w.done = true,
+                }
+            }
+        }
+        compared
+    }
+
+    #[test]
+    fn per_rank_pools_give_the_masks_of_one_pool_bit_for_bit() {
+        use inferground_grammar::{GrammarCompiler, GrammarSpec, VocabTokenEnv};
+        let mut vocab: Vec<Vec<u8>> = (0u8..=127).map(|b| vec![b]).collect();
+        vocab.extend(["{\"", "\": ", "\", \"", "true", "name", "age", "12", "ab", "abc", "  "].iter().map(|t| t.as_bytes().to_vec()));
+        let eos = vocab.len() as u32;
+        vocab.push(b"\0eos".to_vec());
+        let compiler = GrammarCompiler::from_tok_env(VocabTokenEnv::from_vocab(vocab, eos).unwrap(), vec![eos]).unwrap();
+        let schema = serde_json::json!({"type": "object", "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}, "required": ["name", "age"]});
+        let specs = [
+            GrammarSpec::JsonSchema(schema.to_string()),
+            GrammarSpec::JsonObject,
+            GrammarSpec::Regex("(ab|c[0-9]{2})+x".into()),
+        ];
+        assert!(same_masks_as_one_pool(&compiler, &specs, 40) > 1000);
+    }
+
+    /// The same over the model's tokenizer and the grammar of a request with tools
+    /// (`IG_PARITY_GLM_DIR`: the checkpoint directory).
+    #[test]
+    #[ignore = "needs IG_PARITY_GLM_DIR"]
+    fn per_rank_pools_give_the_masks_of_one_pool_on_the_model_tokenizer() {
+        use inferground_grammar::{glm_tool_grammar::glm47_assistant_lark, GrammarCompiler, GrammarSpec};
+        let dir = PathBuf::from(std::env::var_os("IG_PARITY_GLM_DIR").expect("IG_PARITY_GLM_DIR"));
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let config: Value = serde_json::from_str(&read("config.json")).unwrap();
+        let eos: Vec<u32> = config["eos_token_id"].as_array().unwrap().iter().map(|t| t.as_u64().unwrap() as u32).collect();
+        let compiler = GrammarCompiler::from_tokenizer_json(&read("tokenizer.json"), Some(154_880), &eos).unwrap();
+        let schema = serde_json::json!({"type": "object", "properties": {"city": {"type": "string"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city", "unit"]});
+        let tools = [("get_current_weather".to_string(), schema.clone())];
+        let special = |m: &str| compiler.special_token(m).is_some();
+        let specs = [
+            GrammarSpec::Lark(glm47_assistant_lark(true, &tools, false, true, special).unwrap()),
+            GrammarSpec::Lark(glm47_assistant_lark(false, &tools, true, true, special).unwrap()),
+            GrammarSpec::JsonSchema(schema.to_string()),
+        ];
+        println!("masks compared: {}", same_masks_as_one_pool(&compiler, &specs, 40));
+    }
+
+    /// The first mask of a request comes from its matcher before a pool has it, the same as the
+    /// pool's; what is no matcher of this service, or panics, is refused there.
+    #[test]
+    fn first_masks_come_from_the_matcher_before_a_pool_has_it() {
+        use serve_front::ConstraintSource;
+        struct Panics;
+        impl inferground_backend::GrammarMatcher for Panics {
+            fn fill_mask(&mut self, _: &mut [u32]) {
+                panic!("no mask")
+            }
+            fn accept(&mut self, _: &[u32]) -> bool {
+                true
+            }
+            fn valid_prefix(&mut self, _: &[u32]) -> usize {
+                0
+            }
+            fn rollback(&mut self, _: usize) {}
+            fn is_terminated(&self) -> bool {
+                false
+            }
+            fn vocab_words(&self) -> usize {
+                2
+            }
+        }
+        struct Wider;
+        impl inferground_backend::GrammarMatcher for Wider {
+            fn fill_mask(&mut self, _: &mut [u32]) {}
+            fn accept(&mut self, _: &[u32]) -> bool {
+                true
+            }
+            fn valid_prefix(&mut self, _: &[u32]) -> usize {
+                0
+            }
+            fn rollback(&mut self, _: usize) {}
+            fn is_terminated(&self) -> bool {
+                false
+            }
+            fn vocab_words(&self) -> usize {
+                3
+            }
+        }
+        let source = PoolSource::new(2);
+        let mut early = vec![u32::MAX; MASK_WORDS];
+        let mut matcher: Box<dyn std::any::Any + Send> = Box::new(GrammarHandle::new(Counting { next: 40 }));
+        source.first_mask(&mut *matcher, &mut early).unwrap();
+        assert_eq!(allowed(&early), vec![40]);
+        // The matcher did not move: a rank's pool goes on from the first position.
+        let (mut a, mut b) = (source.rank(), source.rank());
+        a.admit(1, matcher).unwrap();
+        let mut pooled = vec![0u32; MASK_WORDS];
+        assert_eq!(a.step(&[ConstraintRow { key: 1, accept: &[], draft: &[] }], &mut pooled).unwrap(), vec![true]);
+        assert_eq!(pooled, early);
+        // Each rank has its own matchers.
+        assert!(b.step(&[ConstraintRow { key: 1, accept: &[], draft: &[] }], &mut pooled).is_err());
+        let refused = |m: Box<dyn std::any::Any + Send>| {
+            let mut m = m;
+            source.first_mask(&mut *m, &mut vec![0u32; MASK_WORDS]).unwrap_err()
+        };
+        assert_eq!(refused(Box::new(5u32)), "not a grammar handle");
+        assert_eq!(refused(Box::new(GrammarHandle::new(Panics))), "grammar start refused: the matcher panicked");
+        assert_eq!(refused(Box::new(GrammarHandle::new(Wider))), "grammar vocabulary of 3 words differs from the service's");
+    }
 }
+
+#[cfg(test)]
+mod rank_cache_tests;

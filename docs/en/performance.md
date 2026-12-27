@@ -18,6 +18,8 @@ language models.
 | DeepSeek-V4.1-Flash | [models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md](../../models/dsv41f/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-dsv41f` |
 | Hy4 | [models/hy4/b200x8/PERFORMANCE-v2026.12.7.md](../../models/hy4/b200x8/PERFORMANCE-v2026.12.7.md) | `official-c256-sharegpt-hy4` |
 | MiMo-V2.6-Flash | [models/mimo26f/b200x8/PERFORMANCE.md](../../models/mimo26f/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-mimo26f` |
+| Hy4-Flash | [models/hy4f/b200x8/PERFORMANCE.md](../../models/hy4f/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-hy4` (Hy4's corpus) |
+| GLM-5.3-Flash | [models/glm53f/b200x8/PERFORMANCE.md](../../models/glm53f/b200x8/PERFORMANCE.md) | `official-c256-sharegpt-glm53` (GLM-5.3's corpus) |
 
 Each page has the same sections: version and setup, results of this release, competitors (with the
 cases where a competitor is better or equal), how to reproduce, distance to the hardware limit, and

@@ -1,12 +1,14 @@
 # MiMo-V2.6-Flash kernel group jit as a release asset (scripts/oss/release-assets.py pack), written by
 # scripts/mimo26f/p4-assemble-kernels.py from the assembled tree. The version is a content digest: the first
 # 12 hex of the sha256 of the sorted '<path> <sha256>' lines of the packed files (9 files).
+# This pin also covers the license texts: it hashes their 'LICENSES/<name> <sha256>' lines after the
+# files' lines (a text was added to the asset; its files did not change).
 [[asset]]
 name = "jit"
-version = "76da41c96379"
-license = "Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA"
+version = "5bcad0a1893d"
+license = "Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND LicenseRef-NVIDIA-CUDA-EULA AND MIT"
 files = ["**/*"]
-licenses = ["LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/TensorRT-LLM.LICENSE", "LICENSES/cutlass.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/cccl.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt"]
+licenses = ["LICENSES/sglang.LICENSE", "LICENSES/flashinfer.LICENSE", "LICENSES/TensorRT-LLM.LICENSE", "LICENSES/cutlass.LICENSE", "models/mimo26f/b200x8/mimo26f-serve/LICENSES/cccl.LICENSE", "LICENSES/tvm-ffi.LICENSE", "LICENSES/tvm-ffi.NOTICE", "LICENSES/NVIDIA-CUDA-13.0-EULA.txt", "LICENSES/spdlog.LICENSE"]
 regenerate = "scripts/mimo26f/p2-sglang-jit.py"
 dest = "mimo26f/jit"
 kind = "kernel"

@@ -1,6 +1,6 @@
 # Model profile: MiMo-V2.6-Flash (MOPD checkpoint). Format: see README (profiles).
 # Public from v2026.12.21. [gates] are backfilled from the SGLang 0.5.23
-# reference baselines (DP attention 8 + EP8, dense layer 0 at TP1, no speculation); each value names its
+# reference baselines (DP attention 8 + EP8, dense layer 0 at TP1, recorded without speculation); each value names its
 # evidence in its comment. Values marked TBD depend on
 # the engine's first server job or on decisions that are still open.
 
@@ -10,6 +10,8 @@ served_name = "mimo26f"           # the SGLang reference passes --served-model-n
 # weights-id of the MiMo-V2.6-Flash-MOPD checkpoint (relpath + size form with the full sha256 of
 # every *.json / *.jinja file)
 weights_sha256 = "78df50a3db58ae387b78338ad336b05ad2dbfb6b0ce09c3f90a5093e135c07ac"
+# The same checkpoint on the second machine: its directory differs only in the downloader's .fetch/ records.
+weights_aliases = ["ddb99a5a00a544e3aa7928525ff5cb7be6571e6ab3e5bf66e6b5f485f9e81c9a"]
 # The kernels.toml groups serve needs under inferground-kernels/mimo26f/ (the preflight refuses an install tree missing one)
 kernel_groups = ["cute", "deepgemm", "deepgemm-runtime", "flashinfer-cubin", "flashinfer-sampling", "jit", "router", "sampler"]
 max_model_len = 1048576           # config.json max_position_embeddings
@@ -20,7 +22,8 @@ tool_call_format = "mimo"         # SGLang --tool-call-parser mimo
 reasoning = { parser = "mimo", toggle = "chat_template_kwargs.enable_thinking", toggle_on = true, toggle_off = false, default_on = true }
 vision = false                    # media refused until the vision phase
 video = false
-spec_decode = "none"              # MTP comes in a later phase; this phase runs without speculation
+spec_decode = "mtp"               # the three draft heads of the checkpoint, on by default
+spec_config_key = "mtp"           # --print-config's: preflight compares what the binary says with spec_decode
 # DP attention + EP mixed steps change batch composition (run-to-run repeatable on a fixed schedule,
 # not batch-invariant)
 bitwise_deterministic = false
@@ -56,6 +59,10 @@ max_tokens = 16384                # the reference baselines were recorded with t
 repeats = 1
 
 [correctness]
+# Appended to `serve` to start with speculative decoding off.
+spec_off_args = ["--disable-speculative-decoding"]
+# sampling.min_p_multi: a low, a middle and the largest value (1: only the most likely tokens stay).
+min_p_values = [0.05, 0.5, 1.0]
 # The raw path's token-id prompts: the same ShareGPT draw as the official C256 corpora with this checkpoint's tokenizer
 # (data/MANIFEST.d).
 raw_corpus = "sharegpt-8k-mimo26f"
@@ -95,6 +102,11 @@ official_corpus = "official-c256-sharegpt-mimo26f"   # MiMo-V2.6-Flash-MOPD toke
 official_concurrency = 256
 official_warmup = 64
 official_output_len = 1024
+# robust.soak runs the C256 agent load (AgentX trace replay, perf_agent.py) and needs a perf.agent point; only the
+# C256 one, as the other models' (the reference side runs as AgentX deploys SGLang from C48 up). Report-only (DRAFT):
+# no perf.agent reference was recorded for this model.
+agent_points = { c256 = { concurrency = 256, reference_host_tier = "hicache-ratio-2" } }   # DRAFT
+agent_known_gaps = { "all@sglang" = "DRAFT: no reference recorded for this model" }
 
 # perf.mix with the prefix cache off on both sides (a cache-hit rate is not a throughput): testkit passes `config`
 # to a InferGround server it launches for perf.mix and checks `check` against `serve --print-config`.
@@ -106,10 +118,8 @@ check = { "scheduler.prefix_cache" = false }
 run = true
 required_max = 1048576            # the default served context (1M)
 
-# robust.lifecycle: the engine reports no queue (num_queue_reqs stays 0 while 384 requests are in flight
-# above max_running 256), as for glm53 and hy4.
 [lifecycle]
-queue_gauge = false               # num_queue_reqs is always 0 here: the queued point is judged by the client
+queue_gauge = true
 
 [gates]
 accuracy_tolerance_sigma = 2.0    # as for the other models

@@ -35,9 +35,9 @@ off = ["IG_CUDA_ARCH"]
 # license: Apache-2.0 AND BSD-3-Clause AND MIT; InferGround release asset, see MANIFEST.json inside
 name = "kernels"
 kind = "source"
-version = "d9da2af19789"
-url = "https://github.com/InferGround/inferground/releases/download/assets/mxh3-kernels-d9da2af19789.tar.gz"
-sha256 = "23b204e712a8b0743d041f963805204f8a23376445cd5c3799e61edde8e202dc"
+version = "5a6a2e66a897"
+url = "https://github.com/InferGround/inferground/releases/download/assets/mxh3-kernels-5a6a2e66a897.tar.gz"
+sha256 = "bb4948b7409401cd3898fa700bed542bc7a127d06a969304e2970d5ecba3fb4a"
 dest = "mxh3/prebuilt"
 unpack = "tar"
 strip_components = 1

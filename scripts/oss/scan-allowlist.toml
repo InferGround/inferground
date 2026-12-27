@@ -127,6 +127,12 @@ path = "models/glm53/b200x8/glm53-serve/tools/test-collect-k-assets.py"
 match = "^/home/(x|user|a)(/|$)"
 reason = "test input of the K-asset collector's host-path check: made-up home directories that the test expects the collector to reject"
 
+[[allow]]
+rule = "home-path"
+path = "models/glm53f/b200x8/glm53f-serve/tools/test-collect-k-assets.py"
+match = "^/home/(x|user|a)(/|$)"
+reason = "test input of the K-asset collector's host-path check: made-up home directories that the test expects the collector to reject"
+
 # oss-format: parity fixtures generated from the Pro reference SGLang 297e54fd
 # (gen_chat_pro297.py); their CJK text is test input (a Chinese tool parameter description,
 # fullwidth DSML markers), not prose.
@@ -258,7 +264,19 @@ reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specificati
 
 [[allow]]
 rule = "section-ref"
+path = "models/hy4f/b200x8/hy4f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
+rule = "section-ref"
 path = "models/mimo26f/b200x8/mimo26f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
+rule = "section-ref"
+path = "models/glm53f/b200x8/glm53f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
 match = "spec \u00a79\\.7\\."
 reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
 
@@ -287,6 +305,12 @@ match = "spec \u00a79\\.7\\."
 reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
 
 [[allow]]
+rule = "section-wide"
+path = "models/hy4f/b200x8/hy4f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
 rule = "section-ref"
 path = "models/glm53/b200x8/native/vendor/sglang_topk/include/sgl_kernel/ptx/barrier.cuh"
 match = "spec \u00a79\\.7\\.13\\.15\\.16 point 3"
@@ -313,6 +337,12 @@ reason = "upstream SGLang 1.0.0 header, unmodified; the section is of NVIDIA's P
 [[allow]]
 rule = "section-wide"
 path = "models/mimo26f/b200x8/mimo26f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
+match = "spec \u00a79\\.7\\."
+reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
+
+[[allow]]
+rule = "section-wide"
+path = "models/glm53f/b200x8/glm53f-kvio-cuda/csrc/vendor/sglang/include/sgl_kernel/mbarrier.cuh"
 match = "spec \u00a79\\.7\\."
 reason = "upstream SGLang header; the section is of NVIDIA's PTX ISA specification"
 
@@ -433,6 +463,12 @@ rule = "secret"
 path = "testkit/baselines/hy4/b200x8/artifacts/vllm/correctness.self_consistency.greedy_outputs.json.gz"
 match = '\| `SSH_KEY` \| \*\*File\*\* \| `-{5}BEGIN OPENSSH PRIVATE KEY-{5}\\u2026` \|'
 reason = "an example cell in a reference model's answer: a key header followed by an ellipsis, no key material"
+
+[[allow]]
+rule = "author-email"
+path = "testkit/baselines/hy4/b200x8/artifacts/vllm/correctness.self_consistency.greedy_outputs.json.gz"
+match = '^dev[@]localhost$'
+reason = "placeholder address in a recorded model answer"
 
 # oss-testkit (12-02): Hy4's recorded raw-path outputs continue a prompt about a project layout and
 # name docs/ folders of that answer's own project.

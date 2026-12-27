@@ -13,6 +13,10 @@ served_name = "deepseek-v4.1-flash"
 # differ only with thinking on and tool history, or parallel tool results with images, which no
 # recorded V4.1-Flash reference case uses.
 weights_sha256 = "c73f29e8c1f7d830a3902c01e4110f2b450d2fc62292b99ba0f035e41de23f60"
+# The same official-1017 tensors through earlier views of the directory, the ids references recorded before
+# the current view carry (9d698f4c... and 64e74998... above; a5016cf4... the DeepInfer perf.mix references).
+# DeepSeek-V4.1-Flash-1214 (rev 1589ebaa) is other weights: its runs use only references recorded on it.
+weights_aliases = ["9d698f4c63c86adaf82077f830ebd03189b81eefd59d93d563aba78a3dc8e35c", "64e749980229b1aec6fc86d524d36728f87da86471242a3c3897b531a0681aad", "a5016cf4a87892c2f7e7bfef7c467c745ba46d38a785f0615bcd88cc370f3f40"]
 max_model_len = 1048576           # draft: confirm against the weight directory
 chat_format = "dsv41"                # chat template family the expectations follow
 tool_call_format = "deepseekv41"

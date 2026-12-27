@@ -86,7 +86,7 @@ impl Limits {
             || !self.resident_tokens.is_multiple_of(128)
             || self.resident_tokens > u64::from(crate::serving_batch::MAX_RESIDENT_TOKENS)
         {
-            return Err("Invalid native row or activity budget");
+            return Err("active_per_rank, chunk_rows or resident_tokens is out of range");
         }
         Ok(())
     }
@@ -104,6 +104,33 @@ pub fn request_limit(resident_tokens: u64) -> u64 {
 /// front end admits with it, so a request the worker would refuse never reaches it.
 pub fn reservation_extra(drafts: usize, unverified: u32) -> u32 {
     ((2 * drafts).saturating_sub(2) as u32).saturating_add(unverified)
+}
+
+/// SGLang's `--shortest-prefill-aging-factor` (`[scheduler] shortest_prefill_aging_factor`):
+/// under shortest prefill first, each prompt token the rank prefills while a request waits
+/// lowers that request's rank by this many tokens. A request is then passed over by shorter
+/// ones for at most about its uncached tokens divided by the factor, in tokens the rank
+/// prefills; without aging, a steady supply of shorter prompts holds it back for good.
+/// Finite and positive, so it compares as a number. A grace
+/// ([`RankScheduler::set_shortest_prefill_aging_grace`]) starts the aging only after the rank
+/// has prefilled that many tokens since the request arrived.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AgingFactor(f64);
+
+impl Eq for AgingFactor {}
+
+impl AgingFactor {
+    /// `None` for 0 (no aging, SGLang's default); an error for a negative or non-finite factor.
+    pub fn new(factor: f64) -> Result<Option<Self>, &'static str> {
+        if !factor.is_finite() || factor < 0.0 {
+            return Err("shortest_prefill_aging_factor must be a finite number of at least 0");
+        }
+        Ok((factor > 0.0).then_some(Self(factor)))
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
+    }
 }
 
 /// `ceil((prompt + count) / 128) * 128`, the base per-request reservation; with MTP drafts
@@ -195,6 +222,9 @@ struct Pending {
     /// the whole prompt before that.
     work: usize,
     looked_up: bool,
+    /// [`RankScheduler::prefilled`] when the request arrived: the aging of
+    /// [`RankScheduler::order_pending`] counts the prompt tokens prefilled since.
+    prefilled_at_arrival: u64,
     count: u32,
     reservation: u64,
     stops: Stops,
@@ -493,6 +523,14 @@ pub struct RankScheduler {
     extend_steps: u64,
     /// Admit a request only when the next extend step has rows for it (`set_admit_to_prefill`).
     admit_to_prefill: bool,
+    /// Prompt tokens this rank's extend steps have prefilled so far (SGLang's processed prefill
+    /// tokens, the clock of [`AgingFactor`]).
+    prefilled: u64,
+    /// Aging of the shortest-prefill-first order (`set_shortest_prefill_aging`).
+    aging: Option<AgingFactor>,
+    /// Prompt tokens the rank prefills after a request arrives before its aging starts
+    /// (`set_shortest_prefill_aging_grace`).
+    aging_grace: u64,
 }
 
 impl RankScheduler {
@@ -506,7 +544,7 @@ impl RankScheduler {
     pub fn new_with(limits: Limits, drafts: usize, policy: Policy) -> Result<Self, &'static str> {
         limits.validate()?;
         if drafts > crate::serving_batch::MAX_MTP_DRAFTS {
-            return Err("More MTP drafts per request than the engine verifies");
+            return Err("mtp_drafts is more than the engine verifies");
         }
         Ok(Self {
             limits,
@@ -545,13 +583,16 @@ impl RankScheduler {
             aligned: false,
             extend_steps: 0,
             admit_to_prefill: false,
+            prefilled: 0,
+            aging: None,
+            aging_grace: 0,
         })
     }
 
     /// Choose each request's drafts between the MTP layer's and its history's (see `Sources`).
     pub fn set_lookup_drafts(&mut self, lookup: bool) -> Result<(), &'static str> {
         if lookup && self.drafts == 0 {
-            return Err("History-lookup drafts need MTP verify steps");
+            return Err("lookup_drafts = true needs mtp_drafts of 1 or more");
         }
         self.lookup = lookup;
         Ok(())
@@ -560,10 +601,10 @@ impl RankScheduler {
     /// Delay prefill while only some ranks have new prompts (see `prefill_delay`).
     pub fn set_prefill_delay(&mut self, passes: Option<u32>) -> Result<(), &'static str> {
         if passes.is_some() && self.policy != Policy::PrefillFirst {
-            return Err("A prefill delay needs the prefill-first policy");
+            return Err("prefill_delay needs policy = \"prefill_first\"");
         }
         if passes == Some(0) {
-            return Err("A prefill delay must be at least one pass");
+            return Err("prefill_delay must be at least 1; leave the key out for no delay");
         }
         self.prefill_delay = passes;
         Ok(())
@@ -574,7 +615,7 @@ impl RankScheduler {
     /// which prompt rows a step takes changes. `PrefillFirst` only.
     pub fn set_aligned_prefill(&mut self, aligned: bool) -> Result<(), &'static str> {
         if aligned && self.policy != Policy::PrefillFirst {
-            return Err("Aligned prefill needs the prefill-first policy");
+            return Err("aligned_prefill needs policy = \"prefill_first\"");
         }
         self.aligned = aligned;
         Ok(())
@@ -590,10 +631,24 @@ impl RankScheduler {
         self.admit_to_prefill = on;
     }
 
+    /// Age the order of [`Self::order_pending`] by the prompt tokens prefilled while a request
+    /// waits (see [`AgingFactor`]); `None` orders by the uncached prompt alone.
+    pub fn set_shortest_prefill_aging(&mut self, aging: Option<AgingFactor>) {
+        self.aging = aging;
+    }
+
+    /// With aging: the prompt tokens this rank prefills after a request arrives before its
+    /// aging starts (`[scheduler] shortest_prefill_aging_grace_tokens`, 0 by default: at once,
+    /// as SGLang). Within the grace the order is shortest prefill first's own, so only a request
+    /// that has waited longer than that moves ahead of shorter ones.
+    pub fn set_shortest_prefill_aging_grace(&mut self, tokens: u64) {
+        self.aging_grace = tokens;
+    }
+
     /// Mixed steps: decoding requests ride extend steps (`PrefillFirst` only).
     pub fn set_mixed(&mut self, mixed: bool) -> Result<(), &'static str> {
         if mixed && self.policy != Policy::PrefillFirst {
-            return Err("Mixed steps need the prefill-first policy");
+            return Err("mixed_steps needs policy = \"prefill_first\"");
         }
         self.mixed = mixed;
         Ok(())
@@ -620,10 +675,10 @@ impl RankScheduler {
     /// Decode steps after every extend step under `PrefillFirst` (see `prefill_decode_interval`).
     pub fn set_prefill_decode_interval(&mut self, steps: Option<u32>) -> Result<(), &'static str> {
         if steps.is_some() && self.policy != Policy::PrefillFirst {
-            return Err("A prefill-decode interval needs the prefill-first policy");
+            return Err("prefill_decode_interval needs policy = \"prefill_first\"");
         }
         if steps == Some(0) {
-            return Err("A prefill-decode interval must be at least one step");
+            return Err("prefill_decode_interval must be at least 1");
         }
         self.prefill_decode_interval = steps;
         self.deferred = 0;
@@ -634,10 +689,10 @@ impl RankScheduler {
     /// for the prefill-decode interval (see `interval_fill`).
     pub fn set_interval_fill(&mut self, percent: Option<u32>) -> Result<(), &'static str> {
         if percent.is_some_and(|p| !(1..=100).contains(&p)) {
-            return Err("A prefill interval fill must be 1 to 100 percent");
+            return Err("prefill_interval_fill must be 1 to 100");
         }
         if percent.is_some() && self.prefill_decode_interval.is_none() {
-            return Err("A prefill interval fill needs a prefill-decode interval");
+            return Err("prefill_interval_fill needs prefill_decode_interval");
         }
         self.interval_fill = percent;
         Ok(())
@@ -647,10 +702,10 @@ impl RankScheduler {
     /// `interval_long_prompt`).
     pub fn set_interval_long_prompt(&mut self, tokens: Option<usize>) -> Result<(), &'static str> {
         if tokens == Some(0) {
-            return Err("A long-prompt length for the prefill interval must be at least one token");
+            return Err("prefill_interval_long_prompt must be at least 1");
         }
         if tokens.is_some() && self.prefill_decode_interval.is_none() {
-            return Err("A long-prompt length for the prefill interval needs a prefill-decode interval");
+            return Err("prefill_interval_long_prompt needs prefill_decode_interval");
         }
         self.interval_long_prompt = tokens;
         Ok(())
@@ -660,10 +715,10 @@ impl RankScheduler {
     /// (see `interval_min_decode`).
     pub fn set_interval_min_decode(&mut self, per_rank: Option<u32>) -> Result<(), &'static str> {
         if per_rank == Some(0) {
-            return Err("A decode floor for the prefill interval must be at least one request");
+            return Err("prefill_interval_min_decode must be at least 1");
         }
         if per_rank.is_some() && self.prefill_decode_interval.is_none() {
-            return Err("A decode floor for the prefill interval needs a prefill-decode interval");
+            return Err("prefill_interval_min_decode needs prefill_decode_interval");
         }
         self.interval_min_decode = per_rank;
         Ok(())
@@ -702,7 +757,7 @@ impl RankScheduler {
     /// Bound decode starvation under `PrefillFirst` (see `decode_after`).
     pub fn set_decode_after(&mut self, steps: Option<u32>) -> Result<(), &'static str> {
         if steps == Some(0) {
-            return Err("A decode starvation bound must be at least one step");
+            return Err("decode_after must be at least 1");
         }
         self.decode_after = steps;
         Ok(())
@@ -719,6 +774,16 @@ impl RankScheduler {
     }
     pub fn reserved(&self) -> u64 {
         self.reserved
+    }
+    /// Prompt tokens this rank still has to prefill: the rest of its admitted requests'
+    /// prompts past their cached or computed prefix, and its queued requests' uncached part as
+    /// the last prefix lookup found it (the whole prompt before one). A router sends a request
+    /// with no cached prefix to the rank with the least of it.
+    pub fn prefill_backlog(&self) -> u64 {
+        let admitted: usize =
+            self.active.iter().filter(|a| a.ready() && !a.decoding()).map(|a| a.prompt.len() - a.prefix).sum();
+        let queued: usize = self.pending.iter().map(|p| p.work).sum();
+        (admitted + queued) as u64
     }
 
     /// Queue a validated request. The caller has checked the reservation against the
@@ -740,7 +805,7 @@ impl RankScheduler {
     /// requests accept nearly every draft, then the configured maximum.
     pub fn set_adaptive_drafts(&mut self, adaptive: bool) -> Result<(), &'static str> {
         if adaptive && self.drafts <= BASE_DRAFTS {
-            return Err("Adaptive depth needs more than three MTP drafts configured");
+            return Err("adaptive_drafts needs mtp_drafts above 3");
         }
         self.adaptive = adaptive;
         self.step_drafts = if adaptive { BASE_DRAFTS } else { self.drafts };
@@ -849,6 +914,7 @@ impl RankScheduler {
             prompt,
             work,
             looked_up: false,
+            prefilled_at_arrival: self.prefilled,
             count,
             reservation,
             stops,
@@ -976,6 +1042,12 @@ impl RankScheduler {
     /// takes no share). The last of the queue goes first: a lookup that marks the prefix as used
     /// then leaves the head's the most recent, so a cache eviction takes the prefixes of the
     /// queue's tail before the head's.
+    ///
+    /// With aging ([`Self::set_shortest_prefill_aging`]) the order key is SGLang's
+    /// `work - factor * waited` instead, `waited` being the prompt tokens this rank prefilled
+    /// since the request arrived (SGLang's `_prefill_rank`) less the grace
+    /// ([`Self::set_shortest_prefill_aging_grace`]), then arrival; the queue is ordered on every
+    /// call, as that key changes with every extend step.
     pub fn order_pending<E>(&mut self, calls: usize, mut cached: impl FnMut(u64, &[u32]) -> Result<usize, E>) -> Result<(), E> {
         let mut look_up = |p: &mut Pending| -> Result<(), E> {
             p.work = p.prompt.len().saturating_sub(cached(p.key, &p.prompt)?).max(1);
@@ -1003,7 +1075,14 @@ impl RankScheduler {
             look_up(p)?;
             changed = true;
         }
-        if changed {
+        if let Some(aging) = self.aging {
+            let (prefilled, grace) = (self.prefilled, self.aging_grace);
+            let rank = |p: &Pending| {
+                let waited = prefilled.saturating_sub(p.prefilled_at_arrival).saturating_sub(grace);
+                p.work as f64 - aging.get() * waited as f64
+            };
+            self.pending.make_contiguous().sort_by(|a, b| rank(a).total_cmp(&rank(b)).then(a.arrival.cmp(&b.arrival)));
+        } else if changed {
             self.pending.make_contiguous().sort_by_key(|p| (p.work, p.arrival));
         }
         Ok(())
@@ -1300,6 +1379,7 @@ impl RankScheduler {
             }
             plan.scheduled.push((a.key, count, emits, false));
             remaining -= count;
+            self.prefilled += count as u64;
         }
         self.epoch += 1;
         plan.epoch = self.epoch;

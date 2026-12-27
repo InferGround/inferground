@@ -34,6 +34,9 @@ fn per_thread_stream() -> *mut c_void {
 const H2D: i32 = 1;
 const D2H: i32 = 2;
 const D2D: i32 = 3;
+/// `cudaHostAllocDefault`: plain page-locked memory (`cudaMallocHost`). With UVA every
+/// page-locked block is reachable from every device anyway.
+const HOST_ALLOC_DEFAULT: u32 = 0;
 /// `cudaHostAllocPortable`: visible to every device in the context group, not only
 /// the one that allocated it.
 const HOST_ALLOC_PORTABLE: u32 = 1;
@@ -331,6 +334,88 @@ pub unsafe fn d2d_2d_async(
             })
         },
         "cudaMemcpy2DAsync d2d",
+    )
+}
+
+/// One stream-ordered strided copy from device memory into page-locked host memory
+/// (`cudaMemcpy2DAsync`, device to host): `height` rows of `width` bytes, source rows
+/// `src_pitch` bytes apart, destination rows `dst_pitch` bytes apart. The copy is
+/// asynchronous only with a page-locked destination ([`PinnedHost`]); `height == 0`
+/// is a no-op that issues nothing.
+///
+/// # Safety
+///
+/// Every row `r < height` must be valid for `width` bytes at `src + r * src_pitch`
+/// (device, read) and `dst + r * dst_pitch` (host, write). Both allocations must stay
+/// alive, and the CPU must not touch the destination rows, until the copy completes
+/// on `stream`.
+pub unsafe fn d2h_2d_async(
+    stream: &Stream,
+    dst: *mut c_void,
+    dst_pitch: usize,
+    src: *const c_void,
+    src_pitch: usize,
+    width: usize,
+    height: usize,
+) -> Result {
+    unsafe { host_2d_async(stream, D2H, (dst, dst_pitch), (src, src_pitch), width, height) }
+}
+
+/// One stream-ordered strided copy from page-locked host memory into device memory
+/// (`cudaMemcpy2DAsync`, host to device): the twin of [`d2h_2d_async`], with the same
+/// row, pitch and `height == 0` rules.
+///
+/// # Safety
+///
+/// Every row `r < height` must be valid for `width` bytes at `src + r * src_pitch`
+/// (host, read) and `dst + r * dst_pitch` (device, write). Both allocations must stay
+/// alive, and the CPU must not write the source rows, until the copy completes on
+/// `stream`.
+pub unsafe fn h2d_2d_async(
+    stream: &Stream,
+    dst: *mut c_void,
+    dst_pitch: usize,
+    src: *const c_void,
+    src_pitch: usize,
+    width: usize,
+    height: usize,
+) -> Result {
+    unsafe { host_2d_async(stream, H2D, (dst, dst_pitch), (src, src_pitch), width, height) }
+}
+
+/// The strided copy of [`d2h_2d_async`] and [`h2d_2d_async`]: `(pointer, pitch)` of each
+/// side and the direction `kind`.
+unsafe fn host_2d_async(
+    stream: &Stream,
+    kind: i32,
+    (dst, dst_pitch): (*mut c_void, usize),
+    (src, src_pitch): (*const c_void, usize),
+    width: usize,
+    height: usize,
+) -> Result {
+    if height == 0 {
+        return Ok(());
+    }
+    if stub_mode() {
+        return Err(Error(
+            "device-memory: cudaMemcpy2DAsync between device and host has no device in the \
+             declarations-only (mimo26f_no_cuda) build",
+        ));
+    }
+    if dst.is_null() || src.is_null() {
+        return Err(Error("device-memory: a strided host copy needs two live pointers"));
+    }
+    if width == 0 || dst_pitch < width || src_pitch < width {
+        return Err(Error("device-memory: a strided host copy needs pitches of at least the row width"));
+    }
+    let bytes = width.checked_mul(height).ok_or(Error("device-memory: strided copy extent overflows"))?;
+    check_rt(
+        unsafe {
+            observation::measure_copy_call(observation::Operation::MemcpyAsync, bytes as u64, kind, || {
+                cudaMemcpy2DAsync(dst, dst_pitch, src, src_pitch, width, height, kind, stream.as_raw())
+            })
+        },
+        if kind == D2H { "cudaMemcpy2DAsync d2h" } else { "cudaMemcpy2DAsync h2d" },
     )
 }
 
@@ -728,6 +813,76 @@ impl Drop for DeviceBuf {
             unsafe {
                 observation::measure_call(observation::Operation::FreeHost, (self.bytes.max(1)) as u64, || cudaFreeHost(self.host));
             }
+        }
+    }
+}
+
+/// One large block of page-locked host memory for bulk stream-ordered copies with the
+/// device ([`d2h_2d_async`], [`h2d_2d_async`]): `cudaHostAlloc` with
+/// `cudaHostAllocDefault`, released on drop. Unlike [`DeviceBuf::alloc_pinned`] (a
+/// mapped stage that kernels read) it is sized once at start-up, possibly at tens of
+/// GB, so a refusal is an ordinary `Err` its caller can answer with a smaller size.
+pub struct PinnedHost {
+    ptr: *mut c_void,
+    bytes: usize,
+}
+
+// SAFETY: plain page-locked memory owned by this value. It hands out its address only;
+// the caller orders CPU access against the device copies that use it.
+unsafe impl Send for PinnedHost {}
+unsafe impl Sync for PinnedHost {}
+
+impl PinnedHost {
+    /// `bytes` of page-locked host memory (one `cudaHostAlloc`). Refused inside a capture
+    /// window (I-P4). A failed allocation records its code in the calling thread's
+    /// last-error slot; it is consumed here, where it is known to be this call's own, or
+    /// the next kernel launch would observe it and take the blame (see `error.rs`). A
+    /// code latched before this call is named instead.
+    pub fn alloc(bytes: usize) -> Result<Self> {
+        if CaptureGuard::active() {
+            return Err(Error("cudaHostAlloc is a host syscall and must not run during capture (I-P4)"));
+        }
+        if bytes == 0 {
+            return Err(Error("device-memory: a pinned host block of 0 bytes"));
+        }
+        let mut ptr = std::ptr::null_mut();
+        let rc = unsafe {
+            observation::measure_call(observation::Operation::HostAlloc, bytes as u64, || {
+                cudaHostAlloc(&mut ptr, bytes, HOST_ALLOC_DEFAULT)
+            })
+        };
+        if rc != 0 {
+            let recorded = crate::error::take_latched_code();
+            if recorded != 0 && recorded != rc {
+                return Err(crate::error::named_code("cudaHostAlloc (an earlier error was latched)", recorded));
+            }
+        }
+        check_rt(rc, "cudaHostAlloc (pinned host block)")?;
+        if ptr.is_null() {
+            return Err(Error("device-memory: cudaHostAlloc returned no block"));
+        }
+        Ok(PinnedHost { ptr, bytes })
+    }
+
+    /// The host address of byte 0.
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.ptr
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// The block's bytes, for a reader that knows no device copy into them is in flight.
+    pub fn as_slice(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.bytes) }
+    }
+}
+
+impl Drop for PinnedHost {
+    fn drop(&mut self) {
+        unsafe {
+            observation::measure_call(observation::Operation::FreeHost, self.bytes as u64, || cudaFreeHost(self.ptr));
         }
     }
 }

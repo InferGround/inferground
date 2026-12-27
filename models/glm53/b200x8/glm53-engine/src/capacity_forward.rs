@@ -58,28 +58,38 @@ impl Options {
     }
 
     pub fn validate(self) -> Result<()> {
-        if self.verify_graph && (!self.mtp || self.mtp_drafts < 2 || cfg!(feature = "digest")) {
-            return Err(error("verify graphs need MTP with two or more drafts and a build without digests"));
+        // Each refusal names the key: the launcher shows it to the user (`check_settings`).
+        if self.verify_graph && (!self.mtp || self.mtp_drafts < 2) {
+            return Err(error("verify_graph = true needs mtp_drafts of 2 or more"));
+        }
+        if self.verify_graph && cfg!(feature = "digest") {
+            return Err(error("verify_graph = true needs a build without digests"));
         }
         if self.verify_shared_overlap && cfg!(feature = "digest") {
             return Err(error("the verify shared overlap needs a build without digests"));
         }
-        if self.rank >= 8
-            || self.resident_tokens == 0
-            || !self.resident_tokens.is_multiple_of(128)
-            || self.resident_tokens > crate::serving_batch::MAX_RESIDENT_TOKENS
-            || !(1..=crate::serving_batch::MAX_STEP_ROWS).contains(&self.chunk_rows)
-            || !(1..=MAX_ACTIVE_PER_RANK).contains(&self.active_per_rank)
-            || self.active_per_rank as usize > self.chunk_rows
-            || self.score_bytes > 512 << 20
-            || self.score_bytes < (u64::from(self.resident_tokens) + 128) * 16
-            || (self.mtp && self.chunk_rows <= 64)
-            || !(1..=crate::serving_batch::MAX_MTP_DRAFTS).contains(&usize::from(self.mtp_drafts))
-            || (!self.mtp && self.mtp_drafts != 1)
-        {
-            return Err(error(
-                "rank, initial NN rows, resident extent or physical four-row score budget refused",
-            ));
+        if self.rank >= 8 {
+            return Err(error("rank must be 0 to 7"));
+        }
+        let most = crate::serving_batch::MAX_RESIDENT_TOKENS;
+        if self.resident_tokens == 0 || !self.resident_tokens.is_multiple_of(128) || self.resident_tokens > most {
+            return Err(error(format!("resident_tokens must be a multiple of 128, at most {most}")));
+        }
+        if !(1..=MAX_ACTIVE_PER_RANK).contains(&self.active_per_rank) {
+            return Err(error(format!("active_per_rank must be 1 to {MAX_ACTIVE_PER_RANK}")));
+        }
+        // At least one row per active request, and more than 64 with MTP.
+        let least = if self.mtp { self.active_per_rank.max(65) } else { self.active_per_rank } as usize;
+        let most = crate::serving_batch::MAX_STEP_ROWS;
+        if !(least..=most).contains(&self.chunk_rows) {
+            return Err(error(format!("chunk_rows must be {least} to {most}")));
+        }
+        let most = crate::serving_batch::MAX_MTP_DRAFTS;
+        if !(1..=most).contains(&usize::from(self.mtp_drafts)) || (!self.mtp && self.mtp_drafts != 1) {
+            return Err(error(format!("mtp_drafts must be 0 to {most}")));
+        }
+        if self.score_bytes > 512 << 20 || self.score_bytes < (u64::from(self.resident_tokens) + 128) * 16 {
+            return Err(error("score_bytes must be at most 512 MiB and hold 16 bytes per resident token"));
         }
         Ok(())
     }
@@ -348,6 +358,10 @@ pub(crate) fn verify_extend() -> bool {
 /// The inputs of one request's next draft: (request, its previous draft, index of the
 /// row whose post-norm MTP hidden it reads among the draft rows of the pass before).
 type SecondDraft = (u32, u32, u32);
+
+/// Waits for the grammar masks that were not there when a step was planned: per request id, the
+/// bitmask of each of its rows. Asked once, before the step samples.
+pub type LateMasks<'a> = dyn FnMut() -> Result<Vec<(u32, Vec<Arc<[u32]>>)>> + 'a;
 /// MTP input ids and greedy-key destinations of one rank's rows.
 ///
 /// `tokens` are the local rows' input tokens, `spans` each sequence's local rows and
@@ -1161,11 +1175,13 @@ impl Runtime {
             observe_complete_logits,
             next_tokens,
             drafts,
+            None,
         )
     }
     /// [`Self::forward`] producing `step_drafts` drafts per output request, at most the
     /// configured count (a shallow step of the adaptive depth produces fewer). Every
     /// rank passes the same count: each further draft is one more collective MTP-only pass.
+    /// `late` answers with the grammar masks the step's sampling requests still lack.
     #[allow(clippy::too_many_arguments)]
     pub fn forward_drafts(
         &mut self,
@@ -1177,6 +1193,7 @@ impl Runtime {
         observe_complete_logits: bool,
         next_tokens: &[(u32, u32)],
         step_drafts: u8,
+        late: Option<&mut LateMasks<'_>>,
     ) -> Result<Output> {
         if step_drafts == 0 || step_drafts > self.options.mtp_drafts {
             return Err(error("step drafts exceed the configured draft count"));
@@ -1195,7 +1212,7 @@ impl Runtime {
             let plan = requests.plan(chunks, group_mode)?;
             host_mark(19, &mut since);
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-                self.forward_inner(epoch, &plan, output_requests, observe_complete_logits, next_tokens)
+                self.forward_inner(epoch, &plan, output_requests, observe_complete_logits, next_tokens, late)
             }))
             .unwrap_or_else(|_| Err(error("native capacity epoch panicked")))
         };
@@ -1479,6 +1496,7 @@ impl Runtime {
         output_requests: &[u32],
         observe: bool,
         next_tokens: &[(u32, u32)],
+        late: Option<&mut LateMasks<'_>>,
     ) -> Result<(Output, Commit, Vec<SecondDraft>)> {
         let mut since = std::time::Instant::now();
         let rank = usize::from(self.rank);
@@ -1588,7 +1606,7 @@ impl Runtime {
         // four rows and 16 requests of eight are different shapes of 128 rows (adaptive depth).
         let verify_span = sequences.first().map_or(0, |s| s.rows.len());
         let longest = plan.rows()[local.clone()].iter().map(|r| r.causal_len).max().unwrap_or(0);
-        let step_sampling = std::mem::take(&mut self.step_sampling);
+        let mut step_sampling = std::mem::take(&mut self.step_sampling);
         let graph_shape = self.options.verify_graph
             && step_sampling.is_empty()
             && plan.mode() == crate::serving_batch::CollectiveMode::Decode
@@ -1686,6 +1704,19 @@ impl Runtime {
         dsa.finish()?;
         if self.draft_greedy.is_none() {
             logits = target_head(&mut self.nn, &mut self.greedy, &self.stage, &stream, &head_rows, false)?;
+        }
+        // Masks that were not there when the step was planned: only the sampler reads them, and
+        // the model, the heads and the first draft are enqueued, so the wait overlaps the GPU
+        // (as SGLang, which builds the bitmask after it launched the target verify).
+        if let Some(late) = late {
+            for (request_id, rows) in late()? {
+                step_sampling
+                    .iter_mut()
+                    .find(|(id, _)| *id == request_id)
+                    .and_then(|(_, step)| step.extras.as_mut())
+                    .ok_or_else(|| error("late grammar masks for a request that does not sample"))?
+                    .grammar = rows;
+            }
         }
         // Device sampling of the step's sampling requests, after the heads and the greedy
         // reductions on the same stream (the greedy keys still feed the MTP layer).

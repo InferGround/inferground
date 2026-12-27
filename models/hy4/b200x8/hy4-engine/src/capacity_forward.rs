@@ -3095,6 +3095,7 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weights::RevertSet;
 
     /// The startup bound with pooled prefill on: room for the exchange keeps the start as it is;
     /// a rank short of it (this one or another) makes every rank fall back, log why and by how
@@ -3443,8 +3444,8 @@ mod tests {
         let spare = measured_free_before_cache - (with_vision - lazy_bytes(true));
         assert!((300_000_000..400_000_000).contains(&spare), "spare {spare}");
     }
-    /// The KV pool's default follows the revert table (`weights::BF16_REVERT`) and this build's
-    /// workspace changes: the BF16 banks hold `r5_native_dense::bf16_bank_extra_bytes` more per rank
+    /// The KV pool's default follows the revert table (`weights::RevertSet`) and this build's
+    /// workspace changes: the BF16 banks hold `r5_native_dense::bf16_bank_extra_bytes_in` more per rank
     /// before the cache opens than their FP8 packs did, the workspace changes free
     /// `serve_launch::WORKSPACE_SAVINGS`, and `serve_launch::resident_tokens_for` gives up the fewest
     /// pages of 128 tokens that keep the measured free memory, so adjusted, above the vision-on bound
@@ -3493,8 +3494,13 @@ mod tests {
         assert_eq!(KV_POOL_MARGIN, 128 << 20);
         // The default is the fewest pages that keep the margin, for any added and freed bytes.
         for (added, freed) in [
-            (crate::r5_native_dense::bf16_bank_extra_bytes() as u64, 0),
-            (crate::r5_native_dense::bf16_bank_extra_bytes() as u64, WORKSPACE_SAVINGS),
+            (crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64, 0),
+            (crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64, WORKSPACE_SAVINGS),
+            (crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::AttentionInputs) as u64, 0),
+            (
+                crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::AttentionInputs) as u64,
+                WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED,
+            ),
             (0, 0),
             (300_000_000, 0),
             (4_389_640_192, 0),
@@ -3522,7 +3528,7 @@ mod tests {
         assert_eq!(resident_tokens_for(2_883_944_448, WORKSPACE_SAVINGS + 1_664_413_700), 1_048_576);
         assert_eq!(resident_tokens_for(2_883_944_448, WORKSPACE_SAVINGS + 1_664_413_699), 1_048_576 - 128);
         // The shipped table: the shared experts.
-        let extra = crate::r5_native_dense::bf16_bank_extra_bytes() as u64;
+        let extra = crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64;
         assert_eq!((extra, WORKSPACE_SAVINGS), (2_883_944_448, 1_524_629_504));
         let free = MEASURED_FREE_BEFORE_CACHE + WORKSPACE_SAVINGS - extra;
         assert_eq!(free - bound(resident_tokens_for(extra, WORKSPACE_SAVINGS)), 135_122_940);
@@ -3556,6 +3562,15 @@ mod tests {
         let text = Options { resident_tokens: B200X8_RESIDENT_TOKENS, vision_reserve_bytes: 0, ..served };
         let main = serving_mla::required_bytes_fp8_layers(B200X8_RESIDENT_TOKENS, 4096, false).unwrap() as u64;
         assert!(free - cache_upper_bound(&text, main) > 3_900_000_000);
+        // `bf16_attention_inputs`: that table's banks hold 4,389,640,192 B more; its default pool (DFly2
+        // off) keeps the margin above the vision-on bound, and the next page would not.
+        let set = RevertSet::AttentionInputs;
+        let extra_on = crate::r5_native_dense::bf16_bank_extra_bytes_in(set) as u64;
+        assert_eq!(extra_on - extra, 4_389_640_192);
+        let pool_on = crate::serve_launch::default_pool_in(set, false, 8192);
+        assert_eq!(pool_on, round_to_tier(resident_tokens_for(extra_on, WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED), KV_POOL_TIER));
+        let free_on = MEASURED_FREE_BEFORE_CACHE + WORKSPACE_SAVINGS + EMPTY_CACHE_RETURNED - extra_on;
+        assert!(free_on - bound(pool_on) >= KV_POOL_MARGIN && free_on < bound(pool_on + 128) + KV_POOL_MARGIN);
     }
 
     /// The workspace changes' bytes, from the code that sizes each workspace.
@@ -3623,7 +3638,7 @@ mod tests {
             let main = serving_mla::required_bytes_fp8_layers(tokens, options.chunk_rows, false).unwrap() as u64;
             cache_upper_bound(&options, main)
         };
-        let extra = crate::r5_native_dense::bf16_bank_extra_bytes() as u64;
+        let extra = crate::r5_native_dense::bf16_bank_extra_bytes_in(RevertSet::Shipped) as u64;
         let freed = WORKSPACE_SAVINGS - COMBINE_SOURCE_SAVING + EMPTY_CACHE_RETURNED;
         let tokens = layer_dump_resident_tokens();
         assert_eq!(tokens, round_to_tier(resident_tokens_for(extra, freed), KV_POOL_TIER));

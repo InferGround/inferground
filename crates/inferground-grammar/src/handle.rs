@@ -17,6 +17,7 @@ use llguidance::{Matcher, ParserFactory};
 use serde_json::Value;
 
 use crate::hf_env::ByteTokenizer;
+use crate::reasoning_markers::{ReasoningMarkers, ToolStart};
 
 /// A structured-output constraint from the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,13 @@ impl GrammarCompiler {
 
     pub fn eos_tokens(&self) -> &[TokenId] {
         &self.eos_tokens
+    }
+
+    /// The markers of a [`ReasoningGate`](crate::ReasoningGate): `end` is the
+    /// reasoning end tag (`</think>`), `tool_start` a tool-call start that ends
+    /// the reasoning too. Build it once per model.
+    pub fn reasoning_markers(&self, end: &str, tool_start: Option<ToolStart<'_>>) -> ReasoningMarkers {
+        ReasoningMarkers::new(self.factory.tok_env().clone(), end, tool_start)
     }
 
     /// The id of a special token (`<|...|>`, `<...>` added tokens and the
