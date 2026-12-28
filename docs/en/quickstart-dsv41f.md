@@ -394,7 +394,18 @@ them, with the libjpeg-turbo and libwebp versions it bundles; an animated WebP g
 first frame).
 Data URLs only (the server does not fetch remote URLs), at most 32 MiB encoded and
 64 Mi pixels decoded per image (larger images get 400; the reference engine has no pixel
-limit). EXIF orientation is not applied, as the reference engine does not apply it.
+limit). The images of one request may take at most 216 MiB together, counted after
+resizing at three bytes per pixel, which is room for at least 41 images of the largest
+size. A request over that gets 400. EXIF orientation is not applied, as the reference
+engine does not apply it.
+
+**Many large images in one request pause the other requests.** While the images of a
+request are encoded, every running request on all 8 GPUs waits, about 0.25 s for each
+large image. With 240 text requests running, the longest pause was 0.7 s for one image of
+1344x1344, 2.3 and 2.9 s for eight in two runs, and 9.4 s for 36. 2026.12.28 does the same
+(9.2 s for 36). The server goes on and no request fails. An
+improvement is planned for the next release; until then, limit the number of images in a
+request if you control the clients.
 
 ## 6. Check the installation
 

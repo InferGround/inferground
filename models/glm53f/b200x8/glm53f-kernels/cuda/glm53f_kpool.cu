@@ -462,6 +462,9 @@ __global__ void kpool_select_top512_kernel(const float* __restrict__ scores,
             if (w < warp_h) w_base += s_wsum[w];
         }
         const uint32_t rem = s_remaining;
+        // Every thread reads the count before the one that finds the bin lowers it: a thread that saw the
+        // lowered count could take a higher bin too, and the row would keep too few groups.
+        __syncthreads();
         const uint32_t t_end = w_base + w_incl;
         const uint32_t t_start = t_end - t_sum;
         if (t_start < rem && t_end >= rem) {

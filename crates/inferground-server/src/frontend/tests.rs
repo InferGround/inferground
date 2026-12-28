@@ -172,6 +172,54 @@ fn params_rejections() {
     );
 }
 
+/// A request its worker refused is the client's error; any other failure is the server's.
+#[test]
+fn a_refused_request_answers_400_and_a_failed_one_500() {
+    use super::openai::failed;
+    let refused = format!("{}stop token outside the vocabulary", inferground_backend::REFUSED_PREFIX);
+    assert_eq!(failed(&refused), (400, refused.clone()));
+    assert_eq!(failed("worker rank 0 exited"), (500, "generation failed: worker rank 0 exited".into()));
+}
+
+/// A stop id outside the vocabulary, more stop ids than the limit and an over-long `cache_salt`
+/// are 400s on every route that takes them; the bounds themselves are served. (A worker ends at
+/// a request it cannot read, so these must not reach one.)
+#[tokio::test]
+async fn stop_ids_and_cache_salt_are_bounded_on_every_route() {
+    use super::openai::{MAX_CACHE_SALT_BYTES, MAX_STOP_TOKEN_IDS};
+    let a = app(1);
+    let chat = json!({"model": "mock", "max_tokens": 2, "messages": [{"role": "user", "content": "hi"}]});
+    let text = json!({"model": "mock", "max_tokens": 2, "prompt": "hi"});
+    let routes = [("/v1/chat/completions", &chat, true), ("/v1/completions", &text, true), ("/v1/messages", &chat, false)];
+    let salt = |n: usize| ("cache_salt", json!("s".repeat(n)));
+    let stops = |ids: Vec<u32>| ("stop_token_ids", json!(ids));
+    let cases = [
+        (salt(MAX_CACHE_SALT_BYTES), 200, "cache_salt"),
+        (salt(MAX_CACHE_SALT_BYTES + 1), 400, "cache_salt"),
+        (stops(vec![259]), 200, "stop_token_ids"),
+        (stops(vec![5, 260]), 400, "stop_token_ids"),
+        (stops(vec![u32::MAX]), 400, "stop_token_ids"),
+        (stops(vec![259; MAX_STOP_TOKEN_IDS]), 200, "stop_token_ids"),
+        (stops(vec![259; MAX_STOP_TOKEN_IDS + 1]), 400, "stop_token_ids"),
+    ];
+    for (path, base, takes_stop_ids) in routes {
+        for ((field, value), want, names) in &cases {
+            if *field == "stop_token_ids" && !takes_stop_ids {
+                continue;
+            }
+            for stream in [false, true] {
+                let mut body = base.clone();
+                body[*field] = value.clone();
+                body["stream"] = json!(stream);
+                let (st, text) = post_text(&a, path, body).await;
+                let shown: String = text.chars().take(200).collect();
+                assert_eq!(st, *want, "{path} {field} stream {stream}: {shown}");
+                assert!(*want == 200 || text.contains(names), "{path} {field}: {shown}");
+            }
+        }
+    }
+}
+
 #[test]
 fn prompt_forms() {
     use super::openai::take_prompt;

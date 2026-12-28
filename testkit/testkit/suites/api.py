@@ -395,6 +395,162 @@ def errors_413(ctx):
     check(h.status_code == 200, f"/health {h.status_code} after oversized body")
 
 
+BOUNDS_IDS = 4_000_000        # stop_token_ids of 7 bytes each: a 28 MB body, over a 16 MiB line between two processes
+BOUNDS_BODY = 32 << 20        # the largest body a server takes; it may be less, and its 413 names it
+
+
+def _bounds_fields(ctx) -> list[tuple[str, str, dict]]:
+    """(name, path, fields) of requests at or past the edge of one field: each is a client's mistake or an extreme that
+    the API allows, so each must be refused with a 4xx or answered."""
+    small = ctx.quick
+    ids = lambda n: [100_000 + i % 20_000 for i in range(min(n, 5000) if small else n)]  # noqa: E731 - inside every served vocabulary
+    many = 1000 if small else 100_000
+    deep: dict = {"type": "string"}
+    for _ in range(40):
+        deep = {"type": "object", "properties": {"a": deep}, "required": ["a"]}
+    comp, chat = "/v1/completions", "/v1/chat/completions"
+    c = {
+        "stop_token_ids outside the vocabulary": {"stop_token_ids": [200_000]},
+        "stop_token_ids 2^32-1": {"stop_token_ids": [2**32 - 1]},
+        "stop_token_ids 2^32": {"stop_token_ids": [2**32]},
+        "stop_token_ids -1": {"stop_token_ids": [-1]},
+        "stop_token_ids 1.5": {"stop_token_ids": [1.5]},
+        "stop_token_ids distinct, half of them outside the vocabulary": {"stop_token_ids": list(range(1000, 1000 + (5000 if small else 2_000_000)))},
+        "stop_token_ids by the million": {"stop_token_ids": ids(BOUNDS_IDS)},
+        "stop_token_ids up to the body limit": {"stop_token_ids": ids((BOUNDS_BODY - 400) // 7)},
+        "cache_salt of 5,000 bytes": {"cache_salt": "s" * 5000},
+        "cache_salt of 5 MB": {"cache_salt": "s" * (5000 if small else 5_000_000)},
+        "cache_salt with a NUL and an emoji": {"cache_salt": "\0\U0001f600"},
+        "stop string of 1 MB": {"stop": ["x" * (10 * many)]},
+        "stop strings by the hundred thousand": {"stop": [f"stop{i}" for i in range(many)]},
+        "logit_bias on many ids": {"logit_bias": {str(1000 + i): 1.0 for i in range(many)}},
+        "logit_bias outside the vocabulary": {"logit_bias": {"200000": 5.0}},
+        "logit_bias id 2^32-1": {"logit_bias": {str(2**32 - 1): 5.0}},
+        "logit_bias 1e30": {"logit_bias": {"1000": 1e30}},
+        "prompt id outside the vocabulary": {"prompt": [1000, 200_000]},
+        "prompt id 2^32-1": {"prompt": [1000, 2**32 - 1]},
+        "prompt without ids": {"prompt": []},
+        "max_tokens 2^31": {"max_tokens": 2**31, "stop": ["5"]},
+        "max_tokens 2^63": {"max_tokens": 2**63, "stop": ["5"]},
+        "max_tokens 1.5": {"max_tokens": 1.5},
+        "max_tokens 0": {"max_tokens": 0},
+        "min_tokens 2^32-1": {"min_tokens": 2**32 - 1},
+        "min_tokens -1": {"min_tokens": -1},
+        "top_k 2^31-1": {"temperature": 1, "top_k": 2**31 - 1},
+        "top_k -5": {"temperature": 1, "top_k": -5},
+        "seed -1": {"temperature": 1, "seed": -1},
+        "seed 2^63": {"temperature": 1, "seed": 2**63},
+        "temperature 1e30": {"temperature": 1e30},
+        "temperature 1e-45": {"temperature": 1e-45},
+        "top_p 1e-45": {"temperature": 1, "top_p": 1e-45},
+        "repetition_penalty 1e30": {"repetition_penalty": 1e30},
+        "repetition_penalty 1e-30": {"repetition_penalty": 1e-30},
+        "frequency_penalty 1e30": {"frequency_penalty": 1e30},
+        "logprobs 2^31": {"logprobs": 2**31},
+        "n 100,000": {"n": 100_000},
+        "priority 2^40": {"priority": 2**40},
+        "routed_dp_rank 99": {"routed_dp_rank": 99},
+        "rid of 1 MB": {"rid": "r" * (10 * many)},
+        "rid empty": {"rid": ""},
+        "regex of nested repeats": {"regex": "((a{1,999}){1,999}){1,999}"},
+    }
+    h = {
+        "messages empty": {"messages": []},
+        "message content empty": {"messages": [{"role": "user", "content": ""}]},
+        "json_schema 40 levels deep": {"response_format": {"type": "json_schema", "json_schema": {"name": "d", "schema": deep}}},
+    }
+    return [(k, comp, v) for k, v in c.items()] + [(k, chat, v) for k, v in h.items()]
+
+
+def _bounds_alive(ctx) -> str | None:
+    """Why the server no longer serves, or None: /health, 16 ordinary requests at once (some on every GPU), /health."""
+    def health():
+        r = ctx.client.get("/health")
+        return None if r.status_code == 200 else f"/health {r.status_code}: {r.text[:160]}"
+
+    def one(i: int):
+        r = ctx.client.post("/v1/completions", {"model": ctx.served_name, "prompt": f"The capital of France is ({i})",
+                                                "max_tokens": 8, "temperature": 0}, timeout=60)
+        return None if r.status_code == 200 else f"an ordinary request: HTTP {r.status_code}: {r.text[:160]}"
+    try:
+        with cf.ThreadPoolExecutor(16) as ex:
+            return health() or next((x for x in ex.map(one, range(16)) if x), None) or health()
+    except Exception as exc:  # noqa: BLE001 - it does not answer: that is the finding
+        return f"{type(exc).__name__}: {str(exc)[:160]}"
+
+
+def _bounds_run(ctx, requests, timeout: float) -> None:
+    """Send the requests one at a time; each must end in a 2xx or a 4xx, and the server must still serve after it."""
+    rows, wrong = [], []
+
+    def send(path, body):
+        try:
+            raw = json.dumps(body, separators=(",", ":")).encode()
+            r = ctx.client.post(path, raw=raw, timeout=timeout)
+            return r.status_code, r.text[:300]
+        except Exception as exc:  # noqa: BLE001 - a dropped connection or a timeout is a failure of this request
+            return type(exc).__name__, str(exc)[:300]
+
+    try:
+        for name, path, fields in requests:
+            base = {"model": ctx.served_name, "max_tokens": 16, "temperature": 0}
+            base.update({"prompt": "Count from 1 to 20:"} if path == "/v1/completions" else {"messages": COUNT})
+            t0 = time.monotonic()
+            got = [send(path, {**base, **fields})]
+            limit = re.search(r"limit of (\d+) bytes", got[0][1]) if name.endswith("up to the body limit") and got[0][0] == 413 else None
+            if limit:   # the served limit follows the context length: once more, just under it
+                got.append(send(path, {**base, "stop_token_ids": fields["stop_token_ids"][: (int(limit[1]) - 400) // 7]}))
+            if name == "rid empty":   # and one rid on two requests at once
+                twice = {**base, "max_tokens": 64, "ignore_eos": True, "rid": "testkit-same-rid"}
+                with cf.ThreadPoolExecutor(2) as ex:
+                    got += list(ex.map(lambda _: send(path, twice), range(2)))
+            row = {"request": name, "status": [g[0] for g in got], "seconds": round(time.monotonic() - t0, 2),
+                   "reply": got[0][1], "after": _bounds_alive(ctx)}
+            rows.append(row)
+            if row["after"]:
+                raise CheckFailed(f"{name} (HTTP {row['status']}): the server no longer serves: {row['after']}")
+            if any(not isinstance(g[0], int) or not (200 <= g[0] < 300 or 400 <= g[0] < 500) for g in got):
+                wrong.append(f"{name}: {row['status']} {row['reply'][:120]}")
+    finally:
+        ctx.rec.metrics.update(requests=len(rows), refused=sum(isinstance(x, int) and 400 <= x < 500 for r in rows for x in r["status"]),
+                               slowest_s=max((r["seconds"] for r in rows), default=0))
+        ctx.artifact(f"{ctx.rec.case_id}.requests.jsonl", rows)
+    check(not wrong, f"{len(wrong)} requests neither answered nor refused with a 4xx: " + "; ".join(wrong[:4]))
+
+
+@case("api.bounds.fields")
+def bounds_fields(ctx):
+    """One request with a field at or past its limit is refused (4xx) or answered, and never ends the service."""
+    _bounds_run(ctx, _bounds_fields(ctx), 180)
+
+
+@case("api.bounds.images", requires=("model.vision",))
+def bounds_images(ctx):
+    """As many images of the largest size as a request may hold (api.bounds_images: counts; api.bounds_image_size),
+    and images that cannot be read: refused or answered, and the server still serves."""
+    import base64
+
+    from testkit.suites.common import _synthetic_png
+
+    def msg(urls):
+        return {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": u}} for u in urls]
+                              + [{"type": "text", "text": "Describe the colours."}]}]}
+    b64 = lambda raw: "data:image/png;base64," + base64.b64encode(raw).decode()  # noqa: E731
+    w, h = (64, 64) if ctx.quick else ctx.model.get("api.bounds_image_size", [2800, 2240])
+    counts = ctx.model.get("api.bounds_images", [1, 2])
+    pool = [b64(_synthetic_png(w, h, i * 5)) for i in range(max(counts))]
+    good = bytearray(_synthetic_png(64, 64, 1))
+    huge = bytes(good[:16]) + (60_000).to_bytes(4, "big") * 2 + bytes(good[24:])
+    rows = [("image data that is not base64", msg(["data:image/png;base64,\u00ff***"])),
+            ("image bytes that are no image", msg([b64(bytes([255, 254, 0, 200]) * 64)])),
+            ("image cut in half", msg([b64(bytes(good[: len(good) // 2]))])),
+            ("image header of 60,000 x 60,000", msg([b64(huge)])),
+            ("image of 1 x 1", msg([b64(_synthetic_png(1, 1, 3))])),
+            ("image of 4,000 x 1", msg([b64(_synthetic_png(4000, 1, 3))]))]
+    rows += [(f"{n} images of {w} x {h}", msg(pool[:n])) for n in counts]
+    _bounds_run(ctx, [(name, "/v1/chat/completions", f) for name, f in rows], 300)
+
+
 def _capacity(ctx) -> int | None:
     from testkit.suites.common import server_capacity
 

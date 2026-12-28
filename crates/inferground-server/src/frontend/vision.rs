@@ -24,6 +24,13 @@ pub const MAX_SOURCE_PIXELS: u64 = 64 << 20;
 /// Encoded bytes accepted per image.
 pub const MAX_ENCODED_BYTES: usize = 32 << 20;
 
+/// Resized bytes accepted per request, all images together: 41 images of 1344x1344, the largest
+/// V4.1F takes. With their base64 (4/3) they leave 32 MiB of a 320 MiB message to a worker for the
+/// rest of the request; a prompt of 1 Mi token ids takes at most 8 MiB of that.
+pub const MAX_REQUEST_IMAGE_BYTES: usize = 216 << 20;
+const _: () = assert!(MAX_REQUEST_IMAGE_BYTES >= 40 * 1344 * 1344 * 3);
+const _: () = assert!(MAX_REQUEST_IMAGE_BYTES / 3 * 4 + (32 << 20) <= 320 << 20);
+
 /// Vision preprocessing of the served model.
 pub struct VisionPipeline {
     params: GeometryParams,
@@ -61,6 +68,11 @@ impl VisionPipeline {
     /// position of `urls`. Blocking (decode and resize): call it off the
     /// async runtime.
     pub fn process(&self, input_ids: &[u32], urls: &[String]) -> Result<(Vec<u32>, Vec<MmInput>), String> {
+        self.process_within(input_ids, urls, MAX_REQUEST_IMAGE_BYTES)
+    }
+
+    /// [`Self::process`] with at most `limit` resized bytes over all images.
+    fn process_within(&self, input_ids: &[u32], urls: &[String], limit: usize) -> Result<(Vec<u32>, Vec<MmInput>), String> {
         let n_placeholders = input_ids.iter().filter(|&&t| t == self.placeholder_id).count();
         if n_placeholders != urls.len() {
             return Err(format!("the prompt has {n_placeholders} image placeholders for {} images", urls.len()));
@@ -68,6 +80,7 @@ impl VisionPipeline {
         let mut out = Vec::with_capacity(input_ids.len());
         let mut mm = Vec::with_capacity(urls.len());
         let mut next = 0;
+        let mut total = 0;
         for &t in input_ids {
             if t != self.placeholder_id {
                 out.push(t);
@@ -78,6 +91,10 @@ impl VisionPipeline {
             let bytes = fetch(url)?;
             let img = inferground_image::decode(&bytes, MAX_SOURCE_PIXELS).map_err(|e| format!("image {next}: {e}"))?;
             let (input, span) = self.prepare(img)?;
+            total += input.data.len();
+            if total > limit {
+                return Err(format!("the images of one request may take at most {} MiB after resizing", limit >> 20));
+            }
             let start = out.len() as u32;
             out.push(self.first_id);
             out.extend(std::iter::repeat_n(self.pad_id, span - 1));
@@ -220,6 +237,16 @@ mod tests {
         assert_eq!(*out.last().unwrap(), 3);
         assert_eq!(mm[0].hash, mm[1].hash);
         assert_eq!(mm[0].hash.len(), 64);
+    }
+
+    /// The number of images is not limited, their resized bytes together are.
+    #[test]
+    fn the_images_of_a_request_are_bounded_together() {
+        let v = VisionPipeline::from_profile(&profile(), 1000).unwrap().unwrap();
+        let one = v.process(&[7], &[data_url(PNG)]).unwrap().1[0].data.len();
+        let request = |n: usize| v.process_within(&vec![7; n], &vec![data_url(PNG); n], 3 * one);
+        assert_eq!(request(3).unwrap().1.len(), 3);
+        assert!(request(4).unwrap_err().contains("after resizing"));
     }
 
     #[test]

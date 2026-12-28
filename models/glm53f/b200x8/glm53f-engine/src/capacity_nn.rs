@@ -1044,6 +1044,7 @@ impl Layers {
     pub(super) fn encode_vision_image(
         &mut self,
         stream: &Stream,
+        attention: &mut crate::r5_native_mla::packed::Decoder,
         height: u32,
         width: u32,
         rgb_u8: &[u8],
@@ -1053,7 +1054,7 @@ impl Layers {
             .vision
             .as_mut()
             .ok_or_else(|| error("vision image reached a rank whose vision tower is off"))?;
-        vit.encode(stream, &self.head, height, width, rgb_u8)
+        vit.encode(stream, &self.head, attention, height, width, rgb_u8)
     }
 
     #[allow(dead_code)]

@@ -13,9 +13,15 @@ on one hardware profile, with the official serving configuration compiled in.
 After the build, `inferground serve` starts an OpenAI- and Anthropic-compatible
 server. No environment variables or tuning flags are needed.
 
-> Status: release 2026.12.28 (the first public release was 2026.12.7). What
-> changed: [CHANGELOG.md](CHANGELOG.md). Performance is compared with
-> 2026.12.21; 2026.12.24 was that release with a security fix. The validated
+> **Security:** in releases 2026.12.7 to 2026.12.28, one request can stop the
+> server. This affects GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash, Hy4 and
+> Hy4-Flash. Upgrade to 2026.12.29; see the
+> [security advisories](https://github.com/InferGround/inferground/security/advisories).
+
+> Status: release 2026.12.29, which is 2026.12.28 with that fix and a fix to the
+> attention of GLM-5.3-Flash (the first public release was 2026.12.7). The
+> performance figures below are those published with 2026.12.28, compared with
+> 2026.12.21. What changed: [CHANGELOG.md](CHANGELOG.md). The validated
 > scope is listed under [Validated scope](#validated-scope). Anything outside
 > it is experimental.
 
@@ -308,7 +314,7 @@ planned work, with the commands to reproduce every number:
 | Hy4 | [PERFORMANCE-v2026.12.28.md](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/hy4/b200x8/PERFORMANCE-v2026.12.21.md) |
 | MiMo-V2.6-Flash | [PERFORMANCE-v2026.12.28.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.21.md) |
 | Hy4-Flash | [PERFORMANCE-v2026.12.28.md](models/hy4f/b200x8/PERFORMANCE-v2026.12.28.md) | new in 2026.12.28 |
-| GLM-5.3-Flash | [PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md) | new in 2026.12.28 |
+| GLM-5.3-Flash | [PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md); after the fixes: [PERFORMANCE-v2026.12.29.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.29.md) | new in 2026.12.28 |
 
 A page is frozen once its release is out; each model's `PERFORMANCE.md` lists all of them. The pages
 also give each model's latest 6-hour soak test, most of them on earlier builds. On this release's

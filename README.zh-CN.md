@@ -6,7 +6,9 @@
 
 InferGround 是一个用 Rust 和 CUDA 编写的大模型推理引擎，面向单机 NVIDIA Blackwell 服务器。模型和硬件在构建时选定：一次构建只产出一个 `inferground` 二进制，专门服务一个模型在一种硬件配置上运行，官方服务配置也一并编译进去。构建完成后，`inferground serve` 启动一个兼容 OpenAI 和 Anthropic 协议的服务，不需要任何环境变量或调优参数。
 
-> 状态：2026.12.28 版（首个公开版本为 2026.12.7）。改动见 [CHANGELOG.md](CHANGELOG.md)。性能和 2026.12.21 比；2026.12.24 是 2026.12.21 加上一项安全修复。经过验证的范围见[验证范围](#验证范围)，范围之外的用法均属实验性质。
+> **安全提示：** 2026.12.7 到 2026.12.28 的版本，一条请求就能让服务退出，涉及 GLM-5.3、GLM-5.3-Flash、DeepSeek-V4.1-Flash、Hy4 和 Hy4-Flash。请升级到 2026.12.29，详见[安全公告](https://github.com/InferGround/inferground/security/advisories)。
+
+> 状态：2026.12.29 版，即 2026.12.28 加上这项修复和 GLM-5.3-Flash 注意力的一处修复（首个公开版本为 2026.12.7）。改动见 [CHANGELOG.md](CHANGELOG.md)。下文的性能数字沿用 2026.12.28 发布时的，和 2026.12.21 比。经过验证的范围见[验证范围](#验证范围)，范围之外的用法均属实验性质。
 
 ## 使命
 
@@ -169,7 +171,7 @@ MiniMax-H3 生成视频，测法不同，见它的[性能页](models/mxh3/b200x8
 | Hy4 | [PERFORMANCE-v2026.12.28.md](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/hy4/b200x8/PERFORMANCE-v2026.12.21.md) |
 | MiMo-V2.6-Flash | [PERFORMANCE-v2026.12.28.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.28.md) | [PERFORMANCE-v2026.12.21.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.21.md) |
 | Hy4-Flash | [PERFORMANCE-v2026.12.28.md](models/hy4f/b200x8/PERFORMANCE-v2026.12.28.md) | 2026.12.28 新增 |
-| GLM-5.3-Flash | [PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md) | 2026.12.28 新增 |
+| GLM-5.3-Flash | [PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md)；修复后：[PERFORMANCE-v2026.12.29.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.29.md) | 2026.12.28 新增 |
 
 每个版本发布后，它的性能页就冻结不再改动；各模型目录下的 `PERFORMANCE.md` 列出所有版本。各页也给出该模型最近一次 6 小时长稳的结果，多数在较早的构建上跑。这一版的构建只跑了 DeepSeek-V4-Pro：20,100 条请求没有失败，负载后的吞吐是负载前的 0.992；有一张卡的显存占用涨了 1,586 MiB，超过测试的上限 768，所以测试判为未通过。增长几乎都在第一个小时，之后每张卡最多再涨 156 MiB。这一版按有界增长接受，但 6 小时还不能证明上限在哪里。[docs/en/performance.md](docs/en/performance.md) 说明各页共用的测法、引擎对比规则，以及如何准备官方语料。
 

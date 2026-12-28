@@ -120,6 +120,82 @@ fn check_exports(module: &str, lookup: impl Fn(&'static [u8]) -> Result<()>) -> 
 }
 const MAX_ROWS: usize = crate::serving_batch::MAX_STEP_ROWS;
 
+/// The dense (non-causal) BF16 attention of the vision tower, [`Decoder::attend_dense`]: FlashInfer's
+/// context kernels for separate Q, K and V of 128-wide heads. They are not in the SDK manifest, which
+/// lists the decode kernels only; they come from the pinned FlashInfer cubin wheel, by the names and
+/// SHA-256 of the metadata libfmha.so is compiled against. Its launcher asks for the persistent one.
+pub(crate) const DENSE_HEAD_DIM: usize = 128;
+/// (cubin key, bytes, SHA-256).
+const DENSE_CUBINS: [(&str, u64, &str); 2] = [
+    (
+        "f50085594b9adcf9cbde7b8ea108c8587fa99b4c/fmha/trtllm-gen//fmhaSm100aKernel_QkvBfloat16OBfloat16H128SeparateQkvDenseVarSeqQ256Kv128PersistentContext.cubin",
+        107440,
+        "aa48dff943cb1ab81a71aecfa9d6ce933fa3447679ebf1adf865c3eb246ecde9",
+    ),
+    (
+        "f50085594b9adcf9cbde7b8ea108c8587fa99b4c/fmha/trtllm-gen//fmhaSm100aKernel_QkvBfloat16OBfloat16H128SeparateQkvDenseVarSeqQ256Kv128StaticContext.cubin",
+        96240,
+        "57ee975efb573b0316a048aa30d677ab2ff6bf41b026aff447be3d8953fdb7d0",
+    ),
+];
+/// The images of DENSE_CUBINS; None when the wheel is not there (a bare SDK directory), which only
+/// refuses the vision tower.
+fn dense_images(directory: &Path) -> Result<Option<Vec<CubinImage>>> {
+    let mut out = Vec::with_capacity(DENSE_CUBINS.len());
+    for (key, bytes, sha) in DENSE_CUBINS {
+        let path = wheel_cubin(directory, key)?;
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(error(format!("{}: {e}", path.display()))),
+        };
+        if data.len() as u64 != bytes || crate::mtp_head::sha256_hex(&data) != sha {
+            return Err(error(format!("{} is not the pinned dense attention cubin", path.display())));
+        }
+        out.push((CString::new(key).map_err(error)?, CString::new(sha).map_err(error)?, data));
+    }
+    Ok(Some(out))
+}
+
+/// `TVMFFIAny` (tvm/ffi/c_api.h): one argument of a TVM FFI safe call.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FfiAny {
+    type_index: i32,
+    zero_padding: u32,
+    value: u64,
+}
+const _: () = assert!(std::mem::size_of::<FfiAny>() == 16);
+impl FfiAny {
+    const NONE: Self = Self { type_index: 0, zero_padding: 0, value: 0 };
+    fn int(value: i64) -> Self {
+        Self { type_index: 1, zero_padding: 0, value: value as u64 }
+    }
+    fn bool(value: bool) -> Self {
+        Self { type_index: 2, zero_padding: 0, value: u64::from(value) }
+    }
+    fn float(value: f64) -> Self {
+        Self { type_index: 3, zero_padding: 0, value: value.to_bits() }
+    }
+    fn tensor(value: &Tensor) -> Self {
+        Self { type_index: 7, zero_padding: 0, value: std::ptr::from_ref(value) as u64 }
+    }
+}
+
+/// One sequence of dense attention: BF16 `[tokens, heads, DENSE_HEAD_DIM]`, contiguous.
+pub(crate) struct Dense<'a> {
+    pub(crate) query: &'a DeviceBuf,
+    pub(crate) key: &'a DeviceBuf,
+    pub(crate) value: &'a DeviceBuf,
+    pub(crate) out: &'a mut DeviceBuf,
+    /// Three i32 on the device: 0, tokens, tokens (the cumulative lengths, then the length).
+    pub(crate) lengths: &'a DeviceBuf,
+    pub(crate) tokens: usize,
+    pub(crate) heads: usize,
+    /// Multiplies q.k before the softmax.
+    pub(crate) scale: f64,
+}
+
 /// Rows per sparse decode launch: at most one CTA per SM.
 ///
 /// The selected FP8 64-head trtllm-gen sparse decode (single-CTA, persistent KeepsAb)
@@ -177,6 +253,8 @@ struct DecoderOps {
     entry: SafeCall,
     set_stream: SetStream,
     misses: Misses,
+    /// `trtllm_ragged_attention`; None without the cubins of DENSE_CUBINS.
+    dense: Option<SafeCall>,
 }
 pub(crate) struct Decoder {
     module: Module,
@@ -353,6 +431,10 @@ impl Decoder {
                 return Err(error("packed cubin SHA changed"));
             }
         }
+        let dense = dense_images(directory)?;
+        let entry = symbol!(host, "__tvm_ffi_trtllm_ragged_attention", SafeCall);
+        let dense_entry = dense.is_some().then_some(entry);
+        let images: Vec<CubinImage> = images.into_iter().chain(dense.into_iter().flatten()).collect();
         let cubins: Vec<_> = images
             .iter()
             .map(|(path, sha, data)| {
@@ -381,6 +463,7 @@ impl Decoder {
                 )?)
             },
             misses: symbol!(adapter, "r5_fmha_cubin_misses", Misses),
+            dense: dense_entry,
         };
         let mut counter = alloc(counter_extent)?;
         let pinned = DeviceBuf::alloc_pinned(counter_extent).map_err(error)?;
@@ -527,6 +610,104 @@ impl Decoder {
             owner: self,
             rows: rows.len(),
         })
+    }
+    /// Whether [`Self::attend_dense`] can run: the cubin wheel was next to the SDK.
+    pub(crate) fn has_dense(&self) -> bool {
+        self.ops.dense.is_some()
+    }
+    /// One dense non-causal attention over one sequence, by FlashInfer's `trtllm_ragged_attention`
+    /// (the launcher and kernels vLLM and SGLang use), in stream order after its producers.
+    ///
+    /// # Safety
+    /// The buffers must stay allocated until the stream has run past this call.
+    pub(crate) unsafe fn attend_dense(&mut self, stream: &Stream, p: Dense<'_>) -> Result<()> {
+        self.check(stream)?;
+        let entry = self
+            .ops
+            .dense
+            .ok_or_else(|| error("the vision tower's attention needs the FlashInfer cubin wheel next to the SDK"))?;
+        let bytes = p.tokens * p.heads * DENSE_HEAD_DIM * 2;
+        if p.tokens == 0
+            || p.heads == 0
+            || i32::try_from(p.tokens).is_err()
+            || !(p.scale.is_finite() && p.scale > 0.0)
+            || p.lengths.bytes() < 12
+            || p.lengths.device() != self.rank
+            || [p.query, p.key, p.value, &*p.out]
+                .iter()
+                .any(|b| b.device() != self.rank || b.bytes() < bytes)
+        {
+            return Err(error("dense attention geometry, extent or device refused"));
+        }
+        // All shape arrays have named storage alive through the external call.
+        let (tokens, heads, dim) = (p.tokens as i64, p.heads as i64, DENSE_HEAD_DIM as i64);
+        let shape = [tokens, heads, dim];
+        let stride = [heads * dim, dim, 1];
+        let [out, query, key, value] =
+            [&*p.out, p.query, p.key, p.value].map(|b| Tensor::new(raw(b), self.rank, 4, 16, &shape, &stride));
+        let workspace_shape = [self.workspace.bytes() as i64];
+        let workspace = Tensor::new(raw(&self.workspace), self.rank, 1, 8, &workspace_shape, &[1]);
+        let cumulative = Tensor::new(raw(p.lengths), self.rank, 0, 32, &[2], &[1]);
+        let last = p.lengths.ptr_at(8).cast_mut().cast();
+        let length = Tensor::new(last, self.rank, 0, 32, &[1], &[1]);
+        let (int, none) = (FfiAny::int, FfiAny::NONE);
+        // trtllm_ragged_attention of FlashInfer 0.7.4, argument by argument.
+        let args: [FfiAny; 32] = [
+            FfiAny::tensor(&out),
+            FfiAny::tensor(&query),
+            FfiAny::tensor(&key),
+            FfiAny::tensor(&value),
+            FfiAny::tensor(&workspace),
+            FfiAny::tensor(&length),
+            int(tokens),           // max_q_len
+            int(tokens),           // max_kv_len
+            FfiAny::float(p.scale), // bmm1_scale
+            FfiAny::float(1.0),    // bmm2_scale
+            FfiAny::float(1.0),    // o_sf_scale
+            int(1),                // batch_size
+            int(-1),               // window_left
+            FfiAny::tensor(&cumulative),
+            FfiAny::tensor(&cumulative),
+            int(self.sm),
+            FfiAny::bool(false), // enable_pdl
+            FfiAny::bool(false), // is_causal
+            int(workspace_shape[0]),
+            none, // attention_sinks
+            none, // skip_softmax_threshold_scale_factor
+            none, // lse
+            none, // use_fp16_softmax
+            none, // uses_spcompress
+            none, // sage_attn_sfs_q
+            none, // sage_attn_sfs_k
+            none, // sage_attn_sfs_p
+            none, // sage_attn_sfs_v
+            int(0),
+            int(0),
+            int(0),
+            int(0),
+        ];
+        let mut result = FfiAny::NONE;
+        let mut previous: Raw = std::ptr::null_mut();
+        if unsafe { (self.ops.set_stream)(2, self.rank, stream.as_raw(), &mut previous) } != 0 {
+            return Err(error("dense attention: binding the stream failed"));
+        }
+        let status = unsafe {
+            entry(
+                std::ptr::null_mut(),
+                args.as_ptr().cast_mut().cast(),
+                args.len() as i32,
+                std::ptr::from_mut(&mut result).cast(),
+            )
+        };
+        let restored = unsafe { (self.ops.set_stream)(2, self.rank, previous, std::ptr::null_mut()) };
+        let misses = unsafe { (self.ops.misses)() };
+        if status != 0 || restored != 0 || misses != 0 {
+            self.poisoned = true;
+            return Err(error(format!(
+                "dense attention returned {status}, stream restore {restored}, cubin misses={misses}"
+            )));
+        }
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     unsafe fn launch(
@@ -688,6 +869,32 @@ impl Output<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_missing_wheel_only_refuses_the_dense_attention_and_a_wrong_cubin_is_an_error() {
+        let kernels = std::env::temp_dir().join(format!("glm53f-dense-cubins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&kernels);
+        let sdk = kernels.join("glm53f/sdk");
+        std::fs::create_dir_all(&sdk).unwrap();
+        assert!(dense_images(&sdk).unwrap().is_none());
+        for (key, _, _) in DENSE_CUBINS {
+            let path = wheel_cubin(&sdk, key).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"another").unwrap();
+        }
+        assert!(dense_images(&sdk).err().unwrap().to_string().contains("not the pinned dense attention cubin"));
+        std::fs::remove_dir_all(&kernels).unwrap();
+    }
+    #[test]
+    fn ffi_arguments_carry_tvm_type_codes() {
+        let code = |a: FfiAny| (a.type_index, a.zero_padding, a.value);
+        assert_eq!(code(FfiAny::NONE), (0, 0, 0));
+        assert_eq!(code(FfiAny::int(-1)), (1, 0, u64::MAX));
+        assert_eq!(code(FfiAny::bool(true)), (2, 0, 1));
+        assert_eq!(code(FfiAny::float(0.125)), (3, 0, 0.125f64.to_bits()));
+        let (shape, stride) = ([1], [1]);
+        let t = Tensor::new(std::ptr::null_mut(), 0, 0, 32, &shape, &stride);
+        assert_eq!(code(FfiAny::tensor(&t)), (7, 0, std::ptr::from_ref(&t) as u64));
+    }
     #[test]
     fn an_installed_sdk_takes_the_cubins_it_lacks_from_the_wheel() {
         let kernels = std::env::temp_dir().join(format!("glm53f-sdk-cubins-{}", std::process::id()));

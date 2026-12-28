@@ -58,14 +58,6 @@ unsafe extern "C" {
         num_tokens: i32,
         eps: f32,
     ) -> i32;
-    fn glm53f_vit_attn_fwd(
-        stream: *mut c_void,
-        q: *const c_void,
-        k: *const c_void,
-        v: *const c_void,
-        out: *mut c_void,
-        num_tokens: i32,
-    ) -> i32;
     fn glm53f_vit_residual_add_bf16(
         stream: *mut c_void,
         dst: *mut c_void,
@@ -229,6 +221,7 @@ pub fn vit_bias_add_bf16(
     }
 }
 
+/// `q_out`, `k_out` and `v_out` are `[num_tokens, 16, 128]` BF16: 64 values per head, then 64 zeros.
 #[allow(clippy::too_many_arguments)]
 pub fn vit_qkv_norm_rope(
     stream: &Stream,
@@ -270,35 +263,6 @@ pub fn vit_qkv_norm_rope(
             stream, qkv, qkv_bias, q_norm_w, k_norm_w, rope_cos, rope_sin, q_out, k_out, v_out,
             num_tokens, eps,
         );
-        Err(Error("vit_ops requires CUDA build"))
-    }
-}
-
-pub fn vit_attn_fwd(
-    stream: &Stream,
-    q: &DeviceBuf,
-    k: &DeviceBuf,
-    v: &DeviceBuf,
-    out: &mut DeviceBuf,
-    num_tokens: usize,
-) -> Result<()> {
-    #[cfg(all(target_os = "linux", not(glm53f_no_cuda)))]
-    {
-        let rc = unsafe {
-            glm53f_vit_attn_fwd(
-                stream.as_raw(),
-                q.ptr().cast(),
-                k.ptr().cast(),
-                v.ptr().cast(),
-                out.ptr_mut().cast(),
-                num_tokens as i32,
-            )
-        };
-        check_ok(rc, "glm53f_vit_attn_fwd")
-    }
-    #[cfg(not(all(target_os = "linux", not(glm53f_no_cuda))))]
-    {
-        let _ = (stream, q, k, v, out, num_tokens);
         Err(Error("vit_ops requires CUDA build"))
     }
 }

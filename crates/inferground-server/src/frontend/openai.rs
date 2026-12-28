@@ -28,6 +28,15 @@ pub(crate) fn bad(msg: impl Into<String>) -> ApiErr {
     (400, msg.into())
 }
 
+/// The answer to a generation that ended with an error: 400 when the backend refused the request
+/// ([`inferground_backend::REFUSED_PREFIX`]), else 500.
+pub(crate) fn failed(e: &str) -> ApiErr {
+    if e.starts_with(inferground_backend::REFUSED_PREFIX) {
+        return bad(e);
+    }
+    (500, format!("generation failed: {e}"))
+}
+
 /// Sampling and length knobs common to every generation API.
 #[derive(Default)]
 pub(crate) struct Knobs {
@@ -56,6 +65,12 @@ pub(crate) struct Knobs {
     /// The rendered prompt opened a reasoning block (reasoning gate).
     pub force_reasoning: bool,
 }
+
+/// Most `stop_token_ids` of a request, duplicates included.
+pub(crate) const MAX_STOP_TOKEN_IDS: usize = 1024;
+
+/// Longest `cache_salt` in bytes (the salt only names a cache namespace).
+pub(crate) const MAX_CACHE_SALT_BYTES: usize = 4096;
 
 pub(crate) fn stop_list(s: &Option<StringOrArray>) -> Vec<String> {
     match s {
@@ -103,7 +118,17 @@ pub(crate) fn build_params<B: ModelBackend>(app: &App<B>, input_ids: Vec<u32>, k
         None => room.min(caps.max_new_tokens_cap),
     };
     let d = &app.profile.default_sampling;
-    let logit_bias = logit_bias_ids(k.logit_bias.unwrap_or_default(), app.format.codec.vocab_size())?;
+    let vocab = app.format.codec.vocab_size();
+    if k.stop_token_ids.len() > MAX_STOP_TOKEN_IDS {
+        return Err(bad(format!("stop_token_ids takes at most {MAX_STOP_TOKEN_IDS} ids")));
+    }
+    if let Some(t) = k.stop_token_ids.iter().find(|&&t| t >= vocab) {
+        return Err(bad(format!("stop_token_ids token {t} is out of the vocabulary")));
+    }
+    if k.cache_salt.as_ref().is_some_and(|s| s.len() > MAX_CACHE_SALT_BYTES) {
+        return Err(bad(format!("cache_salt must be at most {MAX_CACHE_SALT_BYTES} bytes")));
+    }
+    let logit_bias = logit_bias_ids(k.logit_bias.unwrap_or_default(), vocab)?;
     let sampling = Sampling {
         temperature: k.temperature.or(d.temperature).unwrap_or(1.0),
         top_p: k.top_p.or(d.top_p).unwrap_or(1.0),
@@ -791,9 +816,11 @@ async fn chat_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Result<R
                         };
                         let mut last = chunk(json!({}), Some(reason), matched, None);
                         if let FinishOut::Error(e) = &finish {
+                            let code = failed(e).0;
+                            let kind = if code == 400 { "invalid_request_error" } else { "server_error" };
                             let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
                                 "choices": [{"index": 0, "delta": {}, "logprobs": null, "finish_reason": "error"}],
-                                "error": {"message": e, "type": "server_error", "code": 500}});
+                                "error": {"message": e, "type": kind, "code": code}});
                             last = SseEvent::default().data(v.to_string());
                         }
                         let _ = tx.send(last).await;
@@ -846,7 +873,7 @@ async fn chat_collect<B: ModelBackend>(
                 lps.extend(logprobs);
                 log_done(app, "chat", &g, &finish);
                 if let FinishOut::Error(e) = &finish {
-                    return Err((500, format!("generation failed: {e}")));
+                    return Err(failed(e));
                 }
                 let reason = match (&finish, calls.is_empty()) {
                     (FinishOut::Stop(_), false) => "tool_calls",
@@ -1026,7 +1053,7 @@ async fn completions_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> R
                     lps.extend(logprobs);
                     log_done(app, "completions", &g, &finish);
                     if let FinishOut::Error(e) = &finish {
-                        return Err((500, format!("generation failed: {e}")));
+                        return Err(failed(e));
                     }
                     let mut choice = json!({"index": 0, "text": text, "finish_reason": finish.openai(),
                         "logprobs": if want_lp { completion_logprobs(&lps, echo_text.chars().count()) } else { Value::Null }});

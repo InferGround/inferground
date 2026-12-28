@@ -2,7 +2,8 @@
 // GLM-5.3-Flash 24-layer Glm5NextVisionModel CUDA kernels.
 //
 // Compiled WITHOUT --use_fast_math for exact FP32 RMSNorm, LayerNorm, GELU,
-// 2D axial RoPE, bidirectional FlashAttention (head_dim=64), and clamped SwiGLU.
+// 2D axial RoPE, and clamped SwiGLU. The attention itself is FlashInfer's (the engine's
+// packed.rs `attend_dense`).
 
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
@@ -14,11 +15,13 @@ namespace {
 constexpr int kVitHidden = 1024;
 constexpr int kVitHeads = 16;
 constexpr int kVitHeadDim = 64;
+// Head width of the attention's Q, K and V: the FlashInfer kernel for separate dense Q/K/V is 128 wide, so
+// each head is followed by 64 zeros.
+constexpr int kVitHeadPad = 128;
 constexpr int kVitPatch = 14;
 constexpr int kVitTemporal = 2;
 constexpr int kVitMerge = 2;
 constexpr int kVitPatchDim = 3 * kVitTemporal * kVitPatch * kVitPatch;  // 1176
-constexpr float kVitAttnScale = 0.125f;  // 1 / sqrt(64)
 constexpr float kInvSqrt2 = 0.7071067811865475f;
 
 __device__ __forceinline__ float warp_sum(float v) {
@@ -163,7 +166,8 @@ __global__ void vit_bias_add_bf16_kernel(__nv_bfloat16* __restrict__ x,
     }
 }
 
-// 5. Fused QKV bias + Q/K per-head RMSNorm(64) + 2D axial RoPE -> separate Q, K, V [N, 16, 64] BF16.
+// 5. Fused QKV bias + Q/K per-head RMSNorm(64) + 2D axial RoPE -> separate Q, K, V [N, 16, 128] BF16,
+//    the upper 64 of each head zero (kVitHeadPad).
 //    Grid: (N, 16), Block: 64 threads (1 thread per head_dim).
 __global__ void vit_qkv_norm_rope_kernel(const __nv_bfloat16* __restrict__ qkv,       // [N, 3072]
                                          const __nv_bfloat16* __restrict__ qkv_bias,  // [3072]
@@ -171,9 +175,9 @@ __global__ void vit_qkv_norm_rope_kernel(const __nv_bfloat16* __restrict__ qkv, 
                                          const __nv_bfloat16* __restrict__ k_norm_w,  // [64]
                                          const float* __restrict__ rope_cos,          // [N, 64]
                                          const float* __restrict__ rope_sin,          // [N, 64]
-                                         __nv_bfloat16* __restrict__ q_out,           // [N, 16, 64]
-                                         __nv_bfloat16* __restrict__ k_out,           // [N, 16, 64]
-                                         __nv_bfloat16* __restrict__ v_out,           // [N, 16, 64]
+                                         __nv_bfloat16* __restrict__ q_out,           // [N, 16, 128]
+                                         __nv_bfloat16* __restrict__ k_out,           // [N, 16, 128]
+                                         __nv_bfloat16* __restrict__ v_out,           // [N, 16, 128]
                                          int num_tokens,
                                          float eps) {
     const int tok = blockIdx.x;
@@ -183,7 +187,7 @@ __global__ void vit_qkv_norm_rope_kernel(const __nv_bfloat16* __restrict__ qkv, 
 
     const int h_off = head * kVitHeadDim + d;
     const size_t qkv_base = static_cast<size_t>(tok) * (3 * kVitHidden);
-    const size_t out_off = (static_cast<size_t>(tok) * kVitHeads + head) * kVitHeadDim + d;
+    const size_t out_off = (static_cast<size_t>(tok) * kVitHeads + head) * kVitHeadPad + d;
 
     const float q0 = __bfloat162float(__float2bfloat16_rn(
         __bfloat162float(qkv[qkv_base + h_off]) + __bfloat162float(qkv_bias[h_off])));
@@ -225,90 +229,10 @@ __global__ void vit_qkv_norm_rope_kernel(const __nv_bfloat16* __restrict__ qkv, 
     const float k_rot = (d < 32) ? -s_k[d + 32] : s_k[d - 32];
     q_out[out_off] = __float2bfloat16_rn(fmaf(qn, c, q_rot * s));
     k_out[out_off] = __float2bfloat16_rn(fmaf(kn, c, k_rot * s));
-}
-
-// 6. Bidirectional FlashAttention-2 online-softmax kernel for head_dim=64, num_heads=16.
-//    Grid: (ceil(N / 4), 16), Block: 128 threads (4 warps; 1 warp per query token).
-//    Each lane l in 0..31 owns dimensions (l, l + 32).
-__global__ __launch_bounds__(128) void vit_attn_fwd_kernel(const __nv_bfloat16* __restrict__ q,
-                                                           const __nv_bfloat16* __restrict__ k,
-                                                           const __nv_bfloat16* __restrict__ v,
-                                                           __nv_bfloat16* __restrict__ out,
-                                                           int num_tokens) {
-    constexpr int kWarps = 4;
-    constexpr int kTileN = 32;
-    const int head = blockIdx.y;
-    if (head >= kVitHeads) return;
-    const int warp = threadIdx.x >> 5;
-    const int lane = threadIdx.x & 31;
-    const int q_idx = blockIdx.x * kWarps + warp;
-    const bool q_valid = (q_idx < num_tokens);
-
-    float q0 = 0.0f, q1 = 0.0f;
-    if (q_valid) {
-        const size_t q_base = (static_cast<size_t>(q_idx) * kVitHeads + head) * kVitHeadDim;
-        q0 = __bfloat162float(q[q_base + lane]) * kVitAttnScale;
-        q1 = __bfloat162float(q[q_base + lane + 32]) * kVitAttnScale;
-    }
-
-    __shared__ __nv_bfloat16 s_k[kTileN][kVitHeadDim];
-    __shared__ __nv_bfloat16 s_v[kTileN][kVitHeadDim];
-
-    float m_max = -1e30f;
-    float l_sum = 0.0f;
-    float o0 = 0.0f, o1 = 0.0f;
-
-    for (int kv_start = 0; kv_start < num_tokens; kv_start += kTileN) {
-        const int kv_len = min(kTileN, num_tokens - kv_start);
-        // Cooperative load of kTileN x 64 K and V into shared memory (128 threads x 16 elems).
-        for (int idx = threadIdx.x; idx < kTileN * kVitHeadDim; idx += blockDim.x) {
-            const int r = idx / kVitHeadDim;
-            const int d = idx % kVitHeadDim;
-            if (r < kv_len) {
-                const size_t kv_off =
-                    (static_cast<size_t>(kv_start + r) * kVitHeads + head) * kVitHeadDim + d;
-                s_k[r][d] = k[kv_off];
-                s_v[r][d] = v[kv_off];
-            }
-        }
-        __syncthreads();
-
-        if (q_valid) {
-            // Compute 32 QK dot products in this tile, one per kv row.
-            float scores[kTileN];
-            float tile_max = -1e30f;
-            for (int r = 0; r < kv_len; ++r) {
-                float dot = q0 * __bfloat162float(s_k[r][lane]) +
-                            q1 * __bfloat162float(s_k[r][lane + 32]);
-#pragma unroll
-                for (int off = 16; off > 0; off >>= 1) {
-                    dot += __shfl_xor_sync(0xffffffffu, dot, off);
-                }
-                scores[r] = dot;
-                tile_max = fmaxf(tile_max, dot);
-            }
-            const float new_max = fmaxf(m_max, tile_max);
-            const float rescale = expf(m_max - new_max);
-            o0 *= rescale;
-            o1 *= rescale;
-            l_sum *= rescale;
-            for (int r = 0; r < kv_len; ++r) {
-                const float p = expf(scores[r] - new_max);
-                l_sum += p;
-                o0 = fmaf(p, __bfloat162float(s_v[r][lane]), o0);
-                o1 = fmaf(p, __bfloat162float(s_v[r][lane + 32]), o1);
-            }
-            m_max = new_max;
-        }
-        __syncthreads();
-    }
-
-    if (q_valid) {
-        const float inv_l = 1.0f / l_sum;
-        const size_t o_base = (static_cast<size_t>(q_idx) * kVitHeads + head) * kVitHeadDim;
-        out[o_base + lane] = __float2bfloat16_rn(o0 * inv_l);
-        out[o_base + lane + 32] = __float2bfloat16_rn(o1 * inv_l);
-    }
+    const __nv_bfloat16 zero = __float2bfloat16_rn(0.0f);
+    q_out[out_off + kVitHeadDim] = zero;
+    k_out[out_off + kVitHeadDim] = zero;
+    v_out[out_off + kVitHeadDim] = zero;
 }
 
 // 7. Residual add: dst[i] = bf16(f32(dst[i]) + f32(src[i])).
@@ -494,24 +418,6 @@ extern "C" int glm53f_vit_qkv_norm_rope(cudaStream_t stream,
         static_cast<__nv_bfloat16*>(v_out),
         num_tokens,
         eps);
-    return cudaPeekAtLastError() == cudaSuccess ? 1 : 0;
-}
-
-extern "C" int glm53f_vit_attn_fwd(cudaStream_t stream,
-                                   const void* q,
-                                   const void* k,
-                                   const void* v,
-                                   void* out,
-                                   int num_tokens) {
-    if (!q || !k || !v || !out || num_tokens <= 0) return 0;
-    const unsigned q_blocks = static_cast<unsigned>((num_tokens + 3) / 4);
-    const dim3 grid(q_blocks, static_cast<unsigned>(kVitHeads), 1);
-    vit_attn_fwd_kernel<<<grid, 128, 0, stream>>>(
-        static_cast<const __nv_bfloat16*>(q),
-        static_cast<const __nv_bfloat16*>(k),
-        static_cast<const __nv_bfloat16*>(v),
-        static_cast<__nv_bfloat16*>(out),
-        num_tokens);
     return cudaPeekAtLastError() == cudaSuccess ? 1 : 0;
 }
 

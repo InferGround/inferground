@@ -19,6 +19,8 @@ use crate::serve_scheduler::{SamplingExtras, TokenLogprob};
 use serde_json::Value;
 
 pub const VOCAB: u32 = crate::hy4f_contract::VOCAB as u32;
+/// Longest `cache_salt` a worker takes (the salt only seeds the page keys).
+pub const MAX_CACHE_SALT_BYTES: usize = 4096;
 pub const MODEL_CONTEXT: u64 = 1_048_576;
 pub const RANKS: u8 = 8;
 pub const DONE: &[u8] = b"data: [DONE]\n\n";

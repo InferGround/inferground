@@ -9,6 +9,10 @@ use crate::serve_scheduler::SamplingExtras;
 use serde_json::Value;
 
 pub const VOCAB: u32 = 154_880;
+/// Longest line a worker reads: a full-context prompt is about 7.3 MB of JSON.
+pub const MAX_LINE_BYTES: u64 = 16 << 20;
+/// Longest `cache_salt` a worker takes (the salt only seeds the page keys).
+pub const MAX_CACHE_SALT_BYTES: usize = 4096;
 pub const MODEL_CONTEXT: u64 = 1_048_576;
 pub const RANKS: u8 = 8;
 pub const DONE: &[u8] = b"data: [DONE]\n\n";

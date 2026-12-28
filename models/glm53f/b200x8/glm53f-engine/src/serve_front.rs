@@ -10,6 +10,11 @@ use crate::serve_wire::{error_event, parse_generate, parse_rid, Channel, Sample,
 
 /// Most alternatives per token (OpenAI `top_logprobs`).
 pub const MAX_TOP_LOGPROBS: u8 = 20;
+
+/// Starts the error of a request its rank refused: the request's fault, not the service's
+/// (`inferground_backend::REFUSED_PREFIX`).
+pub const REFUSED_PREFIX: &str = "invalid request: ";
+
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -356,6 +361,42 @@ fn extras_valid(x: &SamplingExtras) -> bool {
         && x.logprobs.is_none_or(|k| k <= MAX_TOP_LOGPROBS)
 }
 
+/// An upper bound on the bytes of the request's submit frame, known without building it.
+pub(crate) fn frame_bound(r: &Submission) -> u64 {
+    let base64 = |bytes: usize| bytes.div_ceil(3) * 4;
+    // The field names, the scalars (a number is at most 24 characters) and a first grammar mask.
+    let fixed = 1024 + base64(MASK_WORDS * 4);
+    // A token id and its comma; a `[token,bias],` pair.
+    const TOKEN: usize = 7;
+    const BIAS: usize = 40;
+    // An image's fields besides its bytes.
+    const IMAGE: usize = 512;
+    let image: usize = r.images.iter().map(|i| IMAGE + 6 * i.hash.len() + base64(i.rgb.len())).sum();
+    let tokens = TOKEN * (r.input_ids.len() + r.stop_token_ids.len());
+    let bias = BIAS * r.extras.as_ref().map_or(0, |x| x.logit_bias.len());
+    // JSON writes a control character as six bytes.
+    let salt = 6 * r.cache_salt.as_ref().map_or(0, String::len);
+    (fixed + tokens + bias + salt + image) as u64
+}
+
+/// Why a worker would not take the request's submit frame, beside what [`Front::submit`] checks
+/// itself. A worker ends at a frame it cannot read, and the service with it, so such a request
+/// is refused here, before anything of it is registered or sent.
+fn worker_refusal(r: &Submission) -> Option<String> {
+    let outside = |ids: &[u32]| ids.iter().any(|&t| t >= crate::serve_wire::VOCAB);
+    if outside(&r.input_ids) {
+        return Some("a prompt token is outside the vocabulary".into());
+    }
+    if outside(&r.stop_token_ids) {
+        return Some("a stop token is outside the vocabulary".into());
+    }
+    let salt = crate::serve_wire::MAX_CACHE_SALT_BYTES;
+    if r.cache_salt.as_ref().is_some_and(|s| s.len() > salt) {
+        return Some(format!("cache_salt longer than {salt} bytes"));
+    }
+    (frame_bound(r) > crate::serve_vision::MAX_FRAME_BYTES).then(|| "the request is too large".into())
+}
+
 /// The worker frame's `sampling` object; a request without a seed gets one drawn here,
 /// so its rank sees a fixed (seed, position) stream.
 fn sampling_frame(sample: &Sample, key: u64) -> Value {
@@ -621,15 +662,13 @@ impl Front {
             match ready_rx.recv_timeout(left) {
                 Ok((rank, Ok(v))) => ready[rank] = v,
                 Ok((rank, Err(e))) => {
-                    let stderr_excerpt = std::fs::read_to_string(front.spec.control.join(format!("actor-{rank}.stderr")))
-                        .ok()
-                        .and_then(|s| format_worker_stderr(&s, WORKER_STDERR_HEAD_BYTES, WORKER_STDERR_TAIL_BYTES));
-                    let msg = match stderr_excerpt {
-                        Some(excerpt) => format!("rank {rank} did not become ready: {e}\n--- actor-{rank}.stderr ---\n{excerpt}"),
-                        None => format!("rank {rank} did not become ready: {e}"),
-                    };
-                    front.fail(msg.clone());
-                    return Err(msg);
+                    let reason = format!("rank {rank} did not become ready: {e}");
+                    front.fail(reason.clone());
+                    // To the operator who started the server; no client is connected yet.
+                    return Err(match front.worker_stderr(rank) {
+                        Some(excerpt) => format!("{reason}\n{excerpt}"),
+                        None => reason,
+                    });
                 }
                 Err(_) => {
                     front.fail("worker readiness timed out".into());
@@ -696,19 +735,28 @@ impl Front {
                 Err(e) => {
                     let stopped = self.state.lock().unwrap().stopped[rank];
                     if !stopped {
-                        let stderr_excerpt = std::fs::read_to_string(self.spec.control.join(format!("actor-{rank}.stderr")))
-                            .ok()
-                            .and_then(|s| format_worker_stderr(&s, WORKER_STDERR_HEAD_BYTES, WORKER_STDERR_TAIL_BYTES));
-                        let msg = match stderr_excerpt {
-                            Some(excerpt) => format!("rank {rank}: {e}\n--- actor-{rank}.stderr ---\n{excerpt}"),
-                            None => format!("rank {rank}: {e}"),
-                        };
-                        self.fail(msg);
+                        // The clients of the running requests get the reason only: the worker's own
+                        // output names paths and settings of this machine, and goes to the server log.
+                        if let Some(excerpt) = self.worker_stderr(rank) {
+                            eprintln!("GLM53F_CAPACITY_WORKER_STDERR {excerpt}");
+                        }
+                        self.fail(format!("rank {rank}: {e}"));
                     }
                     return;
                 }
             }
         }
+    }
+
+    /// The start and the end of what the worker wrote to its stderr, for the server log.
+    fn worker_stderr(&self, rank: usize) -> Option<String> {
+        let raw = std::fs::read(self.spec.control.join(format!("actor-{rank}.stderr"))).ok()?;
+        let text = format_worker_stderr(
+            &String::from_utf8_lossy(&raw),
+            WORKER_STDERR_HEAD_BYTES,
+            WORKER_STDERR_TAIL_BYTES,
+        )?;
+        Some(format!("--- actor-{rank}.stderr ---\n{text}"))
     }
 
     fn on_worker_event(&self, rank: usize, v: &Value) -> Result<(), String> {
@@ -751,7 +799,10 @@ impl Front {
                     }
                 }
             }
-            Some("retired") => {
+            // Refused: a submission the rank could not take. It never ran, and ends here alone.
+            Some(event @ ("retired" | "refused")) => {
+                let refused = (event == "refused")
+                    .then(|| format!("{REFUSED_PREFIX}{}", v["reason"].as_str().unwrap_or("the rank could not read it")));
                 let mut release_keys = Vec::new();
                 for key in keys()? {
                     let e = s.requests.remove(&key).ok_or("retired an unknown key")?;
@@ -769,11 +820,19 @@ impl Front {
                     } else {
                         s.pending -= 1;
                     }
-                    if let (Output::Events(sink), false) = (e.output, e.finished) {
-                        // Retired without its last token: cancelled (End{Abort} once the
-                        // rank released it).
-                        let mut sink = sink;
-                        sink.end(Finish::Abort, e.prompt_tokens, e.produced);
+                    let refused = refused.clone().filter(|_| !e.cancelled);
+                    match e.output {
+                        _ if e.finished => {}
+                        // Retired without its last token: cancelled (End{Abort} once the rank
+                        // released it).
+                        Output::Events(mut sink) => {
+                            sink.end(refused.map_or(Finish::Abort, Finish::Error), e.prompt_tokens, e.produced)
+                        }
+                        Output::Wire { sink, .. } => {
+                            if let Some(reason) = refused {
+                                let _ = sink.send((error_event(&reason), true));
+                            }
+                        }
                     }
                 }
                 drop(s);
@@ -1372,6 +1431,9 @@ impl Front {
             || request.extras.as_ref().is_some_and(|x| !extras_valid(x))
         {
             return Err(Refusal::Invalid("Malformed submission".into()));
+        }
+        if let Some(reason) = worker_refusal(&request) {
+            return Err(Refusal::Invalid(reason));
         }
         let mut stop_ids = request.stop_token_ids;
         stop_ids.sort_unstable();
@@ -2369,6 +2431,66 @@ done"#;
             }
         }
         assert!(front.healthy(), "{:?}", front.failure());
+        front.stop(Duration::from_millis(500));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A worker that dies in service: its clients read why in a few words, and nothing of what it
+    /// wrote to its stderr, which the server log gets.
+    #[test]
+    fn a_dead_worker_s_stderr_stays_on_the_server() {
+        struct Ends(std::sync::mpsc::Sender<Finish>);
+        impl EventSink for Ends {
+            fn tokens(&mut self, _: &[u32], _: Option<&[TokenLogprob]>) {}
+            fn end(&mut self, finish: Finish, _: u32, _: u32) {
+                let _ = self.0.send(finish);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("glm53f-front-stderr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"printf 'loading /secret/weights HOST=secret-host\n' >&2
+            printf '{"event":"ready","rank":%s,"reservation_extra":0}\n' "$RANK"
+            read -r line; [ "$RANK" = 2 ] && exit 1; cat > /dev/null"#;
+        let workers = (0..RANKS)
+            .map(|rank| WorkerSpec {
+                command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: vec![("PATH".into(), "/usr/bin:/bin".into()), ("RANK".into(), rank.to_string())],
+                cwd: dir.clone(),
+            })
+            .collect();
+        let spec = Spec {
+            workers,
+            sync: dir.join("sync"),
+            control: dir.join("control"),
+            port: 0,
+            active_per_rank: 4,
+            resident_tokens: 9216,
+            queue_capacity: 8,
+            request_timeout: Duration::from_secs(60),
+            ready_timeout: Duration::from_secs(30),
+            hold_submissions: 0,
+            nccl_library: None,
+            eos_token_ids: None,
+        };
+        let (front, _, _) = Front::launch(spec).unwrap();
+        let (tx, ends) = std::sync::mpsc::channel();
+        let request = |rank: u8| Submission {
+            input_ids: vec![1; 16],
+            max_new_tokens: 8,
+            routed_rank: Some(rank),
+            ..Default::default()
+        };
+        // One request beside the worker that dies, one on it.
+        front.submit(request(5), Box::new(Ends(tx.clone()))).unwrap();
+        front.submit(request(2), Box::new(Ends(tx))).unwrap();
+        for _ in 0..2 {
+            let end = ends.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(end, Finish::Error("rank 2: worker closed its output".into()));
+        }
+        // What /health and later requests are told.
+        assert_eq!(front.failure().as_deref(), Some("rank 2: worker closed its output"));
+        assert!(front.worker_stderr(2).unwrap().contains("/secret/weights HOST=secret-host"));
         front.stop(Duration::from_millis(500));
         std::fs::remove_dir_all(&dir).unwrap();
     }

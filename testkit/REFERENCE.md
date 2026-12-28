@@ -290,6 +290,13 @@ requests. Every logprob must be a finite number (a token the constraint forbids 
 given the engine's lowest value, not null), one entry per output token, and a finished text must
 satisfy its constraint. These are pass or fail, without a rate.
 
+`api.bounds.fields` sends about 50 requests, one at a time, each with one field at or past its limit
+(`stop_token_ids` outside the vocabulary or by the million, a very long `cache_salt`, `stop` or `rid`,
+negative, fractional and very large numbers, empty prompts). `api.bounds.images` (models with image
+input) sends unreadable images and the largest number of large images in one request
+(`[api] bounds_images`, `bounds_image_size` of the profile). Each must be answered or refused with a
+4xx; after each, `/health` and 16 ordinary requests must succeed.
+
 ### Sampling
 
 `correctness.sampling.self` draws one token per request at T=1 and tests the counts against the

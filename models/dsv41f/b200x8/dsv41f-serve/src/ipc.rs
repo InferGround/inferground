@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize, Serializer};
 pub use inferground_backend::RankLoad;
 use inferground_backend::{Finish, RequestId, Sampling, TokenLogprob, Usage};
 
-/// Largest accepted frame (a prompt of 16 Mi tokens as JSON fits easily).
-pub const MAX_FRAME_BYTES: usize = 256 << 20;
+/// Largest accepted frame: the images the frontend takes in one request (216 MiB resized, 288 MiB
+/// as base64) and 32 MiB for the rest of it (a prompt of 1 Mi token ids is at most 8 MiB as JSON).
+pub const MAX_FRAME_BYTES: usize = 320 << 20;
 
 /// A request as the worker receives it (already admitted by the frontend).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

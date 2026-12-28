@@ -291,10 +291,10 @@ resp = client.chat.completions.create(
 )
 ```
 
-Scale large images down first: several at once can stop the server (see
-[Known limitations](#5-known-limitations)). A ninth image in the same prompt is
-refused with 400. Video input is not
-supported in this release, and remote image URLs are not fetched.
+A ninth image in the same prompt is refused with 400. Video input is not
+supported in this release, and remote image URLs are not fetched. With nothing
+else running, the first token of a request with one image of 896x896 pixels came
+after about 0.1 s, and with one of 2800x2240 after 0.7 s.
 
 ### Tool calling and structured output
 
@@ -323,29 +323,14 @@ or none, gives the template's maximum effort. Leave room for the reasoning in
 
 ## 5. Known limitations
 
-- **Large images are slow, and too many at once stop the server.** The time to
-  encode an image grows much faster than its size: a request with one image of
-  1344x1344 pixels has its first token after about 2.3 s, 2016x2016 after 11 s
-  and 2800x2240 after 25 s. The images that start together on a GPU are encoded
-  one after another, and every running request on all 8 GPUs waits: with one
-  image of 2800x2240, 240 running text requests all paused for about 24.5 s. At
-  896x896 (about 0.5 s) we saw no extra pause. The server stops when encoding takes
-  more than 120 s, or when the images of one request are too large together. In
-  our test one request with several images near the largest size stopped it. A
-  fix is planned for the next release. Until then:
-  - scale images down to about 900x900 or less before you send them, and avoid many
-    image requests at once;
-  - if you do not need images, or cannot control what clients send, set
-    `vision = false` under `[scheduler]`. Requests with an image are then
-    refused with 400.
-- **Three of testkit's correctness checks do not pass.** Two are about sampled
-  first tokens: against vLLM 0.35.0 (`correctness.sampling.reference`) and with
-  speculative decoding on and off (`correctness.spec_decode_equiv`), one of the
-  four test prompts gives other frequencies. In both engines the probabilities
-  for this prompt change with the number of copies computed together. The third
-  compares greedy answers with vLLM's (`correctness.greedy_agreement`): they
-  differ sooner than the gate allows. See the
-  [performance page](../../models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md#6-accuracy-and-correctness).
+- **Two of testkit's correctness checks do not pass.** Sampled first tokens
+  against vLLM 0.35.0 (`correctness.sampling.reference`): one of the four test
+  prompts gives other frequencies. In both engines the probabilities for this
+  prompt change with the number of copies computed together. Greedy answers
+  against vLLM's (`correctness.greedy_agreement`): they differ sooner than the
+  gate allows. In 2026.12.28, sampling with speculative decoding on and off
+  (`correctness.spec_decode_equiv`) did not pass either. See the
+  [performance page](../../models/glm53f/b200x8/PERFORMANCE-v2026.12.29.md#3-accuracy-and-speed-after-the-fix).
 - **Lower throughput than vLLM with sampling and on a mixed load.** At 256
   concurrent requests, output throughput is 0.86 times vLLM 0.35.0's with
   sampling at temperature 0.7, and 0.83 times on a mix of long documents, tool

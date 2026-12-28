@@ -1603,7 +1603,7 @@ impl Placement for ServeSched {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Submit(NewReq),
-    /// A submission this worker cannot serve yet: the key and why (sent as a failure, then retired).
+    /// A submission this worker does not take: the key and why (answered with a `refused` event).
     Refuse(u64, String),
     Cancel(u64),
     /// A constrained request's masks for its next rows (one; with MTP one per verify row), answering the
@@ -1698,21 +1698,24 @@ pub fn parse_op(line: &str, vocab: usize) -> std::result::Result<Op, String> {
     match v["op"].as_str() {
         Some("submit") => {
             let key = key()?;
-            let ids = v["input_ids"]
-                .as_array()
-                .ok_or("submit without input_ids")?
-                .iter()
-                .map(|t| t.as_i64().filter(|&t| t >= 0 && (t as usize) < vocab).ok_or("an input id outside the vocabulary"))
-                .collect::<std::result::Result<Vec<i64>, _>>()?;
-            let max_out = v["max_new_tokens"].as_u64().filter(|&m| m >= 1).ok_or("submit without max_new_tokens")? as usize;
+            let refuse = |why: String| Ok(Op::Refuse(key, why));
+            let tokens = |ids: &serde_json::Value| {
+                ids.as_array()?.iter().map(|t| t.as_i64().filter(|&t| t >= 0 && (t as usize) < vocab)).collect::<Option<Vec<i64>>>()
+            };
+            let Some(ids) = tokens(&v["input_ids"]).filter(|ids| !ids.is_empty()) else {
+                return refuse("input_ids must be ids of the vocabulary".into());
+            };
+            let Some(max_out) = v["max_new_tokens"].as_u64().filter(|&m| m >= 1) else {
+                return refuse("max_new_tokens must be at least 1".into());
+            };
+            let max_out = max_out as usize;
             let stop = match v.get("stop_token_ids") {
                 None => Vec::new(),
-                Some(s) => s.as_array().ok_or("bad stop_token_ids")?.iter().map(|t| t.as_i64().ok_or("bad stop id")).collect::<std::result::Result<Vec<i64>, _>>()?,
+                Some(s) => match tokens(s) {
+                    Some(stop) => stop,
+                    None => return refuse("a stop id outside the vocabulary".into()),
+                },
             };
-            let refuse = |why: String| Ok(Op::Refuse(key, why));
-            if stop.iter().any(|&t| t < 0 || t as usize >= vocab) {
-                return refuse("a stop id outside the vocabulary".into());
-            }
             // The prefix-cache namespace the request shares pages in.
             let salt = match v.get("cache_salt") {
                 None => None,
@@ -2027,6 +2030,8 @@ struct Inbox<'a> {
     waves: &'a mut Waves,
     /// Requests that end without entering the rank, retired at once: (key, why).
     failed: &'a mut Vec<(u64, String)>,
+    /// Submissions this rank did not take ([`Op::Refuse`]): each gets a `refused` event.
+    refused: &'a mut Vec<(u64, String)>,
     rep: &'a mut LoopReport,
     stopping: &'a mut bool,
     /// A `flush` line came, for (the device tier, the host tier): the rank answers it.
@@ -2046,7 +2051,7 @@ impl Inbox<'_> {
             Op::Release => self.waves.release(),
             Op::Refuse(key, why) => {
                 self.rep.refused += 1;
-                self.failed.push((key, why));
+                self.refused.push((key, why));
             }
             Op::Cancel(key) if self.waves.cancel(key) => self.failed.push((key, "cancelled before its wave was released".into())),
             Op::Cancel(key) => self.sched.cancel(key),
@@ -2166,12 +2171,14 @@ pub fn serve_loop<D: super::Device + super::Comm>(
     let mut last_tiers: Option<serde_json::Value> = None;
     loop {
         let mut flush = None;
+        let mut refused: Vec<(u64, String)> = Vec::new();
         {
             let mut inbox = Inbox {
                 hold: cfg.hold,
                 sched: &mut *sched,
                 waves: &mut waves,
                 failed: &mut failed,
+                refused: &mut refused,
                 rep: &mut rep,
                 stopping: &mut stopping,
                 flush: &mut flush,
@@ -2207,6 +2214,9 @@ pub fn serve_loop<D: super::Device + super::Comm>(
                 inbox.rep.grammar_waits += 1;
                 inbox.rep.grammar_wait_ms += t.elapsed().as_secs_f64() * 1000.0;
             }
+        }
+        for (key, why) in refused {
+            emit(out, &json!({"event": "refused", "keys": [key], "reason": why}))?;
         }
         if let Some((device, host)) = flush {
             let done = if waves.is_empty() { sched.flush_tiers(device, host)? } else { None };
@@ -3166,3 +3176,7 @@ mod tests {
         assert!(s.draft_extend_input(&[Seq { req: pieces[0].req, start: 5, len: 6 }], &[tok(7)]).is_err(), "past the prompt");
     }
 }
+
+#[cfg(test)]
+#[path = "request_bounds_tests.rs"]
+mod request_bounds_tests;

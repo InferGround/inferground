@@ -1460,12 +1460,15 @@ impl Runtime {
     }
     pub fn enable_vision(&mut self, checkpoint_dir: &Path) -> Result<()> {
         self.check()?;
+        if !self.decoder.has_dense() {
+            return Err(error("the vision tower's attention needs the FlashInfer cubin wheel next to the SDK"));
+        }
         self.nn.enable_vision(checkpoint_dir)
     }
     pub fn encode_vision_image(&mut self, height: u32, width: u32, rgb_u8: &[u8]) -> Result<DeviceBuf> {
         self.check()?;
         let stream = self.owner.lock().map_err(error)?;
-        let out = self.nn.encode_vision_image(&stream, height, width, rgb_u8)?;
+        let out = self.nn.encode_vision_image(&stream, &mut self.decoder, height, width, rgb_u8)?;
         sync_kernel_writes(&stream, "vision encode completion")?;
         Ok(out)
     }

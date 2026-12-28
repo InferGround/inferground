@@ -281,6 +281,10 @@ pub enum CacheTier {
     All,
 }
 
+/// Start of a `Finish::Error` for a request the backend took and its worker then refused (a field
+/// out of range): the request's fault, so the frontend answers 400 instead of 500.
+pub const REFUSED_PREFIX: &str = "invalid request: ";
+
 /// Start of the error [`ModelBackend::flush_cache`] returns while requests are
 /// in flight (SGLang refuses to flush a scheduler that is not idle).
 pub const FLUSH_BUSY_PREFIX: &str = "busy";

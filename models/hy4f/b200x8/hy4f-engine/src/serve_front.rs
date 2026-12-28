@@ -10,6 +10,11 @@ use crate::serve_wire::{error_event, parse_generate, parse_rid, Channel, Sample}
 
 /// Most alternatives per token (OpenAI `top_logprobs`).
 pub const MAX_TOP_LOGPROBS: u8 = 20;
+
+/// Starts the error of a request its rank refused: the request's fault, not the service's
+/// (`inferground_backend::REFUSED_PREFIX`).
+pub const REFUSED_PREFIX: &str = "invalid request: ";
+
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -496,6 +501,42 @@ fn extras_valid(x: &SamplingExtras) -> bool {
         && x.logprobs.is_none_or(|k| k <= MAX_TOP_LOGPROBS)
 }
 
+/// An upper bound on the bytes of the request's submit frame, known without building it.
+pub(crate) fn frame_bound(r: &Submission) -> u64 {
+    let base64 = |bytes: usize| bytes.div_ceil(3) * 4;
+    // The field names, the scalars (a number is at most 24 characters) and a first grammar mask.
+    let fixed = 1024 + base64(MASK_WORDS * 4);
+    // A token id and its comma; a `[token,bias],` pair.
+    const TOKEN: usize = 7;
+    const BIAS: usize = 40;
+    // An image's fields besides its bytes.
+    const IMAGE: usize = 512;
+    let image = r.image.as_ref().map_or(0, |i| IMAGE + base64(i.rgb.len()));
+    let tokens = TOKEN * (r.input_ids.len() + r.stop_token_ids.len());
+    let bias = BIAS * r.extras.as_ref().map_or(0, |x| x.logit_bias.len());
+    // JSON writes a control character as six bytes.
+    let salt = 6 * r.cache_salt.as_ref().map_or(0, String::len);
+    (fixed + tokens + bias + salt + image) as u64
+}
+
+/// Why a worker would not take the request's submit frame, beside what [`Front::submit`] checks
+/// itself. A worker ends at a frame it cannot read, and the service with it, so such a request
+/// is refused here, before anything of it is registered or sent.
+fn worker_refusal(r: &Submission) -> Option<String> {
+    let outside = |ids: &[u32]| ids.iter().any(|&t| t >= crate::serve_wire::VOCAB);
+    if outside(&r.input_ids) {
+        return Some("a prompt token is outside the vocabulary".into());
+    }
+    if outside(&r.stop_token_ids) {
+        return Some("a stop token is outside the vocabulary".into());
+    }
+    let salt = crate::serve_wire::MAX_CACHE_SALT_BYTES;
+    if r.cache_salt.as_ref().is_some_and(|s| s.len() > salt) {
+        return Some(format!("cache_salt longer than {salt} bytes"));
+    }
+    (frame_bound(r) > crate::serve_vision::MAX_FRAME_BYTES).then(|| "the request is too large".into())
+}
+
 /// The worker frame's `sampling` object; a request without a seed gets one drawn here,
 /// so its rank sees a fixed (seed, position) stream.
 fn sampling_frame(sample: &Sample, key: u64) -> Value {
@@ -879,7 +920,10 @@ impl Front {
                     }
                 }
             }
-            Some("retired") => {
+            // Refused: a submission the rank could not take. It never ran, and ends here alone.
+            Some(event @ ("retired" | "refused")) => {
+                let refused = (event == "refused")
+                    .then(|| format!("{REFUSED_PREFIX}{}", v["reason"].as_str().unwrap_or("the rank could not read it")));
                 for key in keys()? {
                     let e = s.requests.remove(&key).ok_or("retired an unknown key")?;
                     if usize::from(e.rank) != rank {
@@ -898,11 +942,19 @@ impl Front {
                     } else {
                         s.pending -= 1;
                     }
-                    if let (Output::Events(sink), false) = (e.output, e.finished) {
-                        // Retired without its last token: cancelled (the contract's End{Abort} once the
-                        // rank released it).
-                        let mut sink = sink;
-                        sink.end(Finish::Abort, e.prompt_tokens, e.produced);
+                    let refused = refused.clone().filter(|_| !e.cancelled);
+                    match e.output {
+                        _ if e.finished => {}
+                        // Retired without its last token: cancelled (End{Abort} once the rank
+                        // released it).
+                        Output::Events(mut sink) => {
+                            sink.end(refused.map_or(Finish::Abort, Finish::Error), e.prompt_tokens, e.produced)
+                        }
+                        Output::Wire { sink, .. } => {
+                            if let Some(reason) = refused {
+                                let _ = sink.send((error_event(&reason), true));
+                            }
+                        }
                     }
                 }
             }
@@ -1473,6 +1525,9 @@ impl Front {
             || request.extras.as_ref().is_some_and(|x| !extras_valid(x))
         {
             return Err(Refusal::Invalid("Malformed submission".into()));
+        }
+        if let Some(reason) = worker_refusal(&request) {
+            return Err(Refusal::Invalid(reason));
         }
         if let Some(image) = &request.image {
             check_submit_image(&request.input_ids, image).map_err(Refusal::Invalid)?;

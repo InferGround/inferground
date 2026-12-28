@@ -5,6 +5,144 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release
 is named after its release day, `YEAR.MONTH.DAY` without leading zeros, and
 tagged `v` plus that name.
 
+## [2026.12.29] - 2026-12-29
+
+A security release, with one fix to the answers of GLM-5.3-Flash. There are no
+new prebuilt assets and no changed defaults.
+
+**Update if you serve GLM-5.3, GLM-5.3-Flash, DeepSeek-V4.1-Flash, Hy4 or
+Hy4-Flash.**
+
+### Security
+
+- One request could stop the whole server, because a value in it was checked
+  only by the engine processes, and an engine process that refused it ended.
+  This affects availability; on GLM-5.3-Flash the next entry adds to it.
+
+  | What the request carries | Affected models | Releases |
+  |---|---|---|
+  | An id in `stop_token_ids` that is not in the model's vocabulary | GLM-5.3, Hy4 | 2026.12.7 to 2026.12.28 |
+  | | Hy4-Flash, GLM-5.3-Flash | 2026.12.28 |
+  | A `cache_salt` longer than 4,096 bytes | GLM-5.3 | 2026.12.7 to 2026.12.28 |
+  | | GLM-5.3-Flash | 2026.12.28 |
+  | Images that are too large together | DeepSeek-V4.1-Flash | 2026.12.7 to 2026.12.28 |
+  | | GLM-5.3-Flash (a known limitation of 2026.12.28) | 2026.12.28 |
+
+  DeepSeek-V4-Pro, MiMo-V2.6-Flash and MiniMax-H3 are not affected. Such a
+  request is now refused with 400. An engine process that still meets a value
+  it does not take refuses that one request and goes on.
+
+  **Hy4: the fix has not been verified on GPUs.** For this model we tested the
+  flaw and the fix on a CPU only, with a stand-in for the engine's main loop on
+  the GPU. There, out-of-range requests got 400 or were answered, an engine
+  process refused a bad request alone, and the server went on. For the other
+  affected models the fix was tested on GPUs.
+
+  The [security
+  advisory](https://github.com/InferGround/inferground/security/advisories)
+  says what to do if you cannot upgrade.
+- GLM-5.3-Flash: when an engine process ended, the error sent to clients, and
+  `/health`, contained up to 10 KiB of that process's log, with paths and
+  settings of the machine. We found no prompts or answers in it. Clients now
+  get only a short reason, and the log text stays in the server's log.
+  Affected: 2026.12.28.
+
+### Corrections
+
+- **GLM-5.3-Flash, results of 2026.12.28 on long contexts.** They were measured
+  with the attention defect described under Fixed, which affects contexts of
+  more than 2,048 tokens. That is every speed figure with long prompts, the
+  greedy checks with prompts of 8,192 tokens, one cache check, and the
+  long-context checks of the `api` suite. Both GSM8K results stand: no question
+  used more than 1,343 tokens, answer included. The three checks that failed
+  used at most 943, so this defect is not why they failed. On LongBench v2,
+  178 questions of 10,094 to 93,181 tokens, we measured no significant
+  difference: 0.6854 with the fix, 0.6517 without, vLLM 0.6910.
+  On MMMU, 512 questions, the model gets 0.6133 with the fix and 0.6191 with
+  vLLM. In the `correctness` suite, 14 checks pass and two still fail:
+  sampling against vLLM, on one prompt, and greedy agreement with vLLM. Our
+  greedy answers part from vLLM's a little sooner than two vLLM runs part from
+  each other. That was so in all eight builds measured since 2026-12-22, and we
+  see no sign that the fixes changed it. The `api` suite passes. See the [performance
+  page](models/glm53f/b200x8/PERFORMANCE-v2026.12.29.md).
+
+### Fixed
+
+- GLM-5.3-Flash: with more than 2,048 tokens of context, attention could miss
+  most of the context it should have used, with no error. At each position past
+  2,048 tokens, each of the 11 sparse-attention layers keeps the 512 best
+  groups of four tokens. Two threads of the kernel that picks them could use
+  the same counter in the wrong order, and the position then got too few
+  groups. Measured with random scores, 300 launches of the kernel per length:
+
+  | Context, tokens | Wrong selections per 1,000 | Groups a wrong one lacked, mean |
+  |---:|---:|---:|
+  | 2,052 | 0.77 | 45 |
+  | 2,672 | 4.24 | 388 |
+  | 4,000 | 0.59 | 250 |
+  | 8,192 | 0.10 | 79 |
+  | 32,768 | 0.007 | 1 |
+  | 131,072 | none seen | - |
+
+  These are single selections, one per position and layer, not requests. A
+  prompt of several thousand tokens needs tens of thousands of them, so it
+  probably had some wrong ones. After the fix the same test found none.
+  Because of the defect, answers to prompts of more than about 2,600 tokens
+  also changed from run to run, even one request at a time. With the fix, all
+  100 prompts of a serving test, up to 8,000 tokens long, gave the same first
+  token probabilities every time, and after a restart. Official throughput was
+  14,709 tok/s with the fix and 14,878 without, 1.1% apart, two runs each. The
+  two runs with the fix differ by 1.4%, so this does not show whether the fix
+  costs speed. Shorter contexts are not affected. Affected: 2026.12.28, the
+  first release with this model. There is no setting that avoids it.
+- GLM-5.3-Flash: large images are encoded much faster, and up to eight of the
+  largest size in one request no longer stop the server. The first token of a
+  request with one image of 2800x2240 pixels comes after 0.7 s instead of 25 s.
+  With 240 text requests running, one such image paused them for 24.5 s. Now
+  their longest pause was 1.6 and 2.1 s in two runs, as long as without the
+  image. With several images in one request it was up to 4.3 s, against 2.4 s
+  just before. The image encoder now uses FlashInfer's attention kernel, and the
+  images of a request are encoded one per step. The limitation listed for
+  2026.12.28 is gone.
+
+### Changed
+
+These requests were accepted, or failed in another way, and now get a 400:
+
+- All language models: `stop_token_ids` with an id outside the vocabulary, or
+  with more than 1,024 ids, repeated ones included. DeepSeek-V4.1-Flash used to
+  ignore ids outside the vocabulary. MiMo-V2.6-Flash answered 500.
+- All language models: a `cache_salt` longer than 4,096 bytes.
+- All models with image input: the images of one request may take at most 216
+  MiB together, counted after resizing at three bytes per pixel. For
+  DeepSeek-V4.1-Flash that is room for at least 41 images of the largest size.
+  The other models reach their limit on the number of images first.
+
+### Known limitations
+
+- **Some regex constraints cut the answer short without an error.** Say where
+  one item ends: write `\w+( \w+){0,98}` rather than `(\w+\s?){1,99}`. When the
+  separator is optional, one text can be split into items in many ways, and a
+  large repeat count can exceed the grammar engine's work limit after a few
+  tokens. The answer then ends there with `finish_reason` still `stop`, or the
+  request fails with 500. The server and the other requests go on.
+
+  On a Hy4-Flash server of 2026.12.28, all 19 requests with `(\w+\s?){1,99}`
+  ended after 5 tokens, with speculative decoding on and off. Nested counts
+  such as `((a{1,999}){1,999}){1,999}` gave the 500, with it on. The other
+  language models use the same grammar engine and may behave the same way; for
+  Hy4 we reproduced the 500 on a CPU. The rewrite was checked on the grammar
+  engine only, with the models' tokenizers. This release does not change any of
+  this; a clear error instead is planned for the next one.
+- DeepSeek-V4.1-Flash: a request with many large images pauses all running
+  requests, on every GPU, while its images are encoded: about 0.25 s for each
+  image. With 240 text requests running, their longest pause was 0.7 s for one
+  image, 2.3 and 2.9 s for eight in two runs, and 9.4 s for 36, against 0.4 to
+  0.8 s just before. 2026.12.28 does the same: 9.2 s for 36 images. The server
+  goes on, and no request fails. An improvement is planned for the
+  next release. If this matters to you, limit the number of images in a request
+  (see the [quick start](docs/en/quickstart-dsv41f.md#image-input)).
+
 ## [2026.12.28] - 2026-12-28
 
 ### Corrections

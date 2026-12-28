@@ -125,3 +125,9 @@ fn kv_use_and_lookups_count_admitted_requests() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// The frontend answers 400, not 500, by this prefix.
+#[test]
+fn a_rank_s_refusal_starts_with_the_seam_s_prefix() {
+    assert_eq!(glm53f_engine::serve_front::REFUSED_PREFIX, inferground_backend::REFUSED_PREFIX);
+}

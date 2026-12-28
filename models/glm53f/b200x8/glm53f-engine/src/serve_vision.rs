@@ -35,8 +35,15 @@ pub const IMAGE_PAD: u32 = 154854;
 pub const VISION_ROW_ELEMS: usize = crate::flash_contract::HIDDEN;
 /// Bytes per BF16 vision embedding row (`8192`).
 pub const VISION_ROW_BYTES: usize = 2 * VISION_ROW_ELEMS;
-/// Maximum IPC line size when carrying base64-encoded RGB image frames (128 MiB).
-pub const MAX_FRAME_BYTES: u64 = 128 << 20;
+/// Maximum IPC line size when carrying base64-encoded RGB image frames. A longer line stops the worker,
+/// so it holds the largest request the front end admits: MAX_IMAGES_PER_REQUEST images of
+/// MAX_IMAGE_PATCHES patches in base64, and at least 32 MiB for the prompt and the rest.
+pub const MAX_FRAME_BYTES: u64 = 256 << 20;
+const _: () = assert!(
+    (MAX_IMAGES_PER_REQUEST as u64 * MAX_IMAGE_PATCHES as u64 * (PATCH_SIDE * PATCH_SIDE * 3) as u64).div_ceil(3) * 4
+        + (32 << 20)
+        <= MAX_FRAME_BYTES
+);
 
 fn error(message: impl std::fmt::Display) -> Error {
     Error::new(format!("serve-vision: {message}"))

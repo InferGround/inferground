@@ -15,11 +15,18 @@ use glm53f_kernels::host::{DeviceBuf, Stream};
 use serde_json::Value;
 
 use crate::forward_device::r5_native_head;
+use crate::r5_native_mla::packed::{Decoder, Dense, DENSE_HEAD_DIM};
 use crate::{Error, Result};
 
 const VIT_DEPTH: usize = 24;
 const VIT_HIDDEN: usize = 1024;
+const VIT_HEADS: usize = 16;
 const VIT_HEAD_DIM: usize = 64;
+/// Row width of Q, K, V and the attention output: each 64-wide head sits in 128 (the upper half zero),
+/// the head width of FlashInfer's kernel for separate dense Q, K and V.
+const VIT_ATTN_WIDTH: usize = VIT_HEADS * DENSE_HEAD_DIM;
+/// 1 / sqrt(VIT_HEAD_DIM), the unpadded head width.
+const VIT_ATTN_SCALE: f64 = 0.125;
 const VIT_INTER: usize = 4096;
 const VIT_OUT_HIDDEN: usize = 4096;
 const VIT_MERGER_INTER: usize = 10240;
@@ -54,6 +61,7 @@ struct VitBlockWeights {
     qkv_b: DeviceBuf,
     q_norm_w: DeviceBuf,
     k_norm_w: DeviceBuf,
+    /// `[1024, VIT_ATTN_WIDTH]`: the checkpoint's columns at the padded heads' places, zeros between.
     proj_w: DeviceBuf,
     proj_b: DeviceBuf,
     gate_w: DeviceBuf,
@@ -71,11 +79,11 @@ struct VitScratch {
     h: DeviceBuf,
     x_norm: DeviceBuf,
     qkv: DeviceBuf,
-    q: DeviceBuf,
     k: DeviceBuf,
-    v: DeviceBuf,
-    attn_o: DeviceBuf,
+    lengths: DeviceBuf,
     proj_o: DeviceBuf,
+    /// The attention half of a block uses these three too, before the MLP half writes them: Q, V and
+    /// the attention output (VIT_ATTN_WIDTH <= VIT_INTER).
     mlp_g: DeviceBuf,
     mlp_u: DeviceBuf,
     mlp_act: DeviceBuf,
@@ -98,10 +106,8 @@ impl VitScratch {
             h: alloc(cap_patches * VIT_HIDDEN * 2)?,
             x_norm: alloc(cap_patches * VIT_HIDDEN * 2)?,
             qkv: alloc(cap_patches * 3 * VIT_HIDDEN * 2)?,
-            q: alloc(cap_patches * VIT_HIDDEN * 2)?,
-            k: alloc(cap_patches * VIT_HIDDEN * 2)?,
-            v: alloc(cap_patches * VIT_HIDDEN * 2)?,
-            attn_o: alloc(cap_patches * VIT_HIDDEN * 2)?,
+            k: alloc(cap_patches * VIT_ATTN_WIDTH * 2)?,
+            lengths: alloc(12)?,
             proj_o: alloc(cap_patches * VIT_HIDDEN * 2)?,
             mlp_g: alloc(cap_patches * VIT_INTER * 2)?,
             mlp_u: alloc(cap_patches * VIT_INTER * 2)?,
@@ -238,6 +244,16 @@ fn permute_downsample_bf16(src: &[u8]) -> Vec<u8> {
     dst
 }
 
+/// `attn.proj.weight` `[1024, 16 * 64]` with 64 zero columns after each head's 64.
+fn pad_proj_bf16(src: &[u8]) -> Vec<u8> {
+    let (head, padded) = (VIT_HEAD_DIM * 2, DENSE_HEAD_DIM * 2);
+    let mut dst = vec![0u8; src.len() / head * padded];
+    for (from, to) in src.chunks_exact(head).zip(dst.chunks_exact_mut(padded)) {
+        to[..head].copy_from_slice(from);
+    }
+    dst
+}
+
 /// Chunked BF16 GEMM (`D[m, n] = A[m, k] @ B[n, k]^T`) respecting `head.bf16_gemm_nt`'s
 /// `<= 4096` row capacity per call.
 #[allow(clippy::too_many_arguments)]
@@ -277,6 +293,9 @@ impl VisionRuntime {
         let mut blocks = Vec::with_capacity(VIT_DEPTH);
         for i in 0..VIT_DEPTH {
             let p = format!("model.visual.blocks.{i}");
+            let proj = pad_proj_bf16(&r.read_bf16(&format!("{p}.attn.proj.weight"), VIT_HIDDEN * VIT_HIDDEN)?);
+            let mut proj_w = alloc(proj.len())?;
+            proj_w.write(0, &proj).map_err(error)?;
             blocks.push(VitBlockWeights {
                 norm1_w: r.upload_bf16(&format!("{p}.norm1.weight"), VIT_HIDDEN)?,
                 norm2_w: r.upload_bf16(&format!("{p}.norm2.weight"), VIT_HIDDEN)?,
@@ -284,7 +303,7 @@ impl VisionRuntime {
                 qkv_b: r.upload_bf16(&format!("{p}.attn.qkv.bias"), 3 * VIT_HIDDEN)?,
                 q_norm_w: r.upload_bf16(&format!("{p}.attn.q_norm.weight"), VIT_HEAD_DIM)?,
                 k_norm_w: r.upload_bf16(&format!("{p}.attn.k_norm.weight"), VIT_HEAD_DIM)?,
-                proj_w: r.upload_bf16(&format!("{p}.attn.proj.weight"), VIT_HIDDEN * VIT_HIDDEN)?,
+                proj_w,
                 proj_b: r.upload_bf16(&format!("{p}.attn.proj.bias"), VIT_HIDDEN)?,
                 gate_w: r.upload_bf16(&format!("{p}.mlp.gate_proj.weight"), VIT_INTER * VIT_HIDDEN)?,
                 gate_b: r.upload_bf16(&format!("{p}.mlp.gate_proj.bias"), VIT_INTER)?,
@@ -347,6 +366,7 @@ impl VisionRuntime {
         &mut self,
         stream: &Stream,
         head: &r5_native_head::Runtime,
+        attention: &mut Decoder,
         height: u32,
         width: u32,
         rgb_u8: &[u8],
@@ -420,10 +440,13 @@ impl VisionRuntime {
         // 4. 24 Transformer blocks.
         let mut x_norm = view_at(&sc.x_norm, 0, n_patches * VIT_HIDDEN * 2);
         let mut qkv = view_at(&sc.qkv, 0, n_patches * 3 * VIT_HIDDEN * 2);
-        let mut q = view_at(&sc.q, 0, n_patches * VIT_HIDDEN * 2);
-        let mut k = view_at(&sc.k, 0, n_patches * VIT_HIDDEN * 2);
-        let mut v = view_at(&sc.v, 0, n_patches * VIT_HIDDEN * 2);
-        let mut attn_o = view_at(&sc.attn_o, 0, n_patches * VIT_HIDDEN * 2);
+        let mut q = view_at(&sc.mlp_g, 0, n_patches * VIT_ATTN_WIDTH * 2);
+        let mut k = view_at(&sc.k, 0, n_patches * VIT_ATTN_WIDTH * 2);
+        let mut v = view_at(&sc.mlp_u, 0, n_patches * VIT_ATTN_WIDTH * 2);
+        let mut attn_o = view_at(&sc.mlp_act, 0, n_patches * VIT_ATTN_WIDTH * 2);
+        let tokens = n_patches as i32;
+        let lengths: Vec<u8> = [0, tokens, tokens].iter().flat_map(|n| n.to_le_bytes()).collect();
+        sc.lengths.write(0, &lengths).map_err(error)?;
         let mut proj_o = view_at(&sc.proj_o, 0, n_patches * VIT_HIDDEN * 2);
         let mut mlp_g = view_at(&sc.mlp_g, 0, n_patches * VIT_INTER * 2);
         let mut mlp_u = view_at(&sc.mlp_u, 0, n_patches * VIT_INTER * 2);
@@ -466,7 +489,22 @@ impl VisionRuntime {
                 VIT_RMS_EPS,
             )
             .map_err(error)?;
-            vit_ops::vit_attn_fwd(stream, &q, &k, &v, &mut attn_o, n_patches).map_err(error)?;
+            // The scratch and the padded inputs outlive the caller's wait for this encode.
+            unsafe {
+                attention.attend_dense(
+                    stream,
+                    Dense {
+                        query: &q,
+                        key: &k,
+                        value: &v,
+                        out: &mut attn_o,
+                        lengths: &sc.lengths,
+                        tokens: n_patches,
+                        heads: VIT_HEADS,
+                        scale: VIT_ATTN_SCALE,
+                    },
+                )?;
+            }
             gemm_bf16_chunked(
                 stream,
                 head,
@@ -475,7 +513,7 @@ impl VisionRuntime {
                 &mut proj_o,
                 n_patches,
                 VIT_HIDDEN,
-                VIT_HIDDEN,
+                VIT_ATTN_WIDTH,
             )?;
             vit_ops::vit_bias_add_bf16(stream, &mut proj_o, &blk.proj_b, n_patches, VIT_HIDDEN)
                 .map_err(error)?;
@@ -637,5 +675,33 @@ impl VisionRuntime {
             VIT_MERGER_INTER,
         )?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projection_reads_each_padded_head_where_the_attention_writes_it() {
+        // Two rows of 16 heads x 64 BF16, every value its own index.
+        let src: Vec<u8> = (0..2 * VIT_HIDDEN as u16).flat_map(u16::to_le_bytes).collect();
+        let dst = pad_proj_bf16(&src);
+        assert_eq!(dst.len(), 2 * VIT_ATTN_WIDTH * 2);
+        let at = |i: usize| u16::from_le_bytes([dst[2 * i], dst[2 * i + 1]]) as usize;
+        for row in 0..2 {
+            for column in 0..VIT_ATTN_WIDTH {
+                let (head, d) = (column / DENSE_HEAD_DIM, column % DENSE_HEAD_DIM);
+                let want = if d < VIT_HEAD_DIM { row * VIT_HIDDEN + head * VIT_HEAD_DIM + d } else { 0 };
+                assert_eq!(at(row * VIT_ATTN_WIDTH + column), want, "row {row} column {column}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_attention_half_of_a_block_fits_the_mlp_buffers_it_borrows() {
+        assert_eq!(VIT_HEADS * VIT_HEAD_DIM, VIT_HIDDEN);
+        assert!(VIT_ATTN_WIDTH <= VIT_INTER && VIT_HEAD_DIM <= DENSE_HEAD_DIM);
+        assert_eq!(VIT_ATTN_SCALE, (VIT_HEAD_DIM as f64).powf(-0.5));
     }
 }

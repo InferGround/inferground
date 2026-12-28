@@ -49,6 +49,8 @@ max_top_logprobs = 20
 cache_tiers = ["device", "host", "disk"]
 
 [api]
+bounds_images = [36, 40]          # api.bounds.images: no limit on the count; 1344 x 1344 is 1,024 tokens, the most of one image
+bounds_image_size = [1344, 1344]
 # api.prompt_lengths: two references of three cold runs each, DeepInfer 774ce244 (logprobs in two
 # passes, the sampler's top-k cut off) and SGLang 297e54fd, the same prompt and first token at every
 # length. Judged against the one with the lower own run-to-run MAE (DeepInfer 0.0, three bitwise-equal

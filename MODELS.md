@@ -7,14 +7,14 @@ release first shipped it and which release last changed it.
 
 | Model | Hardware | Status | First release | Last changed in | Performance data from | Last release containing it |
 |---|---|---|---|---|---|---|
-| GLM-5.3 | 8x B200 | Active | 2026.12.7 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/glm53/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| GLM-5.3 | 8x B200 | Active | 2026.12.7 | 2026.12.29 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/glm53/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
 | DeepSeek-V4-Pro | 8x B200 | Active | 2026.12.7 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/dsv4/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
-| DeepSeek-V4.1-Flash (checkpoints 1017 and 1214) | 8x B200 | Active | 2026.12.7 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
-| Hy4 | 8x B200 | Active | 2026.12.7 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| DeepSeek-V4.1-Flash (checkpoints 1017 and 1214) | 8x B200 | Active | 2026.12.7 | 2026.12.29 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/dsv41f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| Hy4 | 8x B200 | Active | 2026.12.7 | 2026.12.29 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/hy4/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
 | MiniMax-H3 (video) | 8x B200 | Active | 2026.12.14 | 2026.12.14 | 2026.12.14 ([PERFORMANCE-v2026.12.14.md](models/mxh3/b200x8/PERFORMANCE-v2026.12.14.md)) | - |
-| MiMo-V2.6-Flash | 8x B200 | Active | 2026.12.21 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
-| Hy4-Flash | 8x B200 | Active | 2026.12.28 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/hy4f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
-| GLM-5.3-Flash | 8x B200 | Active | 2026.12.28 | 2026.12.28 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| MiMo-V2.6-Flash | 8x B200 | Active | 2026.12.21 | 2026.12.29 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/mimo26f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| Hy4-Flash | 8x B200 | Active | 2026.12.28 | 2026.12.29 | 2026.12.28 ([PERFORMANCE-v2026.12.28.md](models/hy4f/b200x8/PERFORMANCE-v2026.12.28.md)) | - |
+| GLM-5.3-Flash | 8x B200 | Active | 2026.12.28 | 2026.12.29 | 2026.12.29 ([PERFORMANCE-v2026.12.29.md](models/glm53f/b200x8/PERFORMANCE-v2026.12.29.md)) | - |
 
 ## Status
 

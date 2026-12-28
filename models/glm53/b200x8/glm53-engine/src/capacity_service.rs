@@ -28,6 +28,8 @@
 //!     with the prefix cache, also "cached":[[key,tokens,host],..] for the requests that hit:
 //!     the prompt tokens served from the cache, and how many of them the host tier supplied
 //!   {"event":"retired","keys":[..]}        requests whose key may be reused
+//!   {"event":"refused","keys":[K],"reason":"S"}   a submission the rank did not take (a field out
+//!     of range, too long a line, too large a reservation): it ends alone, its key may be reused
 //!   {"event":"step","epoch":E,"mode":"d"|"e","rows":R,"decodes":D,"lookups":L,"items":[[key,token,done],..],
 //!    an item [key,token,true,"stop"] ends its request at the stop token `token`, which is not
 //!    output; a request with logprobs has items
@@ -85,16 +87,16 @@ use crate::serving_batch::{CollectiveMode, RequestPhase};
 use crate::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// Bit of `StepWord::flags`: this rank still holds admitted requests.
 const ACTIVE: u32 = 1 << 4;
 /// Largest inbound line: a full-context prompt is about 7.3 MB of JSON.
-const MAX_LINE: u64 = 16 << 20;
+const MAX_LINE: u64 = crate::serve_wire::MAX_LINE_BYTES;
 const VOCAB: u32 = 154_880;
 
 /// Shortest prefill first: the pending requests' prefixes are looked up again within this many
@@ -184,6 +186,8 @@ enum Inbound {
         cache_salt: Option<String>,
     },
     Mask { key: u64, epoch: u64, rows: Vec<Arc<[u32]>> },
+    /// A submission this rank cannot take, and why.
+    Refused { key: u64, reason: String },
     Cancel { key: u64 },
     Stop,
     Release,
@@ -298,7 +302,7 @@ fn parse_inbound(v: &Value) -> Result<Inbound> {
 }
 
 /// Longest `cache_salt` a submit frame may carry (the salt only seeds the page keys).
-const MAX_CACHE_SALT_BYTES: usize = 4096;
+const MAX_CACHE_SALT_BYTES: usize = crate::serve_wire::MAX_CACHE_SALT_BYTES;
 
 /// A submit frame's `sampling` object: every field required, temperature > 0.
 fn parse_sampling(v: &Value) -> Result<RequestSampling> {
@@ -570,30 +574,44 @@ fn logprob_value(lp: &TokenLogprob) -> Value {
     json!([finite(lp.logprob), lp.top.iter().map(|&(t, v)| json!([t, finite(v)])).collect::<Vec<_>>()])
 }
 
+/// One line of the front end. A submission this rank cannot take is [`Inbound::Refused`]: that
+/// request ends and the rank goes on. Any other line it cannot read is a broken protocol.
+fn read_line(bytes: &[u8], parse: impl Fn(&Value) -> Result<Inbound>) -> Result<Inbound> {
+    let v: Value = serde_json::from_slice(bytes).map_err(error)?;
+    let parsed = if bytes.len() as u64 > MAX_LINE { Err(error("oversized service frame")) } else { parse(&v) };
+    parsed.or_else(|e| match (v["op"].as_str(), v["key"].as_u64()) {
+        (Some("submit"), Some(key)) => Ok(Inbound::Refused { key, reason: e.to_string() }),
+        _ => Err(e),
+    })
+}
+
+/// Hands the lines of `input` to the step loop until the front end leaves or breaks the
+/// protocol, which is the last message. A line is read whole however long it is: only then is
+/// it known whose it was.
+fn read_lines(input: &mut impl BufRead, parse: impl Fn(&Value) -> Result<Inbound>, tx: &Sender<Result<Inbound>>) {
+    loop {
+        let mut bytes = Vec::new();
+        let read = input.read_until(b'\n', &mut bytes);
+        let message = match read {
+            Ok(0) => Err(error("front end disconnected")),
+            Ok(_) if bytes.last() != Some(&b'\n') => Err(error("truncated service frame")),
+            Ok(_) => read_line(&bytes, &parse),
+            Err(e) => Err(error(e)),
+        };
+        let last = message.is_err();
+        if tx.send(message).is_err() || last {
+            return;
+        }
+    }
+}
+
 /// Read stdin lines on their own thread; the step loop polls the channel between steps.
 fn reader() -> Receiver<Result<Inbound>> {
     let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("glm53-service-reader".into())
         .spawn(move || {
-            let stdin = std::io::stdin();
-            let mut input = stdin.lock();
-            loop {
-                let mut bytes = Vec::new();
-                let read = (&mut input).take(MAX_LINE + 1).read_until(b'\n', &mut bytes);
-                let message = match read {
-                    Ok(0) => Err(error("front end disconnected")),
-                    Ok(n) if n as u64 > MAX_LINE || bytes.last() != Some(&b'\n') => {
-                        Err(error("oversized or truncated service frame"))
-                    }
-                    Ok(_) => serde_json::from_slice(&bytes).map_err(error).and_then(|v| parse_inbound(&v)),
-                    Err(e) => Err(error(e)),
-                };
-                let last = message.is_err();
-                if tx.send(message).is_err() || last {
-                    return;
-                }
-            }
+            read_lines(&mut std::io::stdin().lock(), parse_inbound, &tx);
         })
         .expect("service reader thread");
     rx
@@ -745,6 +763,11 @@ pub(super) fn serve(
     }
     emit(writer, &json!({"event":"stopped","rank":rank}))?;
     served
+}
+
+/// The `refused` event: a submission this rank did not take; its key is free again.
+fn refused_event(key: u64, reason: &str) -> Value {
+    json!({"event":"refused","keys":[key],"reason":reason})
 }
 
 /// The `tiers` event: the tiers this rank runs with and their counters.
@@ -1007,9 +1030,15 @@ fn run(
                 }
                 Ok(Ok(Inbound::Submit { key, prompt, count, stops, sampling, extras, grammar, cache_salt })) => {
                     let reserve = scheduler.reservation_for(prompt.len(), count);
-                    if stopping || !known.insert(key) || reserve > crate::serve_scheduler::request_limit(limits.resident_tokens) {
-                        return Err(error("submit refused: stopping, duplicate key or not resident"));
+                    if known.contains(&key) {
+                        return Err(error("a submission with the key of a live request"));
                     }
+                    if stopping || reserve > crate::serve_scheduler::request_limit(limits.resident_tokens) {
+                        let reason = if stopping { "the service is stopping" } else { "the request does not fit the rank" };
+                        emit(writer, &refused_event(key, reason))?;
+                        continue;
+                    }
+                    known.insert(key);
                     reservations.insert(key, reserve as u32);
                     if let Some(salt) = cache_salt {
                         salts.insert(key, salt);
@@ -1026,6 +1055,10 @@ fn run(
                         );
                     }
                     scheduler.submit_sampled(key, prompt, count, stops, sampling);
+                }
+                Ok(Ok(Inbound::Refused { key, reason })) => {
+                    eprintln!("service rank {}: request {key} refused: {reason}", options.rank);
+                    emit(writer, &refused_event(key, &reason))?;
                 }
                 Ok(Ok(Inbound::Cancel { key })) => {
                     if scheduler.cancel(key) == Cancelled::Retired {
@@ -1623,6 +1656,7 @@ mod tests {
             .map(|f| match f {
                 Inbound::Mask { key, .. } => ("mask", key),
                 Inbound::Cancel { key } => ("cancel", key),
+                Inbound::Refused { key, .. } => ("refused", key),
                 Inbound::Submit { key, .. } => ("submit", key),
                 Inbound::Stop => ("stop", 0),
                 Inbound::Release => ("release", 0),
@@ -1764,3 +1798,7 @@ mod tests {
         assert_eq!(s.next_drafts(7), Some(&[][..]));
     }
 }
+
+#[cfg(test)]
+#[path = "request_bounds_tests.rs"]
+mod request_bounds_tests;

@@ -299,6 +299,26 @@ After startup the eight hold 95 GiB instead of 113 GiB, and in a short load test
 stayed near 25 MiB instead of about 4.6 GiB. **The 6-hour soak has not been repeated with the fix.** Plan for
 the host memory in [requirements](#1-requirements) plus this growth.
 
+**Some regex constraints cut the answer short without an error.** In a regex, say where one item ends: write
+`\w+( \w+){0,98}` rather than `(\w+\s?){1,99}`. When the separator is optional, one text can be split into items in many
+ways, and a large repeat count can exceed the grammar engine's work limit after a few tokens. The answer then ends there
+with `finish_reason` still `stop`, or the request fails with 500. The server and the other requests go on. On a server
+of release 2026.12.28, which behaves the same:
+
+| Regex | Speculative decoding on (the default) | Off |
+|---|---|---|
+| `(\w+\s?){1,99}` | 13 of 13 answers ended after 5 tokens | 6 of 6 ended after 5 tokens |
+| `((a{1,999}){1,999}){1,999}` | 44 of 60 requests failed with 500 | None of 60 failed; in another test, 6 of 6 answers ended after 6 to 9 tokens |
+
+Turning speculative decoding off is therefore not a way around it. Thirteen other regexes and JSON schemas, among them a
+phone number, a list of dates and a bullet list, showed neither problem. With counts nested two deep, such as
+`(a{1,99}){1,9}`, no request failed, but a few answers were short and we do not know why.
+
+The rewrite takes one space between words and none at the end; to accept the same texts as `(\w+\s?){1,99}`, write
+`\w+(\s\w+){0,98}\s?`. Both were checked on the grammar engine with this model's tokenizer, not on a server. Keep the
+count as small as you can: a very large one makes each step slower. A clear error instead of a short answer is planned
+for the next release.
+
 **Two `[scheduler]` settings are accepted but do nothing.** `kv_cache_dtype = "bf16"`: the KV cache stays in FP8
 (`fp8_e4m3`), the only layout this release serves. `ihc_hpc = true`: the server checks for and opens the extra kernel
 group but does not compute with it. Leave both keys out. The next release will change this.

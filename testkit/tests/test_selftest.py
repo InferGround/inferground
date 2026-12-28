@@ -37,6 +37,7 @@ FAULTS = [
     ("constrained_logprobs_null", "api", "api.structured.logprobs.regex"),
     ("constrained_logprobs_crash", "api", "api.structured.logprobs.json_schema"),
     ("logprobs_unsorted", "api", "api.logprobs.chat"),
+    ("stop_id_crash", "api", "api.bounds.fields"),
     ("stop_ignored", "api", "api.stop.string"),
     ("tokenize_mismatch", "api", "api.tokenize.roundtrip"),
     ("anthropic_bad_events", "api", "api.anthropic.stream"),

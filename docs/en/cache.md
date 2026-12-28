@@ -134,8 +134,9 @@ from the prefix cache setting, or `user`).
 - **`cache_salt`.** A string field of the request body (OpenAI chat and
   completions, Anthropic messages). Requests share cached prefixes only with
   requests that carry the same salt; no salt and an empty salt are the same.
-  The salt also enters the router's key. Use it to keep tenants from reusing
-  each other's cache.
+  A salt may have at most 4,096 bytes; a longer one gets 400. The salt also
+  enters the router's key. Use it to keep tenants from reusing each other's
+  cache.
 - **`/flush_cache`.** `POST /flush_cache?tier=device|host|storage|all&timeout=S`
   (`tier` defaults to `all`, `timeout` to 0 seconds) drops cached prefixes and
   answers `{"flushed": "<tier>"}`. A flush runs only while no request is in

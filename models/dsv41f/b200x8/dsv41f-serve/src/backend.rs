@@ -1602,7 +1602,15 @@ impl ModelBackend for Backend {
             grammar: constrained,
             images,
         });
-        if shared.send(rank, &message).is_err() {
+        if let Err(error) = shared.send(rank, &message) {
+            // `write_frame` refuses a message over the frame limit before it writes any of it: the
+            // rank never sees this request and serves on.
+            if error.kind() == io::ErrorKind::InvalidInput {
+                if let Some(route) = shared.take_route(req.rid) {
+                    shared.release_grammar(req.rid, &route);
+                }
+                return Err(self.reject(Reject::Invalid("the request is too large".into())));
+            }
             shared.fail_all(&format!("worker rank {rank} stream closed"));
             return Err(Reject::Busy);
         }
@@ -2106,6 +2114,11 @@ fn wire_images(mm: &[inferground_backend::MmInput], prompt_len: usize, vision: b
     if !vision {
         return Err("image input is off on this server ([scheduler] vision = false)".into());
     }
+    // Before any of it is encoded: the images alone may not fill the message to the rank.
+    let encoded: usize = mm.iter().map(|m| m.data.len().div_ceil(3) * 4).sum();
+    if encoded > crate::ipc::MAX_FRAME_BYTES {
+        return Err(format!("the request's {} images are too large together", mm.len()));
+    }
     let mut end = 0u32;
     mm.iter()
         .map(|m| {
@@ -2356,6 +2369,10 @@ mod tests {
         ] {
             assert!(wire_images(&bad, 10, true).is_err(), "{:?}", bad.iter().map(|m| &m.token_range).collect::<Vec<_>>());
         }
+        // Together over the message limit: refused before any of it is encoded (the ranges and
+        // shapes are not looked at yet).
+        let large = MmInput { data: std::sync::Arc::new(vec![0; 64 << 20]), ..image(2..6, vec![2, 3, 3], 18) };
+        assert!(wire_images(&vec![large; 4], 10, true).unwrap_err().contains("4 images are too large"));
         let mut f32_image = image(2..6, vec![2, 3, 3], 18);
         f32_image.dtype = MmDtype::F32;
         assert!(wire_images(&[f32_image], 10, true).is_err());
@@ -2866,6 +2883,83 @@ mod tests {
             assert_eq!(ids, expected, "rid {rid}");
             let stopped = (expected.len() as u32) < max_new;
             assert_eq!(finish, if stopped { Finish::Stop(EOS) } else { Finish::Length });
+        }
+        backend.shutdown(Duration::from_secs(1));
+        assert!(workers.into_iter().all(|w| w.join().unwrap().is_ok()));
+    }
+
+    /// A request whose message is over the frame limit is refused alone: the ranks serve on, and
+    /// neither its route, its place on the rank nor its matcher stays behind.
+    #[test]
+    fn a_request_past_the_frame_limit_is_refused_alone() {
+        let (backend, workers) = start_with(None, ANY, MOCK);
+        let mut large = request(1, 16, 8);
+        large.cache_salt = Some("s".repeat(crate::ipc::MAX_FRAME_BYTES));
+        large.grammar = Some(repeat(3, None));
+        let answer = backend.submit(large, event_channel(8).0);
+        assert!(matches!(&answer, Err(Reject::Invalid(reason)) if reason.contains("too large")), "{answer:?}");
+        assert_eq!(backend.health(), Health::Ready);
+        assert!(backend.shared.routes.lock().unwrap().is_empty());
+        assert_eq!(backend.shared.inflight.lock().unwrap().iter().sum::<u32>(), 0);
+        // The same id is free again, and the ranks still answer.
+        let (sink, stream) = event_channel(64);
+        backend.submit(request(1, 16, 8), sink).unwrap();
+        while !matches!(stream.recv_timeout(Duration::from_secs(10)).expect("event"), Event::End { .. }) {}
+        backend.shutdown(Duration::from_secs(1));
+        assert!(workers.into_iter().all(|w| w.join().unwrap().is_ok()));
+    }
+
+    /// 40 images of the largest size with a prompt of 1 Mi tokens pass the worker's reader whole;
+    /// past the frame limit only that request is refused.
+    #[test]
+    fn forty_of_the_largest_images_reach_the_rank() {
+        const SIDE: u32 = 1344;
+        let data: std::sync::Arc<Vec<u8>> = std::sync::Arc::new((0..SIDE * SIDE * 3).map(|i| (i % 251) as u8).collect());
+        let images = |count: u32| -> Vec<inferground_backend::MmInput> {
+            (0..count)
+                .map(|i| inferground_backend::MmInput {
+                    shape: vec![SIDE, SIDE, 3],
+                    dtype: inferground_backend::MmDtype::U8,
+                    data: data.clone(),
+                    token_range: i * 1100..i * 1100 + 1024,
+                    orig_size: [SIDE, SIDE],
+                    hash: String::new(),
+                })
+                .collect()
+        };
+        let prompt = 1 << 20;
+        let submit = ToWorker::Submit(WorkerRequest {
+            rid: RequestId(1),
+            input_ids: vec![129_279; prompt],
+            max_new_tokens: 8,
+            min_new_tokens: 0,
+            stop_token_ids: vec![EOS],
+            sampling: Sampling::GREEDY,
+            logprobs: None,
+            cache_salt: None,
+            grammar: false,
+            images: wire_images(&images(40), prompt, true).unwrap(),
+        });
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        let reader = std::thread::spawn(move || read_frame::<_, ToWorker>(&mut b).unwrap().unwrap());
+        write_frame(&mut a, &submit).unwrap();
+        let ToWorker::Submit(read) = reader.join().unwrap() else { panic!("not a submission") };
+        assert_eq!((read.input_ids.len(), read.images.len()), (prompt, 40));
+        let ToWorker::Submit(sent) = &submit else { unreachable!() };
+        assert!(read == *sent, "the request arrives as sent");
+        assert!(crate::ipc::base64_decode(&read.images[39].rgb).unwrap() == *data);
+        drop((submit, read));
+
+        let (mut backend, workers) = start(None, ANY);
+        backend.capabilities.vision = true;
+        let with_images = |rid: u64, count: u32| GenRequest { mm: images(count), ..request(rid, 1100 * count as usize, 8) };
+        let answer = backend.submit(with_images(1, 47), event_channel(8).0);
+        assert!(matches!(&answer, Err(Reject::Invalid(reason)) if reason.contains("too large")), "{answer:?}");
+        assert_eq!(backend.health(), Health::Ready);
+        for (rid, count) in [(2, 40), (3, 0)] {
+            let (sink, stream) = event_channel(64);
+            backend.submit(GenRequest { input_ids: vec![7; 50_000], ..with_images(rid, count) }, sink).unwrap();
+            while !matches!(stream.recv_timeout(Duration::from_secs(60)).expect("event"), Event::End { .. }) {}
         }
         backend.shutdown(Duration::from_secs(1));
         assert!(workers.into_iter().all(|w| w.join().unwrap().is_ok()));

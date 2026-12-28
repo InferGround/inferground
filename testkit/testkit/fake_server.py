@@ -350,6 +350,8 @@ def sampling_params(body) -> dict:
     if stop is not None and (not isinstance(stop, list) or not all(isinstance(s, str) for s in stop)):
         raise BadRequest("stop must be a string or list of strings")
     sp["stop"] = stop or []
+    if ST.fault("stop_id_crash") and any(isinstance(t, int) and t >= VOCAB for t in sp["stop_token_ids"]):
+        ST.failed = True   # fault: a worker gives up on a request that the front end let through
     tl = sp["top_logprobs"]
     if tl is not None and (not isinstance(tl, int) or isinstance(tl, bool) or tl < 0 or tl > 20):
         raise BadRequest("top_logprobs must be an integer in [0, 20]")
@@ -897,6 +899,8 @@ class Handler(BaseHTTPRequestHandler):
                         for p in m["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
                 sp = dict(sp, cache_salt=(sp.get("cache_salt") or "") + "|img:" +
                           hashlib.sha256("\n".join(urls).encode()).hexdigest()[:16])
+        if ST.fault("many_images_crash") and prompt.count("<image:") > 1:
+            ST.failed = True   # fault: a worker gives up on a request with more image data than it reads
         if images and ST.fault("image_hang"):
             time.sleep(3600)
         user_text = next((m.get("content") or "" for m in reversed(msgs) if m.get("role") == "user"), "")

@@ -305,7 +305,7 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
                     g.check_constraint(shaper.answering);
                     let calls = calls.0;
                     if let FinishOut::Error(e) = &finish {
-                        return Err((500, format!("generation failed: {e}")));
+                        return Err(super::openai::failed(e));
                     }
                     let mut content = Vec::new();
                     if !thinking.is_empty() {
@@ -403,7 +403,8 @@ async fn messages_inner<B: ModelBackend>(app: &Arc<App<B>>, body: Bytes) -> Resu
                             out.push(ev("content_block_stop", json!({"type": "content_block_stop", "index": i})));
                         }
                         if let FinishOut::Error(e) = &finish {
-                            out.push(ev("error", json!({"type": "error", "error": {"type": "api_error", "message": e}})));
+                            let kind = if super::openai::failed(e).0 == 400 { "invalid_request_error" } else { "api_error" };
+                            out.push(ev("error", json!({"type": "error", "error": {"type": kind, "message": e}})));
                         } else {
                             let (reason, seq) = stop_reason(&finish, any_call);
                             out.push(ev("message_delta", json!({"type": "message_delta",
