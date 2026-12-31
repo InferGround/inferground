@@ -4,6 +4,8 @@
 
 **探索推理的物理极限。**
 
+[官网](https://inferground.cn/) | [博客](https://inferground.org/zh/blog/)
+
 InferGround 是一个用 Rust 和 CUDA 编写的大模型推理引擎，面向单机 NVIDIA Blackwell 服务器。模型和硬件在构建时选定：一次构建只产出一个 `inferground` 二进制，专门服务一个模型在一种硬件配置上运行，官方服务配置也一并编译进去。构建完成后，`inferground serve` 启动一个兼容 OpenAI 和 Anthropic 协议的服务，不需要任何环境变量或调优参数。
 
 > **安全提示：** 2026.12.7 到 2026.12.28 的版本，一条请求就能让服务退出，涉及 GLM-5.3、GLM-5.3-Flash、DeepSeek-V4.1-Flash、Hy4 和 Hy4-Flash。请升级到 2026.12.29，详见[安全公告](https://github.com/InferGround/inferground/security/advisories)。
