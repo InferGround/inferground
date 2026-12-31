@@ -6,6 +6,8 @@
 
 **Exploring the physical limits of inference.**
 
+[Website](https://inferground.com/en/) | [Blog](https://inferground.org/blog/)
+
 InferGround is an LLM inference engine written in Rust and CUDA for single-node
 NVIDIA Blackwell servers. The model and the hardware are chosen when you
 build: one build produces one `inferground` binary specialized for one model
